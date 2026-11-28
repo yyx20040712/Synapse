@@ -11,6 +11,7 @@
 import { create } from 'zustand'
 import type { Annotation, AnnotationColor } from '@shared/models/annotation'
 import { clearStack } from './annotation-undo'
+import { clearAllReaderOpHistory } from './reader-op-history-registry'
 import { createReaderOpHistory } from './reader-store-history'
 import type { TabState } from './tab-state'
 import { createReaderLoad } from './reader-store-load'
@@ -143,6 +144,7 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
       laneClearTab(id)
     }
     clearAllTextHistory()
+    clearAllReaderOpHistory()
     set(createReaderStoreInitialState())
   }
 

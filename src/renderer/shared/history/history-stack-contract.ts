@@ -18,6 +18,8 @@ export interface HistoryStack<C> {
   readonly redoOrder: HistoryRedoOrder
   depth(direction: HistoryDirection): number
   peek(direction: HistoryDirection): HistoryUnit<C> | null
+  /** past 与 future 的只读逻辑时间快照；数组冻结，unit 仍是栈内对象。 */
+  orderedUnits(): readonly HistoryUnit<C>[]
   push(unit: HistoryUnit<C>): HistoryUnit<C>
   /** settle 用领域返回的完整载荷结算；publish 是移栈后、通知结束前的领域发布回调。 */
   settle(

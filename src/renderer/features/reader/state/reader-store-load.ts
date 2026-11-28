@@ -21,6 +21,8 @@
  */
 import { api, unwrap } from '../../../api/client'
 import { makeLoadingTab, type TabState } from './tab-state'
+import { openReaderOpHistory } from './reader-op-history-registry'
+import { currentReaderHistoryBackend } from './reader-history-backend'
 
 /** 装载面消费的 store 切片（宿主 store 的子集——薄壳注入零耦合） */
 interface LoadStoreSlice {
@@ -77,6 +79,7 @@ export function createReaderLoad(set: StoreSet, get: StoreGet): {
         if (!isCurrentLoad(id, seq)) return
         const anns = await unwrap(api.reader.listAnnotations({ paperId: id }))
         if (!isCurrentLoad(id, seq)) return
+        if (currentReaderHistoryBackend() !== 'off') openReaderOpHistory(id)
         set((s) => ({
           tabs: {
             ...s.tabs,

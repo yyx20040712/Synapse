@@ -53,6 +53,7 @@ import { useActiveTab } from '../state/useActiveTab'
 import { useAnnotationDraft } from '../interact/use-annotation-draft'
 import { finalizeActiveTab } from '../state/reader-save-coordinator'
 import { matchTextLayerKey } from '../view/AnnotationEditorTextarea'
+import { normalizeTextRawWriteResult } from '../state/reader-text-controller-model'
 import type { TextTargetKey } from '../state/reader-text-history'
 
 /** 动作型失败文案：加载兜底 / [B4-A 回炉 R5] 文本 undo/redo 反向写失败（错误态仅在有待写草稿时置位） */
@@ -90,12 +91,14 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
 
   // 写通道按 key（本控制器 target）寻址：宿主回调不读渲染帧的 paperId
   const draft = useAnnotationDraft(paperId === null ? null : { paperId, kind: 'paper-note' }, entry?.contentMd ?? '', {
-    onAutosave: (_value, key) => useNotesStore.getState().persistNow(key.paperId),
-    onAutosaveRaw: (_value, key) => useNotesStore.getState().persistNowRaw(key.paperId),
-    onHistoryWriteRaw: (value, key) =>
-      useNotesStore.getState().historyWriteNow(key.paperId, value).then((ok) => {
-        if (!ok) showToast(REVERSE_WRITE_FAILED, 'error')
-        return ok
+    onAutosave: (_value, key, historyContext, bypassStructureConflict) =>
+      useNotesStore.getState().persistNow(key.paperId, historyContext, bypassStructureConflict),
+    onAutosaveRaw: (value, key, commandContext) => useNotesStore.getState().persistNowRaw(key.paperId, value, commandContext),
+    captureHistoryContext: (key, direction) => useNotesStore.getState().historyCommandContext(key.paperId, direction),
+    onHistoryWriteRaw: (value, key, commandContext) =>
+      useNotesStore.getState().historyWriteNow(key.paperId, value, commandContext).then((written) => {
+        if (!normalizeTextRawWriteResult(written).ok) showToast(REVERSE_WRITE_FAILED, 'error')
+        return written
       }),
     mirror,
     closeoutOnUnmount: true,

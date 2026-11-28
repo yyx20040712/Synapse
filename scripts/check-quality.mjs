@@ -112,6 +112,10 @@ const COMPOSITION_ROOT_ALLOW = new Map([
   // 迁驻——tab-dirty 同型先例：notes flushNow/查态经白名单受控消费），reader
   // 域其余文件引用 notes 仍是红线。
   ['src/renderer/features/reader/state/reader-close-tab.ts', ['notes/notes.store']],
+  // [F-UNDOHIST-02 P2] reader 结构和解是 App 事件后的 reader+notes 权威采用
+  // 组合点（ReaderNotesPanel/tab-dirty 同族受控例外）；reader 其余文件引用
+  // notes 仍是红线。
+  ['src/renderer/features/reader/state/reader-structure-reconcile.ts', ['notes/notes.store', 'notes/notes-authoritative-load']],
   ['src/renderer/features/reader/panels/ReaderNotesPanel.tsx', ['notes/notes.store']],
   ['src/renderer/features/settings/useExportCorpusEvents.ts', ['reader/state/CorpusExtractor']],
   ['src/renderer/features/lineage/LineageSideAiNotes.tsx', ['reader/anchors/ai-note-style']],

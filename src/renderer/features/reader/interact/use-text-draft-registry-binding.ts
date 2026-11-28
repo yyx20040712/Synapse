@@ -52,6 +52,8 @@ export interface TextDraftBindingDeps {
   closeout(): void
   /** [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（controller.flushPendingRaw） */
   rawPreflush?(): AnnotationDraftRawPreflush
+  /** 结构事件冻结当前控制器；返回需保留的本地值，无未落库值=null */
+  freezeStructure?(): string | null
 }
 
 export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
@@ -64,7 +66,13 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
     if (entry !== null && entry.comment !== d.initial) {
       d.applyRestore(entry.comment, entry.failed)
     }
-    registerDraftFlush(id, (options) => d.flush(options), d.rawPreflush?.())
+    const freezeStructure = d.freezeStructure
+    registerDraftFlush(
+      id,
+      (options) => d.flush(options),
+      d.rawPreflush?.(),
+      freezeStructure === undefined ? undefined : () => freezeStructure()
+    )
     return () => {
       // 先闭合单元+条件立存（链任务不随卸载消亡），再销毁控制器
       if (d.closeoutOnUnmount) d.closeout()

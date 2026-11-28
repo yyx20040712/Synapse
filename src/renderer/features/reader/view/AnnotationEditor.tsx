@@ -20,12 +20,15 @@
  *   不经此兜底）。UI 反馈不阻塞面=写经 onAutosave
  *   （AnnotationPopups）置 busy 全钮禁用。
  */
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 import { useAnnotationDraft } from '../interact/use-annotation-draft'
 import { saveAnnotationDraft } from '../interact/annotation-draft-registry'
 import { AnnotationEditorTextarea } from './AnnotationEditorTextarea'
 import { AnnotationEditorActions } from './AnnotationEditorActions'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
+import type { TextHistoryCommandContext, TextRawWriteResult } from '../../../shared/history/text-history-command-context'
+import type { TextTargetKey } from '../state/reader-text-history'
 
 export function AnnotationEditor(props: {
   annotation: Annotation
@@ -34,28 +37,61 @@ export function AnnotationEditor(props: {
   onCancel(): void
   onDelete(): void
   /** 落库写通道（单元/blur/flush 的普通写——写体自入链） */
-  onAutosave(comment: string): Promise<boolean>
+  onAutosave(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<boolean>
   /** [B4-A 回炉 R5] 落库裸写体（history 命令预 flush）；契约=TextDraftOptions.onAutosaveRaw */
-  onAutosaveRaw(comment: string): Promise<boolean>
+  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（缺省=onAutosaveRaw）；契约见 TextDraftOptions */
-  onHistoryWriteRaw?(comment: string): Promise<boolean>
+  onHistoryWriteRaw?(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** 命令起步捕获宿主现态；scope/unitId/run 由控制器历史链统一补齐 */
+  captureHistoryContext?(direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** 编辑会话终止通知（blur 与卸载——popups 据此结束操作层编辑合并会话） */
   onSessionEnd?(): void
 }): JSX.Element {
   const { annotation, rect, busy, onCancel, onDelete, onAutosave, onAutosaveRaw } = props
   const historyWrite = props.onHistoryWriteRaw
+  const legacyAutosave = onAutosave as (
+    comment: string,
+    key?: TextTargetKey,
+    context?: TextHistoryCommandContext
+  ) => Promise<boolean>
+  const legacyAutosaveRaw = onAutosaveRaw as (
+    comment: string,
+    key?: TextTargetKey,
+    context?: TextHistoryCommandContext
+  ) => Promise<TextRawWriteResult>
   const hostRef = useRef<HTMLDivElement | null>(null)
   const draft = useAnnotationDraft(
     { paperId: annotation.paperId, kind: 'annotation-comment', annotationId: annotation.id },
     annotation.comment,
     {
-      onAutosave: (comment) => onAutosave(comment),
-      onAutosaveRaw: (comment) => onAutosaveRaw(comment),
-      onHistoryWriteRaw: historyWrite ? (comment) => historyWrite(comment) : undefined,
+      onAutosave: (comment, key, context) => context === undefined
+        ? legacyAutosave(comment)
+        : legacyAutosave(comment, key, context),
+      onAutosaveRaw: (comment, key, context) => context === undefined
+        ? legacyAutosaveRaw(comment)
+        : legacyAutosaveRaw(comment, key, context),
+      captureHistoryContext: (_key, direction) => props.captureHistoryContext?.(direction),
+      onHistoryWriteRaw: historyWrite
+        ? (comment, key, context) => historyWrite(comment, key, context)
+        : undefined,
       onSessionEnd: props.onSessionEnd
     }
   )
   const { comment, saveState } = draft
+  const authorityEpoch = currentReaderAuthorityEpoch()
+  const adoptedEpoch = useRef(authorityEpoch)
+
+  /**
+   * 权威沿后的 clean 编辑器采用最新行；dirty/saving/failed 保留本地冲突草稿。
+   * 键重挂是新实例的初值路径；同实例保留时由本 effect 兜住生产事件。
+   */
+  useEffect(() => {
+    if (adoptedEpoch.current === authorityEpoch) return
+    adoptedEpoch.current = authorityEpoch
+    if (saveState === 'clean' || saveState === 'saved') {
+      draft.syncExternal(annotation.comment, true)
+    }
+  }, [authorityEpoch, annotation.comment, draft, saveState])
 
   /**
    * [F-VISFB-12] 取消先 flush（H2/H3/H4）：无待存（clean/saved——含值已回退
@@ -84,6 +120,7 @@ export function AnnotationEditor(props: {
   return (
     <div
       data-testid="annotation-editor"
+      data-authority-epoch={authorityEpoch}
       ref={hostRef}
       onPointerDown={(e) => {
         // F-RDR-02 D6：点击弹层空白处重聚焦输入框（preventDefault 抑制默认聚焦；

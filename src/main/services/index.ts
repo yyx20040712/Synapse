@@ -110,6 +110,8 @@ export interface ServiceDeps {
    *  bootstrap 注入 main-window lineagePending 缓存读；folders/papers.move/
    *  updateMeta 写入口拒绝） */
   lineagePending?: () => boolean
+  /** reader 条件写 workspace 基线；bootstrap 必须注入真实闭包。 */
+  currentWorkspaceId?: () => string
   /** [F-FOLDER-01] folders.changed 事件出口（main→renderer 失效通知） */
   sendFoldersChanged?: () => void
   /** [F-FOLDER-01] lineage.changed 事件出口（图结构级联变通知） */
@@ -223,9 +225,9 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
     library: createLibraryService(folderDeps),
     papers: createPapersService(folderDeps),
     folders: createFoldersService(folderDeps),
-    reader: createReaderService({ repos: deps.repos }),
+    reader: createReaderService({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }),
     tags: createTagsService({ repos: deps.repos }),
-    notes: createNotesService({ repos: deps.repos }),
+    notes: createNotesService({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }),
     import_: createImportService({
       repos: deps.repos,
       fileStore: deps.fileStore,

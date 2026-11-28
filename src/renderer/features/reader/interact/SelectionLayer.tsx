@@ -76,6 +76,7 @@ import { useReaderStore } from '../state/reader.store'
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
+import { annotationWriteExpectation } from '../state/annotation-write-expected'
 
 // 纯函数页盒遍历（F-02）在 selection-geometry.ts——F-A4 拆件，导出面经本文件再导出（票面 §2）
 export { closestPageRoot, pageIndexOf } from './selection-geometry'
@@ -130,7 +131,11 @@ export function SelectionLayer(props: {
       // [B4-A R1 §4.3/§11.1] 创建标注写经 per-tab lane（与批注文本写/操作层
       // undo-redo 反向写互斥不并发——同一标注的增删与历史命令不同时在途）
       const saved = await enqueueTabTask(paperId, () =>
-        unwrap(api.reader.saveAnnotation({ paperId, annotation: input }))
+        unwrap(api.reader.saveAnnotation({
+          paperId,
+          annotation: input,
+          expected: annotationWriteExpectation(paperId, `create:${pending.pageNo}:${Date.now()}`, null)
+        }))
       )
       onSaved(saved)
       // 撤销栈：create 逆=delete（UNDO-01 成功路径入栈）

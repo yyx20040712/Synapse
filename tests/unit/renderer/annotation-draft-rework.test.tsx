@@ -22,6 +22,11 @@
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  configureReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeAnnotation } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
@@ -95,6 +100,9 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 beforeEach(() => {
+  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  setReaderHistoryWorkspaceId('ws-dual-mode')
+
   vi.useFakeTimers()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
   host = document.createElement('div')
@@ -103,6 +111,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderHistoryBackendForTests()
+
   act(() => {
     root?.unmount()
   })
@@ -235,7 +245,11 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onAutosave).toHaveBeenLastCalledWith('x')
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+      expect((onAutosave.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ historyScope: expect.any(Object), operationUnitId: expect.any(String) })
+    } else {
+      expect(onAutosave).toHaveBeenLastCalledWith('x')
+    }
   })
 
   it('S2-failed（B-1 实质查态）：flush 失败 → onCancel 不被调（停留编辑器呈现 failed 态）→ 二次 Escape 再 flush 重试仍失败仍留 → 真卸载后注册表 failed 条目在场', async () => {
@@ -428,7 +442,11 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onAutosave).toHaveBeenLastCalledWith('sm2')
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+      expect((onAutosave.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ historyScope: expect.any(Object), operationUnitId: expect.any(String) })
+    } else {
+      expect(onAutosave).toHaveBeenLastCalledWith('sm2')
+    }
     expect(savedFlag()?.textContent).toBe('已保存')
   })
 })

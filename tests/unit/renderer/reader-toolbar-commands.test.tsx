@@ -3,6 +3,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  configureReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeAnnotation, makeTab } from '../../utils/factories'
 
@@ -65,6 +70,9 @@ function annotation(comment: string): ReturnType<typeof makeAnnotation> {
 }
 
 beforeEach(() => {
+  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  setReaderHistoryWorkspaceId('ws-dual-mode')
+
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
   vi.clearAllMocks()
   useReaderStore.setState({
@@ -78,6 +86,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderHistoryBackendForTests()
+
   act(() => {
     root?.unmount()
   })

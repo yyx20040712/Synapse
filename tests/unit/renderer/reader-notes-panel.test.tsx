@@ -10,6 +10,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import type { Annotation, AnnotationKind } from '../../../src/shared/models/annotation'
 import { guardedDescribe } from '../../utils/guard'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -133,6 +134,44 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     expect(useNotesStore.getState().noteByPaper['p-1']?.pending).toBe(false)
     // [B6] 面板文字态反映 IO；U 的重保存意图由工具栏投影承接，不在面板合成按钮。
     expect(status.textContent).toBe('已保存')
+  })
+
+
+  it('挂载总评采用当前权威正文后，Ctrl+S 可重试结构冲突', async () => {
+    configureReaderHistoryBackend('reader')
+    setReaderHistoryWorkspaceId('ws-note-finalize')
+    try {
+      const authority = { id: 'n-1', paperId: 'p-1', contentMd: '导入正文', createdAt: 't', updatedAt: 't2' }
+      notesGet.mockResolvedValue({ ok: true, data: authority })
+      notesSave.mockResolvedValue({ ok: true, data: { ...authority, contentMd: '保留的草稿', updatedAt: 't3' } })
+      mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      const body = host?.querySelector('textarea[aria-label="笔记正文"]') as HTMLTextAreaElement
+      expect(body.value).toBe('导入正文')
+
+      await act(async () => {
+        typeInto(body, '保留的草稿')
+        const notes = useNotesStore.getState().noteByPaper
+        useNotesStore.setState({ noteByPaper: { ...notes, 'p-1': { ...notes['p-1']!, structureConflict: true, saveFailed: true } } })
+        await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
+      })
+      expect(notesSave).not.toHaveBeenCalled()
+      expect(host?.textContent).toContain('保存失败')
+
+      await act(async () => {
+        body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(notesSave).toHaveBeenCalledTimes(1)
+      expect(notesSave).toHaveBeenCalledWith({
+        paperId: 'p-1', contentMd: '保留的草稿',
+        expected: { workspaceId: 'ws-note-finalize', paperId: 'p-1', row: authority }
+      })
+      expect(body.value).toBe('保留的草稿')
+      expect(host?.textContent).toContain('已保存')
+    } finally {
+      resetReaderHistoryBackendForTests()
+    }
   })
 
   it('换 tab 草稿驻 store 不失忆（per-tab 语义——切回即见草稿）', async () => {

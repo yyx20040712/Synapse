@@ -46,9 +46,8 @@ import { AI_BUDGET_DEFAULTS, aiBudgetsSchema } from '@shared/models/ai-domain'
 
 const SAVE_OK = '设置已保存'
 
-/** [F-WS-02] workspaceSection 注入面随课题管理节退役删除（新管理面=
- *  workspaces 视图页 WorkspacesPage——App 直注 dirty；设置页回到零 props） */
-export function SettingsPage(): JSX.Element {
+/** F-STRUCTGATE-01：快照导入沿用 App 的保存状态，设置页向数据与网络分类传递检查。 */
+export function SettingsPage({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
   const settings = useSettingsStore((s) => s.settings)
   const saving = useSettingsStore((s) => s.saving)
   const load = useSettingsStore((s) => s.load)
@@ -140,7 +139,7 @@ export function SettingsPage(): JSX.Element {
           {category === 'ai' && (
             <AiCategory settings={settings} saving={saving} onSave={(payload) => save(payload)} />
           )}
-          {category === 'data' && <DataCategory />}
+          {category === 'data' && <DataCategory snapshotImportBlocked={snapshotImportBlocked} />}
         </div>
       </div>
     </div>

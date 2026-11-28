@@ -22,7 +22,10 @@
  *   经 deps 按引用注入，本件不持第二份（notes.persistence 同约）；对 notes.store
  *   仅 type-only import（零运行时环）。
  */
+import { noteAuthority, noteAuthorityWriteBlocked, noteHistoryCommandContext } from './notes-authority'
+import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import { createNotesPersistence, type NotesDispatchCtx, type NotesDispatchResult } from './notes.persistence'
+import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 import type { NoteDraft, NotesStore } from './notes.store'
 
 /** 写宿主消费的宿主 store 切片（宿主 store 的子集——薄壳注入零耦合） */
@@ -50,7 +53,9 @@ export interface NotesWriteHost extends Pick<NotesStore, 'persistNow' | 'persist
   /** 保存派发适配器（派发/裸写/在途读面——notes.persistence 单口） */
   persistence: ReturnType<typeof createNotesPersistence>
   /** 立存核心（无闸；首载门控命中=null） */
-  dispatchSaveNow(paperId: string): Promise<NotesDispatchResult | null>
+  dispatchSaveNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<NotesDispatchResult | null>
+  /** 总评反向命令的起步上下文（reader 档；off=undefined） */
+  historyCommandContext(paperId: string, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
 }
 
 export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
@@ -84,7 +89,8 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
         get().saveSoon(paperId)
       }
     },
-    onFailed: (paperId, _ctx) => {
+    onFailed: (paperId, ctx) => {
+      if (ctx.authorityEpochAtDispatch !== currentReaderAuthorityEpoch()) return
       // 失败不推进 savedAt、pending 保留（未保存态延续）；[B3] saveFailed 置位
       setDraft(paperId, { saving: false, saveFailed: true })
     },
@@ -106,50 +112,62 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
 
   // [F-VISFB-64·回炉 B1] 立存核心（无闸）：saveNow/persistNow 与 flushNow 收口链
   // 共用（首载门控+清防抖+同步派发）；闸只挂用户入口。门控命中=null
-  const dispatchSaveNow = (paperId: string): Promise<NotesDispatchResult | null> => {
+  const dispatchSaveNow = (
+    paperId: string,
+    options?: { bypassStructureConflict?: boolean; historyContext?: TextHistoryCommandContext }
+  ): Promise<NotesDispatchResult | null> => {
     if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return Promise.resolve(null)
+    if (noteAuthorityWriteBlocked(paperId)) return Promise.resolve(null)
     clearTimer(paperId)
-    return persistence.dispatch(paperId)
+    return persistence.dispatch(paperId, options?.historyContext)
   }
 
   return {
     persistence,
     dispatchSaveNow,
+    historyCommandContext: noteHistoryCommandContext,
 
-    async persistNow(paperId) {
+    async persistNow(paperId, historyContext, bypassStructureConflict) {
+      const authorityEpoch = currentReaderAuthorityEpoch()
       let flight = persistence.inflightOf(paperId)
       while (flight !== undefined) {
         await flight
         flight = persistence.inflightOf(paperId)
       }
+      if (authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityWriteBlocked(paperId)) return false
+      if (!bypassStructureConflict && get().noteByPaper[paperId]?.structureConflict === true) return false
       const draft = get().noteByPaper[paperId]
       // 无草稿条目/无未保存编辑=当前草稿已在库，零写
       if (draft === undefined || !pendingEdit.has(paperId)) return true
-      const result = await dispatchSaveNow(paperId)
+      const result = await dispatchSaveNow(paperId, { historyContext })
       // true 的充要条件：本次写成功 且 写入内容=当前草稿（派发后又有新编辑则 false）
       return result !== null && result.ok && get().noteByPaper[paperId]?.contentMd === result.content
     },
 
-    async persistNowRaw(paperId) {
+    async persistNowRaw(paperId, content, commandContext?) {
       // 首载门控同 persistNow（服务器基线未知不抢存）；在途等待不需要——调用方
       // （控制器链任务）在链上已排在本篇全部已入链写之后
       if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return false
       const draft = get().noteByPaper[paperId]
-      if (draft === undefined || !pendingEdit.has(paperId)) return true
+      if (draft === undefined || !pendingEdit.has(paperId)) {
+        return { ok: true, row: noteAuthority(paperId), echoUnits: [] }
+      }
       clearTimer(paperId)
-      const result = await persistence.writeDraftRaw(paperId)
-      return result.ok && get().noteByPaper[paperId]?.contentMd === result.content
+      const result = await persistence.writeDraftRaw(paperId, content, commandContext)
+      // 预 flush 只判起步快照是否落库；等待窗内的新输入留在 pending，不改判本次预写失败。
+      return { ok: result.ok, row: result.row, echoUnits: result.echoUnits }
     },
 
-    async historyWriteNow(paperId, value) {
-      if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return false
+    async historyWriteNow(paperId, value, commandContext?: TextHistoryCommandContext) {
+      if (noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true) return false
+      if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return { ok: false, row: null }
       clearTimer(paperId)
-      const result = await persistence.writeValueRaw(paperId, value)
+      const result = await persistence.writeValueRaw(paperId, value, commandContext)
       // 失败：草稿与未保存标记不动（反向值不本地应用）。有待写草稿（在途窗内新输入）
       // 才置错误态——错误态的重试（定稿/关闭预 flush）须有物可写；无待写时置位=重试
       // 恒 no-op，失败改由宿主 toast 呈现
       if (!result.ok) setDraft(paperId, { saving: false, saveFailed: pendingEdit.has(paperId) })
-      return result.ok
+      return result.ok ? { ok: true, row: result.row } : { ok: false, row: null }
     },
 
     adoptPersisted(paperId, contentMd) {

@@ -37,7 +37,7 @@ export function makeRunHistory(registry: HistoryRegistry) {
         selected = stack.peek(direction)
         if (selected === null) return { status: 'noop', reason: 'empty' }
       }
-      const prepared = await port.prepare()
+      const prepared = await port.prepare(selected)
       if (!admitted()) return { status: 'superseded', dispatched: false }
       if (prepared.status !== 'applied') return { ...prepared } as HistoryOutcome<E>
       if (port.selectAt === 'afterPrepare') {

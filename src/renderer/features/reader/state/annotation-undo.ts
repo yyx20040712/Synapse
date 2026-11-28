@@ -38,6 +38,24 @@
 import type { Annotation, AnnotationInput } from '@shared/models/annotation'
 import { HISTORY_DEPTH_MAX } from '@shared/constants'
 import { notifyReaderCommandState } from './reader-command-state'
+import {
+  clearReaderOpHistory,
+  clearSharedRedo,
+  depthShared,
+  peekSharedRedo,
+  peekSharedUndo,
+  recordSharedCommentEdit,
+  pushSharedOp,
+  remapSharedAnnotationIds,
+  touchSharedCommentEditAfter,
+  settleSharedRedo,
+  settleSharedUndo,
+  endSharedCommentEditSession
+} from './reader-op-history-registry'
+import { currentReaderHistoryBackend } from './reader-history-backend'
+
+/** reader 档 registry 直查与生命周期接缝（测试和装配消费；off 档不可见）。 */
+export { clearReaderOpHistory, lookupReaderOpHistory, openReaderOpHistory } from './reader-op-history-registry'
 
 /** 深度上限（共享单源再导出——本地 50 旧常量退役） */
 export const OP_DEPTH_MAX = HISTORY_DEPTH_MAX
@@ -75,18 +93,30 @@ function stacksOf(paperId: string): OpStacks {
   return stacks[paperId] ?? (stacks[paperId] = { past: [], future: [], session: null })
 }
 
+function sharedMode(): boolean {
+  return currentReaderHistoryBackend() !== 'off'
+}
+
 /** undo 深度（测试与调试锚） */
 export function stackDepth(paperId: string): number {
+  if (sharedMode()) return depthShared(paperId, 'undo')
   return stacks[paperId]?.past.length ?? 0
 }
 
 /** redo 深度（测试与调试锚） */
 export function redoDepth(paperId: string): number {
+  if (sharedMode()) return depthShared(paperId, 'redo')
   return stacks[paperId]?.future.length ?? 0
 }
 
 /** 新操作提交：盖章+push past+清 redo（§2.5 #2）+FIFO 截断；返回入栈条目 */
 export function pushUndo(paperId: string, input: ReaderOperationInput): ReaderOperationEntry {
+  if (sharedMode()) {
+    const entry: ReaderOperationEntry = { id: `op-${++opSeq}`, ...input }
+    const stored = pushSharedOp(paperId, entry)
+    notifyReaderCommandState(paperId)
+    return stored
+  }
   const s = stacksOf(paperId)
   const entry: ReaderOperationEntry = { id: `op-${++opSeq}`, ...input }
   s.past.push(entry)
@@ -103,7 +133,13 @@ export function pushUndo(paperId: string, input: ReaderOperationInput): ReaderOp
  * 否则新建 comment-edit（before=本次写前的标注现值）并记为会话。
  * 返回会话条目。
  */
-export function recordCommentEdit(paperId: string, before: Annotation, after: Annotation): ReaderOperationEntry {
+export function recordCommentEdit(
+  paperId: string,
+  before: Annotation,
+  after: Annotation,
+  operationUnitId?: string
+): ReaderOperationEntry {
+  if (sharedMode()) return recordSharedCommentEdit(paperId, before, after, operationUnitId)
   const s = stacksOf(paperId)
   const open = s.session
   if (open !== null && open.kind === 'comment-edit' && open.before.id === before.id) {
@@ -117,7 +153,13 @@ export function recordCommentEdit(paperId: string, before: Annotation, after: An
 
 /** 文本反向写（undo/redo）成功后：推进该标注最近一条 comment-edit 的 after
  *  （redo 顺写值与库一致）；不新建操作项。 */
-export function touchCommentEditAfter(paperId: string, annotationId: string, after: Annotation): void {
+export function touchCommentEditAfter(
+  paperId: string,
+  annotationId: string,
+  after: Annotation,
+  operationUnitId?: string
+): void {
+  if (sharedMode()) return touchSharedCommentEditAfter(paperId, annotationId, after, operationUnitId)
   const s = stacks[paperId]
   if (s === undefined) return
   for (let i = s.past.length - 1; i >= 0; i--) {
@@ -131,12 +173,14 @@ export function touchCommentEditAfter(paperId: string, annotationId: string, aft
 
 /** 终止批注编辑合并会话（blur/切目标/显式保存/操作层历史命令后新输入开新条目） */
 export function endCommentEditSession(paperId: string): void {
+  if (sharedMode()) return endSharedCommentEditSession(paperId)
   const s = stacks[paperId]
   if (s !== undefined) s.session = null
 }
 
 /** undo 顶（不弹——失败不弹栈语义；空栈 null） */
 export function peekUndo(paperId: string): ReaderOperationEntry | null {
+  if (sharedMode()) return peekSharedUndo(paperId)
   const s = stacks[paperId]
   if (s === undefined || s.past.length === 0) return null
   return s.past[s.past.length - 1]!
@@ -144,6 +188,11 @@ export function peekUndo(paperId: string): ReaderOperationEntry | null {
 
 /** undo 成功结算：past 按身份移除 + future 头插（截断≤10） */
 export function settleUndo(paperId: string, entry: ReaderOperationEntry): void {
+  if (sharedMode()) {
+    settleSharedUndo(paperId, entry)
+    notifyReaderCommandState(paperId)
+    return
+  }
   const s = stacks[paperId]
   if (s === undefined) return
   const idx = s.past.indexOf(entry)
@@ -159,6 +208,7 @@ export function settleUndo(paperId: string, entry: ReaderOperationEntry): void {
 
 /** redo 顶（不弹；空栈 null） */
 export function peekRedo(paperId: string): ReaderOperationEntry | null {
+  if (sharedMode()) return peekSharedRedo(paperId)
   const s = stacks[paperId]
   if (s === undefined || s.future.length === 0) return null
   return s.future[0]!
@@ -166,6 +216,11 @@ export function peekRedo(paperId: string): ReaderOperationEntry | null {
 
 /** redo 成功结算：future 按身份移除 + past 尾插（截断≤10） */
 export function settleRedo(paperId: string, entry: ReaderOperationEntry): void {
+  if (sharedMode()) {
+    settleSharedRedo(paperId, entry)
+    notifyReaderCommandState(paperId)
+    return
+  }
   const s = stacks[paperId]
   if (s === undefined) return
   const idx = s.future.indexOf(entry)
@@ -181,12 +236,20 @@ export function settleRedo(paperId: string, entry: ReaderOperationEntry): void {
 
 /** closeTab 清理接缝（双栈与合并会话随 tab 关闭丢弃） */
 export function clearStack(paperId: string): void {
+  if (sharedMode()) {
+    clearReaderOpHistory(paperId)
+    return
+  }
   delete stacks[paperId]
   notifyReaderCommandState(paperId)
 }
 
 /** 显式保存 finalize：只清 redo、undo 保留（§3 显式保存行） */
 export function clearRedo(paperId: string): void {
+  if (sharedMode()) {
+    clearSharedRedo(paperId)
+    return
+  }
   const s = stacks[paperId]
   if (s !== undefined) {
     s.future = []
@@ -215,6 +278,10 @@ export function toOperationInput(a: Annotation): AnnotationInput {
  *  条目对象身份不变——在途命令 settle 按身份命中，被重建条目自身亦改指新 id）。
  *  目标换 id=旧编辑目标消亡，合并会话终止。 */
 export function remapAnnotationIds(paperId: string, oldId: string, newId: string): void {
+  if (sharedMode()) {
+    remapSharedAnnotationIds(paperId, oldId, newId)
+    return
+  }
   const s = stacks[paperId]
   if (s === undefined) return
   const remap = (e: ReaderOperationEntry): void => {

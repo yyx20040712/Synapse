@@ -36,11 +36,15 @@ export const IMPORT_REASON_ZH: Record<SnapshotImportRejectReason, string> = {
   counts_mismatch: '快照行数校验不符'
 }
 
-export function SnapshotImportButton(): JSX.Element {
+export function SnapshotImportButton({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
   const [importing, setImporting] = useState(false)
 
   async function importSnapshot(): Promise<void> {
     if (importing) {
+      return
+    }
+    if (snapshotImportBlocked?.()) {
+      showToast('请先定稿保存，再导入快照', 'info')
       return
     }
     setImporting(true)

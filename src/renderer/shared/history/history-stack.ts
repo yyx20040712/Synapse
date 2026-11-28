@@ -58,6 +58,10 @@ export function createHistoryStack<C>(scope: HistoryScope, options: HistoryStack
     peek(direction) {
       return active ? peekUnits(side(direction), direction) : null
     },
+    orderedUnits() {
+      const units = [...past, ...(redoOrder === 'head' ? future : [...future].reverse())]
+      return Object.freeze(units)
+    },
     push(rawUnit) {
       requireActive()
       if (!sameHistoryScope(rawUnit.scope, frozenScope)) throw new Error('历史单元 scope 不匹配')

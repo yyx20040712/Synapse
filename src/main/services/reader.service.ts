@@ -31,12 +31,17 @@
  */
 import type { ApiHandlers } from '../../shared/ipc/api-surface'
 import type { Repos } from '../db/repos'
+import {
+  guardAnnotationCreate,
+  guardAnnotationDelete,
+  guardAnnotationUpdate
+} from './reader-write-guard'
 import { DomainError } from './shared/domain-error'
 
 /** 域错误：open 的"文献不存在"与 update 的"标注不存在"载体 */
 class ReaderDomainError extends DomainError {}
 
-export function createReaderService(deps: { repos: Repos }): ApiHandlers['reader'] {
+export function createReaderService(deps: { repos: Repos; currentWorkspaceId?: () => string }): ApiHandlers['reader'] {
   const { papers, annotations } = deps.repos
 
   return {
@@ -49,21 +54,37 @@ export function createReaderService(deps: { repos: Repos }): ApiHandlers['reader
     },
 
     async saveAnnotation(req) {
-      return annotations.insert(req.paperId, req.annotation)
+      if (req.expected === undefined) return annotations.insert(req.paperId, req.annotation)
+      return guardAnnotationCreate(deps, req.expected, req.paperId, () => annotations.insert(req.paperId, req.annotation))
     },
 
     async updateAnnotation(req) {
-      const updated = annotations.update(req.annotation)
-      if (updated === null) {
-        throw new ReaderDomainError('NOT_FOUND', `标注不存在：${req.annotation.id}`)
+      if (req.expected === undefined) {
+        const updated = annotations.update(req.annotation)
+        if (updated === null) {
+          throw new ReaderDomainError('NOT_FOUND', `标注不存在：${req.annotation.id}`)
+        }
+        return updated
       }
-      return updated
+      return guardAnnotationUpdate(deps, req.expected, req.annotation, () => {
+        const updated = annotations.update(req.annotation)
+        if (updated === null) {
+          throw new ReaderDomainError('NOT_FOUND', `标注不存在：${req.annotation.id}`)
+        }
+        return updated
+      })
     },
 
     // 删除按幂等语义处理：repo 对不存在的 id 返回 false，仍回 { ok: true }
     async deleteAnnotation(req) {
-      annotations.delete(req.annotationId)
-      return { ok: true as const }
+      if (req.expected === undefined) {
+        annotations.delete(req.annotationId)
+        return { ok: true as const }
+      }
+      return guardAnnotationDelete(deps, req.expected, req.annotationId, () => {
+        annotations.delete(req.annotationId)
+        return { ok: true as const }
+      })
     },
 
     async listAnnotations(req) {

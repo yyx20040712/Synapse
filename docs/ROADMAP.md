@@ -106,10 +106,12 @@ INV-69 页码通道存续）。
   F-NOTECLICK-01/F-XIMPE2E-01/F-RECOV-03/F-EVCTX-02/F-E2EHANG-01/
   F-E2EFLK-01/F-WINGUARD-01=挂账（触发=相关域触及或失败频次升级）。
   2026-11-28 Batch A 定点：计划复审与独立实现复验均通过；ADR-0034、
-  `history-characterization`、共享栈/registry/run conformance 和启动 off 装配
-  已按内核原子性、generation、领域结算、单次发布和真实导入约束交付。生产档
-  最高 off，生产 reader/lineage 仍走原实现，reader 条件写与启用、lineage/
-  library 分片未交付；用户裁决⑨⑩优先于旧评审⑦的“清空三域”建议。
+  `history-characterization`、共享栈/registry/run conformance 和启动装配
+  已按内核原子性、generation、领域结算、单次发布和真实导入约束交付。
+  B8 启用 `reader` 档。批注与总评接入共享历史、事务内条件写和快照导入后的
+  权威重读。设置页发现有未定稿或待写时提示先定稿，再由用户重新发起导入。
+  显式 `off` 可在重启时选择旧后端。lineage 与 library 迁移仍由 F-UNDOHIST-02
+  跟踪。
   后续 library 已补裁：创建与删除恢复原 ID、创建标签并挂接为一个 main
   事务和一个历史 unit；快照只实现最新版恢复证据协议，不做旧客户端或旧卷兼容。
 

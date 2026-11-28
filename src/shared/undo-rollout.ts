@@ -19,8 +19,8 @@ export const UNDO_ROLLOUT_ORDER: readonly UndoRollout[] = [
   'all'
 ]
 
-/** 第一批生产上限。启用更高档必须在后续批次单独验收。 */
-export const DELIVERED_UNDO_ROLLOUT: UndoRollout = 'off'
+/** 本版生产上限为 reader。显式 off 保留旧后端。 */
+export const DELIVERED_UNDO_ROLLOUT: UndoRollout = 'reader'
 
 export interface UndoRolloutResolution {
   rollout: UndoRollout
@@ -32,8 +32,8 @@ function rankOf(value: UndoRollout): number {
 }
 
 /**
- * 缺省返回 off。非空未知值和超过 max 的合法值都回退 max 并携带诊断；
- * 诊断是否打印由启动装配点决定。
+ * 缺省返回 max。非法值回退 off，超过 max 的合法值回退 max，两者均携带诊断。
+ * 启动装配点决定是否打印诊断。
  */
 export function parseUndoRollout(
   value: string | undefined,

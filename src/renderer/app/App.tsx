@@ -13,6 +13,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ConflictDialog } from '../features/lineage/ConflictDialog'
 import { ToastHost } from '../shared/ui/Toast'
 import { useSaveAggregates } from './use-save-aggregates'
+import { useReaderStore } from '../features/reader/state/reader.store'
+import { laneDepth } from '../shared/tab-write-lane'
 import { useExportCorpusEvents } from '../features/settings/useExportCorpusEvents'
 import { useFigureExtractionBridge } from '../shared/figures/useFigureExtractionBridge'
 import { useSettingsStore } from '../features/settings/settings.store'
@@ -23,7 +25,7 @@ import { Rail, type ViewId } from './Rail'
 import { TitleBarControls } from './TitleBarControls'
 import { useViewBridges } from './useViewBridges'
 import { switchViewWithFlush } from './view-flush'
-import { bindLineageFolderEvents } from '../features/lineage/lineage-folder-reconcile'
+import { bindStructureEvents } from './structure-events'
 import { RecoveryBarHost } from './RecoveryBarHost'
 import { useWsGuideImportBridge } from './useWsGuideImportBridge'
 import { ViewHost } from './ViewHost'
@@ -42,6 +44,11 @@ export function App(): JSX.Element {
   // 灰点不卡退出）；lineagePending=INV-91 结构写互斥输入。hook 内部多订阅
   // 无条件调用（Rules of Hooks——P7-C 崩溃回归锁 app-quit-dirty.test.tsx）。
   const { quitDirty, readerUnfinalized, lineageUnfinalized, lineagePending } = useSaveAggregates()
+  const snapshotImportBlocked = useCallback(
+    () => quitDirty || readerUnfinalized || lineageUnfinalized ||
+      useReaderStore.getState().order.some((paperId) => laneDepth(paperId) > 0),
+    [quitDirty, readerUnfinalized, lineageUnfinalized]
+  )
   // AI-04：AI 语料导出事件桥（progress→store/extract-request→提取器/终局
   // toast）——App 根挂载一次，与 Settings/Reader 挂载态零耦合（R14）
   useExportCorpusEvents()
@@ -102,7 +109,7 @@ export function App(): JSX.Element {
   useViewBridges(changeView)
   // [B4 L2 §2.6 #41] 后台结构事件→全 registry 失效（脉络页不在场时挂起会话同样
   // 失效；App 级挂载一次——解绑成对）
-  useEffect(() => bindLineageFolderEvents(), [])
+  useEffect(() => bindStructureEvents(), [])
   // [F-WS-02] 导入升格桥（D2——[F-VISFB-65] 拆件 useWsGuideImportBridge：
   // 纯移动零语义改，App 行数红线；语义面见该件头注）
   useWsGuideImportBridge(wsGuide)
@@ -163,7 +170,13 @@ export function App(): JSX.Element {
         {/* T3-P2：72px 窄轨（课题钮=workspaces 视图路由——F-WS-02 弹层退役）；
             [B4-A R2 §10.1] 两 U 角标经 props 注入（Rail 不引域 store） */}
         <Rail view={view} onView={changeView} readerUnfinalized={readerUnfinalized} lineageUnfinalized={lineageUnfinalized} />
-        <ViewHost view={view} changeView={changeView} quitDirty={quitDirty} guideHidden={wsGuide} />
+        <ViewHost
+          view={view}
+          changeView={changeView}
+          quitDirty={quitDirty}
+          guideHidden={wsGuide}
+          snapshotImportBlocked={view === 'settings' ? snapshotImportBlocked : undefined}
+        />
       </div>
       </div>
       <ToastHost />

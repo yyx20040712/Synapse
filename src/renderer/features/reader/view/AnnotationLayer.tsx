@@ -47,7 +47,8 @@ import { mergeRects } from '../anchors/annotation-merge'
 import { rectStyle } from '../anchors/annotation-style'
 import { PAGE_LAYER_Z } from '../state/page-layer-z'
 import { useReaderStore } from '../state/reader.store'
-import { flushAnnotationDraft } from '../interact/annotation-draft-registry'
+import { flushAnnotationDraft, hasAnnotationDraft } from '../interact/annotation-draft-registry'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import { AnnotationPopups, type PopupTarget } from './AnnotationPopups'
 
 /** 重锚后的显示矩形（id → { rects, bands }；缺项回退存量 rects） */
@@ -74,10 +75,23 @@ export function AnnotationLayer(props: {
   // store 晚于 textLayer 就绪竞态由订阅兜底；CR3 键=当前渲染页，文档切换=clear
   // 重填；缺席归一 null——编排器 S0 判定口径）
   const pageEntry = usePageItemsStore((s) => s.pages[page + 1]) ?? null
+  const authorityEpoch = currentReaderAuthorityEpoch()
   // 进入选择模式：关已开菜单/编辑器（S1/S5；useLayoutEffect=paint 前收起，票面 §4）
   useLayoutEffect(() => {
     if (selectionMode) { setMenu(null); setEditing(null) }
   }, [selectionMode])
+
+  /** 权威目标必须在同一渲染边界交给弹层；先重锚后重挂，否则同键更新保留旧控制器初值。 */
+  const reanchorPopup = (target: PopupTarget | null): PopupTarget | null => {
+    if (target === null) return null
+    const latest = annotations.find((a) => a.id === target.annotation.id)
+    if (latest === undefined) return hasAnnotationDraft(target.annotation.id) ? target : null
+    return latest === target.annotation ? target : { annotation: latest, rect: target.rect }
+  }
+  const currentMenu = reanchorPopup(menu)
+  const currentEditing = reanchorPopup(editing)
+  if (currentMenu !== menu) setMenu(currentMenu)
+  if (currentEditing !== editing) setEditing(currentEditing)
 
   const pageAnnotations = annotations.filter((a) => a.page === page)
 
@@ -152,7 +166,7 @@ export function AnnotationLayer(props: {
           ))
         )}
       </div>
-      <AnnotationPopups menu={menu} editing={editing} busy={busy} setMenu={setMenu} setEditing={setEditing} setBusy={setBusy} onChanged={onChanged} />
+      <AnnotationPopups menu={currentMenu} editing={currentEditing} busy={busy} authorityEpoch={authorityEpoch} setMenu={setMenu} setEditing={setEditing} setBusy={setBusy} onChanged={onChanged} />
     </>
   )
 }

@@ -18,6 +18,10 @@ import {
   lineageEdgeUpsertSchema
 } from '../models/lineage'
 import { AI_BUDGET_DEFAULTS, aiBudgetsSchema } from '../models/ai-domain'
+import {
+  readerAnnotationExpectationSchema,
+  readerNoteExpectationSchema
+} from './reader-write-expectation.schemas'
 
 /** 空请求（无参数通道） */
 export const voidReqSchema = z.object({}).strict()
@@ -51,14 +55,17 @@ export const readerOpenResSchema = z
 export const saveAnnotationReqSchema = z
   .object({ paperId: z.string().min(1), annotation: annotationInputSchema })
   .strict()
+  .extend({ expected: readerAnnotationExpectationSchema.optional() })
 
 export const updateAnnotationReqSchema = z
   .object({ annotation: annotationSchema })
   .strict()
+  .extend({ expected: readerAnnotationExpectationSchema.optional() })
 
 export const annotationIdReqSchema = z
   .object({ annotationId: z.string().min(1) })
   .strict()
+  .extend({ expected: readerAnnotationExpectationSchema.optional() })
 
 export const annotationListResSchema = z.array(annotationSchema)
 
@@ -455,6 +462,7 @@ export const noteGetResSchema = noteSchema.nullable()
 export const noteSaveReqSchema = z
   .object({ paperId: z.string().min(1), contentMd: z.string() })
   .strict()
+  .extend({ expected: readerNoteExpectationSchema.optional() })
 export const noteIdReqSchema = z.object({ noteId: z.string().min(1) }).strict()
 
 // ── workspaces（R1-WS1 课题域——ADR-0018 库级分目录；路径永不跨 IPC）────

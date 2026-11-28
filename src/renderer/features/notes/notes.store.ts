@@ -57,6 +57,9 @@ import { IDLE_FLUSH_MS } from '@shared/constants'
 import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { createNotesCloseout, type NotesCloseout } from './notes.persistence'
 import { createNotesWriteHost } from './notes.write-host'
+import { noteAuthorityReading, noteAuthorityWriteBlocked, recordNoteAuthority, recordNoteAuthorityAbsence } from './notes-authority'
+import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../shared/history/reader-history-backend'
+import type { TextHistoryCommandContext, TextRawWriteResult } from '../../shared/history/text-history-command-context'
 
 export interface NoteDraft {
   contentMd: string
@@ -68,6 +71,8 @@ export interface NoteDraft {
   /** [F-UIRES-03 B3] 最近一次保存失败（error 态判定入 store——四态钮/重试单源）：
    *  save 失败置 true / 派发即清 / edit 清 / 整版与合并落地清 */
   saveFailed: boolean
+  /** 结构权威读与本地未落库草稿冲突；只显式保存或关闭收口清写门 */
+  structureConflict?: boolean
 }
 
 export interface NotesStore extends NotesCloseout {
@@ -75,22 +80,27 @@ export interface NotesStore extends NotesCloseout {
   load(paperId: string): Promise<void>
   edit(paperId: string, patch: { contentMd?: string }): void
   saveSoon(paperId: string): void
+  /** 结构事件起步清本篇既有 idle timer；草稿与编辑元数据不动。 */
+  pauseAutosaveForAuthorityRead(paperId: string): void
   /** [F-UIRES-03 B3] 点击立即落盘；返回 Promise<void>（可等待面——门控命中=已决议空 promise） */
   saveNow(paperId: string): Promise<void>
   /** [B4-A R1] 立存并回报终态（reader 文本控制器 persist 端口）：true=当前草稿已在库 */
-  persistNow(paperId: string): Promise<boolean>
+  persistNow(paperId: string, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
   /** [B4-A 回炉 R5] 立存裸写（控制器 history 复合任务体内直调——不自行入链）：
    *  写当前草稿；true=当前草稿已在库；首载门控命中=false */
-  persistNowRaw(paperId: string): Promise<boolean>
+  persistNowRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器链任务体内直调——不自行入
    *  链）：把 value 写入库，true=该值已在库；反向值不写进草稿（窗内新输入保留） */
-  historyWriteNow(paperId: string, value: string): Promise<boolean>
+  historyWriteNow(paperId: string, value: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** reader 档总评反向命令的起步上下文；off=undefined */
+  historyCommandContext(paperId: string, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** [B4-A 回炉 R5] 已落库值采纳（控制器采纳 undo/redo 成功的反向值）：草稿置为
    *  该值并清未保存标记；不按新编辑打点 */
   adoptPersisted(paperId: string, contentMd: string): void
   /** 测试隔离锚（生产代码不调用——tab-write-lane resetTabLanes 同型）：清全部篇的
    *  防抖计时与编辑元数据（pendingEdit/touchedFields/lastEditedAt/editSeq）并清空
    *  条目。loadedOnce 不清（首载门控打卡跨用例保持——与既有清理口径一致） */
+  markAuthoritativeLoaded(paperId: string): void
   resetEditStateForTests(): void
 }
 
@@ -114,8 +124,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
   // 每篇文献一个防抖句柄；换文献互不干扰
   const timers: Record<string, ReturnType<typeof setTimeout>> = {}
 
-  // 请求序号（store 闭包）：只认最后一次发起的 load（对齐 library.store 的 stale-guard）
-  let loadSeq = 0
+  // 请求序号按 paper 隔离：任一篇新读不淘汰其他 paper 的在途响应。
+  const loadSeq = new Map<string, number>()
 
   const clearTimer = (paperId: string): void => {
     const t = timers[paperId]
@@ -140,7 +150,7 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
   const markSaved = (paperId: string, savedAt: string): void => {
     pendingEdit.delete(paperId)
     touchedFields.delete(paperId)
-    setDraft(paperId, { saving: false, savedAt, pending: false })
+    setDraft(paperId, { saving: false, savedAt, pending: false, structureConflict: false })
   }
 
   // [F-SLIMB4A-01 拆件] 保存派发单口的 ports 装配、立存核心与文本控制器立存/裸写端口
@@ -166,27 +176,35 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
     pendingIds: () => [...pendingEdit],
     hasPending: (paperId) => pendingEdit.has(paperId),
     readFailed: (paperId) => get().noteByPaper[paperId]?.saveFailed,
+    structureConflict: (paperId) => noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true,
     clearTimer,
     dispatch: (paperId) => writeHost.persistence.dispatch(paperId),
-    dispatchNow: writeHost.dispatchSaveNow
+    dispatchNow: (paperId, options) => writeHost.dispatchSaveNow(paperId, options)
   })
 
   return {
     noteByPaper: {},
 
     async load(paperId) {
+      // 本篇权威请求承担本次读取，不排入可能迟到的普通读。
+      if (noteAuthorityReading(paperId)) return
       // 动作型：失败上抛由组件 toast；null 笔记合法（空草稿起步）
-      const seq = ++loadSeq
+      const seq = (loadSeq.get(paperId) ?? 0) + 1
+      loadSeq.set(paperId, seq)
+      const authorityEpoch = currentReaderAuthorityEpoch()
       try {
         const note = await unwrap(api.notes.get({ paperId }))
         // 旧响应晚到：丢弃，不覆盖新结果/编辑中的草稿
-        if (seq !== loadSeq) return
+        if (seq !== loadSeq.get(paperId) || authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityReading(paperId)) return
+        if (note !== null) recordNoteAuthority(note)
+        else recordNoteAuthorityAbsence(paperId)
         const serverContent = note?.contentMd ?? ''
         const serverSavedAt = note?.updatedAt ?? null
         // 不变量：本地有未保存编辑（含保存失败）→ 字段级合并（头注）
         if (pendingEdit.has(paperId)) {
           const draft = get().noteByPaper[paperId] ?? EMPTY_DRAFT
           const touched = touchedFields.get(paperId)
+          const conflicted = currentReaderHistoryBackend() !== 'off'
           setDraft(paperId, {
             contentMd: touched?.contentMd ? draft.contentMd : serverContent,
             saving: false,
@@ -195,7 +213,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
             // 面板不得因 savedAt 被赋服务器值而误显"已保存"
             pending: true,
             // [B3] 载入重建基线：旧失败态不跨 load 延续（补存派发时本也会清）
-            saveFailed: false
+            saveFailed: conflicted,
+            structureConflict: conflicted ? true : undefined
           })
           // 触碰记录不清（合并产物仍未落库——作废点在 save 成功回调）
           loadedOnce.add(paperId)
@@ -214,7 +233,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
         })
         loadedOnce.add(paperId)
       } catch (e) {
-        if (seq !== loadSeq) return // 旧请求的失败按迟到丢弃
+        // 旧请求与权威读取期间请求的失败都按迟到丢弃
+        if (seq !== loadSeq.get(paperId) || authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityReading(paperId)) return
         throw e
       }
     },
@@ -236,31 +256,51 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
 
     saveSoon(paperId) {
       // 首载完成前挂起保存（服务器基线未知——用户输入由 load 合并保护、落地后
-      // 补存；load 失败不打卡）；重开面板不受影响：loadedOnce 已打卡
+      // 补存；load 失败不打卡）；结构冲突时自动保存禁写，只留显式保存入口。
       if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return
+      if (noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true) return
       clearTimer(paperId)
+      const authorityEpoch = currentReaderAuthorityEpoch()
       timers[paperId] = setTimeout(() => {
         delete timers[paperId]
+        if (authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true) return
         void writeHost.persistence.dispatch(paperId)
       }, IDLE_FLUSH_MS)
+    },
+
+    pauseAutosaveForAuthorityRead(paperId) {
+      clearTimer(paperId)
     },
 
     saveNow(paperId) {
       // [F-VISFB-64·回炉 B1] closing gate：saveNow=用户命令入口；收口链走
       // dispatchSaveNow 核心（闸点收窄到命令入口——异步链深处禁依赖豁免域）
       if (quitWriteBlocked()) return Promise.resolve()
-      return writeHost.dispatchSaveNow(paperId).then(() => undefined)
+      return writeHost.dispatchSaveNow(paperId, { bypassStructureConflict: true }).then(() => undefined)
     },
 
-    persistNow: writeHost.persistNow,
-    persistNowRaw: writeHost.persistNowRaw,
+    persistNow: async (paperId, historyContext, bypassStructureConflict) => {
+      // 只有显式定稿可用已经取得的权威基线重试结构冲突。
+      if (noteAuthorityWriteBlocked(paperId) || (!bypassStructureConflict && get().noteByPaper[paperId]?.structureConflict === true)) return false
+      return writeHost.persistNow(paperId, historyContext, bypassStructureConflict)
+    },
+    persistNowRaw: async (paperId, content, commandContext) => {
+      // 裸预写也是自动口；冲突保留本地草稿，不把导入值提前逆写。
+      if (noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true) return false
+      return writeHost.persistNowRaw(paperId, content, commandContext)
+    },
     historyWriteNow: writeHost.historyWriteNow,
+    historyCommandContext: writeHost.historyCommandContext,
     adoptPersisted: writeHost.adoptPersisted,
 
     flush: closeout.flush,
     flushAll: closeout.flushAll,
     flushNow: closeout.flushNow,
     flushAllNow: closeout.flushAllNow,
+
+    markAuthoritativeLoaded(paperId) {
+      loadedOnce.add(paperId)
+    },
 
     resetEditStateForTests() {
       // 遍历键快照（clearTimer 删键）

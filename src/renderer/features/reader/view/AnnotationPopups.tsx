@@ -34,6 +34,7 @@ import { AnnotationEditor } from './AnnotationEditor'
 import { AnnotationMenu } from './AnnotationMenu'
 import { showToast } from '../../../shared/ui/Toast'
 import { useAnnotationPopupActions } from '../interact/annotation-popups-actions'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 
 /** 弹层目标（连同命中矩形供定位）——菜单与编辑器互斥使用同形 */
@@ -49,12 +50,13 @@ export function AnnotationPopups(props: {
   menu: PopupTarget | null
   editing: PopupTarget | null
   busy: boolean
+  authorityEpoch?: number
   setMenu: (v: PopupTarget | null) => void
   setEditing: (v: PopupTarget | null) => void
   setBusy: (v: boolean) => void
   onChanged: () => void
 }): JSX.Element {
-  const { menu, editing, busy, setMenu, setEditing, setBusy, onChanged } = props
+  const { menu, editing, busy, authorityEpoch = currentReaderAuthorityEpoch(), setMenu, setEditing, setBusy, onChanged } = props
   const actions = useAnnotationPopupActions({
     busy,
     setBusy,
@@ -62,7 +64,6 @@ export function AnnotationPopups(props: {
     closeMenu: () => setMenu(null),
     onChanged
   })
-
   /** 复制引文：双路径失败 toast（同步异常/写入拒绝，INV-02 动作型）→ 收起菜单 */
   function copyQuote(a: Annotation): void {
     setMenu(null)
@@ -93,15 +94,16 @@ export function AnnotationPopups(props: {
       )}
       {editing !== null && (
         <AnnotationEditor
-          key={editing.annotation.id}
+          key={`${editing.annotation.id}:${authorityEpoch}`}
           annotation={editing.annotation}
           rect={editing.rect}
           busy={busy}
           onCancel={() => setEditing(null)}
           onDelete={() => void actions.deleteAnnotation(editing.annotation)}
-          onAutosave={(comment) => actions.autosaveComment(editing.annotation, comment)}
-          onAutosaveRaw={(comment) => actions.autosaveCommentRaw(editing.annotation, comment)}
-          onHistoryWriteRaw={(comment) => actions.writeCommentRaw(editing.annotation, comment)}
+          onAutosave={(comment, _key, context) => actions.autosaveComment(editing.annotation, comment, context)}
+          onAutosaveRaw={(comment, _key, context) => actions.autosaveCommentRaw(editing.annotation, comment, context)}
+          captureHistoryContext={(direction) => actions.commentHistoryContext(editing.annotation, direction)}
+          onHistoryWriteRaw={(comment, _key, context) => actions.writeCommentRaw(editing.annotation, comment, context)}
           onSessionEnd={() => actions.endEditSession(editing.annotation.paperId)}
         />
       )}

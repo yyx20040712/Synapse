@@ -1,13 +1,15 @@
-# ADR-0034 统一撤销历史契约与 off 装配
+# ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27。状态：已接受。工单：F-UNDOHIST-02（保持 open）。
+日期：2026-11-27。状态：共享内核和 reader 启用已接受。工单：F-UNDOHIST-02（跟踪 lineage 和 library 迁移）。
 
 ## 背景
 
 reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令历史；library
 尚无撤销历史。三域的深度、生命周期、冲突裁决和写序相似，但接口不同。统一
-撤销已由用户裁决采用共享内核加域适配器，不为历史新增 SQL 表；实施分批，
-第一批只建立契约、行为基线、共享内核和启动装配，生产档最高 `off`。
+撤销已由用户裁决采用共享内核加域适配器，不为历史新增 SQL 表；实施分批。
+第一批建立契约、行为基线、共享内核和启动装配。第二批交付 reader 条件写、
+共享栈接线、结构事件和解与 `reader` 生产档；lineage 与 library 仍在
+F-UNDOHIST-02 后续范围。
 
 ## 决策
 
@@ -33,13 +35,45 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
    迟代回执都不移栈。领域通过 `settlement` 返回反向单元、延后输入和缺失策略；
    pending 是新正向编辑，总是清 future 并追加 past，不清 past。成功后移栈、
    领域改写和回显在同一通知抑制边界完成，订阅只发布一次。
-6. 本批生产档最高 `off`。`SYNAPSE_UNDO_ROLLOUT` 严格解析
-   `off/reader/lineage/library-basic/library-composite/all`；缺省静默取 `off`，
-   非法值或超出本版上限才回退稳定档并诊断。`off` 只选择原后端，不复制历史，也不
-   改业务写。启动档在 main 固定一次，经 query 传 renderer；renderer 只读
-   一次，不暴露 Node API。
-7. 现行行为不变：reader 操作/文本两层和 lineage 13 命令保持现有语义。
-   第一批不接 reader 或 lineage 生产历史，不实现 library。
+6. reader 批注和总评普通写、以及 reader 历史反向写，都使用 main 事务内的
+   strict expected 端态检查。请求携带 expected 时，main 先核对课题、文献、
+   目标身份和业务端态，再调用原 repo 写；任何检查失败都零写返回 CONFLICT，
+   不得降级为无条件写。预期端态由命令捕获的 before/after 与普通写快照提供，
+   排除可独立刷新的 `updatedAt`。总评历史 unit 冻结方向两端行：普通或本命令
+   预写成功回显锚定 undo，本命令 undo/redo 成功回显重锚对向方向；权威重读不
+   得改写历史 expected。权威读确认缺行只清普通写 expected，历史 unit 仍保留
+   原端态。权威读取失败后的普通读取确认缺行，同样只清普通写 expected。初始缺行经空正文 undo 后保留物理 Note 行，该非空回显可继续驱动
+   redo。权威读取中或失败时，普通写、裸预写和显式保存都零 IPC；当前成功响应
+   采用实际行或缺行并只给显式定稿当前重试基线。普通写进入队列时捕获 expected
+   和代际，队列任务在 IPC 前复核原代际与读取门，旧任务即使业务正文相同也不
+   提交。迟到回执遇代际变化只保留冲突待复验。批次重建回显必须重
+   锚所有相关历史项的服务器拥有字段，并保留各自的业务值。裸写回执携带真实
+   row 和实际覆盖 unit；persistRaw 只写命令起步快照，等待期输入保持 pending。
+   缺当前端态时，补裸预写必须有同一命令起步待存快照证据，否则零写。
+   普通回显按 afterText 精确命中连续 unit；settlement pending 按 scope+unitId
+   初始化，仅首项 beforeRow 取反向回显，后续项只继承已 present 的前驱 afterRow。
+   批注文本 unit 创建时预留 operationUnitId，普通写消费预留并改绑实际入栈的
+   comment-edit open.id；同会话合并 replacement 保留 settle 身份。反向写上下文
+   携带该 ID，无活动会话时按 ID 精确推进关联项，无匹配项零副作用。
+7. reader 操作层与文本层接入共享 registry 后，结构事件先推进 reader 权威
+   代际，使在途历史命令的准入失效；随后对已打开篇经真实 annotations/notes
+   读重读权威值，不清历史。事件起步按篇冻结权威读取；权威读取中发起的普通读直接让位，普通读旧成功/失败、
+   在途写回执和旧 idle 定时器都按该代际拒绝，tab 在 annotations 返回前关闭
+   时释放旧标记且不占用重开后的读取。结构冲突后，卸载 flush、idle、persistRaw 和自动
+   closeout 都零写；等待在途写落定后再次复查冲突，命中则返回失败且零重试。
+   只有显式保存/定稿能用最新权威 expected 重试；该权限只在本次显式 flush 调用
+   内部传递，在途失败回执仍作为本次句柄终态返回，不在同一 flush 自动重试。
+   本地未决草稿保留并可重试，
+   已提交但回显未应用的命令按已派发 superseded 处理，不应用陈旧回显。reader
+   操作命令的预写失败返回 `write-failed`，并在释放预写句柄前完成成功命令的
+   文本代际通知。
+8. `SYNAPSE_UNDO_ROLLOUT` 按 `off/reader/lineage/library-basic/library-composite/all`
+   解析。缺省采用本版上限 `reader`。非法值回退 `off`，高于本版上限
+   的合法值回退 `reader`，两种回退均产生诊断。显式 `off` 在重启时选择旧
+   reader 后端。`reader` 选择共享历史和条件写。main 固定一次启动档，经
+   query 传给 renderer。
+9. `off` 下的 reader 旧历史请求约定不变；lineage 保持原实现。本批不实现
+   library。
 
 ## 生命周期
 
@@ -51,17 +85,18 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 - 恢复副本实际载入只替换目标 folder，换代并清该 folder 历史；其他 folder
   不动。移动和实际应用快照不清三域历史，旧项由事务内预期端态裁决。
 - 课题切换、退出或重启后内存历史消亡。崩溃后不恢复历史。
-- 删除=放弃语义；删除成功后清除触及实体的历史项。文献移动和快照导入=
-  前置保存门；noop 或取消不新增历史边界。后出的裁决⑨⑩优先于早期独立
-  评审⑦的“建议清空三域”。
+- 删除成功后清除触及实体的历史项。设置页发现未定稿或待写时，在打开
+  快照文件对话框前停止本次导入并提示先定稿。用户定稿后重新发起导入。
+  文献移动的前置保存门由 F-STRUCTGATE-01 跟踪。
 
 ## 影响
 
 第一批新增 `src/renderer/shared/history` 内核、registry 和 run 端口，拆出
 `UndoCommandState` 与 `SaveCommandState`，保留兼容的 `HistoryCommandState`。
-行为基线登记在三域现有实现的 characterization 测试中；生产写路径不变。
-reader 条件写、启用 reader、lineage 迁移和 library 分片必须在后续批次独立
-登记和评审；F-UNDOHIST-02 继续承载该范围。
+行为基线登记在三域现有实现的 characterization 测试中。第二批扩展 reader
+四个写入口的 strict expected，把操作层与文本层迁到共享 registry，并在 App
+组合根接入 folders/lineage 结构事件。快照导入前置检查使用现有 App
+保存聚合与 reader 待写状态。F-UNDOHIST-02 继续跟踪 lineage 和 library 迁移。
 
 后续 library 的用户补裁（2026-11-28，不在第一批实施范围内）：
 
@@ -71,9 +106,6 @@ reader 条件写、启用 reader、lineage 迁移和 library 分片必须在后�
   既有标签只撤新增挂接，已挂接为 noop；失败整事务回滚。
 - 快照只实现最新版、带版本的恢复证据协议，不做旧客户端、旧卷或测试数据
   兼容；旧格式可拒收。该协议先于三表原 ID 创建/删除恢复启用。
-
-现有 reader 历史没有 main 事务内普通预写指纹保护。本 ADR 不宣称该保护已
-存在；它是 reader 档启用的前置条件。
 
 ## 验证
 
@@ -85,3 +117,11 @@ reader 条件写、启用 reader、lineage 迁移和 library 分片必须在后�
   读取、generation 水线、三重准入、领域结算和单次发布。
 - 启动测试覆盖缺省、非法、超上限、合法 off、无 theme、dev/production
   和重复读取一致性。
+- reader 条件写测试覆盖合法 expected、缺课题装配、端态不符、同事务回滚和
+  旧 off 请求兼容；真实面板 + 真实 notes service 覆盖初始缺行输入、空正文
+  undo、物理行 redo 和三次 actual expected。快照三时点测试覆盖命令前拒绝、
+  预写后未派发失效、main 提交后回显前失效；未触及项仍可撤，已提交写不追认
+  为零写。签名快照组件测试覆盖快照删除后缺行历史端态保留、队列旧写 IPC 前
+  停止、权威读失败显式保存零写和后续成功读后重试。真实 ReaderNotesPanel 测试
+  覆盖自动写零派发以及 Ctrl+S 恰一次携带当前 expected 并显示已保存。真实 UI
+  e2e 验证导入前的定稿提示，以及定稿后导入并尝试撤销时仍保留快照正文。签名快照组件测试覆盖旧普通读取、旧计时器和待写回执的交错。

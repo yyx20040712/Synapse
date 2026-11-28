@@ -1,0 +1,41 @@
+/**
+ * reader 历史后端与当前课题注入（F-UNDOHIST-02 第二批）。
+ * 领域模块不得读 URL 或环境；workspace.store 只经本共享件注入课题。
+ */
+import type { UndoRollout } from '@shared/undo-rollout'
+
+let backend: UndoRollout = 'off'
+let workspaceId = ''
+let authorityEpoch = 0
+
+export function configureReaderHistoryBackend(rollout: UndoRollout): void {
+  backend = rollout
+}
+
+export function currentReaderHistoryBackend(): UndoRollout {
+  return backend
+}
+
+export function setReaderHistoryWorkspaceId(id: string): void {
+  workspaceId = id
+}
+
+export function currentReaderHistoryWorkspaceId(): string {
+  return workspaceId
+}
+
+export function bumpReaderAuthorityEpoch(): number {
+  authorityEpoch += 1
+  return authorityEpoch
+}
+
+export function currentReaderAuthorityEpoch(): number {
+  return authorityEpoch
+}
+
+/** 仅测试进程复位；生产装配只注入，不回退。 */
+export function resetReaderHistoryBackendForTests(): void {
+  backend = 'off'
+  workspaceId = ''
+  authorityEpoch = 0
+}

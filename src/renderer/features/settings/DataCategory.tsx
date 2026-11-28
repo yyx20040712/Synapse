@@ -27,7 +27,7 @@ import { OP_FAILED } from '../../shared/ui-constants'
 import { useSettingsStore } from './settings.store'
 import { SyncKeySection } from './SyncKeySection'
 
-export function DataCategory(): JSX.Element {
+export function DataCategory({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
   const diag = useSettingsStore((s) => s.diag)
   const diagnose = useSettingsStore((s) => s.diagnose)
   const [diagnosing, setDiagnosing] = useState(false)
@@ -90,7 +90,7 @@ export function DataCategory(): JSX.Element {
 
       {/* [F-DBCAMP-01 DB-3 U2] 同步密钥节（自持——§13.9 已裁：文本串+二维码/
           导入单入口；直调 window.api.snapshot.*） */}
-      <SyncKeySection />
+      <SyncKeySection snapshotImportBlocked={snapshotImportBlocked} />
     </>
   )
 }

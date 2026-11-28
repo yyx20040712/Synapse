@@ -92,9 +92,12 @@ export function tabNotePending(paperId: string): boolean {
  * [B6 返工 4] finalize 的总评结算白名单面：复用 notes.flushNow 的在途收敛、
  * 失败重试与 clean no-op 语义；协调器不直引 notes.store。
  */
-export async function flushNotesForTab(paperId: string): Promise<void> {
+export async function flushNotesForTab(
+  paperId: string,
+  options?: { bypassStructureConflict?: boolean }
+): Promise<void> {
   try {
-    await useNotesStore.getState().flushNow(paperId)
+    await useNotesStore.getState().flushNow(paperId, options)
   } catch {
     // flushNow rejection=收口失败——按后续 IO 查态呈现，禁未处理 rejection。
   }

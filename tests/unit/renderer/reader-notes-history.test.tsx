@@ -28,6 +28,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  configureReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub, toastSpy } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
@@ -44,9 +49,15 @@ import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { clearAllTextHistory } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { enqueueTabTask, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { tabFlushError } from '../../../src/renderer/features/reader/state/reader-close-tab'
+import { createNotesService } from '../../../src/main/services/notes.service'
+import { createRepos } from '../../../src/main/db/repos'
+import { createTestDb } from '../../utils/fixtures'
+import { seedPaper } from '../../utils/lineage-history-db'
+import type { SqliteDb } from '../../../src/main/db/connection'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+let realDb: SqliteDb
 
 function mount(node: JSX.Element): void {
   host = document.createElement('div')
@@ -107,6 +118,9 @@ const redo = async (): Promise<void> => {
 }
 
 beforeEach(() => {
+  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  setReaderHistoryWorkspaceId('ws-dual-mode')
+
   vi.useFakeTimers()
   vi.clearAllMocks()
   notesSave.mockResolvedValue(noteData('', 't2'))
@@ -121,6 +135,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderHistoryBackendForTests()
+
   act(() => {
     root?.unmount()
   })
@@ -155,6 +171,62 @@ describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控�
     expect(body().value).toBe('总评')
     // 反向写与重做各落库一发
     expect(notesSave.mock.calls.map((c) => c[0]?.contentMd)).toEqual(['总评', '', '总评'])
+  })
+
+  it('真实 main 守卫：初始缺行输入→undo 留空 Note 行→redo 成功', async () => {
+    realDb = createTestDb()
+    seedPaper(realDb, 'p-1')
+    const repos = createRepos(realDb)
+    const service = createNotesService({ repos, currentWorkspaceId: () => 'ws-dual-mode' })
+    notesGet.mockImplementation(async (request: { paperId: string }) => ({ ok: true as const, data: await service.get(request) }))
+    notesSave.mockImplementation(async (request: Parameters<typeof service.save>[0]) => {
+      try {
+        return { ok: true as const, data: await service.save(request) }
+      } catch (error) {
+        const failure = error as { code?: string; reason?: string; message?: string }
+        return {
+          ok: false as const,
+          error: { code: failure.code ?? 'DB_ERROR', reason: failure.reason, message: failure.message ?? '写失败' }
+        }
+      }
+    })
+
+    await mountLoaded()
+    typeInto('原始正文')
+    await idle()
+    const original = repos.notes.findByPaper('p-1')!
+    expect(original.contentMd).toBe('原始正文')
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+      expect(notesSave.mock.calls[0]?.[0]).toMatchObject({
+        contentMd: '原始正文',
+        expected: { workspaceId: 'ws-dual-mode', paperId: 'p-1', row: null }
+      })
+    }
+
+    await undo()
+    const undone = repos.notes.findByPaper('p-1')!
+    expect(body().value).toBe('')
+    expect(undone.id).toBe(original.id)
+    expect(undone.contentMd).toBe('')
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+      expect(notesSave.mock.calls[1]?.[0]).toMatchObject({
+        contentMd: '',
+        expected: { workspaceId: 'ws-dual-mode', paperId: 'p-1', row: original }
+      })
+    }
+
+    await redo()
+    const redone = repos.notes.findByPaper('p-1')!
+    expect(body().value).toBe('原始正文')
+    expect(redone.id).toBe(original.id)
+    expect(redone.contentMd).toBe('原始正文')
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+      expect(notesSave.mock.calls[2]?.[0]).toMatchObject({
+        contentMd: '原始正文',
+        expected: { workspaceId: 'ws-dual-mode', paperId: 'p-1', row: undone }
+      })
+    }
+    realDb.close()
   })
 
   it('显式保存（ctrl+s）后：redo 清、undo 仍有效（保存后可撤销已落库修改）', async () => {
@@ -243,7 +315,7 @@ describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控�
       useReaderStore.setState({ activeId: 'p-2' })
     })
     await settle()
-    expect(notesSave).toHaveBeenCalledWith({ paperId: 'p-1', contentMd: '离开前' })
+    expect(notesSave).toHaveBeenCalledWith(expect.objectContaining({ paperId: 'p-1', contentMd: '离开前' }))
   })
 
   it('IME 组词整段一步（总评同控制器）：组词期片段不成步，end 后一步回退整段', async () => {
@@ -456,5 +528,41 @@ describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控�
     await idle()
     expect(db).toBe('y')
     expect(useNotesStore.getState().noteByPaper['p-1']).toMatchObject({ pending: false, saveFailed: false })
+  })
+
+  it('persistRaw 只写命令起步快照；等待期新输入保 pending 不参与本次回执比较', async () => {
+    const payloads: Array<{ contentMd?: string; expected?: { row?: { contentMd?: string } | null } }> = []
+    let releasePrewrite!: (value: unknown) => void
+    const prewrite = new Promise((resolve) => { releasePrewrite = resolve })
+    notesSave.mockImplementation((request: { contentMd: string; expected?: { row?: { contentMd?: string } | null } }) => {
+      payloads.push(request)
+      if (request.contentMd === 'B') return prewrite
+      return Promise.resolve(noteData(request.contentMd, `${request.contentMd}-time`))
+    })
+    await mountLoaded()
+    typeInto('A')
+    await idle()
+    typeInto('B')
+    press({ key: 'z', ctrlKey: true })
+    await act(async () => {
+      for (let index = 0; index < 8; index++) await Promise.resolve()
+    })
+    typeInto('C')
+    releasePrewrite(noteData('B', 'B-time'))
+    await settle()
+    expect(body().value).toBe('C')
+    expect(useNotesStore.getState().noteByPaper['p-1']).toMatchObject({ contentMd: 'C', pending: true })
+    await idle()
+    expect(payloads.map((request) => request.contentMd)).toEqual(['A', 'B', 'A', 'C'])
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+      expect(payloads.map((request) => request.expected?.row?.contentMd ?? null)).toEqual([
+        null,
+        'A',
+        'B',
+        'A'
+      ])
+    }
+    expect(payloads.at(-1)?.contentMd).toBe('C')
+    expect(useNotesStore.getState().noteByPaper['p-1']).toMatchObject({ contentMd: 'C', pending: false })
   })
 })

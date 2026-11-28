@@ -32,7 +32,14 @@ import {
   type TextTargetKey
 } from './reader-text-history'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
-import type { TextSaveState } from './reader-text-controller-model'
+import { currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import {
+  normalizeTextRawWriteResult,
+  type TextRawWriteEcho,
+  type TextRawWriteResult,
+  type TextSaveState,
+  type TextHistoryCommandContext
+} from './reader-text-controller-model'
 
 /** 一次文本 history 命令：expected=反向写目标值；settle=成功回执结算（按条目身份，
  *  pending=在途窗内闭合单元的 before 值） */
@@ -70,7 +77,9 @@ export interface TextPreflushInput {
   /** 在途且有待写值时重挂空闲计时（控制器 TextUnitMachine.schedule） */
   reschedule(): void
   /** 裸预 flush 写体（TextControllerPorts.persistRaw——链任务体内直调） */
-  persistRaw(value: string): Promise<boolean>
+  persistRaw(value: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** history 命令上下文；普通独立 preflush 可缺席 */
+  commandContext?: TextHistoryCommandContext
   /** 预 flush 写结果结算（控制器 settleWrite——账面照记） */
   settle(value: string, ok: boolean): TextSaveState
 }
@@ -83,18 +92,25 @@ export interface TextPreflushInput {
  *    适配器下在链上排在本任务之前）。run 只等起步时的那一笔——起步后入链的写排在
  *    本任务之后，等它即循环等待；该写失败且值未变=预 flush 失败（#14）。
  *  - 待写值经裸写体先落库；写失败即止——不反向写、两栈不动（#14）。 */
-export function captureTextPreflush(input: TextPreflushInput): { pending: string | null; run: () => Promise<boolean> } {
+export type TextPreflushRunResult = boolean | TextRawWriteEcho
+
+export function normalizeTextPreflushResult(value: TextPreflushRunResult): TextRawWriteEcho {
+  return normalizeTextRawWriteResult(value)
+}
+
+export function captureTextPreflush(input: TextPreflushInput): { pending: string | null; run(commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult> } {
   const { inflight: inflightAtStart, value, lastSaved } = input
   const pending = value !== lastSaved && inflightAtStart === null ? value : null
   if (value !== lastSaved && inflightAtStart !== null) input.reschedule()
   return {
     pending,
-    run: async () => {
+    run: async (commandContext?: TextHistoryCommandContext) => {
       if (inflightAtStart !== null && (await inflightAtStart.catch(() => 'failed')) === 'failed') return false
       if (pending === null) return true
-      const flushed = await input.persistRaw(pending).catch(() => false)
-      input.settle(pending, flushed)
-      return flushed
+      const flushed = await input.persistRaw(pending, commandContext ?? input.commandContext).catch(() => false)
+      const normalized = normalizeTextRawWriteResult(flushed)
+      input.settle(pending, normalized.ok)
+      return currentReaderHistoryBackend() === 'off' ? normalized.ok : normalized
     }
   }
 }
@@ -106,9 +122,11 @@ export interface TextHistoryTaskArgs {
   /** 代际校验：目标代际是否仍为命令起步时代际（排队期间读控制器当前代际） */
   isGenerationCurrent(): boolean
   /** 预 flush 体（captureTextPreflush 的 run） */
-  run(): Promise<boolean>
+  run(): Promise<TextRawWriteResult>
   /** 裸反向写体（TextControllerPorts.historyWriteRaw——写命令的目标值 expected） */
-  reverseWrite(): Promise<boolean>
+  reverseWrite(context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** 命令起步捕获的宿主上下文 */
+  context?: TextHistoryCommandContext
 }
 
 // [回炉 R5] 复合链任务——命令起步即入链占位：起步时已在链的任务先落库（「history
@@ -120,7 +138,8 @@ export function enqueueTextHistoryTask(args: TextHistoryTaskArgs): Promise<boole
     // [回炉三 A] 排队期间操作层 history 命令已推进本 target 代际（恢复了该标注旧文
     // ——旧文本 past/future 已失效，§3）：不预 flush、不反向写（否则把旧分支值写回）
     if (!args.isGenerationCurrent()) return false
-    if (!(await args.run())) return false
-    return args.reverseWrite().catch(() => false)
+    if (!normalizeTextRawWriteResult(await args.run()).ok) return false
+    const written = await args.reverseWrite(args.context).catch(() => false)
+    return normalizeTextRawWriteResult(written).ok
   }).catch(() => false)
 }

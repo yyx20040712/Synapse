@@ -156,6 +156,7 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
         repos,
         fileStore,
         importGate,
+        currentWorkspaceId: () => currentWorkspaceId,
         contactEmail: () => contactEmail,
         sendProgress: (e) => {
           for (const win of BrowserWindow.getAllWindows()) {

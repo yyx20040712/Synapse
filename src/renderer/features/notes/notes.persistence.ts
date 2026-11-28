@@ -41,16 +41,33 @@
 import { api, unwrap } from '../../api/client'
 import { enqueueTabTask } from '../../shared/tab-write-lane'
 import type { Note } from '@shared/models/note'
+import { noteAuthorityWriteBlocked, noteWriteExpectation, recordNoteAuthorityEcho } from './notes-authority'
+import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
+import type { HistoryScope } from '../../shared/history/history-types'
+import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
+import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../shared/history/text-history-echo'
 
 /** 派发上下文（宿主在派发时捕获的快照——编辑序号守卫判定输入） */
 export interface NotesDispatchCtx {
   seqAtDispatch: number
+  /** 命令起步捕获的权威代际；迟到回执若代际已变不得结算界面 */
+  authorityEpochAtDispatch?: number
+  /** 本次命令对应的内容快照代序（普通保存=编辑序号） */
+  contentGeneration?: number
+  /** reader 文本 prepare 绑定的完整 scope；缺席=无 unit 台账回显。 */
+  historyScope?: HistoryScope
+  selectedUnitId?: string
+  unitIds?: readonly { unitId: string; afterText: string }[]
 }
 
 /** 一次派发的落库结果：ok=本次写成功；content=本次写入的草稿内容 */
 export interface NotesDispatchResult {
   ok: boolean
   content: string
+  /** 成功时的真实 Note 回显；失败恒 null。 */
+  row: Note | null
+  /** 物理写实际覆盖的 unit 身份（精确 afterText 匹配）。 */
+  echoUnits: readonly { unitId: string }[]
 }
 
 export interface NotesPersistPorts {
@@ -72,12 +89,12 @@ export interface NotesPersistPorts {
 
 export function createNotesPersistence(ports: NotesPersistPorts): {
   /** 保存派发（返回在途 promise——flush 等待用；永不 reject） */
-  dispatch(paperId: string): Promise<NotesDispatchResult>
+  dispatch(paperId: string, historyContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
   /** [回炉 R5] 裸写 store 当前草稿（控制器链任务体内直调——不自行入链；不入在途
    *  表；永不 reject） */
-  writeDraftRaw(paperId: string): Promise<NotesDispatchResult>
+  writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
   /** [回炉 R5] 裸写指定内容——文本 undo/redo 反向值（同上；永不 reject） */
-  writeValueRaw(paperId: string, content: string): Promise<NotesDispatchResult>
+  writeValueRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
   /** 在途句柄读取（无在途=undefined） */
   inflightOf(paperId: string): Promise<NotesDispatchResult> | undefined
   /** 在途 id 快照（flushAllNow 纯在途面兜底遍历用） */
@@ -88,25 +105,64 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   const inflight = new Map<string, Promise<NotesDispatchResult>>()
 
   /** 链任务写体（per-tab lane 内执行）：结果经 ports 回喂，永不 reject */
-  async function write(paperId: string, content: string, ctx: NotesDispatchCtx): Promise<NotesDispatchResult> {
+  async function write(
+    paperId: string,
+    content: string,
+    ctx: NotesDispatchCtx,
+    expected: ReturnType<typeof noteWriteExpectation>
+  ): Promise<NotesDispatchResult> {
+    if (expected !== undefined && (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch || noteAuthorityWriteBlocked(paperId))) {
+      ports.onFailed(paperId, ctx)
+      return { ok: false, content, row: null, echoUnits: [] }
+    }
     try {
-      const saved = await unwrap(api.notes.save({ paperId, contentMd: content }))
+      const saved = await unwrap(api.notes.save({
+        paperId,
+        contentMd: content,
+        expected
+      }))
+      if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch) {
+        ports.onFailed(paperId, ctx)
+        return { ok: false, content, row: null, echoUnits: [] }
+      }
+      recordNoteAuthorityEcho(saved, 'ordinary')
+      if (
+        ctx.historyScope !== undefined &&
+        ctx.selectedUnitId !== undefined &&
+        ctx.unitIds !== undefined
+      ) {
+        recordTextOrdinaryEcho(ctx.historyScope, ctx.unitIds, saved, content)
+      }
       ports.onSettled(paperId, saved, ctx)
-      return { ok: true, content }
+      return {
+        ok: true,
+        content,
+        row: saved,
+        echoUnits: ctx.unitIds
+          ?.filter((unit) => unit.afterText === content)
+          .map(({ unitId }) => ({ unitId })) ?? []
+      }
     } catch {
       ports.onFailed(paperId, ctx)
-      return { ok: false, content }
+      return { ok: false, content, row: null, echoUnits: [] }
     }
   }
 
-  function dispatch(paperId: string): Promise<NotesDispatchResult> {
+  function dispatch(paperId: string, historyContext?: TextHistoryCommandContext): Promise<NotesDispatchResult> {
     const draft = ports.readPayload(paperId)
     if (draft === undefined) {
-      return Promise.resolve({ ok: true, content: '' })
+      return Promise.resolve({ ok: true, content: '', row: null, echoUnits: [] })
     }
-    const ctx = ports.captureCtx(paperId)
+    const captured = ports.captureCtx(paperId)
+    const ctx: NotesDispatchCtx = {
+      ...captured,
+      authorityEpochAtDispatch: currentReaderAuthorityEpoch(),
+      contentGeneration: captured.seqAtDispatch,
+      ...historyContext
+    }
     ports.onDispatch(paperId)
-    const flight = enqueueTabTask(paperId, () => write(paperId, draft.contentMd, ctx))
+    const expected = noteWriteExpectation(paperId)
+    const flight = enqueueTabTask(paperId, () => write(paperId, draft.contentMd, ctx, expected))
     inflight.set(paperId, flight)
     const release = (): void => {
       // 同篇并发在途时只清自己（map 已指向新笔则保留——flush 按最新在途收敛）
@@ -117,24 +173,74 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   }
 
   /** 裸写 store 当前草稿（不入在途表——头注）；无草稿条目=零写 */
-  function writeDraftRaw(paperId: string): Promise<NotesDispatchResult> {
-    const draft = ports.readPayload(paperId)
-    if (draft === undefined) return Promise.resolve({ ok: true, content: '' })
-    const ctx = ports.captureCtx(paperId)
+  function writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult> {
+    const captured = ports.captureCtx(paperId)
+    const ctx: NotesDispatchCtx = {
+      ...captured,
+      authorityEpochAtDispatch: currentReaderAuthorityEpoch(),
+      contentGeneration: captured.seqAtDispatch,
+      ...commandContext
+    }
     ports.onDispatch(paperId)
-    return write(paperId, draft.contentMd, ctx)
+    const expected = commandContext === undefined
+      ? noteWriteExpectation(paperId)
+      : {
+          workspaceId: commandContext.workspaceId,
+          paperId,
+          row: commandContext.expectedRow as Note | null
+        }
+    return write(paperId, content, ctx, expected)
   }
 
   /** 裸写指定内容——文本 undo/redo 反向值（不入在途表——头注）。失败不经 onFailed：
    *  无待写草稿的反向写不得置错误态（重试须有物可写），结算归宿主 historyWriteNow */
-  async function writeValueRaw(paperId: string, content: string): Promise<NotesDispatchResult> {
+  async function writeValueRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult> {
     ports.onDispatch(paperId)
+    const captured = ports.captureCtx(paperId)
+    const authorityEpoch = commandContext?.authorityEpochAtStart ?? currentReaderAuthorityEpoch()
+    const expected = commandContext === undefined
+      ? noteWriteExpectation(paperId)
+      : {
+          workspaceId: commandContext.workspaceId,
+          paperId,
+          row: commandContext.expectedRow as Note | null
+        }
+    const ctx: NotesDispatchCtx = {
+      ...captured,
+      authorityEpochAtDispatch: authorityEpoch,
+      contentGeneration: captured.seqAtDispatch
+    }
     try {
-      const saved = await unwrap(api.notes.save({ paperId, contentMd: content }))
+      const saved = await unwrap(api.notes.save({
+        paperId,
+        contentMd: content,
+        expected
+      }))
+      if (currentReaderAuthorityEpoch() !== authorityEpoch) {
+        ports.onFailed(paperId, ctx)
+        return { ok: false, content, row: null, echoUnits: [] }
+      }
+      if (
+        commandContext?.historyScope !== undefined &&
+        commandContext.selectedUnitId !== undefined
+      ) {
+        recordTextReverseEcho(
+          commandContext.historyScope,
+          commandContext.selectedUnitId,
+          commandContext.direction,
+          saved
+        )
+      }
+      recordNoteAuthorityEcho(saved, commandContext?.direction ?? 'ordinary')
       ports.onSettledContent(paperId, saved, content)
-      return { ok: true, content }
+      return {
+        ok: true,
+        content,
+        row: saved,
+        echoUnits: commandContext?.selectedUnitId === undefined ? [] : [{ unitId: commandContext.selectedUnitId }]
+      }
     } catch {
-      return { ok: false, content }
+      return { ok: false, content, row: null, echoUnits: [] }
     }
   }
 
@@ -150,7 +256,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
 export interface NotesCloseout {
   flush(paperId: string): Promise<void>
   flushAll(): Promise<void>
-  flushNow(paperId: string): Promise<void>
+  flushNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<void>
   flushAllNow(): Promise<void>
 }
 
@@ -163,14 +269,17 @@ export interface NotesCloseoutDeps {
   hasPending(paperId: string): boolean
   /** 读取草稿失败标记（条目缺席=undefined） */
   readFailed(paperId: string): boolean | undefined
+  /** 结构冲突时自动收口零写；显式保存经 bypassStructureConflict 入口重试 */
+  structureConflict(paperId: string): boolean
   clearTimer(paperId: string): void
   dispatch(paperId: string): Promise<NotesDispatchResult>
   /** 立存核心（首载门控命中=null） */
-  dispatchNow(paperId: string): Promise<NotesDispatchResult | null>
+  dispatchNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<NotesDispatchResult | null>
 }
 
 export function createNotesCloseout(deps: NotesCloseoutDeps): NotesCloseout {
   async function flush(paperId: string): Promise<void> {
+    if (deps.structureConflict(paperId)) return
     // 三路：①pending∧saving 在途——等在途完成（成功侧已启新防抖/失败侧落 error）；
     // ②pending∧error——立即重试落盘一次；③普遍 dirty（防抖在排）——no-op，既有
     // timer 通道承接（模块级 timer 不随组件卸载清除）。等待期间若已有新在途接管
@@ -179,6 +288,7 @@ export function createNotesCloseout(deps: NotesCloseoutDeps): NotesCloseout {
     if (hadFlight !== undefined) {
       await hadFlight
       if (deps.inflightOf(paperId) !== undefined) return
+    if (deps.structureConflict(paperId)) return
     }
     if (!deps.hasPending(paperId)) return
     if (hadFlight === undefined && !deps.readFailed(paperId)) return
@@ -186,7 +296,7 @@ export function createNotesCloseout(deps: NotesCloseoutDeps): NotesCloseout {
     await deps.dispatch(paperId)
   }
 
-  async function flushNow(paperId: string): Promise<void> {
+  async function flushNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<void> {
     // flush（在途收敛+error 重试+clean no-op）后仍 pending 即立存（防抖 timer
     // 通道不承接关 tab/退出面——收口后 renderer 可能即亡）。flush 让位的新在途
     // 等待到 settle 再判。gated：门控 no-op→pending 残留，由收口方呈现。
@@ -196,8 +306,8 @@ export function createNotesCloseout(deps: NotesCloseoutDeps): NotesCloseout {
       await flight
       flight = deps.inflightOf(paperId)
     }
-    if (!deps.hasPending(paperId)) return
-    await deps.dispatchNow(paperId)
+    if (!deps.hasPending(paperId) || (!options?.bypassStructureConflict && deps.structureConflict(paperId))) return
+    await deps.dispatchNow(paperId, options)
   }
 
   return {

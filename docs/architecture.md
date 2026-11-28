@@ -215,14 +215,34 @@ internalDepth 豁免。订阅件不持第二份状态。批注动作行删除局
 finalize 在挂载草稿后经 `reader-close-tab.flushNotesForTab` 复用
 `notes.flushNow`；工具栏按钮局部拦截 Space 冒泡，保留原生按钮激活。
 
-统一撤销历史（Batch A）契约驻 `src/renderer/shared/history` 与 ADR-0034。
+统一撤销历史契约驻 `src/renderer/shared/history` 与 ADR-0034。
 共享 registry 是唯一可写历史，并在 reset 前保留已用 generation；领域在
 `open` 时固定 redoOrder——reader 操作/文本层取 future 头，lineage 取 redo 尾，
 深度固定为 `HISTORY_DEPTH_MAX`。命令结算经 `run` 端口在 lane 入口、prepare
 后和 execute 前核对原栈与领域门；领域 settlement 提供反向单元、pending 和
 缺失策略。成功路径在单一通知抑制边界移栈、改写载荷、回显领域状态并订阅通
-知。当前生产档最高 `off`，启动仍走 reader 与 lineage 原实现；library 历史
-未实现。
+知。默认启动档为 `reader`。批注与总评历史反向写从命令起步捕获 expected 和
+权威代际。总评
+历史 unit 冻结方向两端行，权威重读不改历史 expected，本命令 undo/redo 成功
+回显重锚对向端态。reader 裸写成功回执携带真实 row 和实际覆盖 unit；
+persistRaw 只写命令起步快照，等待期新输入保持 pending。普通回显只命中
+afterText 等于本次物理写内容的连续 unit；settlement pending 按
+scope+unitId 初始化，首项 beforeRow 取反向回显，后续项仅继承已 present 的
+前驱 afterRow。批注文本 unit 预留 operationUnitId，普通写消费预留并改绑
+实际 comment-edit open.id；同会话合并 replacement 保留 settle 身份，反向写
+按该 ID 精确推进无活动会话的关联项。folders/lineage changed 每次推进权威代际，再按需真实重读
+已打开篇；结构和解不清历史，旧命令由准入门与条件写裁决，结构冲突等待后复查
+并阻断自动收口，只留显式保存；显式权限只在本次 `finalizeTab` 发起的挂载
+flush 内部传递，在途失败回执仍作为该次句柄终态，不在同一 flush 自动重试。
+操作预写失败返回 `write-failed`，成功命令先
+通知文本代际再释放预写句柄。总评权威读按篇登记读取状态：读取中或失败时保留
+输入、草稿与冲突并使自动写和显式保存零 IPC；当前成功读取采用实际行或缺行。已有冲突的草稿仅在显式定稿时可用该基线重试。快照确认缺行只清普通写基线，历史 unit 继续保留原端态。权威读取失败后的普通读取确认缺行同样只清普通写基线，历史 unit 继续保留原端态。
+入队普通写在队列任务进入 IPC 前复核派发代际，旧任务即使业务正文相同也不提交。
+权威读取中发起的普通读直接让位；旧
+普通读取、计时器和写回执不得覆盖当前权威值。设置页在打开快照选择对话框前
+检查 App 聚合保存状态和 reader 待写。发现未定稿或待写时提示先定稿，用户完成
+定稿后重新发起导入。显式 `off` 在重启时选择旧 reader 后端。lineage 沿用原
+历史，library 历史由后续批次实施。
 
 ### 3.5 域结构速览
 
@@ -478,7 +498,7 @@ flowchart TB
 | 0030 | 迁移链基线压缩（001–025 并单件 026） | 仓外档案区 scripts-audits/20261020-snapclean01/design-v2-final.md |
 | 0031 | zod 3→4 安全升级 | docs/adr/ |
 | 0032 | 两域保存/撤销核心（定稿≠落库·可逆历史·per-folder 会话——B4） | docs/adr/ |
-| 0034 | 统一撤销历史契约与 off 装配（共享栈/registry/run/off 上限） | docs/adr/ |
+| 0034 | 统一撤销历史契约与 reader 装配（共享栈/registry/run/reader 条件写） | docs/adr/ |
 
 跨模块不变量=docs/invariants.md（「什么必须永远成立」；ADR 记「为什么」）。
 

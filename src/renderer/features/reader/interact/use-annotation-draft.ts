@@ -23,9 +23,11 @@ import { annotationDraftSaved } from './annotation-draft-registry'
 import { useTextDraftRegistryBinding } from './use-text-draft-registry-binding'
 import {
   TextController,
+  type TextHistoryCommandContext,
   type TextSaveState,
   type TextFlushOptions,
-  type TextView
+  type TextView,
+  type TextRawWriteResult
 } from '../state/reader-text-controller'
 import { textTargetId, type TextTargetKey } from '../state/reader-text-history'
 import { useReaderStore } from '../state/reader.store'
@@ -57,13 +59,15 @@ export interface AnnotationDraft {
 
 export interface TextDraftOptions {
   /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全） */
-  onAutosave(comment: string, key: TextTargetKey): Promise<boolean>
+  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
   /** [B4-A 回炉 R5] 落库裸写体（控制器 history 命令的预 flush——链任务体内直调，
    *  不自行入链）；必选（回落到自入链的 onAutosave=链任务体内再入链，循环等待） */
-  onAutosaveRaw(comment: string, key: TextTargetKey): Promise<boolean>
+  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器链任务体内直调，不自行入链；
    *  缺省=onAutosaveRaw——批注经 popups 注入免会话污染的裸通道） */
-  onHistoryWriteRaw?(comment: string, key: TextTargetKey): Promise<boolean>
+  onHistoryWriteRaw?(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** 命令起步捕获宿主上下文（总评传 note expected；批注可缺席） */
+  captureHistoryContext?(key: TextTargetKey, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** 显示值采用镜像（宿主另持草稿态时同步写回——总评 notes.store）；写通道
    *  一律按 key（本控制器 target）寻址——宿主不读渲染帧闭包的篇 id：换 target
    *  后离场篇的收口写仍落原篇。persisted=false=用户新输入（未落库草稿）；
@@ -116,20 +120,22 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       // 自己的写任务里已清一次，此处为幂等重复）。原缺陷：清除调用只在批注 comment 写路径，总评（笔记
       // 正文）写在途时离开阅读器→条目在写落库后仍留在表里→课题切换 prepare 判脏静默取消、退出被判有
       // 未保存修改（B4-A 遗留；B4-B 的 A2 e2e 发现）
-      persist: async (v) => {
-        const saved = await optsRef.current.onAutosave(v, ctl.target)
+      persist: async (v, historyContext, bypassStructureConflict) => {
+        const saved = await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict)
         if (saved) annotationDraftSaved(textDraftRegistryKey(ctl.target), v)
         return saved
       },
-      persistRaw: async (v) => {
-        const saved = await optsRef.current.onAutosaveRaw(v, ctl.target)
+      persistRaw: async (v, context) => {
+        const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context)
+        const saved = typeof written === 'boolean' ? written : written.ok
         if (saved) annotationDraftSaved(textDraftRegistryKey(ctl.target), v)
-        return saved
+        return written
       },
-      historyWriteRaw: (v) => {
+      historyWriteRaw: (v, context) => {
         const o = optsRef.current
-        return (o.onHistoryWriteRaw ?? o.onAutosaveRaw)(v, ctl.target)
+        return (o.onHistoryWriteRaw ?? o.onAutosaveRaw)(v, ctl.target, context)
       },
+      captureHistoryContext: (direction) => optsRef.current.captureHistoryContext?.(ctl.target, direction),
       mirror: (v, key, persisted) => optsRef.current.mirror?.(v, key, persisted),
       onSessionEnd: () => optsRef.current.onSessionEnd?.(ctl.target),
       // [B4-A R2 §2.5 #1/#16-#17] 文本输入/undo-redo 成功→该 tab U 置位
@@ -164,6 +170,8 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     // [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（批注/总评两宿主同一注册点）；
     // registryKey≠null ⇔ ctl 在场（绑定 effect 内 id≠null 才注册）
     rawPreflush: () => ({ paperId: ctl!.target.paperId, prepare: () => ctl!.flushPendingRaw() })
+    ,
+    freezeStructure: () => ctl?.freezeForStructure() ?? null
   })
   // 换 target 键后视图态随新键落位（控制器首帧视图入 state）
   useLayoutEffect(() => {

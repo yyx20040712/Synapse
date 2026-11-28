@@ -24,6 +24,13 @@ import { runQuitInternal, setQuitClosing } from '../../../src/renderer/app/quit-
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { resetReaderTextSharedHistoryForTests } from '../../../src/renderer/features/reader/state/reader-text-shared-history'
+import {
+  configureReaderHistoryBackend,
+  currentReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import type { HistoryCommandState } from '../../../src/renderer/shared/history-command'
 import type { Annotation } from '../../../src/shared/models/annotation'
 
@@ -112,6 +119,10 @@ function annotation(id: string, paperId: string): Annotation {
 }
 
 beforeEach(() => {
+  const requested = process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' as const : 'off' as const
+  configureReaderHistoryBackend(requested)
+  setReaderHistoryWorkspaceId('ws-reader-command-state')
+  expect(currentReaderHistoryBackend()).toBe(requested)
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
   vi.clearAllMocks()
   seen.length = 0
@@ -127,8 +138,10 @@ afterEach(() => {
     root?.unmount()
   })
   for (const id of useReaderStore.getState().order) clearStack(id)
+  resetReaderTextSharedHistoryForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   setQuitClosing(false)
+  resetReaderHistoryBackendForTests()
   host?.remove()
   host = null
   root = null

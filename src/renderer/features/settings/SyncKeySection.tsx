@@ -67,7 +67,7 @@ function QrImage(props: { text: string }): JSX.Element {
   )
 }
 
-export function SyncKeySection(): JSX.Element {
+export function SyncKeySection({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
   const [info, setInfo] = useState<SyncKeyInfo | null>(null)
   const [peers, setPeers] = useState<PeerKeyItem[]>([])
   const [input, setInput] = useState('')
@@ -180,7 +180,7 @@ export function SyncKeySection(): JSX.Element {
                 导出快照到文件
               </Button>
               {/* [F-DBCAMP-01 DB-3 U3] 从文件导入快照（导出钮同位——外提件压 250 帽） */}
-              <SnapshotImportButton />
+              <SnapshotImportButton snapshotImportBlocked={snapshotImportBlocked} />
             </div>
             <QrImage text={info.bundle} />
           </div>

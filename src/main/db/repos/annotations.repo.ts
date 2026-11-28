@@ -60,6 +60,8 @@ interface AnnotationRow {
 }
 
 export interface AnnotationsRepo {
+  /** 条件写事务内窄查行；不承载列表语义。 */
+  findById(id: string): Annotation | null
   insert(paperId: string, input: AnnotationInput): Annotation
   update(annotation: Annotation): Annotation | null
   delete(id: string): boolean
@@ -115,6 +117,12 @@ export function createAnnotationsRepo(db: SqliteDb): AnnotationsRepo {
            start_offset, end_offset, rects_json, sort_key, comment, created_at, updated_at
     FROM annotations WHERE id = ?
   `)
+  const stmtGetByIdOnly = db.prepare(`
+    SELECT id, paper_id, page, kind, color, quote_text, prefix_text, suffix_text,
+           start_offset, end_offset, rects_json, sort_key, comment,
+           created_at, updated_at
+    FROM annotations WHERE id = ?
+  `)
   const stmtUpdate = db.prepare(`
     UPDATE annotations SET
       paper_id = ?, page = ?, kind = ?, color = ?, quote_text = ?, prefix_text = ?,
@@ -163,6 +171,10 @@ export function createAnnotationsRepo(db: SqliteDb): AnnotationsRepo {
   `)
 
   return {
+    findById(id) {
+      const row = stmtGetByIdOnly.get(id) as AnnotationRow | undefined
+      return row === undefined ? null : toAnnotation(row)
+    },
     insert(paperId, input) {
       const id = crypto.randomUUID()
       const now = new Date().toISOString()

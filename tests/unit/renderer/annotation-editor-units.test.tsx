@@ -29,15 +29,31 @@ import {
   clearAllTextHistory,
   textTargetSize
 } from '../../../src/renderer/features/reader/state/reader-text-history'
+import { resetReaderTextSharedHistoryForTests } from '../../../src/renderer/features/reader/state/reader-text-shared-history'
+import {
+  configureReaderHistoryBackend,
+  currentReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { AnnotationEditor } from '../../../src/renderer/features/reader/view/AnnotationEditor'
+import type { TextHistoryCommandContext, TextRawWriteResult } from '../../../src/renderer/shared/history/text-history-command-context'
+import type { TextTargetKey } from '../../../src/renderer/features/reader/state/reader-text-history'
+import { readerTextHistoryRegistry, readerTextHistoryScope } from '../../../src/renderer/features/reader/state/reader-text-shared-history'
+import { textHistoryEchoLedger } from '../../../src/renderer/shared/history/text-history-echo'
 
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
 const TARGET = { paperId: 'paper-1', kind: 'annotation-comment', annotationId: 'anno-1' } as const
+const EMPTY_TARGET = { paperId: 'paper-1', kind: 'annotation-comment', annotationId: 'anno-empty' } as const
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 beforeEach(() => {
+  const requested = process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' as const : 'off' as const
+  configureReaderHistoryBackend(requested)
+  setReaderHistoryWorkspaceId('ws-annotation-editor-units')
+  expect(currentReaderHistoryBackend()).toBe(requested)
   vi.useFakeTimers()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
   host = document.createElement('div')
@@ -56,6 +72,8 @@ afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
   clearAllTextHistory()
+  resetReaderTextSharedHistoryForTests()
+  resetReaderHistoryBackendForTests()
 })
 
 function typeInto(el: HTMLTextAreaElement, text: string): void {
@@ -74,11 +92,57 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
   return { promise, resolve }
 }
 
+/** 模拟真实普通写回执：reader 档把 Annotation 行登记到精确 unit 台账。 */
+function recordOrdinaryEcho(
+  comment: string,
+  key: TextTargetKey,
+  context?: TextHistoryCommandContext
+): void {
+  if (
+    currentReaderHistoryBackend() === 'off' ||
+    context?.historyScope === undefined ||
+    context.unitIds === undefined
+  ) return
+  textHistoryEchoLedger.echoUnits(
+    context.historyScope,
+    context.unitIds,
+    { id: `ordinary-${comment}`, paperId: key.paperId },
+    comment
+  )
+}
+
 function renderEditor(
   props: Partial<Parameters<typeof AnnotationEditor>[0]> = {}
-): { onAutosave: ReturnType<typeof vi.fn>; onHistoryWrite: ReturnType<typeof vi.fn> } {
-  const onAutosave = vi.fn(() => Promise.resolve(true))
-  const onHistoryWrite = vi.fn((_comment: string) => Promise.resolve(true))
+): { onAutosave: ReturnType<typeof vi.fn>; onHistoryWrite: ReturnType<typeof vi.fn>; reader: boolean } {
+  const plainAutosave = vi.fn((_comment: string) => Promise.resolve(true))
+  const reader = currentReaderHistoryBackend() !== 'off'
+  const onAutosave = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<boolean> => {
+    const ok = await plainAutosave(comment)
+    if (ok) recordOrdinaryEcho(comment, key, context)
+    return ok
+  })
+  const rawBase = (props.onAutosave ?? onAutosave) as (
+    comment: string,
+    key: TextTargetKey,
+    context?: TextHistoryCommandContext
+  ) => Promise<boolean | TextRawWriteResult>
+  const onAutosaveRaw = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> => {
+    const result = await rawBase(comment, key, context)
+    const ok = typeof result === 'boolean' ? result : result.ok
+    return reader
+      ? { ok, row: { id: `raw-${comment}` }, echoUnits: context?.unitIds?.map((unit) => ({ unitId: unit.unitId })) }
+      : result
+  })
+  const historyBase = (props.onHistoryWriteRaw ?? vi.fn((_comment: string) => Promise.resolve(true))) as (
+    comment: string,
+    key: TextTargetKey,
+    context?: TextHistoryCommandContext
+  ) => Promise<boolean | TextRawWriteResult>
+  const onHistoryWrite = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> => {
+    const result = await historyBase(comment, key, context)
+    const ok = typeof result === 'boolean' ? result : result.ok
+    return reader ? { ok, row: { id: `history-${comment}` } } : result
+  })
   // [B4-A 回炉 R5 fixture migration] 裸写体端口必选：夹具写体本就不入链，同一桩兼作裸通道
   act(() => {
     root!.render(
@@ -88,14 +152,14 @@ function renderEditor(
         busy={false}
         onCancel={vi.fn()}
         onDelete={vi.fn()}
-        onAutosave={onAutosave}
-        onAutosaveRaw={props.onAutosave ?? onAutosave}
-        onHistoryWriteRaw={onHistoryWrite}
         {...props}
+        onAutosave={props.onAutosave ?? onAutosave}
+        onAutosaveRaw={onAutosaveRaw}
+        onHistoryWriteRaw={onHistoryWrite}
       />
     )
   })
-  return { onAutosave, onHistoryWrite }
+  return { onAutosave, onHistoryWrite, reader }
 }
 
 function textarea(): HTMLTextAreaElement {
@@ -140,7 +204,7 @@ async function idle(): Promise<void> {
 
 describe('B4-A R1 §3 文本单元语义 —— 连续输入/空格/回车/粘贴的单元边界', () => {
   it('连续输入合并：5 次键入→空闲提交恰一个单元（undo 一步回初值，不逐键成步）', async () => {
-    const { onHistoryWrite } = renderEditor()
+    const { onHistoryWrite, reader } = renderEditor()
     const ta = textarea()
     for (const v of ['n', 'ni', 'nia', 'nial', 'nialong']) {
       typeInto(ta, v)
@@ -151,7 +215,11 @@ describe('B4-A R1 §3 文本单元语义 —— 连续输入/空格/回车/粘�
     // 一个单元=一步：直接回到单元 before（''），不经中间键值
     expect(ta.value).toBe('')
     expect(onHistoryWrite).toHaveBeenCalledTimes(1)
-    expect(onHistoryWrite).toHaveBeenCalledWith('')
+    if (reader) {
+      expect(onHistoryWrite.mock.calls[0]?.[2]).toMatchObject({ historyScope: expect.any(Object), unitIds: [{ unitId: expect.any(String), afterText: 'nialong' }] })
+    } else {
+      expect(onHistoryWrite).toHaveBeenCalledWith('', TARGET, undefined)
+    }
     expect(undoBtn().disabled).toBe(true)
   })
 
@@ -238,7 +306,7 @@ describe('B4-A R1 §3 文本单元语义 —— 连续输入/空格/回车/粘�
 
 describe('B4-A R1 §3 文本单元语义 —— blur / flush-then-undo / 非输入回显', () => {
   it('blur：同步关闭当前单元后立即落库（不等 1.5s）；重复 blur 不双提交', async () => {
-    const { onAutosave, onHistoryWrite } = renderEditor()
+    const { onAutosave, onHistoryWrite, reader } = renderEditor()
     const ta = textarea()
     typeInto(ta, 'x')
     expect(onAutosave).not.toHaveBeenCalled()
@@ -248,7 +316,11 @@ describe('B4-A R1 §3 文本单元语义 —— blur / flush-then-undo / 非输�
     await settle()
     // 零计时推进即派发（关闭单元→立即 flush）
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onAutosave).toHaveBeenCalledWith('x')
+    if (reader) {
+      expect(onAutosave.mock.calls[0]?.[2]).toMatchObject({ historyScope: expect.any(Object), unitIds: [{ unitId: expect.any(String), afterText: 'x' }] })
+    } else {
+      expect(onAutosave).toHaveBeenCalledWith('x')
+    }
     // 单元已提交：一步 undo 可回初值
     await clickUndo()
     expect(ta.value).toBe('')
@@ -264,8 +336,12 @@ describe('B4-A R1 §3 文本单元语义 —— blur / flush-then-undo / 非输�
 
   it('flush-then-undo：在途写未落定前零反向写；落定后调用序=在途值→反向值', async () => {
     const d1 = deferred<boolean>()
-    const onAutosave = vi.fn(() => d1.promise)
-    const { onHistoryWrite } = renderEditor({ annotation: makeAnnotation('orig'), onAutosave })
+    const onAutosave = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext) => {
+      const ok = await d1.promise
+      if (ok) recordOrdinaryEcho(comment, key, context)
+      return ok
+    })
+    const { onHistoryWrite, reader } = renderEditor({ annotation: makeAnnotation('orig'), onAutosave })
     const ta = textarea()
     typeInto(ta, 'x')
     await idle()
@@ -283,7 +359,11 @@ describe('B4-A R1 §3 文本单元语义 —— blur / flush-then-undo / 非输�
     })
     expect(ta.value).toBe('orig')
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onHistoryWrite).toHaveBeenCalledWith('orig')
+    if (reader) {
+      expect(onHistoryWrite.mock.calls[0]?.[2]).toMatchObject({ historyScope: expect.any(Object) })
+    } else {
+      expect(onHistoryWrite).toHaveBeenCalledWith('orig', TARGET, undefined)
+    }
   })
 
   it('反向写在途窗内新输入：显示值保留，打开单元基线改指反向值（§2.5 #16b）', async () => {
@@ -317,7 +397,7 @@ describe('B4-A R1 §3 文本单元语义 —— blur / flush-then-undo / 非输�
   it('文本反向写失败：两栈不动（undo 仍可点、redo 不出现）、值不变；恢复后重试成功', async () => {
     let fail = false
     const onHistoryWrite = vi.fn(() => Promise.resolve(!fail))
-    renderEditor({ onHistoryWriteRaw: onHistoryWrite })
+    const { reader } = renderEditor({ onHistoryWriteRaw: onHistoryWrite })
     const ta = textarea()
     for (const v of ['a', 'ab']) {
       typeInto(ta, v)
@@ -328,7 +408,11 @@ describe('B4-A R1 §3 文本单元语义 —— blur / flush-then-undo / 非输�
     fail = true // 下一发反向写失败
     await clickUndo()
     // 失败：值不动；past 顶仍在（undo 可点）；future 不新增（redo 仍只指向 'ab'）
-    expect(onHistoryWrite).toHaveBeenLastCalledWith('')
+    if (reader) {
+      expect((onHistoryWrite.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ historyScope: expect.any(Object) })
+    } else {
+      expect(onHistoryWrite).toHaveBeenLastCalledWith('', TARGET, undefined)
+    }
     expect(ta.value).toBe('a')
     expect(undoBtn().disabled).toBe(false)
     expect(redoBtn().disabled).toBe(false)
@@ -439,24 +523,42 @@ describe('B4-A R1 §3 操作层代际失效 —— 文本 target 的 contentGene
   })
 
   it('注册表条目生命周期：有历史的 target 驻留跨视图；无历史的订阅随卸载出表', async () => {
+    const reader = currentReaderHistoryBackend() !== 'off'
     renderEditor()
     typeInto(textarea(), 'a')
     await idle()
-    expect(textTargetSize()).toBe(1)
+    if (reader) {
+      expect(readerTextHistoryRegistry.lookup(readerTextHistoryScope(TARGET))).toBeDefined()
+    } else {
+      expect(textTargetSize()).toBe(1)
+    }
     act(() => {
       root?.unmount()
     })
     root = null
     // 历史驻留注册表（跨视图驻留——不随组件卸载焚毁）
-    expect(textTargetSize()).toBe(1)
+    if (reader) {
+      expect(readerTextHistoryRegistry.lookup(readerTextHistoryScope(TARGET))).toBeDefined()
+    } else {
+      expect(textTargetSize()).toBe(1)
+    }
     root = createRoot(host!)
     renderEditor({ annotation: { ...makeAnnotation(), id: 'anno-empty' } })
-    expect(textTargetSize()).toBe(2)
+    if (reader) {
+      expect(readerTextHistoryScope(EMPTY_TARGET)).toBeDefined()
+    } else {
+      expect(textTargetSize()).toBe(2)
+    }
     act(() => {
       root?.unmount()
     })
     root = null
     // 从未提交的 target：末位订阅者退订即出表
-    expect(textTargetSize()).toBe(1)
+    if (reader) {
+      expect(() => readerTextHistoryScope(EMPTY_TARGET)).toThrow()
+      expect(readerTextHistoryRegistry.lookup(readerTextHistoryScope(TARGET))).toBeDefined()
+    } else {
+      expect(textTargetSize()).toBe(1)
+    }
   })
 })

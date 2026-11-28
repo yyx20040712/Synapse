@@ -51,7 +51,7 @@ export function finalizeInFlight(paperId: string): boolean {
 /** 句柄收口（同步 throw/异步 rejection 归 'failed'——tab-dirty 复扫先例；返回值=句柄终态） */
 function runHandle(handle: AnnotationDraftFlush): Promise<unknown> {
   return Promise.resolve()
-    .then(() => handle({ retryFailed: false }))
+    .then(() => handle({ retryFailed: false, bypassStructureConflict: true }))
     .catch(() => 'failed')
 }
 
@@ -78,7 +78,7 @@ export async function finalizeTab(paperId: string): Promise<boolean> {
     if (states.some((s) => s === 'failed')) return false
     // [B6 返工 4] 卸载后的失败总评不在挂载句柄表；flushNow 复用关闭流程的
     // 在途收敛/失败重试语义，再统一 drain 和复查 IO。
-    await flushNotesForTab(paperId)
+    await flushNotesForTab(paperId, { bypassStructureConflict: true })
     // 2. drain 该 tab 写链（排队任务全部落定）
     await laneDrain(paperId)
     // [B4-A R2 §2.5 #20/#23] drain 后复查该 tab 最新 IO（§4.3 #4：drain 兑现≠

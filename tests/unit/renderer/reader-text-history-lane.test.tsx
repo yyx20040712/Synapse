@@ -24,6 +24,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
+import {
+  configureReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeAnnotation, makeTab } from '../../utils/factories'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
@@ -48,6 +53,8 @@ import {
   takeAnnotationDraft
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { currentReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../../src/renderer/shared/history/text-history-echo'
 
 const PAPER = 'p-text-history-lane'
 const TARGET = { paperId: PAPER, kind: 'paper-note' } as const
@@ -90,9 +97,31 @@ function makeWorld(): {
     return ok
   }
   const ctl = new TextController(TARGET, '', {
-    persist: (v) => enqueueTabTask(PAPER, () => run('persist', v)),
-    persistRaw: (v) => run('persist', v),
-    historyWriteRaw: (v) => run('history', v),
+  persist: async (v, context) => {
+    const ok = await enqueueTabTask(PAPER, () => run('persist', v))
+    if (ok && currentReaderHistoryBackend() !== 'off' && context?.historyScope !== undefined && context.unitIds !== undefined) {
+      recordTextOrdinaryEcho(context.historyScope, context.unitIds, { id: 'persist-row', comment: v }, v)
+    }
+    return ok
+  },
+  persistRaw: async (v, context) => {
+    const ok = await run('persist', v)
+    if (currentReaderHistoryBackend() === 'off') return ok
+    const saved = { id: 'raw-row', comment: v }
+    if (ok && context?.historyScope !== undefined && context.unitIds !== undefined) {
+      recordTextOrdinaryEcho(context.historyScope, context.unitIds, saved, v)
+    }
+    return { ok, row: saved, echoUnits: context?.unitIds?.map((unit) => ({ unitId: unit.unitId })) }
+  },
+  historyWriteRaw: async (v, context) => {
+    const ok = await run('history', v)
+    if (currentReaderHistoryBackend() === 'off') return ok
+    const saved = { id: 'history-row', comment: v }
+    if (ok && context?.historyScope !== undefined && context.selectedUnitId !== undefined) {
+      recordTextReverseEcho(context.historyScope, context.selectedUnitId, context.direction, saved)
+    }
+    return { ok, row: saved }
+  },
     onChange: () => undefined
   })
   ctl.attach()
@@ -114,6 +143,9 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 beforeEach(() => {
+  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  setReaderHistoryWorkspaceId('ws-dual-mode')
+
   vi.useFakeTimers()
   vi.clearAllMocks()
   mocks.updateAnnotation.mockReset()
@@ -128,6 +160,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderHistoryBackendForTests()
+
   for (const ctl of created.splice(0)) ctl.dispose()
   act(() => {
     root?.unmount()

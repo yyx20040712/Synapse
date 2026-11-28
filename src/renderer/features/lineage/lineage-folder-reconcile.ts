@@ -123,14 +123,14 @@ export const lineageFolderReconcile = createFolderReconcile({
 })
 
 /** 事件接线（App 组合根挂载一次）；返回解绑。事件面不可用=无失效源，不抛 */
-export function bindLineageFolderEvents(): () => void {
+export function bindLineageFolderEvents(cb: () => void = () => lineageFolderReconcile.onStructureChanged()): () => void {
   const events = apiEvents as unknown as Record<string, ((cb: () => void) => () => void) | undefined>
   const offs: Array<() => void> = []
   for (const name of ['onFoldersChanged', 'onLineageChanged']) {
     const on = events[name]
     if (typeof on !== 'function') continue
     try {
-      const off = on(() => lineageFolderReconcile.onStructureChanged())
+      const off = on(cb)
       if (typeof off === 'function') offs.push(off)
     } catch {
       // 订阅面不可用（preload 未就绪）——无失效源

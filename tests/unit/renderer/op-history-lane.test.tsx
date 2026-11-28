@@ -59,6 +59,13 @@ import {
   stackDepth
 } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { canUndoText, clearAllTextHistory } from '../../../src/renderer/features/reader/state/reader-text-history'
+import { resetReaderTextSharedHistoryForTests } from '../../../src/renderer/features/reader/state/reader-text-shared-history'
+import {
+  configureReaderHistoryBackend,
+  currentReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { tabFlushError } from '../../../src/renderer/features/reader/state/reader-close-tab'
 import { finalizeTab } from '../../../src/renderer/features/reader/state/reader-save-coordinator'
 import { enqueueTabTask, laneDepth, laneDrain, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
@@ -80,6 +87,10 @@ let host: HTMLDivElement | null = null
 let editing: { annotation: Annotation; rect: AnnotationRect } | null = null
 
 beforeEach(() => {
+  const requested = process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' as const : 'off' as const
+  configureReaderHistoryBackend(requested)
+  setReaderHistoryWorkspaceId('ws-op-history-lane')
+  expect(currentReaderHistoryBackend()).toBe(requested)
   vi.useFakeTimers()
   vi.clearAllMocks()
   mocks.updateAnnotation.mockReset()
@@ -109,8 +120,10 @@ afterEach(() => {
   vi.useRealTimers()
   resetTabLanes()
   clearAllTextHistory()
+  resetReaderTextSharedHistoryForTests()
   clearStack(P)
   clearStack(Q)
+  resetReaderHistoryBackendForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
 })
 
@@ -312,6 +325,32 @@ describe('操作层 history 写的链位 —— 写经 popups-actions 入链（�
 })
 
 describe('批注宿主真实适配链（AnnotationPopups→reader.store.undo）', () => {
+  it('reader 裸预写使用 bound expected，不重取实时 store 快照', async () => {
+    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT !== 'reader') return
+    const actions = mountActions()
+    const boundRow = { ...A, comment: 'bound-a', updatedAt: 'bound-time' }
+    let captured: unknown
+    mocks.updateAnnotation.mockImplementationOnce((arg: { expected?: unknown }) => {
+      captured = arg.expected
+      return Promise.resolve({ ok: true, data: { ...A, comment: 'raw-b' } })
+    })
+    const result = await actions.autosaveCommentRaw(A, 'raw-b', {
+      direction: 'undo',
+      authorityEpochAtStart: 0,
+      workspaceId: 'ws-op-history-lane',
+      expectedRow: boundRow,
+      contentGeneration: 1,
+      historyScope: {
+        workspaceId: 'ws-op-history-lane',
+        domain: 'reader-text',
+        scopeId: [P, 'annotation-comment', A.id] as [string, string, string],
+        sessionGeneration: 1
+      }
+    })
+    expect(result).toMatchObject({ ok: true })
+    expect(captured).toMatchObject({ row: { comment: 'bound-a', updatedAt: 'bound-time' } })
+  })
+
   it('S1：窗内同标注输入并 blur——新值排在反向写之后落库；终态库=新值、显示=新值、零回写', async () => {
     const w = arrangeEditor()
     const undoing = useReaderStore.getState().undo()

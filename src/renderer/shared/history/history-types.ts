@@ -48,7 +48,8 @@ export interface HistoryRunPort<C, E> {
   admitCommand(): boolean
   inLane<T>(task: () => Promise<T>): Promise<T>
   selectAt: 'beforePrepare' | 'afterPrepare'
-  prepare(): Promise<HistoryOutcome<void>>
+  /** beforePrepare 时 run 传入 peek 返回的同一对象；afterPrepare 尚无选中项传 null。 */
+  prepare(selected: HistoryUnit<C> | null): Promise<HistoryOutcome<void>>
   execute(unit: HistoryUnit<C>, direction: HistoryDirection): Promise<HistoryOutcome<E>>
   /** 领域在回执后给出反向单元、延后正向输入和截断策略；run 不自行补默认结算。 */
   settlement(unit: HistoryUnit<C>, direction: HistoryDirection, outcome: AppliedHistoryOutcome<E>): HistorySettlement<C>

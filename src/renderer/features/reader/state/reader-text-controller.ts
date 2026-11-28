@@ -1,70 +1,12 @@
 /**
- * [B4-A R1 §3/§4.3] reader-text-controller —— 单个文本 target 的草稿控制器
- * （批注 comment 与总评 contentMd 共用；use-annotation-draft 的非 React 内核）。
+ * reader-text-controller —— 批注 comment 与总评 contentMd 共用的非 React 文本内核。
  *
- * ── 行为层 ──
- * - 单元边界驻 TextUnitMachine、值栈驻 reader-text-history 注册表、写串行驻
- *   per-tab lane；本件编排三者并持有显示值/保存态。
- * - 保存状态机（沿既有五态）：clean=显示值即已落库值；dirty=有待存；saving=写在
- *   途；saved/failed=最近一轮写成功/失败且期间无新输入。写在途时值回退到已落库
- *   值落 clean；在途期间值已变则结果不作废 dirty 并保证空闲计时在排（不丢写）。
- * - 写串行化：同 target 同时至多一笔在途；在途中再到期→重挂空闲计时。卸载后
- *   到达的写结果零状态迁移零重挂计时（防幽灵写——落库由链任务自身完成）。
- * - 文本 undo/redo（§3 文本 undo/redo 行、§2.5 #13-#17）：关闭当前单元（提交）
- *   → peek（条目身份）→ 复合链任务〔预 flush（命令起步时的待写值先落库；写失败
- *   即止，不弹栈不反向写）→ 反向写〕→ 成功才 settle 移栈（失败两栈不动）→ 采用
- *   反向值。同 target 请求排队不并发（§2.5 #13d）。
- * - [B4-A 回炉 R5] history 写=链任务，命令起步即入链占位（§4.3 链序=起步时已在
- *   链的任务 → history 写 → 其后入链的新单元/操作）：「history 请求前的 drain」由
- *   链位承载，不再 await laneDrain 后才入链——否则等待窗内入链的新值写排在反向写
- *   之前落库，被反向写覆盖。任务体内只调裸写体端口（persistRaw/historyWriteRaw
- *   ——单层入链契约，tab-write-lane 头注）；普通写路径（timer/blur/flush→persist，
- *   宿主适配器自入链）不变。
- * - [B4-A 回炉 R5] 命令在途期间的等值普通写不叠发：命令起步的待写值已由任务体内
- *   的预 flush 承载落库；同值普通写（blur/计时）若入链会排在反向写之后落库并
- *   覆盖反向值——改挂空闲计时，结果随命令任务兑现后按 lastSaved 判零写。
- * - [B4-A 回炉三 A] 操作层 history 命令的预 flush 同构（captureTextPreflush 共用：值
- *   捕获时点=命令起步；命令在途期间同款等值普通写抑制）——见 flushPendingRaw。
- * - [B4-A R2 审查 5] history 步在途窗内的单元提交延后入栈（§4.3 链序=history
- *   写 → 后续单元提交）：成功回执先按条目身份移栈，再把延后单元按序入栈——首个
- *   延后单元的 before 重基为反向写已落库值，入栈即清 future（§2.5 #16b/#17b）。
- *   仍在打开的单元由 rebase 改基线（显示值保留，后续落库调度不丢）；命令未执行/
- *   失败时延后单元按原 before 照常入栈（新编辑不归因于失败的命令）。选型=条目
- *   身份结算+回执后重基，不把提交做成链任务：普通写体由宿主适配器入链（tab-write-
- *   lane 单层入链契约——任务体内不得再入链），控制器无法跨回执占链；提交若做成链
- *   任务，其与回执续体的先后取决于微任务登记序，不是可依赖的契约。
- * - [B4-A 回炉三 A] 同款规则施于操作层恢复旧文（代际通知带恢复值）：操作层命令
- *   起步后有新输入→显示值保留、基线改指恢复值、落库调度不丢；另：文本层命令排队
- *   期间目标代际已被操作层推进→中止（不预 flush、不反向写——§3「防文本层把值改回
- *   旧分支」）。
- * - [B4-A 回炉 R5] 反向值采纳的宿主镜像带 persisted 标志：控制器只在命令起步后
- *   显示值未变时采纳反向值（窗内新输入保留显示值，落库调度不丢——§2.5 #16b）；
- *   宿主另持草稿时不得在回执前把反向值写进显示草稿（否则新输入被覆盖）。卸载后
- *   采纳照常通知——宿主草稿须与已落库的反向值一致。
- * - canUndo/canRedo 投影：存在未提交有效输入（打开单元）时 canUndo 为 true
- *   （关闭即提交→撤该单元）、canRedo 为 false；真正销毁 future 的时点仍是该
- *   单元提交。
- * - 外部值采用 syncExternal（load/合并/操作层恢复旧文）：不开新历史单元、不
- *   清 redo，只更新基线与保存态（§3 非输入回显行）；操作层代际变化经注册表
- *   订阅获知——丢弃在途打开单元。
- *
- * ── 接口层 ──
- * - export type TextSaveState / TextView / TextControllerPorts / RawPreflush
- * - export class TextController { attach/dispose/view/edit/compositionStart/
- *   compositionEnd/blur/flush/closeout/flushPendingRaw/undo/redo/syncExternal/
- *   restore }
- *
- * ── 架构层 ──
- * - 纯逻辑无 React 依赖；落库写经 ports 注入（宿主适配器负责经 per-tab lane
- *   串行——本件不直接 import window.api）。history 命令的复合链任务由本件入链，
- *   任务体内的预 flush/反向写经裸写体端口直调。
- * - [B4-A R2 审查 3] 冻结门两道同查：全局 quit 门（quit-closing-gate）+ 目标 tab
- *   关闭在途门（tab-closing-gate，按 target.paperId 寻址——他 tab 关闭不冻结本
- *   target）。闸点=用户命令入口（edit/undo/redo）；收口面（flush/closeout/blur/
- *   单元提交）不设闸——关闭流程自身的内部 flush 经收口面通行。
- * - [F-SLIMB4A-01 拆件] 契约类型驻 reader-text-controller-model（原名再导出）；复合
- *   链任务组成件（条目 peek/预 flush 捕获/入链任务体）驻 reader-text-history-task
- *   ——本件保留命令步状态机、在途抑制账与回执结算。
+ * 职责边界：
+ * - IME/空闲/粘贴单元边界在 reader-text-unit；契约类型在 controller-model。
+ * - off 档值栈在 reader-text-legacy-stack，reader 档共享栈/run 在
+ *   reader-text-shared-history 与 reader-text-run；复合链预 flush 在 history-task。
+ * - 本件保留值镜像、保存状态、冻结门、history 在途窗与回执采纳。
+ * - 输入/undo/redo 成功置 reader U；显式 finalize 才清 redo；关闭期拒绝新命令。
  */
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { tabWriteBlocked } from './tab-closing-gate'
@@ -78,6 +20,12 @@ import {
   type TextTargetEvent,
   type TextTargetKey
 } from './reader-text-history'
+import {
+  allocateSharedTextUnit,
+  readerTextHistoryRegistry,
+  readerTextHistoryScope,
+  type SharedTextUnitChanges
+} from './reader-text-shared-history'
 import { TextUnitMachine } from './reader-text-unit'
 import {
   captureTextPreflush,
@@ -85,22 +33,17 @@ import {
   peekTextCommand,
   type TextPreflushInput
 } from './reader-text-history-task'
-import type {
-  RawPreflush,
-  TextControllerPorts,
-  TextFlushOptions,
-  TextSaveState,
-  TextView
-} from './reader-text-controller-model'
+import { currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { runSharedTextHistory } from './reader-text-run'
+import {
+  captureTextHistoryCommandContext,
+  ordinaryTextHistoryContext
+} from './reader-text-ordinary-context'
+import { settleTextWrite } from './reader-text-write-settle'
+import type { RawPreflush, TextControllerPorts, TextFlushOptions, TextSaveState, TextView, TextHistoryCommandContext } from './reader-text-controller-model'
 
 // [F-SLIMB4A-01 拆件] 契约类型迁驻 reader-text-controller-model——原名再导出，既有导入面零改动
-export type {
-  RawPreflush,
-  TextControllerPorts,
-  TextFlushOptions,
-  TextSaveState,
-  TextView
-} from './reader-text-controller-model'
+export type { RawPreflush, TextControllerPorts, TextFlushOptions, TextSaveState, TextView, TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from './reader-text-controller-model'
 
 export class TextController {
   private value: string
@@ -115,8 +58,15 @@ export class TextController {
   private unsubscribe: () => void = () => undefined
   /** history 步在途（本 target）：其间的单元提交不入栈，延后到回执后按写链序落地 */
   private historyBusy = false
+  /** 在途共享命令的选中 unitId；延后单元尚未入栈时据此生成稳定台账键。 */
+  private historyPendingBase: string | null = null
   /** history 步在途窗内闭合单元的 before 值（时序） */
-  private deferredCommits: string[] = []
+  private deferredCommits: Array<{
+    before: string
+    after: string
+    unitId?: string
+    operationUnitId?: string
+  }> = []
   /** [回炉 R5] history 命令起步时的待写值（任务体内预 flush 的对象；null=无待写
    *  或在途普通写已承载落库） */
   private historyPending: string | null = null
@@ -141,13 +91,16 @@ export class TextController {
     this.value = initial
     this.lastSaved = initial
     this.machine = new TextUnitMachine({
-      onCommit: (before) => {
+      onCommit: (before, after) => {
         // 单元提交：恰 push 一个 past 项、清一次 future
         if (this.historyBusy) {
           // history 写在途：提交排在其后（§4.3）——回执时随 settle 重基入栈
-          this.deferredCommits.push(before)
+          const allocated = currentReaderHistoryBackend() === 'off'
+            ? undefined
+            : allocateSharedTextUnit(this.target)
+          this.deferredCommits.push({ before, after, ...allocated })
         } else {
-          pushTextCommit(this.target, before)
+          pushTextCommit(this.target, before, after)
         }
         this.emit()
       },
@@ -245,7 +198,7 @@ export class TextController {
       const settled = await inflight.catch(() => 'failed' as const)
       if (settled === 'failed' && options?.retryFailed === false) return this.state
     }
-    if (this.value !== this.lastSaved) return this.writeNow()
+    if (this.value !== this.lastSaved) return this.writeNow(options?.bypassStructureConflict)
     return this.state
   }
 
@@ -286,11 +239,11 @@ export class TextController {
 
   /** 文本 undo/redo：完整动作成功=true（排队不并发——同 target 逐个执行） */
   undo(): Promise<boolean> {
-    return this.queue('undo')
+    return this.queue('undo', captureTextHistoryCommandContext('undo', (direction) => this.ports.captureHistoryContext?.(direction), this.editSeq))
   }
 
   redo(): Promise<boolean> {
-    return this.queue('redo')
+    return this.queue('redo', captureTextHistoryCommandContext('redo', (direction) => this.ports.captureHistoryContext?.(direction), this.editSeq))
   }
 
   /** 外部值采用（load/合并/操作层恢复旧文）：不开历史单元不清 redo；
@@ -311,6 +264,15 @@ export class TextController {
     this.state = failed ? 'failed' : 'dirty'
     if (!failed) this.machine.schedule()
     this.emit()
+  }
+
+  /** 结构事件冻结：丢弃打开单元并取消计时；有未落库值时进入 failed。返回需保留的本地值。 */
+  freezeForStructure(): string | null {
+    this.machine.reset()
+    if (this.value === this.lastSaved) return null
+    this.state = 'failed'
+    this.emit()
+    return this.value
   }
 
   private onRegistry(e: TextTargetEvent): void {
@@ -353,7 +315,7 @@ export class TextController {
   }
 
   /** 立即派发写（空闲/blur/flush 共用）：已落库→零写；在途→重排空闲不并发 */
-  private writeNow(): Promise<TextSaveState> {
+  private writeNow(bypassStructureConflict?: boolean): Promise<TextSaveState> {
     const value = this.value
     if (value === this.lastSaved) return Promise.resolve(this.state)
     if (this.inflight !== null) {
@@ -370,7 +332,8 @@ export class TextController {
     }
     this.state = 'saving'
     this.emit()
-    const flight = this.ports.persist(value).then(
+    const context = ordinaryTextHistoryContext(this.target, value, this.editSeq, this.deferredCommits)
+    const flight = this.ports.persist(value, context, bypassStructureConflict).then(
       (ok) => this.settleWrite(value, ok),
       () => this.settleWrite(value, false)
     )
@@ -383,20 +346,20 @@ export class TextController {
   }
 
   private settleWrite(value: string, ok: boolean): TextSaveState {
-    if (ok) this.lastSaved = value
-    if (this.value === value) {
-      this.state = ok ? 'saved' : 'failed'
-    } else if (this.value === this.lastSaved) {
-      // 在途期间值已回退到已存值：无待存，落 clean 不重挂
-      this.state = 'clean'
-    } else {
-      // 保存期间又有输入→在途结果不作废 dirty；空闲计时可能已被回退分支撤除。
-      // 卸载后到达的写结果：账面照记（收口方读终态）但不重挂计时（防幽灵写）
-      this.state = 'dirty'
-      if (!this.disposed && !this.machine.armed()) this.machine.schedule()
-    }
+    const settled = settleTextWrite(
+      {
+        currentValue: this.value,
+        lastSaved: this.lastSaved,
+        disposed: this.disposed,
+        machine: this.machine
+      },
+      value,
+      ok
+    )
+    this.lastSaved = settled.lastSaved
+    this.state = settled.state
     this.emit()
-    return this.state
+    return settled.state
   }
 
   /** 在途 history 命令（文本层/操作层）的预 flush 对象=当前值时返回其兑现句柄；无命中=null */
@@ -407,27 +370,28 @@ export class TextController {
 
   /** 预 flush 捕获的起步快照（控制器状态→reader-text-history-task 显式入参；同步
    *  读取——与原内联实现同刻） */
-  private preflushInput(): TextPreflushInput {
+  private preflushInput(commandContext?: TextHistoryCommandContext): TextPreflushInput {
     return {
       inflight: this.inflight,
       value: this.value,
       lastSaved: this.lastSaved,
       reschedule: () => this.machine.schedule(),
-      persistRaw: (value) => this.ports.persistRaw(value),
+      persistRaw: (value, runtimeContext) => this.ports.persistRaw(value, runtimeContext ?? commandContext),
+      commandContext,
       settle: (value, ok) => this.settleWrite(value, ok)
     }
   }
 
-  private queue(direction: 'undo' | 'redo'): Promise<boolean> {
+  private queue(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext): Promise<boolean> {
     const next = this.historyTail.then(
-      () => this.step(direction),
-      () => this.step(direction)
+      () => currentReaderHistoryBackend() === 'off' ? this.step(direction, commandContext) : this.sharedStep(direction, commandContext),
+      () => currentReaderHistoryBackend() === 'off' ? this.step(direction, commandContext) : this.sharedStep(direction, commandContext)
     )
     this.historyTail = next.catch(() => false)
     return next
   }
 
-  private async step(direction: 'undo' | 'redo'): Promise<boolean> {
+  private async step(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext): Promise<boolean> {
     // 冻结期拒绝（栈与值不变）：全局 quit 门 + 目标 tab 关闭在途（入口与排队项
     // 起步各查一次——§2.5 #12）
     if (quitWriteBlocked() || tabWriteBlocked(this.target.paperId)) return false
@@ -444,7 +408,7 @@ export class TextController {
     const base = this.value
     const generationAtStart = this.generation
     // [回炉 R5] 起步时的预 flush 捕获（captureTextPreflush——操作层 history 命令同口径）
-    const { pending, run } = captureTextPreflush(this.preflushInput())
+    const { pending, run } = captureTextPreflush(this.preflushInput(commandContext))
     this.historyPending = pending
     // history 步在途：其间的单元提交延后入栈（§4.3——history 写 → 后续单元提交）
     this.historyBusy = true
@@ -453,14 +417,15 @@ export class TextController {
         paperId: this.target.paperId,
         isGenerationCurrent: () => this.generation === generationAtStart,
         run,
-        reverseWrite: () => this.ports.historyWriteRaw(expected)
+        reverseWrite: (context) => this.ports.historyWriteRaw(expected, context),
+        context: commandContext
       })
       this.historyFlight = flight
       if (!(await flight)) return false // 失败两栈不动
       // 成功才移栈（按条目身份）；在途窗内闭合的延后单元在移栈后重基入栈
       const deferred = this.deferredCommits
       this.deferredCommits = []
-      command.settle(base, deferred)
+      command.settle(base, deferred.map((commit) => commit.before))
       // [B4-A R2 §2.5 #16/#17] 文本 undo/redo 成功=新编辑事件：U=1（清账只归
       // finalize——idle-flush 不动 U）
       this.ports.onUserEdit?.()
@@ -490,6 +455,65 @@ export class TextController {
       this.historyFlight = null
       // 命令未执行/失败路径：在途窗内闭合的单元按原 before 照常入栈（不重基——
       // 反向写未落库；新编辑不归因于失败的命令）
+      const leftover = this.deferredCommits
+      this.deferredCommits = []
+      pushTextCommits(this.target, leftover)
+      this.emit()
+    }
+  }
+
+  private async sharedStep(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext): Promise<boolean> {
+    if (quitWriteBlocked() || tabWriteBlocked(this.target.paperId)) return false
+    this.machine.close()
+    const base = this.value
+    const generationAtStart = this.generation
+    // pending 是 preflush 可立即承载的快照；pendingAtStart 是命令起步内容端态，
+    // 即使已有较早 inflight，也为后续补裸预写提供确证证据。
+    const pendingAtStart = this.value !== this.lastSaved ? this.value : null
+    const { pending, run } = captureTextPreflush(this.preflushInput(commandContext))
+    this.historyPending = pending
+    this.historyBusy = true
+    try {
+      const sharedFlight = runSharedTextHistory({
+        target: this.target, direction, generationAtStart,
+        isGenerationCurrent: () => this.generation === generationAtStart,
+        preflush: (_selected, context) => run(context),
+        reverseWrite: (expected: string, context?: TextHistoryCommandContext) => this.ports.historyWriteRaw(expected, context),
+        barePrefill: (value: string, context: TextHistoryCommandContext) => this.ports.persistRaw(value, context),
+        commandContext,
+        valueAtStart: base,
+        pendingAtStart,
+        pendingCommits: () => this.deferredCommits
+      })
+      const selectedBeforeFlight = readerTextHistoryRegistry
+        .lookup<SharedTextUnitChanges>(readerTextHistoryScope(this.target))
+        ?.peek(direction)
+      this.historyPendingBase = selectedBeforeFlight?.unitId ?? null
+      this.historyFlight = sharedFlight.then((outcome) => outcome.status === 'applied')
+      const outcome = await sharedFlight
+      if (outcome.status !== 'applied') return false
+      const expected = outcome.echo.value
+      const deferred = this.deferredCommits
+      this.deferredCommits = []
+      this.ports.onUserEdit?.()
+      this.lastSaved = expected
+      if (this.value === base) {
+        this.value = expected
+        this.ports.mirror?.(expected, this.target, true)
+        this.state = 'saved'
+      } else {
+        if (deferred.length === 0) this.machine.rebase(expected)
+        this.state = 'dirty'
+        if (!this.disposed && !this.machine.armed()) this.machine.schedule()
+      }
+      if (this.disposed) return true
+      this.emit()
+      return true
+    } finally {
+      this.historyBusy = false
+      this.historyPendingBase = null
+      this.historyPending = null
+      this.historyFlight = null
       const leftover = this.deferredCommits
       this.deferredCommits = []
       pushTextCommits(this.target, leftover)

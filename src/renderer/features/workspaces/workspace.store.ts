@@ -39,6 +39,7 @@ import { create } from 'zustand'
 import { api, ApiClientError, unwrap } from '../../api/client'
 import type { WorkspaceItem } from '@shared/ipc/schemas'
 import { DEFAULT_WS_ID, DEFAULT_WS_NAME } from '@shared/constants'
+import { setReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 
 /** dirty 确认文案（[B4-A R2 §2.5 #38]「先保存全部修改再切换」——弃改语义退役） */
 export const SWITCH_DIRTY_TEXT = '有未落库修改，切换前将先保存全部修改。确认切换？'
@@ -115,6 +116,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       try {
         const { items, currentId } = await unwrap(api.workspaces.list({}))
         if (seq !== loadSeq) return
+        setReaderHistoryWorkspaceId(currentId)
         set({ items, currentId, loading: false })
       } catch (e) {
         if (seq !== loadSeq) return

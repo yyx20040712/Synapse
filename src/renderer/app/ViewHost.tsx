@@ -31,6 +31,7 @@ export interface ViewHostProps {
   changeView: (next: ViewId) => void
   quitDirty: boolean
   guideHidden: boolean
+  snapshotImportBlocked?: () => boolean
 }
 
 export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Element {
@@ -43,7 +44,7 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
             <ReaderPage />
           </Suspense>
         )}
-        {props.view === 'settings' && <SettingsPage />}
+        {props.view === 'settings' && <SettingsPage snapshotImportBlocked={props.snapshotImportBlocked} />}
         {props.view === 'lineage' && <LineagePage />}
         {props.view === 'workspaces' && (
           <WorkspacesPage

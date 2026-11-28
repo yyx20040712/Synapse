@@ -16,26 +16,40 @@
  *   「本控制器/本件」仍指 reader-text-controller（指代不变）。
  */
 import type { TextTargetKey } from './reader-text-history'
+import type {
+  TextHistoryCommandContext,
+  TextRawWriteResult
+} from '../../../shared/history/text-history-command-context'
+export type { TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from '../../../shared/history/text-history-command-context'
+export { normalizeTextRawWriteResult } from '../../../shared/history/text-history-command-context'
 
 export type TextSaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed'
 
+/**
+ * 命令起步时捕获的反向写上下文。expectedRow 的领域类型归宿主（总评=Note、
+ * 批注=Annotation）；控制器只负责不可变透传。
+ */
 /** flush 收口选项；缺省保持既有收口语义（在途失败后值仍待写则重试） */
 export interface TextFlushOptions {
   /** false=finalize 等待到失败后保留失败终态，不在同一次 flush 内自动重试 */
   retryFailed?: boolean
+  /** 显式定稿允许总评使用已取得的权威基线重试。 */
+  bypassStructureConflict?: boolean
 }
 
 export interface TextControllerPorts {
   /** 落库写（单元/blur/flush 的普通写路径）：true=该值已在库。写体由宿主适配器
    *  经 per-tab lane 自行入链（控制器在链外调用） */
-  persist(value: string): Promise<boolean>
+  persist(value: string, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
   /** [B4-A 回炉 R5] 裸预 flush 写：true=该值已在库。仅供链任务体内直调——单层入链
    *  契约：不自行入链、直调 API 写（任务体内再入链=循环等待，命令永久挂起且该 tab
    *  写链堵死）；调用方=本控制器的 history 链任务或操作层 history 命令的复合链任务 */
-  persistRaw(value: string): Promise<boolean>
+  persistRaw(value: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 裸反向写（文本 undo/redo）：契约同 persistRaw——仅供控制器
    *  链任务体内直调，不自行入链 */
-  historyWriteRaw(value: string): Promise<boolean>
+  historyWriteRaw(value: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** reader 档反向命令的起步快照；off/不需要宿主上下文时可缺席 */
+  captureHistoryContext?(direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** 显示值采用镜像（宿主另持草稿态时同步写回——notes 总评；key=本控制器的
    *  target：宿主回调按 key 寻址，不读渲染帧闭包——离场篇的收口写不落新篇）。
    *  persisted=false：用户新输入——宿主按未落库草稿保留（打未保存标记），不应用
@@ -63,7 +77,7 @@ export interface TextView {
 /** [B4-A 回炉三 A] 操作层 history 命令的预 flush（命令起步时经 flushPendingRaw 取得） */
 export interface RawPreflush {
   /** 裸预 flush 体——调用方链任务体内直调（不自行入链）；true=预 flush 成功 */
-  run(): Promise<boolean>
+  run(): Promise<TextRawWriteResult>
   /** 命令终结时调用（成功/失败/中止同）：解除等值普通写抑制 */
   release(): void
 }

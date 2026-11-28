@@ -20,6 +20,13 @@ import {
   peekTextUndo
 } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { laneDrain, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { textHistoryEchoLedger } from '../../../src/renderer/shared/history/text-history-echo'
+import {
+  configureReaderHistoryBackend,
+  currentReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 
 const PAPER = 'p-text-race'
 const TARGET = { paperId: PAPER, kind: 'paper-note' } as const
@@ -51,11 +58,24 @@ function makeController(stub: Partial<Stub>): {
 } {
   let persist = 0
   let history = 0
+  const reader = currentReaderHistoryBackend() !== 'off'
   const ctl = new TextController(TARGET, '', {
-    persist: () => (stub.persist ?? (() => Promise.resolve(true)))(++persist),
+    persist: async (value, context) => {
+      const ok = await (stub.persist ?? (async () => true))(++persist)
+      if (ok && context?.historyScope !== undefined && context.unitIds !== undefined) {
+        textHistoryEchoLedger.echoUnits(context.historyScope, context.unitIds, { id: `row-${persist}`, paperId: PAPER }, value)
+      }
+      return ok
+    },
     // [B4-A 回炉 R5 fixture migration] 裸写体端口必选：夹具写体本就不入链，同一桩兼作裸通道
-    persistRaw: () => (stub.persist ?? (() => Promise.resolve(true)))(++persist),
-    historyWriteRaw: () => (stub.historyWrite ?? (() => Promise.resolve(true)))(++history),
+    persistRaw: async (_value, context) => {
+      const ok = await (stub.persist ?? (async () => true))(++persist)
+      return reader ? { ok, row: { id: `row-${persist}`, paperId: PAPER }, echoUnits: context?.unitIds?.map((unit) => ({ unitId: unit.unitId })) } : ok
+    },
+    historyWriteRaw: async () => {
+      const ok = await (stub.historyWrite ?? (async () => true))(++history)
+      return reader ? { ok, row: { id: `row-history-${history}`, paperId: PAPER } } : ok
+    },
     onChange: () => undefined
   })
   ctl.attach()
@@ -65,6 +85,9 @@ function makeController(stub: Partial<Stub>): {
 let ctl: TextController | null = null
 
 beforeEach(() => {
+  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  setReaderHistoryWorkspaceId('ws-dual-mode')
+
   resetTabLanes()
   clearAllTextHistory()
 })
@@ -74,6 +97,7 @@ afterEach(() => {
   ctl = null
   resetTabLanes()
   clearAllTextHistory()
+  resetReaderHistoryBackendForTests()
 })
 
 describe('文本 history 在途窗内的单元提交 —— 条目身份结算+回执后重基（§4.3/§2.5 #16b/#17b）', () => {
@@ -243,5 +267,20 @@ describe('flush 在途失败后的重试边界 —— 非定稿默认兼容，�
     expect(await finalizeFlush).toBe('failed')
     expect(w.persistCalls()).toBe(1)
     expect(w.ctl.view().saveState).toBe('failed')
+  })
+})
+
+describe('reader 档文本真实往返', () => {
+  it('总评 undo 后 redo 恢复命令起步值，不产生空串', async () => {
+    configureReaderHistoryBackend('reader')
+    setReaderHistoryWorkspaceId('ws-text-race')
+    const w = makeController({})
+    ctl = w.ctl
+    ctl.edit('a')
+    await ctl.flush()
+    expect(await ctl.undo()).toBe(true)
+    expect(ctl.view().comment).toBe('')
+    expect(await ctl.redo()).toBe(true)
+    expect(ctl.view().comment).toBe('a')
   })
 })

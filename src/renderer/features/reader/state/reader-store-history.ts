@@ -31,6 +31,25 @@ export function createReaderOpHistory(set: StoreSet, get: StoreGet): {
   /** undo/redo 共用收口：返回完整动作成功（PDF 未 ready 即拒——§2.5 #12） */
   applyOpHistory(direction: 'undo' | 'redo'): Promise<boolean>
 } {
+  function applyResult(paperId: string, act: OpApply): void {
+    const { tabs } = get()
+    const tab = tabs[paperId]
+    // 期间 tab 被关：DB 已撤销/重做，列表随重开对齐，不追写已删 TabState
+    if (tab === undefined) return
+    const next =
+      act.type === 'remove'
+        ? tab.annotations.filter((x) => x.id !== act.id)
+        : tab.annotations.some((x) => x.id === act.annotation.id)
+          ? tab.annotations.map((x) => x.id === act.annotation.id ? act.annotation : x)
+          : [...tab.annotations, act.annotation]
+    set({
+      tabs: {
+        ...tabs,
+        [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
+      }
+    })
+  }
+
   // 操作层 undo/redo 共用收口（paperId await 前捕获——期间切 tab 不误落）：
   // 执行（起步入链复合任务〔裸预 flush→反向写〕+settle+代际失效在 commands）→ store 同步 →
   // 失败 toast；返回完整动作成功
@@ -40,8 +59,14 @@ export function createReaderOpHistory(set: StoreSet, get: StoreGet): {
     // §2.5 #12 no-op 判据：PDF 未 ready（tab 缺席/loading/error）不触历史命令
     if (paperId === null || before.tabs[paperId]?.status !== 'ready') return false
     let outcome: OpHistoryOutcome
+    let appliedInLane = false
+    const applyInLane = (result: OpHistoryOutcome): void => {
+      if (!result.done) return
+      applyResult(paperId, result.apply)
+      appliedInLane = true
+    }
     try {
-      outcome = direction === 'undo' ? await undoTabOperations(paperId) : await redoTabOperations(paperId)
+      outcome = direction === 'undo' ? await undoTabOperations(paperId, applyInLane) : await redoTabOperations(paperId, applyInLane)
     } catch (e) {
       // 模块层已捕获 api 面；此处兜底模块自身的意外编程错误
       console.error('[reader.store] 操作历史异常', e)
@@ -55,24 +80,7 @@ export function createReaderOpHistory(set: StoreSet, get: StoreGet): {
       }
       return false
     }
-    const { tabs } = get()
-    const tab = tabs[paperId]
-    // 期间 tab 被关：DB 已撤销/重做，列表随重开对齐，不追写已删 TabState
-    if (tab === undefined) return true
-    const act: OpApply = outcome.apply
-    const next =
-      act.type === 'remove'
-        ? tab.annotations.filter((x) => x.id !== act.id)
-        : tab.annotations.some((x) => x.id === act.annotation.id)
-          ? tab.annotations.map((x) => x.id === act.annotation.id ? act.annotation : x)
-          : [...tab.annotations, act.annotation]
-    // [B4-A R2 §2.5 #16/#17] undo/redo 成功=新编辑事件：U=1、revision++
-    set({
-      tabs: {
-        ...tabs,
-        [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
-      }
-    })
+    if (!appliedInLane) applyResult(paperId, outcome.apply)
     return true
   }
 

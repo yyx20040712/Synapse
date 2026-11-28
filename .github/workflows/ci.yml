@@ -73,6 +73,12 @@ jobs:
       - name: 构建（electron-vite build）
         run: npm run build
 
+      - name: reader-text e2e（SYNAPSE_UNDO_ROLLOUT=off 回滚门）
+        run: npx playwright test tests/e2e/reader-text.spec.ts --project=app
+        env:
+          CI: 'true'
+          SYNAPSE_UNDO_ROLLOUT: 'off'
+
       - name: 首屏 chunk 边界检查（pdfjs 不入入口 chunk——INV-184）
         run: node scripts/check-first-screen-chunk.mjs
 

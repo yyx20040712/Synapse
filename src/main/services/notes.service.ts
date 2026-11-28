@@ -23,12 +23,13 @@
  */
 import type { ApiHandlers } from '../../shared/ipc/api-surface'
 import type { Repos } from '../db/repos'
+import { guardNoteUpsert } from './reader-write-guard'
 import { DomainError } from './shared/domain-error'
 
 /** 域错误：save 的"文献不存在"与 remove 的"笔记不存在"载体 */
 class NotesDomainError extends DomainError {}
 
-export function createNotesService(deps: { repos: Repos }): ApiHandlers['notes'] {
+export function createNotesService(deps: { repos: Repos; currentWorkspaceId?: () => string }): ApiHandlers['notes'] {
   const { papers, notes } = deps.repos
 
   return {
@@ -37,6 +38,9 @@ export function createNotesService(deps: { repos: Repos }): ApiHandlers['notes']
     },
 
     async save(req) {
+      if (req.expected !== undefined) {
+        return guardNoteUpsert(deps, req.expected, req.paperId, () => notes.upsert(req))
+      }
       if (papers.findById(req.paperId) === null) {
         throw new NotesDomainError('NOT_FOUND', `文献不存在：${req.paperId}`)
       }

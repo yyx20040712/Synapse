@@ -48,6 +48,13 @@ import {
   touchCommentEditAfter
 } from '../state/annotation-undo'
 import { invalidateAnnotationText } from '../state/reader-history-commands'
+import { annotationWriteExpectation } from '../state/annotation-write-expected'
+import { currentReaderAuthorityEpoch, currentReaderHistoryBackend, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import {
+  normalizeTextRawWriteResult,
+  type TextHistoryCommandContext,
+  type TextRawWriteResult
+} from '../../../shared/history/text-history-command-context'
 import { useReaderStore } from '../state/reader.store'
 import {
   annotationDraftSaved,
@@ -61,6 +68,7 @@ import {
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import type { Annotation } from '@shared/models/annotation'
+import { recordTextOrdinaryEcho } from '../../../shared/history/text-history-echo'
 
 const UPDATE_FAILED = '标注保存失败'
 /** [B4-A 回炉三 B] 文本 undo/redo 反向写失败（总评宿主 ReaderNotesPanel 同形文案） */
@@ -71,20 +79,22 @@ const DELETE_CONFIRM = '删除这条标注？'
 /** busy 族动作（AnnotationPopups JSX 接线消费） */
 export interface AnnotationPopupActions {
   /** 文本单元写（控制器 persist 端口——timer/blur/flush 在链外调用，本件入链一次） */
-  autosaveComment(a: Annotation, comment: string): Promise<boolean>
+  autosaveComment(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<boolean>
   /** [B4-A 回炉 R5] 文本单元写裸体（控制器 persistRaw 端口——history 命令的预
    *  flush）：仅供控制器链任务体内直调，不自行入链（单层入链契约） */
-  autosaveCommentRaw(a: Annotation, comment: string): Promise<boolean>
+  autosaveCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器 historyWriteRaw 端口）：仅供
    *  控制器链任务体内直调，不自行入链；免会话——不新建操作项 */
-  writeCommentRaw(a: Annotation, comment: string): Promise<boolean>
+  writeCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   deleteAnnotation(a: Annotation): void
+  /** undo/redo 起步捕获当前语义端态；历史 scope/unit 由共享链补齐 */
+  commentHistoryContext(a: Annotation, direction: 'undo' | 'redo'): TextHistoryCommandContext
   /** 终止批注编辑合并会话（编辑器 blur——其后新输入开新操作项） */
   endEditSession(paperId: string): void
 }
 
 /** 文本写记账方式：session=建/推进合并会话条目；touch=仅推进最近一条的 after */
-type WriteTrack = 'session' | 'touch'
+type WriteTrack = 'session' | 'raw' | 'touch'
 
 export function useAnnotationPopupActions(args: {
   busy: boolean
@@ -109,67 +119,159 @@ export function useAnnotationPopupActions(args: {
     return { ...a, comment: storeAnnotationComment(a) ?? a.comment }
   }
 
+  /** reader 反向写必须携带确证历史端态；off 保留旧 undefined 端口兼容。 */
+  function reverseExpectedRow(
+    a: Annotation,
+    context?: TextHistoryCommandContext
+  ): { ok: boolean; row: Annotation | null } {
+    if (currentReaderHistoryBackend() === 'off') return { ok: true, row: null }
+    const row = context?.expectedRow
+    if (
+      context === undefined ||
+      context.workspaceId !== currentReaderHistoryWorkspaceId() ||
+      context.authorityEpochAtStart !== currentReaderAuthorityEpoch() ||
+      typeof row !== 'object' ||
+      row === null ||
+      (row as Annotation).id !== a.id ||
+      (row as Annotation).paperId !== a.paperId
+    ) return { ok: false, row: null }
+    return { ok: true, row: row as Annotation }
+  }
+
+  /** 等值短路必须核对同一受保护端态；updatedAt 是独立刷新字段。 */
+  function sameProtectedAnnotation(expected: Annotation, current: Annotation | null): boolean {
+    if (current === null) return false
+    const strip = (row: Annotation): Omit<Annotation, 'updatedAt'> => {
+      const { updatedAt: _updatedAt, ...rest } = row
+      void _updatedAt
+      return rest
+    }
+    return JSON.stringify(strip(expected)) === JSON.stringify(strip(current))
+  }
+
+  /** reader 裸预写只接受命令起步透传的 bound expected；无历史 scope 的 off/op 旧路保持实时基线。 */
+  function rawExpectedRow(a: Annotation, context?: TextHistoryCommandContext): { ok: boolean; row: Annotation | null } {
+    if (currentReaderHistoryBackend() === 'off' || context?.historyScope === undefined) {
+      return { ok: true, row: null }
+    }
+    const row = context.expectedRow
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      (row as Annotation).id !== a.id ||
+      (row as Annotation).paperId !== a.paperId
+    ) return { ok: false, row: null }
+    return { ok: true, row: row as Annotation }
+  }
+
+  /** off 档保持旧 boolean；reader 档裸写回执必须携带真实 Annotation 行。 */
+  function writeResult(ok: boolean, row: Annotation | null = null): TextRawWriteResult {
+    return currentReaderHistoryBackend() === 'off' ? ok : { ok, row }
+  }
+
   /** 链任务写体（save/autosave/raw 共用）：运行时复判存活+值，真实结果返回 */
-  async function writeTask(a: Annotation, comment: string, gen: number, track: WriteTrack): Promise<boolean> {
+  async function writeTask(
+    a: Annotation,
+    comment: string,
+    gen: number,
+    track: WriteTrack,
+    context?: TextHistoryCommandContext
+  ): Promise<TextRawWriteResult> {
     setBusy(true)
     try {
       // 运行时复判存活：排队期间目标已删（墓碑/代际变）→判废零写
-      if (!isAnnotationWriteLive(a.id, gen)) return false
+      if (!isAnnotationWriteLive(a.id, gen)) return writeResult(false)
+      const reverse = track === 'touch'
+      const protectedRow = reverse ? reverseExpectedRow(a, context) : { ok: true, row: null as Annotation | null }
+      if (!protectedRow.ok) {
+        if (reverse) showToast(REVERSE_WRITE_FAILED, 'error')
+        return writeResult(false)
+      }
       // 值复判（链任务运行时——排队期间前序写可能已落同值）：lastPersisted 命中
       // **AND** store 现值等值（双证）→真实结果=已落库，true 零冗余重写
       const persisted = lastPersistedRef.current
       if (persisted !== null && persisted.id === a.id && persisted.comment === comment && storeAnnotationComment(a) === comment) {
-        return true
+        const echoRow = useReaderStore.getState().tabs?.[a.paperId]?.annotations?.find((item) => item.id === a.id) ?? null
+        if (reverse && currentReaderHistoryBackend() !== 'off' && !sameProtectedAnnotation(protectedRow.row as Annotation, echoRow)) {
+          showToast(REVERSE_WRITE_FAILED, 'error')
+          return writeResult(false)
+        }
+        if (track !== 'touch' && context?.historyScope !== undefined && context.unitIds !== undefined) {
+          recordTextOrdinaryEcho(context.historyScope, context.unitIds, echoRow, comment)
+        }
+        return writeResult(true, echoRow)
       }
       const next: Annotation = { ...a, comment, updatedAt: new Date().toISOString() }
       // 写前快照须先于 store 回写取（comment-edit 的 before=本次写前的标注现值）
       const before = beforeSnapshot(a)
-      const saved = await unwrap(api.reader.updateAnnotation({ annotation: next }))
+      const rawBound = track === 'raw' ? rawExpectedRow(a, context) : { ok: true, row: null as Annotation | null }
+      if (!rawBound.ok) return writeResult(false)
+      const expectedRow = reverse
+        ? protectedRow.row
+        : rawBound.row ?? before
+      const saved = await unwrap(api.reader.updateAnnotation({
+        annotation: next,
+        expected: annotationWriteExpectation(a.paperId, a.id, expectedRow as Annotation | null)
+      }))
       // W2：迟到写判废——删除发起后代际已变，零 store 同步零记账（防复活）
-      if (!isAnnotationWriteLive(a.id, gen)) return false
+      if (!isAnnotationWriteLive(a.id, gen)) return writeResult(false)
       // 回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 paperId 寻址）
       useReaderStore.getState().updateAnnotation(saved)
-      if (track === 'session') {
+      const coveredUnits = track === 'touch'
+        ? []
+        : context?.unitIds?.filter((unit) => unit.afterText === comment) ?? []
+      if (track !== 'touch' && context?.historyScope !== undefined) {
+        recordTextOrdinaryEcho(context.historyScope, coveredUnits, saved, comment)
+      }
+      if (track !== 'touch') {
         // comment-edit 条目随落库建立/推进；U/revision 已在输入刻置位（控制器
         // onUserEdit），写回不递增 revision
-        recordCommentEdit(a.paperId, before, saved)
-      } else touchCommentEditAfter(a.paperId, a.id, saved)
+        recordCommentEdit(a.paperId, before, saved, context?.operationUnitId)
+      } else touchCommentEditAfter(a.paperId, a.id, saved, context?.operationUnitId)
       // W3：成功等值清注册表条目（后台立存落库后不留过期恢复面）
       annotationDraftSaved(a.id, comment)
       useReaderStore.getState().clearTabDirty(a.paperId)
       lastPersistedRef.current = { id: a.id, comment }
-      return true
+      return track === 'touch'
+        ? writeResult(true, saved)
+        : currentReaderHistoryBackend() === 'off'
+          ? writeResult(true, saved)
+          : { ok: true, row: saved, echoUnits: coveredUnits.map((unit) => ({ unitId: unit.unitId })) }
     } catch (e) {
       // 保存失败：tab IO 错误旗标置位（TABS-03 两写面之一）。反向写（touch）失败不置位：
       // 反向值不本地应用、无未落库修改可重试（notes.store.historyWriteNow「有待写才置」同义）
       if (track !== 'touch') useReaderStore.getState().markTabDirty(a.paperId)
       showToast(track === 'touch' ? REVERSE_WRITE_FAILED : e instanceof ApiClientError ? e.message : UPDATE_FAILED, 'error')
-      return false
+      return writeResult(false)
     } finally {
       setBusy(false)
     }
   }
 
   /** 文本单元写：链任务+运行时复判，不收层不 onChanged */
-  function autosaveComment(a: Annotation, comment: string): Promise<boolean> {
+  function autosaveComment(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<boolean> {
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
-    return enqueueTabTask(a.paperId, () => writeTask(a, comment, gen, 'session'))
+    return enqueueTabTask(a.paperId, async () => normalizeTextRawWriteResult(await writeTask(a, comment, gen, 'session', context)).ok)
   }
 
   /** 文本单元写裸体（控制器 history 复合任务体内直调——[回炉 R5]）：运行时复判同上 */
-  function autosaveCommentRaw(a: Annotation, comment: string): Promise<boolean> {
+  function autosaveCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> {
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
-    return writeTask(a, comment, gen, 'session')
+    return writeTask(a, comment, gen, 'raw', context)
   }
 
   /** 文本反向写裸体（undo/redo 通道——控制器 history 复合任务体内直调，[回炉 R5]）：
    *  落库；该标注最近一条 comment-edit 仅推进 after */
-  function writeCommentRaw(a: Annotation, comment: string): Promise<boolean> {
+  function writeCommentRaw(
+    a: Annotation,
+    comment: string,
+    context?: TextHistoryCommandContext
+  ): Promise<TextRawWriteResult> {
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
-    return writeTask(a, comment, gen, 'touch')
+    return writeTask(a, comment, gen, 'touch', context)
   }
 
   /** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。 */
@@ -186,7 +288,10 @@ export function useAnnotationPopupActions(args: {
     await enqueueTabTask(a.paperId, async () => {
       setBusy(true)
       try {
-        await unwrap(api.reader.deleteAnnotation({ annotationId: a.id }))
+        await unwrap(api.reader.deleteAnnotation({
+          annotationId: a.id,
+          expected: annotationWriteExpectation(a.paperId, a.id, deleted)
+        }))
         // R7：删除成功打墓碑——save 拒入/take 恒 null/写全判废
         markAnnotationDeleted(a.id)
         // 删除回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 id 定位）
@@ -214,6 +319,15 @@ export function useAnnotationPopupActions(args: {
   }
 
   return {
+    commentHistoryContext(a, direction) {
+      return {
+        direction,
+        authorityEpochAtStart: currentReaderAuthorityEpoch(),
+        workspaceId: currentReaderHistoryWorkspaceId(),
+        expectedRow: beforeSnapshot(a),
+        contentGeneration: 0
+      }
+    },
     autosaveComment,
     autosaveCommentRaw,
     writeCommentRaw,

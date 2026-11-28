@@ -14,10 +14,16 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
+import {
+  configureReaderHistoryBackend,
+  resetReaderHistoryBackendForTests,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub, toastSpy } from '../../utils/api-client-mock'
 import { makeAnnotation } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import type * as annotationUndoModule from '../../../src/renderer/features/reader/state/annotation-undo'
+import { clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
 import { ApiClientError } from '../../../src/renderer/api/client'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
@@ -69,7 +75,9 @@ vi.mock('../../../src/renderer/features/reader/state/annotation-undo', async (im
   const real = await importOriginal<typeof annotationUndoModule>()
   return {
     ...real,
-    clearStack: vi.fn(),
+    clearStack: (...args: Parameters<typeof real.clearStack>) => {
+      real.clearStack(...args)
+    },
     pushUndo: (...args: Parameters<typeof real.pushUndo>) => {
       mocks.pushUndo(...args)
       return real.pushUndo(...args)
@@ -91,6 +99,10 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 beforeEach(() => {
+  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  setReaderHistoryWorkspaceId('ws-dual-mode')
+  clearStack('paper-1')
+
   vi.useFakeTimers()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
   host = document.createElement('div')
@@ -99,6 +111,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderHistoryBackendForTests()
+
   act(() => {
     root?.unmount()
   })

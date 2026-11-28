@@ -58,6 +58,8 @@ import {
 } from './annotation-undo'
 import { bumpTextGeneration, type TextTargetKey } from './reader-text-history'
 import type { RawPreflush } from './reader-text-controller'
+import { currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { runSharedOpHistory } from './reader-op-run'
 
 export type OpHistoryFailReason = 'empty' | 'busy' | 'write-failed' | 'api-failed'
 
@@ -123,11 +125,26 @@ async function executeRedo(paperId: string, entry: ReaderOperationEntry): Promis
   return r.ok ? { type: 'upsert', annotation: r.data } : null
 }
 
-async function runOpHistory(paperId: string, direction: 'undo' | 'redo'): Promise<OpHistoryOutcome> {
+async function runOpHistory(
+  paperId: string,
+  direction: 'undo' | 'redo',
+  applyToStore?: (outcome: OpHistoryOutcome) => void
+): Promise<OpHistoryOutcome> {
   // 排队项起步时冻结期已到：拒绝（栈不变零 api）
   if (quitWriteBlocked() || tabWriteBlocked(paperId)) return { done: false, reason: 'busy' }
   opRunning.set(paperId, (opRunning.get(paperId) ?? 0) + 1)
   notifyReaderCommandState(paperId)
+  if (currentReaderHistoryBackend() !== 'off') {
+    try {
+      const outcome = await runSharedOpHistory(paperId, direction, applyToStore)
+      return outcome
+    } finally {
+      const rest = (opRunning.get(paperId) ?? 1) - 1
+      if (rest <= 0) opRunning.delete(paperId)
+      else opRunning.set(paperId, rest)
+      notifyReaderCommandState(paperId)
+    }
+  }
   let preflushes: RawPreflush[] = []
   try {
     // 命令起步（同一同步段内入链占位）：提交本 tab 挂载控制器的打开单元并捕获待写值
@@ -173,12 +190,16 @@ async function runOpHistory(paperId: string, direction: 'undo' | 'redo'): Promis
   }
 }
 
-function chainOp(paperId: string, direction: 'undo' | 'redo'): Promise<OpHistoryOutcome> {
+function chainOp(
+  paperId: string,
+  direction: 'undo' | 'redo',
+  applyToStore?: (outcome: OpHistoryOutcome) => void
+): Promise<OpHistoryOutcome> {
   // 冻结门：用户命令入口即拒（不排队）
   if (quitWriteBlocked() || tabWriteBlocked(paperId)) {
     return Promise.resolve({ done: false, reason: 'busy' })
   }
-  const run = (): Promise<OpHistoryOutcome> => runOpHistory(paperId, direction)
+  const run = (): Promise<OpHistoryOutcome> => runOpHistory(paperId, direction, applyToStore)
   const next = (opChains.get(paperId) ?? Promise.resolve()).then(run, run)
   const guarded = next.catch(() => undefined)
   opChains.set(paperId, guarded)
@@ -190,11 +211,17 @@ function chainOp(paperId: string, direction: 'undo' | 'redo'): Promise<OpHistory
 }
 
 /** 操作层 undo（批注 create/delete/comment-edit 三类逆操作） */
-export function undoTabOperations(paperId: string): Promise<OpHistoryOutcome> {
-  return chainOp(paperId, 'undo')
+export function undoTabOperations(
+  paperId: string,
+  applyToStore?: (outcome: OpHistoryOutcome) => void
+): Promise<OpHistoryOutcome> {
+  return chainOp(paperId, 'undo', applyToStore)
 }
 
 /** 操作层 redo（三类顺操作） */
-export function redoTabOperations(paperId: string): Promise<OpHistoryOutcome> {
-  return chainOp(paperId, 'redo')
+export function redoTabOperations(
+  paperId: string,
+  applyToStore?: (outcome: OpHistoryOutcome) => void
+): Promise<OpHistoryOutcome> {
+  return chainOp(paperId, 'redo', applyToStore)
 }

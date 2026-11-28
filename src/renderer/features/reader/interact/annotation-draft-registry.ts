@@ -48,7 +48,12 @@ export interface AnnotationDraftRawPreflush {
 const drafts = new Map<string, AnnotationDraftSnapshot>()
 
 /** 挂载期 flush 句柄（切目标立存面）；rawPreflush=[回炉三 A] 操作层预 flush 准备（可缺） */
-const flushHandles = new Map<string, { flush: AnnotationDraftFlush; rawPreflush?: AnnotationDraftRawPreflush }>()
+const flushHandles = new Map<string, {
+  flush: AnnotationDraftFlush
+  rawPreflush?: AnnotationDraftRawPreflush
+  /** 结构事件冻结当前未落库控制器；返回需保留的本地值，无未落库值=null */
+  freezeStructure?: () => string | null
+}>()
 
 /** 每目标写代际：删除发起自增——先捕获的写在结果到达时代际不匹配即判废 */
 const generations = new Map<string, number>()
@@ -87,9 +92,14 @@ export function annotationDraftSaved(id: string, comment: string): void {
 
 /** 挂载期注册 flush 句柄（重复注册=同 id 单编辑器，覆盖无害）。
  *  [F-VISFB-64] closing gate：冻结期句柄变更拒绝（挂载/卸载用户命令——设计 §④） */
-export function registerDraftFlush(id: string, flush: AnnotationDraftFlush, rawPreflush?: AnnotationDraftRawPreflush): void {
+export function registerDraftFlush(
+  id: string,
+  flush: AnnotationDraftFlush,
+  rawPreflush?: AnnotationDraftRawPreflush,
+  freezeStructure?: () => string | null
+): void {
   if (quitWriteBlocked()) return
-  flushHandles.set(id, { flush, rawPreflush })
+  flushHandles.set(id, { flush, rawPreflush, freezeStructure })
 }
 
 /** 卸载注销 flush 句柄（closing gate 同上——冻结期拒绝） */
@@ -151,6 +161,31 @@ export function fireAllDraftFlushes(): void {
  */
 export function hasPendingAnnotationDrafts(): boolean {
   return drafts.size > 0
+}
+
+/** 指定目标是否有结构失效后保留的本地冲突草稿 */
+export function hasAnnotationDraft(id: string): boolean {
+  return drafts.has(id)
+}
+
+/**
+ * 结构事件失效沿：推进每个目标写代际，冻结挂载未落库输入，保留卸载草稿。
+ * 不清 H/R、不产生删除墓碑、不把本地值改成权威值。
+ */
+export function invalidateAnnotationDraftsForStructure(): void {
+  for (const [id, handle] of [...flushHandles.entries()]) {
+    const comment = handle.freezeStructure?.() ?? null
+    if (comment !== null) {
+      drafts.set(id, { comment, failed: true })
+    }
+  }
+  for (const id of [...drafts.keys()]) {
+    const entry = drafts.get(id)
+    if (entry !== undefined) drafts.set(id, { ...entry, failed: true })
+  }
+  for (const id of [...new Set([...flushHandles.keys(), ...drafts.keys()])]) {
+    generations.set(id, (generations.get(id) ?? 0) + 1)
+  }
 }
 
 /** 写派发前捕获代际（结果到达时经 isAnnotationWriteLive 判定是否判废） */
