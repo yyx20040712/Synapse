@@ -318,12 +318,12 @@ describe('[F-CONSOL-12] check-tickets CLI 探针（规则 2 双分支+DIR/SELF �
     // （规则 3 正则本体+注释），对自身运行内容扫描必自匹配假红——SELF_REL 豁免
     // （file===SELF_REL continue）是校验器自举前提。fixture 根须与脚本同盘：
     // tmpdir（C 盘）与脚本（E 盘）跨盘时 relative 退化绝对路径、经 join 拼根后
-    // 存在性必红——故 base=仓父目录（仓外，不污工作树）；同盘 relative 产 ".."
-    // 段路径，join 词法归一化后 existsSync 命中真实脚本路径。
+    // 存在性必红。夹具建在脚本目录下，确保同盘并兼容写入范围限定在仓库内的环境。
+    // relative 仍生成含 ".." 的路径；join 归一化后 existsSync 命中真实脚本路径。
     // [回炉 d1-N4a 依赖声明] 本用例证伪力依赖脚本源码含占位检测词字面量（现状=
     // 规则 3 正则本体+注释在档）——脚本重构若移除该字面量则本用例退化为恒真，
     // 重写 check-tickets 时须重评估本锁面。
-    const base = dirname(dirname(dirname(SCRIPT)))
+    const base = dirname(SCRIPT)
     const root = await makeFixture([{ id: 'F-TEST-01', file: 'snap.json', status: 'done' }], {}, base)
     // SELF_REL 同式计算（relative(fixtureRoot, 脚本绝对路径)→POSIX 斜杠）注入
     const selfRel = relative(root, SCRIPT).replaceAll('\\', '/')
