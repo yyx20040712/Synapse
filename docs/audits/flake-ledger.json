@@ -311,6 +311,12 @@
       "spec": "recovery.spec.ts E7（B0 恢复批既有 e2e 合约「重启恢复旧副本真文本」）",
       "count": 5,
       "cause": "已修闭环（快照 closeSteps ⑥；第二任主控日志与 DISPOSITION R-B9 行为凭）：两次非确定失败→立案排查→根因＝R-B9（W-B2 的 R-W2 迁移引入回归：恢复载入的会话 needsReload=1、Q=0，在脉络页挂载时经 setFolder→reconcileNow 被 keyed 读用库态覆盖——此前仅靠相位置 dirty 的非法态巧合挡住；W-B2b 构建 7 次败 2、W-B2 终版 5 次败 3）→修复＝W-B2c 会话级标记 restoredAwaitingCommand（恢复待令：挂载零 graph IPC、和解时点＝首次命令入链；#41 事件同受约束）→修复后 recovery.spec 整文件连续 10 次 8/8＋主控复跑 3 次 8/8。留档完整闭环样例；证据=b4b-accept2/controller-log.md 与 b4b-review/DISPOSITION.md R-B9 行"
+    },
+    {
+      "date": "2026-11-30",
+      "spec": "全量常规 e2e（202 失败/7 过，环境污染事件非单用例 flake）",
+      "count": 1,
+      "cause": "环境污染事件（台账记录供区分自然 flake，2026-11-20 条同例）：/tmp（7.6G tmpfs）被两类遗留压到 80%——①1238 个 e2e 泄漏的一次性 userData（53 个 spec 各自 mkdtemp /tmp synapse-* 且正常路径零回收；启动挂起缓解 SIGKILL 与用例失败后夹具清理不可达＝泄漏机制）；②三个子代理遗留隔离副本（各含 node_modules，共 3.5G）。Chromium font_data_service 写入撞配额 EDQUOT FATAL（errno 122）→渲染进程全灭→202 例各烧 60s click 超时（全程 3.4 小时）；清理后 tmpfs 降至 5%，session-closed 消失，残余 3 例=凌晨闲置会话遮挡的 rAF 饿死（显式 show() 探针 rAF 恢复；hit-target 遮挡仍在＝F-E2EFLK-01 同族输入面）。非代码回归凭据：同二进制三套隔离 e2e 真实点击全绿＋CI Windows 全量 e2e 绿（run 46305746271，基线 5930f983）。根治＝同批落地的下一轮 e2e 启动前过期清扫（tests/utils/e2e-userdata-sweep.ts，stale 24h，B5 快照 openItem⑥ 挂账缺陷闭合；单条目 rm 失败不阻塞＝配额保护对卡死目录免疫）；子代理隔离副本用毕即清＝派工纪律非代码面。定位与清理实录=上一任主控会话（sess_a1226bfb）＋仓外 scripts-audits/20261129-undo-global-coordinator/waves/w4-delivery.md"
     }
   ]
 }

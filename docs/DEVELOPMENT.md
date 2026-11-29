@@ -53,6 +53,7 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
 
 - vitest 报 window 未定义：renderer store 测试须先 `vi.stubGlobal('window', { api: 桩 })` 再动态 import。
 - e2e 起不来：确认先 `npm run build`；e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
+- e2e 的 `SYNAPSE_USER_DATA` 是一次性 mkdtemp 目录（`/tmp synapse-*`），用例级不回收；每轮 e2e 启动时自动删掉 mtime 超 24h 的陈旧目录（tests/utils/e2e-userdata-sweep.ts——2026-11-30 EDQUOT 事故的根治，泄漏机制与阈值依据见该件头注）。
 - 手动调试主进程（不进 dev、直接跑产物）：
   `SYNAPSE_USER_DATA=<临时目录> node_modules/electron/dist/electron out/main/index.js`
   （Linux 可执行文件无扩展名；Windows=`node_modules\electron\dist\electron.exe`。
