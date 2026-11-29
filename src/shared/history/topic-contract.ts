@@ -35,9 +35,30 @@ export interface TopicHistoryReverseRequest {
   expectedHistoryVersion: number
 }
 
+/** W4 局部文本撤销的和解命令：零 SQL 写，结算本体在协调器栈内执行。 */
+export interface TopicHistoryReconcileRequest {
+  requestId: number
+  reconcile: {
+    kind: 'text-local-reconcile'
+    workspaceId: string
+    paperId: string
+    annotationId: string
+    relatedUnitId: string
+    source: 'local-undo' | 'local-redo'
+    actualEndRow: unknown
+    expectedHistoryVersion: number
+    /** 重挂（裁决 5）：完全抵消响应返回的锚与原载荷由 renderer 原样回传。 */
+    remount?: {
+      anchor: { side: 'past'; predecessorUnitId: string | null }
+      unit: TopicHistoryUnit
+    }
+  }
+}
+
 export type TopicHistoryRequest =
   | TopicHistoryForwardRequest
   | TopicHistoryReverseRequest
+  | TopicHistoryReconcileRequest
 
 export type TopicHistoryRequestStatus =
   | 'unknown'
@@ -65,9 +86,36 @@ export interface TopicHistoryResponse {
   committedVersion?: number
   /** 入口拒绝，没有替该 ID 登记终态。 */
   unrecorded?: true
+  /** W4 和解命令的栈内结算结果；零变化时缺席。 */
+  reconcile?: TopicHistoryReconcileOutcome
   currentGeneration: TopicHistorySessionGeneration
   currentVersion: number
 }
+
+/** W4 和解结算结果：removed=完全抵消移栈（携带重挂锚），repointed=部分抵消改指。 */
+export interface TopicHistoryReconcileOutcome {
+  outcome: 'removed' | 'unchanged' | 'repointed' | 'remounted'
+  removedAnchor?: { side: 'past'; predecessorUnitId: string | null }
+  removedUnit?: TopicHistoryUnit
+  repointedUnit?: TopicHistoryUnit
+  remountedUnit?: TopicHistoryUnit
+}
+
+/**
+ * W4 局部文本和解的标准化判定（裁决 1）：比较判定在 reader 域端口实现，
+ * 协调器不 import 领域实现，只接收判定并执行栈结算。
+ */
+export type TextLocalReconcileSource = 'local-undo' | 'local-redo'
+export type TextLocalReconcileJudgement =
+  | { kind: 'unit-before' }
+  | { kind: 'unit-after' }
+  | { kind: 'repointed'; unit: TopicHistoryUnit }
+  | { kind: 'unrelated' }
+export type TextLocalReconcileJudge = (input: {
+  relatedUnit: TopicHistoryUnit
+  actualEndRow: unknown
+  source: TextLocalReconcileSource
+}) => TextLocalReconcileJudgement
 
 export interface TopicHistoryRequestSnapshot {
   requestId: number

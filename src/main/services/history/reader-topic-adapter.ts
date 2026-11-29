@@ -6,7 +6,10 @@ import {
   readerAnnotationCreateChangeSchema,
   readerAnnotationCreateEchoSchema,
   readerAnnotationCreateDraftSchema,
-  readerAnnotationDeleteChangeSchema
+  readerAnnotationDeleteChangeSchema,
+  readerAnnotationCommentRestoreSchema,
+  readerAnnotationCommentSaveDraftSchema,
+  type ReaderAnnotationCommentSaveChange
 } from '../../../shared/history/reader-topic-contract'
 import type {
   TopicHistoryChange,
@@ -15,9 +18,13 @@ import type {
   TopicHistoryDomainResult,
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
+import type { Annotation } from '../../../shared/models/annotation'
 import type { Repos } from '../../db/repos'
 import {
   ReaderExpectationError,
+  classifyAnnotationRestoreInTransaction,
+  annotationCommentRestoreInTransaction,
+  annotationCommentSaveInTransaction,
   annotationCreateInTransaction,
   annotationDeleteInTransaction,
   type ReaderConditionalWriteDeps
@@ -47,30 +54,67 @@ function mapReference(value: unknown, fromId: string, toId: string): TopicHistor
   return { ...record, annotationId: toId }
 }
 
-/** 只改写同篇 annotation-reference 的类型化 ID 字段，保留每个单元的其余业务值。 */
+/** W4 comment 保存载荷的重建身份重映射（沿 W2 依赖重映射语义）：annotationId
+ *  与内嵌整行改指新 UUID；重建再生字段（createdAt 等指纹保护字段）取重建回显
+ *  行，comment/updatedAt 保留原载荷语义——撤销/重做严格整行门按重建行通过。 */
+function remapCommentSaveUnit(unit: TopicHistoryUnit, fromId: string, toId: string, rebuilt: Annotation): TopicHistoryUnit {
+  const remapRow = (row: Annotation): Annotation =>
+    row.id === fromId ? { ...rebuilt, comment: row.comment, updatedAt: row.updatedAt } : row
+  const remapChange = (value: unknown): TopicHistoryChange => {
+    const parsed = readerAnnotationCommentRestoreSchema.safeParse(value)
+    if (!parsed.success || parsed.data.annotationId !== fromId) return value as TopicHistoryChange
+    const change = parsed.data
+    return {
+      ...change,
+      annotationId: toId,
+      before: remapRow(change.before),
+      after: remapRow(change.after)
+    }
+  }
+  return {
+    ...unit,
+    forward: remapChange(unit.forward),
+    inverse: { undo: remapChange(unit.inverse.undo), redo: remapChange(unit.inverse.redo) }
+  }
+}
+
+function referencesAnnotation(value: unknown, fromId: string): boolean {
+  if (referenceId(value) === fromId) return true
+  const parsed = readerAnnotationCommentRestoreSchema.safeParse(value)
+  return parsed.success && parsed.data.annotationId === fromId
+}
+
+/** 重建批注时改写同篇关联单元：annotation-reference 类型化 ID 与 W4 comment
+ *  保存单元的完整载荷（annotationId+内嵌整行）一律改指新 UUID；rebuilt=重建
+ *  回显行（comment 单元的再生字段单源）。 */
 function dependencyUnits(
   relatedUnits: readonly TopicHistoryUnit[],
   paperId: string,
   fromId: string,
-  toId: string
+  toId: string,
+  rebuilt?: Annotation
 ): TopicHistoryUnit[] {
   return relatedUnits
     .filter((unit) =>
       unit.domain === 'reader' &&
       unit.scopeId[0] === paperId &&
-      unit.command === 'annotation-reference' &&
-      (referenceId(unit.forward) === fromId ||
-        referenceId(unit.inverse.undo) === fromId ||
-        referenceId(unit.inverse.redo) === fromId)
+      (unit.command === 'annotation-reference' || unit.command === 'annotation-comment-save') &&
+      (referencesAnnotation(unit.forward, fromId) ||
+        referencesAnnotation(unit.inverse.undo, fromId) ||
+        referencesAnnotation(unit.inverse.redo, fromId))
     )
-    .map((unit) => ({
-      ...unit,
-      forward: mapReference(unit.forward, fromId, toId),
-      inverse: {
-        undo: mapReference(unit.inverse.undo, fromId, toId),
-        redo: mapReference(unit.inverse.redo, fromId, toId)
-      }
-    }))
+    .map((unit) =>
+      unit.command === 'annotation-comment-save' && rebuilt !== undefined
+        ? remapCommentSaveUnit(unit, fromId, toId, rebuilt)
+        : {
+            ...unit,
+            forward: mapReference(unit.forward, fromId, toId),
+            inverse: {
+              undo: mapReference(unit.inverse.undo, fromId, toId),
+              redo: mapReference(unit.inverse.redo, fromId, toId)
+            }
+          }
+    )
 }
 
 function committedCreate(
@@ -93,6 +137,164 @@ function committedCreate(
   }
 }
 
+/** W4 comment 保存提交结算（裁决 4）：undo/redo 均携带严格整行 expected——
+ *  undo 期望当前端态=提交后行、写回提交前实读行；redo 对称。 */
+function commentSaveSettlement(
+  selected: TopicHistoryUnit,
+  workspaceId: string,
+  paperId: string,
+  annotationId: string,
+  before: Annotation,
+  after: Annotation
+): TopicHistoryUnit {
+  const forward: ReaderAnnotationCommentSaveChange = {
+    kind: 'annotation-comment-save',
+    workspaceId,
+    paperId,
+    annotationId,
+    before,
+    after
+  }
+  return {
+    ...selected,
+    forward,
+    inverse: {
+      undo: { ...forward, before: after, after: before },
+      redo: forward
+    }
+  }
+}
+
+function parseCommentSaveChange(value: unknown): ReaderAnnotationCommentSaveChange | null {
+  const parsed = readerAnnotationCommentRestoreSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+/** W4 comment 保存与逆写的领域执行：正向补写端态门=事务内实读行；撤销/重做
+ *  写回前值/重写新值均带严格整行 expected；同一实读行同时充当结算 before/after。 */
+function executeCommentSave(
+  deps: ReaderConditionalWriteDeps,
+  repos: ReaderConditionalWriteDeps['repos'],
+  input: TopicHistoryDomainInput,
+  selected: TopicHistoryUnit,
+  paperId: string
+): TopicHistoryDomainResult {
+  /** comment 等于目标值时零写返回 noop（无业务变化零单元）。 */
+  const writeComment = (current: Annotation, comment: string): { noop: boolean; row: Annotation } => {
+    if (current.comment === comment) return { noop: true, row: current }
+    const saved = repos.annotations.update({ ...current, comment, updatedAt: new Date().toISOString() })
+    if (saved === null) throw new ReaderExpectationError('CONFLICT', 'comment 写回缺失', 'HISTORY_MISSING')
+    return { noop: false, row: saved }
+  }
+
+  if (input.direction === 'forward') {
+    const parsed = readerAnnotationCommentSaveDraftSchema.safeParse(selected.forward)
+    if (!parsed.success || parsed.data.paperId !== paperId) {
+      return { kind: 'rejected', reason: 'unit-payload-conflict' }
+    }
+    const change = parsed.data
+    if (deps.currentWorkspaceId === undefined || deps.currentWorkspaceId() !== change.workspaceId) {
+      return { kind: 'rejected', reason: 'workspace-stale' }
+    }
+    try {
+      const outcome = annotationCommentSaveInTransaction(
+        deps,
+        {
+          workspaceId: change.workspaceId,
+          paperId: change.paperId,
+          annotationId: change.annotationId,
+          comment: change.after.comment
+        },
+        (current) => writeComment(current, change.after.comment)
+      )
+      if (outcome.result.noop) return { kind: 'noop', reason: 'unchanged' }
+      return {
+        kind: 'committed',
+        committedWrite: {
+          actualWrite: {
+            unitId: selected.unitId,
+            domain: 'reader',
+            change: { annotationId: change.annotationId, comment: outcome.result.row.comment }
+          },
+          settlementUnit: commentSaveSettlement(
+            selected,
+            change.workspaceId,
+            paperId,
+            change.annotationId,
+            outcome.current,
+            outcome.result.row
+          )
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof ReaderExpectationError)) throw error
+      return { kind: 'rejected', reason: 'conditional-write-conflict' }
+    }
+  }
+
+  const change = parseCommentSaveChange(input.direction === 'undo' ? selected.inverse.undo : selected.inverse.redo)
+  if (change === null || change.paperId !== paperId) {
+    return { kind: 'rejected', reason: 'unit-payload-conflict' }
+  }
+  if (deps.currentWorkspaceId === undefined || deps.currentWorkspaceId() !== change.workspaceId) {
+    return { kind: 'rejected', reason: 'workspace-stale' }
+  }
+  try {
+    // 主控裁决（重叠端态）：执行前先分类——当前端态已等于该方向写目标行时零写
+    // 结算并移栈，不留陈旧可执行项
+    const classified = classifyAnnotationRestoreInTransaction(
+      deps,
+      {
+        workspaceId: change.workspaceId,
+        paperId: change.paperId,
+        annotationId: change.annotationId,
+        row: change.before
+      },
+      change.after,
+      change.annotationId
+    )
+    if (classified.kind === 'settle') {
+      return {
+        kind: 'committed',
+        committedWrite: {
+          actualWrite: {
+            unitId: selected.unitId,
+            domain: 'reader',
+            change: { annotationId: change.annotationId, comment: classified.current.comment }
+          },
+          settlementUnit: selected
+        }
+      }
+    }
+    const result = annotationCommentRestoreInTransaction(
+      deps,
+      {
+        workspaceId: change.workspaceId,
+        paperId: change.paperId,
+        annotationId: change.annotationId,
+        row: change.before
+      },
+      change.annotationId,
+      (current) => writeComment(current, change.after.comment)
+    )
+    if (result.noop) return { kind: 'noop', reason: 'unchanged' }
+    return {
+      kind: 'committed',
+      committedWrite: {
+        actualWrite: {
+          unitId: selected.unitId,
+          domain: 'reader',
+          change: { annotationId: change.annotationId, comment: result.row.comment }
+        },
+        settlementUnit: selected
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof ReaderExpectationError)) throw error
+    return { kind: 'rejected', reason: 'conditional-write-conflict' }
+  }
+}
+
 export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): TopicHistoryDomainAdapter {
   const { repos, currentWorkspaceId } = deps
   return {
@@ -103,7 +305,7 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
       if (
         selected === null ||
         selected.domain !== 'reader' ||
-        selected.command !== 'annotation-create' ||
+        (selected.command !== 'annotation-create' && selected.command !== 'annotation-comment-save') ||
         (input.direction !== 'forward' && input.command !== input.direction)
       ) {
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
@@ -111,6 +313,9 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
       const paperId = selected.scopeId[0]
       if (typeof paperId !== 'string' || paperId === '') {
         return { kind: 'rejected', reason: 'scope-conflict' }
+      }
+      if (selected.command === 'annotation-comment-save') {
+        return executeCommentSave(deps, repos, input, selected, paperId)
       }
 
       if (input.direction === 'forward') {
@@ -207,7 +412,7 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
           committedWrite: {
             actualWrite: { unitId: selected.unitId, domain: 'reader', change: { annotationId: echo.id } },
             settlementUnit: committedCreate(selected, echo),
-            dependencyUnits: dependencyUnits(input.relatedUnits, change.paperId, change.annotation.id, echo.id)
+            dependencyUnits: dependencyUnits(input.relatedUnits, change.paperId, change.annotation.id, echo.id, echo)
           }
         }
       } catch (error) {

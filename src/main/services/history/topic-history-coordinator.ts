@@ -5,9 +5,11 @@
 import { randomUUID } from 'node:crypto'
 import {
   isSameTopicHistoryRequest,
+  type TextLocalReconcileJudge,
   type TopicHistoryDomainAdapter,
   type TopicHistoryDomainInput,
   type TopicHistoryEvent,
+  type TopicHistoryReconcileOutcome,
   type TopicHistoryRequest,
   type TopicHistoryRequestSnapshot,
   type TopicHistoryRequestStatus,
@@ -19,6 +21,7 @@ import {
 import { TopicHistoryStack } from './topic-history-stack'
 import {
   prepareSettlement,
+  runReconcileSettlement,
   TopicTransactionAbort,
   type PreparedTopicSettlement
 } from './topic-history-settlement'
@@ -26,6 +29,7 @@ import {
   cloneRequest,
   createDeferredResponse,
   isForwardRequest,
+  isReconcileRequest,
   isTerminal,
   requestCommand,
   requestUnitId,
@@ -37,8 +41,10 @@ export function createTopicHistoryCoordinator(input: {
   processEpoch?: string
   domainAdapters: ReadonlyMap<TopicHistoryUnit['domain'], TopicHistoryDomainAdapter>
   withTransaction: TopicHistoryTransactionPort['withTransaction']
+  /** W4 局部文本和解的标准化判定端口（reader 域实现注入；缺省拒绝和解命令）。 */
+  reconcileJudge?: TextLocalReconcileJudge
 }) {
-  const { processEpoch = randomUUID(), domainAdapters, withTransaction } = input
+  const { processEpoch = randomUUID(), domainAdapters, withTransaction, reconcileJudge } = input
   let active: TopicSessionState | undefined
   let nextGenerationNumber = 1
 
@@ -53,7 +59,8 @@ export function createTopicHistoryCoordinator(input: {
     reason?: string,
     committedVersion?: number,
     unrecorded?: true,
-    settledUnit?: TopicHistoryUnit
+    settledUnit?: TopicHistoryUnit,
+    reconcile?: TopicHistoryReconcileOutcome
   ): TopicHistoryResponse {
     return {
       ...(settledUnit === undefined ? {} : { settledUnit }),
@@ -63,6 +70,7 @@ export function createTopicHistoryCoordinator(input: {
       ...(reason === undefined ? {} : { reason }),
       ...(committedVersion === undefined ? {} : { committedVersion }),
       ...(unrecorded ? { unrecorded } : {}),
+      ...(reconcile === undefined ? {} : { reconcile }),
       currentGeneration: active?.generation ?? '',
       currentVersion: active?.version ?? 0
     }
@@ -80,7 +88,16 @@ export function createTopicHistoryCoordinator(input: {
     record.reason = reason
     record.committedVersion = committedVersion
     record.response.resolve(
-      response(session.generation, record.request.requestId, status, reason, committedVersion, undefined, record.settledUnit)
+      response(
+        session.generation,
+        record.request.requestId,
+        status,
+        reason,
+        committedVersion,
+        undefined,
+        record.settledUnit,
+        record.reconcile
+      )
     )
   }
 
@@ -110,6 +127,12 @@ export function createTopicHistoryCoordinator(input: {
     selectedUnit: TopicHistoryUnit
   ): Promise<void> {
     const request = record.request
+    // 和解命令不经领域路径（enqueue 已路由到 commandQueue）——本域执行面只收
+    // 正向与逆向请求
+    if (isReconcileRequest(request)) {
+      finishRecord(session, record, 'rejected', 'domain-scope-conflict')
+      return Promise.resolve()
+    }
     const adapter = domainAdapters.get(domain)
     if (!adapter) {
       finishRecord(session, record, 'rejected', 'domain-missing')
@@ -219,6 +242,41 @@ export function createTopicHistoryCoordinator(input: {
     const request = record.request
     if (isForwardRequest(request)) {
       void runOnDomain(session, record, request.unit.domain, request.unit)
+      return
+    }
+    // W4 和解命令（裁决 2）：与逆向命令同走 commandQueue 序列化；结算本体在
+    // 协调器内执行（零 SQL 写），栈实际变化才递增版本并发布。
+    if (isReconcileRequest(request)) {
+      if (reconcileJudge === undefined) {
+        finishRecord(session, record, 'rejected', 'reconcile-judge-missing')
+        return
+      }
+      const previous = session.commandQueue
+      const task = previous.then(async () => {
+        if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
+        if (!session.active) {
+          finishRecord(session, record, 'stale', 'generation-stale')
+          return
+        }
+        if (session.publishFault) {
+          finishRecord(session, record, 'rejected', 'publish-fault')
+          return
+        }
+        let outcome
+        try {
+          outcome = runReconcileSettlement({ session, record, judge: reconcileJudge })
+        } catch {
+          finishRecord(session, record, 'failed', 'coordinator-error')
+          return
+        }
+        if (outcome.reconcile !== undefined) record.reconcile = outcome.reconcile
+        if (outcome.status === 'committed' && !publish(session)) session.publishFault = true
+        finishRecord(session, record, outcome.status, outcome.reason, outcome.committedVersion)
+      })
+      session.commandQueue = task.then(
+        () => undefined,
+        () => undefined
+      )
       return
     }
     const previous = session.commandQueue

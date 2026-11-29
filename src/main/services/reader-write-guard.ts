@@ -31,8 +31,13 @@ function annotationFingerprint(row: Annotation): Omit<Annotation, 'updatedAt'> {
   return rest
 }
 
+/** 指纹语义比对（剔除 updatedAt 类易变字段）；W4 和解判定共用同一单源。 */
+export function sameAnnotationFingerprint(left: Annotation, right: Annotation): boolean {
+  return JSON.stringify(annotationFingerprint(left)) === JSON.stringify(annotationFingerprint(right))
+}
+
 function sameAnnotation(expected: Annotation, current: Annotation): boolean {
-  return JSON.stringify(annotationFingerprint(expected)) === JSON.stringify(annotationFingerprint(current))
+  return sameAnnotationFingerprint(expected, current)
 }
 
 function sameNote(expected: Note, current: Note): boolean {
@@ -158,6 +163,68 @@ export function guardAnnotationUpdate<T>(
     }
     return write()
   })
+}
+
+/**
+ * W4 批注 comment 保存同步体（裁决 4）：外层事务由 W1 协调器持有。端态门=
+ * 事务内实读行的身份/归属/课题核对——不要求 comment 等于冻结前值（补写语义：
+ * 旧写成功但落后一个修订时仍落冻结新值）；comment 已等于目标值时交由写体
+ * 判 noop（零业务变化零单元）。
+ */
+export function annotationCommentSaveInTransaction<T>(
+  deps: ReaderConditionalWriteDeps,
+  payload: { workspaceId: string; paperId: string; annotationId: string; comment: string },
+  write: (current: Annotation) => T
+): { current: Annotation; result: T } {
+  requireWorkspace(deps, payload.workspaceId)
+  requirePaper(deps, payload.paperId)
+  const current = deps.repos.annotations.findById(payload.annotationId)
+  if (current === null) conflict('HISTORY_MISSING', `条件写目标标注已缺席：${payload.annotationId}`)
+  if (current.id !== payload.annotationId || current.paperId !== payload.paperId) {
+    conflict('HISTORY_INVALID', '条件写目标身份与请求不一致')
+  }
+  return { current, result: write(current) }
+}
+
+/**
+ * W4 comment 逆写同步体（撤销/重做共用，裁决 4）：expected 必须携带严格整行
+ * （指纹语义比对，updatedAt 独立刷新不参与）；外层事务由 W1 协调器持有。
+ */
+export function annotationCommentRestoreInTransaction<T>(
+  deps: ReaderConditionalWriteDeps,
+  expected: ReaderAnnotationExpectation,
+  requestAnnotationId: string,
+  write: (current: Annotation) => T
+): T {
+  requireRequestIdentity(expected.annotationId, requestAnnotationId)
+  const current = requireAnnotation(deps, expected, true)
+  if (current === null) conflict('HISTORY_MISSING', '条件写目标标注已缺席')
+  return write(current)
+}
+
+/**
+ * W4 逆写端态分类（主控裁决：重叠端态零写结算）：workspace/paper 门后读行，
+ * 按指纹三分类——execute=当前端态匹配期望行（正常写）、settle=当前端态已等于
+ * 该方向写目标 settleRow（零写移栈，不留陈旧可执行项）、其余冲突抛回。
+ */
+export function classifyAnnotationRestoreInTransaction(
+  deps: ReaderConditionalWriteDeps,
+  expected: ReaderAnnotationExpectation,
+  settleRow: Annotation,
+  requestAnnotationId: string
+): { kind: 'execute' | 'settle'; current: Annotation } {
+  requireRequestIdentity(expected.annotationId, requestAnnotationId)
+  requireWorkspace(deps, expected.workspaceId)
+  requirePaper(deps, expected.paperId)
+  if (expected.row === null) conflict('HISTORY_INVALID', '逆写 expected 必须携带整行')
+  if (expected.row.id !== expected.annotationId || expected.row.paperId !== expected.paperId) {
+    conflict('HISTORY_INVALID', 'expected 注释身份与 row 不一致')
+  }
+  const current = deps.repos.annotations.findById(expected.annotationId)
+  if (current === null) conflict('HISTORY_MISSING', '条件写目标标注已缺席')
+  if (sameAnnotation(expected.row, current)) return { kind: 'execute', current }
+  if (sameAnnotation(settleRow, current)) return { kind: 'settle', current }
+  conflict('HISTORY_STALE', '条件写标注端态已变化')
 }
 
 /** 删除同步体：外层事务由调用方持有；检查与写不拆事务。 */

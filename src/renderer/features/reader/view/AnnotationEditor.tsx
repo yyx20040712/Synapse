@@ -46,6 +46,15 @@ export function AnnotationEditor(props: {
   captureHistoryContext?(direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** 编辑会话终止通知（blur 与卸载——popups 据此结束操作层编辑合并会话） */
   onSessionEnd?(): void
+  /** [W4 隔离] blur/closeout 因果边界（仅隔离档由 AnnotationPopups 注入）：
+   *  同步段冻结结束值→收口句柄→篇链意图任务；缺省=旧 writeNow 路径 */
+  onBlurIntent?(intent: {
+    value: string
+    isGenerationCurrent(): boolean
+    settle(ok: boolean): void
+  }): Promise<TextRawWriteResult> | void
+  /** [W4 隔离] 卸载经同一收口边界立存未落库值（带目标身份的宿主）；缺省 false */
+  isolationCloseout?: boolean
 }): JSX.Element {
   const { annotation, rect, busy, onCancel, onDelete, onAutosave, onAutosaveRaw } = props
   const historyWrite = props.onHistoryWriteRaw
@@ -74,6 +83,8 @@ export function AnnotationEditor(props: {
       onHistoryWriteRaw: historyWrite
         ? (comment, key, context) => historyWrite(comment, key, context)
         : undefined,
+      onBlurIntent: props.onBlurIntent,
+      isolationCloseoutOnUnmount: props.isolationCloseout === true,
       onSessionEnd: props.onSessionEnd
     }
   )

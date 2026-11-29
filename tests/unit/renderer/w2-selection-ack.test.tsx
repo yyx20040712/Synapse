@@ -97,7 +97,8 @@ beforeEach(() => {
       return { ok: true, data: topicHistoryResponseSchema.parse(response) }
     },
     snapshot: async req => ({ ok: true, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }),
-    acknowledge: async () => { throw new Error('lost acknowledgement') }
+    acknowledge: async () => { throw new Error('lost acknowledgement') },
+    cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } }),
   }
   resetTabLanes()
   resetReaderHistoryBackendForTests()

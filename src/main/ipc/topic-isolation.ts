@@ -7,6 +7,8 @@ import type { z } from 'zod'
 import type { TopicHistoryRequest, TopicHistoryResponse, TopicHistorySnapshot } from '../../shared/history/topic-contract'
 import {
   topicHistoryAckReqSchema,
+  topicHistoryCancelReqSchema,
+  topicHistoryCancelResSchema,
   topicHistoryResponseSchema,
   topicHistorySnapshotReqSchema,
   topicHistorySnapshotSchema,
@@ -21,12 +23,15 @@ type Coordinator = {
   submit: (generation: string, request: TopicHistoryRequest) => Promise<TopicHistoryResponse>
   getSnapshot: (generation: string) => TopicHistorySnapshot
   acknowledgeThrough: (generation: string, requestId: number) => boolean
+  /** 返回登记后的实际终态响应；响应形状由 topicHistoryCancelResSchema 校验。 */
+  cancelRequest: (generation: string, request: TopicHistoryRequest) => unknown
 }
 
 type StartHandler = () => Promise<z.output<typeof topicHistoryStartResSchema>>
 type SubmitHandler = (req: z.output<typeof topicHistorySubmitReqSchema>) => Promise<z.output<typeof topicHistoryResponseSchema>>
 type SnapshotHandler = (req: z.output<typeof topicHistorySnapshotReqSchema>) => Promise<z.output<typeof topicHistorySnapshotSchema>>
 type AcknowledgeHandler = (req: z.output<typeof topicHistoryAckReqSchema>) => Promise<{ ok: boolean }>
+type CancelHandler = (req: z.output<typeof topicHistoryCancelReqSchema>) => Promise<z.output<typeof topicHistoryCancelResSchema>>
 
 export function registerTopicHistoryIsolationIpc(input: {
   coordinator: Coordinator
@@ -46,6 +51,13 @@ export function registerTopicHistoryIsolationIpc(input: {
   const acknowledge: AcknowledgeHandler = async (req) => ({
     ok: input.coordinator.acknowledgeThrough(req.generation, req.requestId)
   })
+  const cancel: CancelHandler = async (req) => {
+    // 已分配未到达的请求登记已取消终态（零业务写）；响应携带登记后的实际终态，
+    // renderer 观察后并入连续确认水位推进（W4-RR1）；未知/未登记状态原样返回
+    return topicHistoryCancelResSchema.parse(
+      input.coordinator.cancelRequest(req.generation, req.request as TopicHistoryRequest)
+    )
+  }
 
   ipcMain.handle('topic-history/start', (_event, rawRequest) =>
     makeChannelHandler(topicHistoryStartReqSchema, start)(rawRequest)
@@ -58,5 +70,8 @@ export function registerTopicHistoryIsolationIpc(input: {
   )
   ipcMain.handle('topic-history/acknowledge', (_event, rawRequest) =>
     makeChannelHandler(topicHistoryAckReqSchema, acknowledge)(rawRequest)
+  )
+  ipcMain.handle('topic-history/cancel', (_event, rawRequest) =>
+    makeChannelHandler(topicHistoryCancelReqSchema, cancel)(rawRequest)
   )
 }

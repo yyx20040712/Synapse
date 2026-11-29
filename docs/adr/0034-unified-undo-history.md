@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线和 W3 脉络单节点位移隔离接线。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线和 W3 单节点隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -101,6 +101,72 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     先提交的正向单元可迟到交付。迟到旧撤销命中新顶时零写、不移栈，后续从实际顶
     继续撤销或重做。
 
+12. W4 只在既有 W1/W2/W3 隔离组合中接线批注 comment 的保存与失焦因果；总评、
+    脉络悬浮笔记、全局快捷键与 W3 已交付图链动作不在本条范围，常规构建保持 B8
+    行为。comment 的全部自动保存路径（1.5 秒空闲、blur/flush/closeout、history
+    命令预 flush）在隔离档走新的 `annotation-comment-save` 正向命令：请求号在
+    边界 prepare 段分配（入篇链前），重试键=请求号+冻结载荷；载荷携带完整
+    before/after 标注行，after 行=before 行仅替换 comment。main 侧写体在协调器
+    最外层事务内执行条件更新：端态门=事务内实读行的身份、归属与课题核对，不
+    要求 comment 等于冻结前值（补写语义）；comment 已等于目标值折叠为 no_change
+    （零 SQL 写、零单元）。撤销写回前值、重做重写后值，均携带严格整行 expected；
+    提交结算的 undo/redo 前值取事务内实读行——旧写成功但落后一个修订时，补写
+    单元的撤销回到实读行而不是冻结值。每次成功且实际改变业务值的自动保存恰一
+    条 W1 单元；失败、无变化、重复回执零条；B8 操作层记账（recordCommentEdit/
+    touchCommentEditAfter）在隔离档对 comment 目标停用，局部文字栈保留供本地
+    Ctrl+Z；总评继续走原 notes 写路径，零 W1 单元。
+    失焦因果边界：编辑退出（blur、显式退出、切目标、选择模式关闭、卸载）在同步
+    段冻结课题代次、篇、批注身份、编辑代际、修订与结束值，并为该修订取得篇链位
+    置（tab-write-lane）；意图任务排在在途写之后执行，执行时比较实际回显与冻结
+    值——相等零写，不等（含旧写失败）以事务内实读行为 expected 补写冻结新值；
+    重复收口复用同一收口句柄，快照换代判废旧意图零写。收口句柄登记篇级等待表
+    （键=课题:篇:tab 实例）；SelectionLayer 隔离保存派发前等待同键全部句柄：同
+    值已确认或最新版已提交才允许高亮，前序明确失败保留文字、选区与既有错误呈现
+    且高亮零派发，结果未知按请求 ID 核账（同号重试一次，只结算一次），目标换代
+    或取消尚未派发的高亮零提交。
+    局部文本撤销不新增全局正向记录：实际逆写沿既有严格整行条件写落库，成功后
+    派发 `text-local-reconcile` 和解命令（与逆向命令同走协调器 commandQueue，
+    零 SQL 写）。比较判定由 reader 域判定端口给出（指纹剔除 updatedAt 类易变
+    字段），协调器只接收标准化判定并执行栈结算：实际端态=单元前值（完全抵消）
+    移除该单元（可执行顶后移），实际端态=单元后值（仅限 past 侧）栈不变，
+    介于两者按 replaceUnits 语义把 forward、inverse.redo 的后值与 inverse.undo
+    的期望端态改指实际端态（全局重做写实际端态）。栈实际变化（移除/改指/重挂）
+    递增 session.version、发布并返回 committedVersion；零变化不动版本不发布。
+    关联单元处于 future 侧属规划外语义，拒绝执行并停报呈裁。完全抵消后局部重做
+    使实际端态回到已移除单元的后值时，和解重挂该单元（原载荷原位，不新建记录、
+    不换 ID）：移除响应携带的侧与邻接锚由 renderer 持有并在重挂请求原样回传，
+    重挂不清 future、不搬移其他单元，重挂用新请求号与期望版本，unitId 已在栈内
+    返回 no_change，同号重试只插一次；重挂后全局撤销重做与未发生局部往返时一致。
+    W4 返工批语义：受控全局撤销/重做入口按已结算载荷更新原 tab——comment 保存单
+    元的撤销回前值行、重做写后值行（重建重映射后的最新载荷优先），入口成功返回并
+    可从实际顶连续推进；重建批注的依赖重映射覆盖 comment 单元的 annotationId、内
+    嵌整行 id 与重建再生字段（createdAt 等取重建回显行，comment/updatedAt 保留原
+    载荷语义）。高亮等待凭据承载指定修订的权威终态：每注解最新终态记录不随句柄释
+    放消失，失败保留至同注解成功替代修订或显式放弃（删除）清除；SelectionLayer 在
+    等待后、异步准备后与真实提交前复核冻结的选区意图与 tab 实例——Esc 取消、选区
+    替换或换代使未派发的高亮零提交，已分配请求按原冻结载荷登记已取消终态（新增
+    `topic-history/cancel` 通道，零业务写、无确认水位缺口）。删除发起后未起步的排
+    队保存不发 IPC、不写行、不新增单元；派发前与同号核账前均以最新代际复核。
+    W4 二轮返工批语义（复审 RR1-RR4）：取消是终态——cancel 响应携带登记后的实
+    际终态（unknown/result_unknown/unrecorded 原样返回，不把未知、未登记或失败
+    伪记为已取消），renderer 观察后并入连续确认水位推进，已登记取消不留永久缺号。
+    高亮等待凭据取消与业务失败分流：判废/换代/放弃路径对本次尝试零凭据（已放弃
+    任务不得重建失败凭据），只有真实业务写失败保留失败凭据（既有失败凭据仍由
+    R3 语义保留至成功替代或显式放弃）；已派发保存收到实际终态后、应用回显/错误
+    呈现/发布凭据之前同样复核放弃资格——已放弃则凭据位零重建、零错误呈现，已到
+    达 main 的命令照常登记确认（水位不缺口），目标仍有效按原语义处理（REV6-1）。
+    零写移除只认显式证据（主控修正裁决，取代
+    此前「扫描同注解全部关联单元」）：和解仅结算局部撤销意图携带的关联 unitId——
+    仅当事务内实际端态=该单元前值（完全抵消）时移除；不以「实际端态碰巧等于某
+    past 单元前值」移除任何其他单元（同值巧合不是抵消证据，可执行历史保留），
+    实际端态等于关联单元后值→栈不变；凡执行前发现实际端态已等于该方向写目标的
+    关联单元，撤销/重做零写结算并移栈（不再 no_change 卡顶）；future 侧与链式重
+    做维持排除（拒绝零写兜底），不扩大语义。SelectionLayer 选区意图复核仅限派发
+    前（准备期 Esc=零提交）；高亮真实派发后按 Esc 不丢已提交回显——按 W2 既有
+    tab 实例语义回写（迟到回显不覆写新 tab）；收尾清选区按选区身份判定仅限隔离
+    档，常规 B8 档保存成功保留原收尾（清选区/自绘层/签名缓存，派发后 Esc 不豁
+    免——REV6-2）。和解已提交但响应丢失时按同号核账补齐终态。
+
 ## 生命周期
 
 - 新建或空栈只读不建 scope；noop 不新增历史边界。
@@ -122,7 +188,7 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 行为基线登记在三域现有实现的 characterization 测试中。第二批扩展 reader
 四个写入口的 strict expected，把操作层与文本层迁到共享 registry，并在 App
 组合根接入 folders/lineage 结构事件。快照导入前置检查使用现有 App
-保存聚合与 reader 待写状态。W1 隔离协议新增 `src/shared/history/topic-contract.ts`、main 协调器和 renderer 只读投影。W2 新增共享隔离传输契约、reader 领域适配器、隔离 preload/client 和受控逆向入口；IPC 装配在 `src/main/ipc/topic-isolation.ts`。W3 新增 lineage 单节点载荷、领域适配器、图链正向入口、受控图逆向入口和显式隔离 e2e 入口。装配只由隔离组合根启用，B8 生产入口、工具栏 undo/redo 和共享 registry 契约不变。F-UNDOHIST-02 继续跟踪 lineage 复合写和 library 迁移。
+保存聚合与 reader 待写状态。W1 隔离协议新增 `src/shared/history/topic-contract.ts`、main 协调器和 renderer 只读投影。W2 新增共享隔离传输契约、reader 领域适配器、隔离 preload/client 和受控逆向入口；IPC 装配在 `src/main/ipc/topic-isolation.ts`。W3 新增 lineage 单节点载荷、领域适配器、图链正向入口、受控图逆向入口和显式隔离 e2e 入口。W4 新增 comment 保存载荷、局部和解命令与响应扩展（`src/shared/history/`）、reader 适配器 comment 分支、局部文本和解判定端口、批注 comment 隔离写域件（收口句柄、篇级等待表、关联表）与 W4 显式隔离 e2e 入口；`annotation-comment-save` 只对 reader 域 comment 目标生效。装配只由隔离组合根启用，B8 生产入口、工具栏 undo/redo 和共享 registry 契约不变。F-UNDOHIST-02 继续跟踪 lineage 复合写和 library 迁移。
 
 后续 library 的用户补裁（2026-11-28，不在第一批实施范围内）：
 
@@ -141,6 +207,10 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 - `tests/unit/main/topic-isolation-ipc.test.ts` 锁定 start 只读组合根 binding；renderer 迟到回显合约锁定旧 tab 成功/失败不写重开同篇。
 - `node scripts/run-w2-isolation-e2e.mjs` 是显式 opt-in 入口；默认 CI 只保留常规 `out`，不依赖隔离目录。
 - `tests/unit/main/lineage-topic-adapter.test.ts` 用真实 SQLite 锁定 W3 null 坐标、提交/撤销/重做、非坐标和其他节点保留、前置冲突与实际结算回显。
+- `tests/unit/main/reader-comment-save.test.ts` 用真实 SQLite 锁定 W4 comment 保存 A→B→C 粒度、补写结算取事务内实读行、no_change 零单元、行缺席拒绝、逆写严格整行与非 reader 域拒绝。
+- `tests/unit/main/topic-history-reconcile.test.ts` 用真实 SQLite 锁定局部和解完全抵消移栈（可执行顶后移+重挂锚）、端态等于后值零变化、部分抵消改指（全局重做写实际端态）、future 侧拒绝、原位重挂（邻接锚+future 保留+同号重试只插一次）、版本门与两域联验。
+- `tests/unit/renderer/w4-comment-isolation.test.ts`、`w4-comment-isolation-rework.test.ts`、`w4-comment-isolation-selection.test.ts`（共享夹具 `tests/utils/w4-isolation-fixture.ts`）锁定隔离档 comment 全部自动保存路径恰一条单元、意图排在在途写后补写、旧写失败冻结值落库、丢回执同号核账、快照换代判废、收口句柄复用、篇级等待表、局部撤销移栈与重挂、取消/放弃与业务失败凭据分流、终态后放弃资格复核与同号重试不重发取消、派发后回显按 tab 实例、常规档 blur 不接新面与总评零 W1 单元。
+- `node scripts/run-w4-isolation-e2e.mjs` 是 W4 显式 opt-in 入口；真实编辑器失焦后真实画高亮，断言真实文本、写入顺序和无重复业务 push。
 - `tests/unit/renderer/w3-history-client.test.ts`、`w3-node-isolation.test.ts`、`w3-node-reverse-guard.test.ts`、`w3-rework-races.test.ts`、`w3-page-admission.test.tsx` 和 `w3-two-domain-order.test.ts` 锁定提交前请求号分配、图链冻结、同图未知意图重试与互斥、页面准入、原会话迟到回显、方向错误反馈和两域权威顺序。
 - `node scripts/run-w3-isolation-e2e.mjs` 用真实批注、真实图卡 `data-node-id` 和现有 `moveNode` 验证持久化坐标、撤销/重做、批注留存和课题栈。
 - `tests/unit/renderer/history-characterization.test.ts` 锁定预写时序、

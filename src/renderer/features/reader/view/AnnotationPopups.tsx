@@ -35,6 +35,7 @@ import { AnnotationMenu } from './AnnotationMenu'
 import { showToast } from '../../../shared/ui/Toast'
 import { useAnnotationPopupActions } from '../interact/annotation-popups-actions'
 import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
+import { topicHistoryIsolationActive } from '../../../shared/history/topic-history-client'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 
 /** 弹层目标（连同命中矩形供定位）——菜单与编辑器互斥使用同形 */
@@ -104,6 +105,10 @@ export function AnnotationPopups(props: {
           onAutosaveRaw={(comment, _key, context) => actions.autosaveCommentRaw(editing.annotation, comment, context)}
           captureHistoryContext={(direction) => actions.commentHistoryContext(editing.annotation, direction)}
           onHistoryWriteRaw={(comment, _key, context) => actions.writeCommentRaw(editing.annotation, comment, context)}
+          onBlurIntent={topicHistoryIsolationActive()
+            ? (intent) => actions.isolationBlurIntent(editing.annotation, intent)
+            : undefined}
+          isolationCloseout={topicHistoryIsolationActive()}
           onSessionEnd={() => actions.endEditSession(editing.annotation.paperId)}
         />
       )}

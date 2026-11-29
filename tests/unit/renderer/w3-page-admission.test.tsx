@@ -62,7 +62,8 @@ function installApi(): void {
       }
     },
     snapshot: async () => ({ ok: true, data: snapshot }),
-    acknowledge: async () => ({ ok: true, data: { ok: true } })
+    acknowledge: async () => ({ ok: true, data: { ok: true } }),
+    cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } }),
   }
 }
 

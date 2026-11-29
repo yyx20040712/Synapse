@@ -8,7 +8,9 @@
  * 跨页/跨出页盒→不创建+toast（mouseup 时刻，INV-02 禁静默；防抖路径静默防
  * 拖选中途刷屏）；选区所在页回收/文本层重建（zoom 同机制）→选区清→层与
  * 工具条收（防悬空锚）；页外选区静默收起。确认后 selectionToAnchor→落库
- * （保存页=0 基动态推导）→onSaved 刷新层；保存成功随清。
+ * （保存页=0 基动态推导）→onSaved 刷新层；保存成功随清。隔离档保存流
+ * （W2 冻结面+W4 失焦因果/RR4 回显语义）迁出至 selection-isolation-save.ts
+ * （组件 ≤250 行预算，注释随代码迁移）。
  *
  * **F-A4 划选视觉=自绘并集层（ADR-0019 R1 修订——取代历史原生路线，
  * 修订依据=票面 §0a 用户根治令）**：SelectionPaint（selection-paint.tsx，
@@ -78,12 +80,8 @@ import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import { annotationWriteExpectation } from '../state/annotation-write-expected'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
-import {
-  prepareTopicAnnotationCreate,
-  submitPreparedTopicAnnotationCreate,
-  topicHistoryIsolationActive,
-  type PreparedTopicAnnotationCreate
-} from '../../../shared/history/topic-history-client'
+import { topicHistoryIsolationActive, type PreparedTopicAnnotationCreate } from '../../../shared/history/topic-history-client'
+import { saveSelectionViaTopicHistory } from './selection-isolation-save'
 
 // 纯函数页盒遍历（F-02）在 selection-geometry.ts——F-A4 拆件，导出面经本文件再导出（票面 §2）
 export { closestPageRoot, pageIndexOf } from './selection-geometry'
@@ -98,9 +96,15 @@ export function SelectionLayer(props: {
   onSaved: (a: Annotation) => void
 }): JSX.Element | null {
   const { pageRoot, paperId, onSaved } = props
-  const [pending, setPending] = useState<PendingSelection | null>(null)
+  const [pending, setPendingState] = useState<PendingSelection | null>(null)
   const [paint, setPaint] = useState<PaintSelection | null>(null)
   const [busy, setBusy] = useState(false)
+  // [W4] 选区意图镜像（ref）：等待/准备/提交各检查点复核——取消或替换即失效
+  const pendingRef = useRef<PendingSelection | null>(null)
+  const setPending = (value: PendingSelection | null): void => {
+    pendingRef.current = value
+    setPendingState(value)
+  }
   // per-tab 选择器（TABS-01）：active tab 颜色（无 tab 回退默认黄）
   const color = useReaderStore((s) => s.tabs[s.activeId ?? '']?.color ?? 'yellow')
   const setColor = useReaderStore((s) => s.setColor)
@@ -128,6 +132,7 @@ export function SelectionLayer(props: {
     // 「标注增删改」字面——冻结期拒绝零 api，选区保持）
     // [B4-A R2 §2.5 #2] 目标 tab 关闭在途同拒（命令通过 gate；按 paperId 寻址）
     if (pending === null || busy || quitWriteBlocked() || tabWriteBlocked(paperId)) return
+    const selectionIntent = pending
     const input: AnnotationInput = {
       page: pending.pageNo, kind, color,
       quoteText: pending.anchor.quote, prefixText: pending.anchor.prefix,
@@ -145,24 +150,19 @@ export function SelectionLayer(props: {
     try {
       let saved: Annotation | null
       if (isolation) {
-        if (frozenInstanceId === undefined) throw new ApiClientError('CONFLICT', '标签页实例已过期')
-        // 入链前冻结代际和请求号；链内只提交已准备载荷。
-        const key = JSON.stringify([frozenWorkspaceId, frozenInstanceId, paperId, frozenInput])
-        let preparedFlight = unknownCreate.current?.key === key ? unknownCreate.current.prepared : null
-        if (preparedFlight === null) {
-          const prepared = await prepareTopicAnnotationCreate({ workspaceId: frozenWorkspaceId, paperId, annotation: frozenInput })
-          if (!prepared.done) throw new ApiClientError('CONFLICT', prepared.detail ?? '批注历史准备失败')
-          preparedFlight = prepared.prepared
-          unknownCreate.current = { key, prepared: preparedFlight }
-        }
-        const flight = preparedFlight
-        const outcome = await enqueueTabTask(paperId, () =>
-          submitPreparedTopicAnnotationCreate(flight)
-        )
-        unknownCreate.current = null
-        if (!outcome.done) throw new ApiClientError('CONFLICT', outcome.detail ?? '批注历史提交失败')
-        if (useReaderStore.getState().tabs[paperId]?.instanceId !== frozenInstanceId) return
-        saved = outcome.annotation
+        // W2/W4 隔离保存流已迁出（组件 ≤250 行预算——selection-isolation-save.ts，
+        // 注释随代码迁移）：aborted=等待失败/判废取消/换代/tab 更迭，跳过收尾
+        const result = await saveSelectionViaTopicHistory({
+          paperId,
+          workspaceId: frozenWorkspaceId,
+          instanceId: frozenInstanceId,
+          frozenInput,
+          selectionIntent,
+          pendingRef,
+          unknownCreate
+        })
+        if (result.kind === 'aborted') return
+        saved = result.annotation
       } else {
         // [B4-A R1 §4.3/§11.1] 创建标注写经 per-tab lane（与批注文本写/操作层
         // undo-redo 反向写互斥不并发——同一标注的增删与历史命令不同时在途）
@@ -184,12 +184,17 @@ export function SelectionLayer(props: {
       useReaderStore.getState().markTabUnfinalized(paperId)
       // 保存落地即清除该面灰点（TABS-03 乐观清除语义）
       useReaderStore.getState().clearTabDirty(paperId)
-      setPending(null)
-      // 自绘层随本次 removeAllRanges 同步清除（不等防抖）
-      setPaint(null)
-      window.getSelection()?.removeAllRanges()
-      // [F-VISFB-53] 保存清选区=签名缓存失效（同段再选不被旧签名吞——B4 锚）
-      eventsRef.current?.invalidate()
+      // [W4-RR4/REV6-2] 收尾清理按档区分：常规 B8 档保持原成功收尾（清选区/
+      // 自绘层/签名缓存——派发后 Esc 不豁免，B8 行为不变）；隔离档按选区身份
+      // 判定——派发后 Esc 或用户已开启新选区时，迟到回显不得清除/吞掉当前选区态
+      if (!isolation || pendingRef.current === selectionIntent) {
+        setPending(null)
+        // 自绘层随本次 removeAllRanges 同步清除（不等防抖）
+        setPaint(null)
+        window.getSelection()?.removeAllRanges()
+        // [F-VISFB-53] 保存清选区=签名缓存失效（同段再选不被旧签名吞——B4 锚）
+        eventsRef.current?.invalidate()
+      }
     } catch (e) {
       // 旧 tab 回执不写重开的同篇标签；失败提示也先复核同一实例。
       if (!isolation || frozenInstanceId === undefined || useReaderStore.getState().tabs[paperId]?.instanceId === frozenInstanceId) {

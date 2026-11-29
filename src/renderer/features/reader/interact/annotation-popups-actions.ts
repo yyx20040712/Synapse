@@ -65,6 +65,14 @@ import {
   saveAnnotationDraft,
   takeAnnotationDraft
 } from './annotation-draft-registry'
+import {
+  abandonCommentCloseout,
+  commentIsolationWriteActive,
+  dispatchCommentSave,
+  dispatchCommentTextReconcile,
+  submitCommentSaveRaw,
+  type CommentIntentArgs
+} from './annotation-comment-isolation'
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import type { Annotation } from '@shared/models/annotation'
@@ -89,6 +97,11 @@ export interface AnnotationPopupActions {
   deleteAnnotation(a: Annotation): void
   /** undo/redo 起步捕获当前语义端态；历史 scope/unit 由共享链补齐 */
   commentHistoryContext(a: Annotation, direction: 'undo' | 'redo'): TextHistoryCommandContext
+  /** [W4 隔离] blur/closeout 因果边界入口；常规构建不消费（AnnotationEditor 仅隔离档透传） */
+  isolationBlurIntent(
+    a: Annotation,
+    intent: { value: string; isGenerationCurrent(): boolean; settle(ok: boolean): void }
+  ): Promise<TextRawWriteResult>
   /** 终止批注编辑合并会话（编辑器 blur——其后新输入开新操作项） */
   endEditSession(paperId: string): void
 }
@@ -225,9 +238,14 @@ export function useAnnotationPopupActions(args: {
       }
       if (track !== 'touch') {
         // comment-edit 条目随落库建立/推进；U/revision 已在输入刻置位（控制器
-        // onUserEdit），写回不递增 revision
-        recordCommentEdit(a.paperId, before, saved, context?.operationUnitId)
-      } else touchCommentEditAfter(a.paperId, a.id, saved, context?.operationUnitId)
+        // onUserEdit），写回不递增 revision。[W4 隔离] 隔离档对 comment 目标停用
+        // B8 操作层记账（W1 单元单源，操作层零新增）
+        if (!commentIsolationWriteActive()) {
+          recordCommentEdit(a.paperId, before, saved, context?.operationUnitId)
+        }
+      } else if (!commentIsolationWriteActive()) {
+        touchCommentEditAfter(a.paperId, a.id, saved, context?.operationUnitId)
+      }
       // W3：成功等值清注册表条目（后台立存落库后不留过期恢复面）
       annotationDraftSaved(a.id, comment)
       useReaderStore.getState().clearTabDirty(a.paperId)
@@ -248,27 +266,72 @@ export function useAnnotationPopupActions(args: {
     }
   }
 
-  /** 文本单元写：链任务+运行时复判，不收层不 onChanged */
+  /** [W4 隔离] blur/closeout 因果边界入口（AnnotationPopups 注入）：冻结结束值、
+   *  登记收口句柄并入篇链意图任务；控制器账面由 settle 回执推进。 */
+  function isolationBlurIntent(
+    a: Annotation,
+    intent: { value: string; isGenerationCurrent(): boolean; settle(ok: boolean): void }
+  ): Promise<TextRawWriteResult> {
+    const args: CommentIntentArgs = {
+      annotation: a,
+      comment: intent.value,
+      isGenerationCurrent: intent.isGenerationCurrent,
+      settle: intent.settle
+    }
+    return dispatchCommentSave(args)
+  }
+
+  /** 文本单元写：链任务+运行时复判，不收层不 onChanged。[W4 隔离] 隔离档全部
+   *  自动保存路径走 W1 正向命令（意图收口句柄承载篇链位置——含 1.5s 空闲）。 */
   function autosaveComment(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<boolean> {
+    if (commentIsolationWriteActive()) {
+      return dispatchCommentSave({ annotation: a, comment, historyContext: context }).then(
+        (result) => normalizeTextRawWriteResult(result).ok,
+        () => false
+      )
+    }
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
     return enqueueTabTask(a.paperId, async () => normalizeTextRawWriteResult(await writeTask(a, comment, gen, 'session', context)).ok)
   }
 
-  /** 文本单元写裸体（控制器 history 复合任务体内直调——[回炉 R5]）：运行时复判同上 */
+  /** 文本单元写裸体（控制器 history 复合任务体内直调——[回炉 R5]）：运行时复判同上。
+   *  [W4 隔离] 预 flush run 走 W1 正向命令（请求号在裸写调用刻分配，不自行入链）。 */
   function autosaveCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> {
+    if (commentIsolationWriteActive()) {
+      return submitCommentSaveRaw({ annotation: a, comment, historyContext: context })
+    }
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
     return writeTask(a, comment, gen, 'raw', context)
   }
 
   /** 文本反向写裸体（undo/redo 通道——控制器 history 复合任务体内直调，[回炉 R5]）：
-   *  落库；该标注最近一条 comment-edit 仅推进 after */
+   *  落库；该标注最近一条 comment-edit 仅推进 after。[W4 隔离] 逆写沿严格整行条
+   *  件写落库后派发局部文本和解（协调器栈内结算，零新增全局正向记录）。 */
   function writeCommentRaw(
     a: Annotation,
     comment: string,
     context?: TextHistoryCommandContext
   ): Promise<TextRawWriteResult> {
+    if (commentIsolationWriteActive()) {
+      const gen = annotationWriteGen(a.id)
+      if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
+      return writeTask(a, comment, gen, 'touch', context).then((result) => {
+        const normalized = normalizeTextRawWriteResult(result)
+        const selectedAfter = context?.unitIds?.find((unit) => unit.unitId === context.selectedUnitId)?.afterText
+        if (normalized.ok && normalized.row !== null && context !== undefined && selectedAfter !== undefined) {
+          dispatchCommentTextReconcile({
+            annotationId: a.id,
+            paperId: a.paperId,
+            direction: context.direction,
+            reversedFrom: selectedAfter,
+            actualEndRow: normalized.row as Annotation
+          })
+        }
+        return result
+      })
+    }
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
     return writeTask(a, comment, gen, 'touch', context)
@@ -283,8 +346,10 @@ export function useAnnotationPopupActions(args: {
     // delete 项载荷=删除前的标注现值（含本编辑会话已落库的批注——undo 重建不丢）；
     // 须先于 store 移除取（移除后 store 现值查无，会回退到挂载时的陈旧对象）
     const deleted = beforeSnapshot(a)
-    // 删除发起即收口：草稿出注册表+写代际自增（此后到达的在途写判废）
+    // 删除发起即收口：草稿出注册表+写代际自增（此后到达的在途写判废）；
+    // [W4] 隔离档同步清除修订终态记录（显式放弃释放高亮前置）
     discardAnnotationDraft(a.id)
+    if (commentIsolationWriteActive()) abandonCommentCloseout(a.id)
     await enqueueTabTask(a.paperId, async () => {
       setBusy(true)
       try {
@@ -332,6 +397,7 @@ export function useAnnotationPopupActions(args: {
     autosaveCommentRaw,
     writeCommentRaw,
     deleteAnnotation,
+    isolationBlurIntent,
     endEditSession: endCommentEditSession
   }
 }

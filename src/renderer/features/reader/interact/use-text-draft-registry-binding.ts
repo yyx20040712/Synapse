@@ -48,6 +48,9 @@ export interface TextDraftBindingDeps {
   /** 卸载即收口（总评 true：离场先关闭单元并无在途写时 fire flush——其空闲计时
    *  随卸载消亡；批注编辑器 false：未尝试 dirty 不入表锚，由切目标/离场挂点承接） */
   closeoutOnUnmount: boolean
+  /** [W4 隔离] 带目标身份的宿主卸载收口（仅隔离档启用）：有未落库值时经同一
+   *  收口边界（意图任务）立存并登记篇级等待表；常规构建恒 false 零变化 */
+  isolationCloseoutOnUnmount?: boolean
   /** 卸载收口体（闭合单元+条件立存） */
   closeout(): void
   /** [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（controller.flushPendingRaw） */
@@ -74,8 +77,12 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
       freezeStructure === undefined ? undefined : () => freezeStructure()
     )
     return () => {
-      // 先闭合单元+条件立存（链任务不随卸载消亡），再销毁控制器
-      if (d.closeoutOnUnmount) d.closeout()
+      // 先闭合单元+条件立存（链任务不随卸载消亡），再销毁控制器。
+      // [W4 隔离] 带目标身份的宿主卸载收口：有未落库值时经同一收口边界立存
+      // （意图任务登记篇级等待表供高亮等待）；总评 closeoutOnUnmount 语义不变
+      if (d.closeoutOnUnmount || (d.isolationCloseoutOnUnmount === true && d.getComment() !== d.getLastSaved())) {
+        d.closeout()
+      }
       unregisterDraftFlush(id)
       d.dispose()
       // 卸载注册（R1）：已尝试未落盘（failed/saving）或恢复携带的草稿入表；

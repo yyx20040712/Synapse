@@ -68,6 +68,18 @@ export interface TextDraftOptions {
   onHistoryWriteRaw?(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** 命令起步捕获宿主上下文（总评传 note expected；批注可缺席） */
   captureHistoryContext?(key: TextTargetKey, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
+  /** [W4 隔离] blur/closeout 因果边界（仅隔离档 comment 宿主注入）：宿主冻结结束
+   *  值、登记收口句柄并入篇链意图任务；settle 由 hook 注入（账面推进与 writeNow
+   *  回执同源）。返回 flight=意图任务结果 promise（登记等值抑制）；void=无意图 */
+  onBlurIntent?(args: {
+    value: string
+    generation: number
+    isGenerationCurrent(): boolean
+    settle(ok: boolean): void
+  }): Promise<TextRawWriteResult> | void
+  /** [W4 隔离] 卸载经同一收口边界立存未落库值（带目标身份的宿主持有收口）；
+   *  常规构建保持 false=closeoutOnUnmount 行为不变 */
+  isolationCloseoutOnUnmount?: boolean
   /** 显示值采用镜像（宿主另持草稿态时同步写回——总评 notes.store）；写通道
    *  一律按 key（本控制器 target）寻址——宿主不读渲染帧闭包的篇 id：换 target
    *  后离场篇的收口写仍落原篇。persisted=false=用户新输入（未落库草稿）；
@@ -136,6 +148,18 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
         return (o.onHistoryWriteRaw ?? o.onAutosaveRaw)(v, ctl.target, context)
       },
       captureHistoryContext: (direction) => optsRef.current.captureHistoryContext?.(ctl.target, direction),
+      blurIntent: (value, generation) => {
+        const o = optsRef.current
+        if (o.onBlurIntent === undefined) return false
+        const flight = o.onBlurIntent({
+          value,
+          generation,
+          isGenerationCurrent: () => ctl.currentGeneration() === generation,
+          settle: (ok) => ctl.settleBlurIntent(value, ok)
+        })
+        if (flight !== undefined) ctl.holdBlurIntent(value, flight)
+        return true
+      },
       mirror: (v, key, persisted) => optsRef.current.mirror?.(v, key, persisted),
       onSessionEnd: () => optsRef.current.onSessionEnd?.(ctl.target),
       // [B4-A R2 §2.5 #1/#16-#17] 文本输入/undo-redo 成功→该 tab U 置位
@@ -167,6 +191,9 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     dispose: () => ctl?.dispose(),
     closeout: () => ctl?.closeout(),
     closeoutOnUnmount: opts.closeoutOnUnmount === true,
+    // [W4 隔离] 带目标身份的宿主卸载收口（仅隔离档启用）：未落库值经同一收口
+    // 边界立存并登记篇级等待表；常规构建行为零变化
+    isolationCloseoutOnUnmount: opts.isolationCloseoutOnUnmount === true,
     // [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（批注/总评两宿主同一注册点）；
     // registryKey≠null ⇔ ctl 在场（绑定 effect 内 id≠null 才注册）
     rawPreflush: () => ({ paperId: ctl!.target.paperId, prepare: () => ctl!.flushPendingRaw() })

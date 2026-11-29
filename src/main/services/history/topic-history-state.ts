@@ -3,6 +3,7 @@
  */
 import type {
   TopicHistoryEvent,
+  TopicHistoryReconcileOutcome,
   TopicHistoryRequest,
   TopicHistoryRequestStatus,
   TopicHistoryResponse,
@@ -30,6 +31,8 @@ export interface TopicRequestRecord {
   reason?: string
   settledUnit?: TopicHistoryUnit
   committedVersion?: number
+  /** W4 和解结算结果；重试复用同一终态时随响应原样返回。 */
+  reconcile?: TopicHistoryReconcileOutcome
   response: DeferredResponse
 }
 
@@ -64,16 +67,41 @@ export function isForwardRequest(
   return 'unit' in request
 }
 
+export function isReconcileRequest(
+  request: TopicHistoryRequest
+): request is Extract<TopicHistoryRequest, { reconcile: unknown }> {
+  return 'reconcile' in request
+}
+
 export function requestCommand(request: TopicHistoryRequest): string {
-  return isForwardRequest(request) ? request.unit.command : request.direction
+  if (isForwardRequest(request)) return request.unit.command
+  if (isReconcileRequest(request)) return request.reconcile.kind
+  return request.direction
 }
 
 export function requestUnitId(request: TopicHistoryRequest): string {
-  return isForwardRequest(request) ? request.unit.unitId : request.expectedUnitId
+  if (isForwardRequest(request)) return request.unit.unitId
+  if (isReconcileRequest(request)) return request.reconcile.relatedUnitId
+  return request.expectedUnitId
 }
 
 export function cloneRequest(request: TopicHistoryRequest): TopicHistoryRequest {
-  return isForwardRequest(request)
-    ? { requestId: request.requestId, unit: freezeTopicHistoryUnit(request.unit) }
-    : { ...request }
+  if (isForwardRequest(request)) {
+    return { requestId: request.requestId, unit: freezeTopicHistoryUnit(request.unit) }
+  }
+  if (isReconcileRequest(request)) {
+    return {
+      requestId: request.requestId,
+      reconcile: {
+        ...request.reconcile,
+        ...(request.reconcile.remount === undefined ? {} : {
+          remount: {
+            ...request.reconcile.remount,
+            unit: freezeTopicHistoryUnit(request.reconcile.remount.unit)
+          }
+        })
+      }
+    }
+  }
+  return { ...request }
 }

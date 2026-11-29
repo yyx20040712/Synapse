@@ -58,7 +58,8 @@ function installApi(input: {
     acknowledge: async req => ({
       ok: true,
       data: { ok: input.coordinator.acknowledgeThrough(req.generation, req.requestId) }
-    })
+    }),
+  cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } }),
   }
 }
 

@@ -49,6 +49,7 @@ import { HISTORY_ISOLATION_BUILD } from '../shared/history/isolation-build'
 import { parseUndoRollout } from '../shared/undo-rollout'
 import { createLineageTopicAdapter } from './services/history/lineage-topic-adapter'
 import { createReaderTopicAdapter } from './services/history/reader-topic-adapter'
+import { createReaderTextReconcileJudge } from './services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from './services/history/topic-history-coordinator'
 import { registerTopicHistoryIsolationIpc } from './ipc/topic-isolation'
 import { runStartupRecovery } from './services/ai/ai-recovery'
@@ -218,7 +219,8 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
           ['reader', createReaderTopicAdapter({ repos: container.repos, currentWorkspaceId: () => currentWorkspaceId })],
           ['lineage', createLineageTopicAdapter({ repos: container.repos, currentWorkspaceId: () => currentWorkspaceId })]
         ]),
-        withTransaction: <T>(fn: () => T): T => container.repos.withTransaction(fn)
+        withTransaction: <T>(fn: () => T): T => container.repos.withTransaction(fn),
+        reconcileJudge: createReaderTextReconcileJudge()
       })
     : null
   let topicHistoryGeneration: string | null = null

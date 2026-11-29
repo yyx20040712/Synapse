@@ -35,6 +35,42 @@ export class TopicHistoryStack {
     this.futureUnits = this.futureUnits.map((unit) => units.get(unit.unitId) ?? unit)
   }
 
+  /** W4 和解定位：单元当前所在侧（不在栈内=null）。 */
+  findUnit(unitId: string): { side: 'past' | 'future'; unit: TopicHistoryUnit } | null {
+    const past = this.pastUnits.find((unit) => unit.unitId === unitId)
+    if (past !== undefined) return { side: 'past', unit: past }
+    const future = this.futureUnits.find((unit) => unit.unitId === unitId)
+    if (future !== undefined) return { side: 'future', unit: future }
+    return null
+  }
+
+  /** W4 完全抵消：从 past 移除单元并返回重挂锚（邻接前驱；栈首=null）。 */
+  removePastUnit(unitId: string): { unit: TopicHistoryUnit; predecessorUnitId: string | null } | null {
+    const index = this.pastUnits.findIndex((unit) => unit.unitId === unitId)
+    if (index === -1) return null
+    const removed = this.pastUnits.splice(index, 1)
+    const unit = removed[0]
+    if (unit === undefined) return null
+    return {
+      unit,
+      predecessorUnitId: index === 0 ? null : this.pastUnits[index - 1]?.unitId ?? null
+    }
+  }
+
+  /** W4 重挂（裁决 5）：按邻接锚插回 past 原位；不清 future、不搬移其他单元；
+   *  单元已在栈内或锚前驱缺失返回 false（调用方转 no_change/rejected）。 */
+  insertPastAfter(predecessorUnitId: string | null, unit: TopicHistoryUnit): boolean {
+    if (this.findUnit(unit.unitId) !== null) return false
+    if (predecessorUnitId === null) {
+      this.pastUnits.unshift(unit)
+      return true
+    }
+    const index = this.pastUnits.findIndex((candidate) => candidate.unitId === predecessorUnitId)
+    if (index === -1) return false
+    this.pastUnits.splice(index + 1, 0, unit)
+    return true
+  }
+
   clear(): void {
     this.pastUnits = []
     this.futureUnits = []

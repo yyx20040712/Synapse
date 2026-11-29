@@ -76,6 +76,9 @@ export class TextController {
    *  分字段持有——跨层交错时两层命令各持各的抑制） */
   private rawPending: string | null = null
   private rawFlight: Promise<void> | null = null
+  /** [W4 隔离] blur/closeout 意图在途冻结面：意图任务承担落库期间，同值普通写
+   *  不叠发（writeNow 等值抑制），回执经 settleBlurIntent 推进账面 */
+  private blurHeld: { value: string; flight: Promise<unknown> } | null = null
   /** [回炉三 A] 用户输入序号（edit 递增；外部值采用/反向值采纳不计）与操作层命令起步
    *  时的序号——恢复旧文时判「命令起步后是否有新输入」（值不等会误判：文本层采纳
    *  反向值同样改值） */
@@ -178,11 +181,41 @@ export class TextController {
     this.machine.compositionEnd(this.value)
   }
 
+  /** 控制器当前编辑代际（W4 意图判废比对——快照换代/宿主恢复推进后旧意图判废） */
+  currentGeneration(): number {
+    return this.generation
+  }
+
+  /** [W4 隔离] blur/closeout 意图登记：同值普通写抑制至 flight 兑现；无在途写
+   *  且有待存值时进入 saving（B8 blur 立存同刻语义）。 */
+  holdBlurIntent(value: string, flight: Promise<unknown>): void {
+    this.blurHeld = { value, flight }
+    if (this.inflight === null && value !== this.lastSaved) {
+      this.state = 'saving'
+      this.emit()
+    }
+    void flight.catch(() => undefined).then(() => {
+      if (this.blurHeld?.flight === flight) this.blurHeld = null
+    })
+  }
+
+  /** [W4 隔离] 意图任务回执结算（账面推进同 writeNow 回执——settleWrite 单源）。 */
+  settleBlurIntent(value: string, ok: boolean): void {
+    this.settleWrite(value, ok)
+  }
+
+  /** [W4 隔离] blur/closeout 因果边界：意图由宿主收口边界接管（冻结结束值→篇
+   *  链意图任务→W1 写），不再走 writeNow 的定时器重排路径。 */
+  private dispatchIsolationIntent(): boolean {
+    const handler = this.ports.blurIntent
+    return handler === undefined ? false : handler(this.value, this.generation)
+  }
+
   /** blur：同步关闭当前单元（提交）后立即落库（不等 1.5s；幂等不双提交） */
   blur(): void {
     this.machine.close()
     this.emit()
-    void this.writeNow()
+    if (!this.dispatchIsolationIntent()) void this.writeNow()
     this.ports.onSessionEnd?.()
   }
 
@@ -204,11 +237,11 @@ export class TextController {
 
   /** 卸载收口（宿主草稿另有卸载收口通道时用）：闭合打开单元并立存未尝试 dirty
    *  （不随计时器消亡）。在途写未落定时 writeNow 不叠发第二路（在途写的完成/重试
-   *  归宿主通道——其重挂的空闲计时随 dispose 撤除） */
+   *  归宿主通道——其重挂的空闲计时随 dispose 撤除）。隔离档经意图边界（同 blur） */
   closeout(): void {
     this.machine.close()
     this.emit()
-    void this.writeNow()
+    if (!this.dispatchIsolationIntent()) void this.writeNow()
   }
 
   /**
@@ -362,8 +395,10 @@ export class TextController {
     return settled.state
   }
 
-  /** 在途 history 命令（文本层/操作层）的预 flush 对象=当前值时返回其兑现句柄；无命中=null */
+  /** 在途 history 命令（文本层/操作层）或 W4 意图任务的预 flush/冻结对象=当前值时
+   *  返回其兑现句柄；无命中=null */
   private equalWriteHeld(value: string): Promise<unknown> | null {
+    if (this.blurHeld !== null && this.blurHeld.value === value) return this.blurHeld.flight
     if (this.historyFlight !== null && this.historyPending === value) return this.historyFlight
     return this.rawFlight !== null && this.rawPending === value ? this.rawFlight : null
   }

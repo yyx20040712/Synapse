@@ -15,7 +15,8 @@ import type {
   TopicHistoryIsolationApi,
   TopicHistorySnapshotResponse,
   TopicHistoryStartResponse,
-  TopicHistorySubmitResponse
+  TopicHistorySubmitResponse,
+  TopicHistoryCancelResponse
 } from '../../../src/shared/history/topic-isolation-surface'
 import type { LineageNodeMove } from '../../../src/shared/history/lineage-topic-contract'
 import type { TopicHistoryIpcUnit } from '../../../src/shared/history/topic-isolation-surface'
@@ -86,6 +87,9 @@ function installApi(input: Partial<TopicHistoryIsolationApi> = {}): void {
     },
     async snapshot(): Promise<{ ok: true; data: TopicHistorySnapshotResponse }> {
       return { ok: true, data: snapshot(1) }
+    },
+    async cancel(): Promise<{ ok: true; data: TopicHistoryCancelResponse }> {
+      return { ok: true, data: { generation: 'g', requestId: 1, status: 'cancelled', currentGeneration: 'g', currentVersion: 0 } }
     },
     async acknowledge(): Promise<{ ok: true; data: { ok: boolean } }> {
       return { ok: true, data: { ok: true } }

@@ -29,7 +29,8 @@ beforeEach(() => {
     start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async req => ({ ok: true, data: topicHistoryResponseSchema.parse(await coordinator.submit(req.generation, req.request)) }),
     snapshot: async req => ({ ok: true, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }),
-    acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } })
+    acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } }),
+    cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } }),
   }
 })
 afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); delete window.apiHistoryIsolation; resetTopicHistoryClientForTests() })

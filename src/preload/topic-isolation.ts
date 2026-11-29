@@ -3,6 +3,7 @@ import { ipcRenderer } from 'electron'
 import type { TopicHistoryIsolationApi } from '../shared/history/topic-isolation-surface'
 import {
   topicHistoryAckReqSchema,
+  topicHistoryCancelReqSchema,
   topicHistorySnapshotReqSchema,
   topicHistorySubmitReqSchema
 } from '../shared/history/topic-isolation-surface'
@@ -15,6 +16,8 @@ export function buildTopicHistoryIsolationApi(): TopicHistoryIsolationApi {
     snapshot: (req) =>
       ipcRenderer.invoke('topic-history/snapshot', topicHistorySnapshotReqSchema.parse(req)),
     acknowledge: (req) =>
-      ipcRenderer.invoke('topic-history/acknowledge', topicHistoryAckReqSchema.parse(req))
+      ipcRenderer.invoke('topic-history/acknowledge', topicHistoryAckReqSchema.parse(req)),
+    cancel: (req) =>
+      ipcRenderer.invoke('topic-history/cancel', topicHistoryCancelReqSchema.parse(req))
   }
 }

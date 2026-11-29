@@ -63,6 +63,10 @@ export interface TextControllerPorts {
   /** [B4-A R2 §2.5 #1/#16-#17] 用户新编辑/文本 undo-redo 成功通知（宿主置该
    *  tab unfinalized——U 轴写点经 ports 注入，本件不引域 store） */
   onUserEdit?(): void
+  /** [W4 隔离] blur/closeout 因果边界：同步段冻结结束值交给宿主收口边界（意图
+   *  任务承担落库、收口句柄与账面回执——不依赖定时器赶在关联高亮之前），返回
+   *  true=意图已消费；false/缺省=旧 writeNow 路径（总评宿主与常规构建零变化） */
+  blurIntent?(value: string, generation: number): boolean
   /** 视图变更通知（宿主据此重渲染） */
   onChange(): void
 }

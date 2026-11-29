@@ -1,14 +1,18 @@
 /**
  * SQLite 提交回显的同步结算准备。校验必须发生在 withTransaction 回调内；
  * 校验失败抛回 SQLite 事务，成功返回后才允许安装已准备单元。
+ * W4 局部文本和解结算同驻本件：零 SQL 写，栈移除/改指/重挂由协调器执行。
  */
 import {
   freezeTopicHistoryUnit,
   type TopicHistoryDomainInput,
   type TopicHistoryDomainResult,
-  type TopicHistoryUnit
+  type TopicHistoryReconcileOutcome,
+  type TopicHistoryUnit,
+  type TextLocalReconcileJudge
 } from '../../../shared/history/topic-contract'
 import type { TopicHistoryStack } from './topic-history-stack'
+import { isReconcileRequest, type TopicRequestRecord, type TopicSessionState } from './topic-history-state'
 
 export interface PreparedTopicSettlement {
   direction: TopicHistoryDomainInput['direction']
@@ -74,5 +78,102 @@ export function prepareSettlement(
     dependencyById: new Map(
       dependencies.map((unit) => [unit.unitId, freezeTopicHistoryUnit(unit)])
     )
+  }
+}
+
+/** W4 和解命令的栈内结算结果；committed=栈实际变化（协调器随后递增发布）。 */
+export interface TopicReconcileOutcome {
+  status: 'committed' | 'no_change' | 'rejected'
+  reason?: string
+  committedVersion?: number
+  reconcile?: TopicHistoryReconcileOutcome
+}
+
+/**
+ * W4 局部文本和解结算（裁决 1/2/5 + 主控修正裁决）：判定端口三分类只结算局部
+ * 撤销意图携带的关联单元。零写移除只认显式证据——仅当待移除单元=关联 unitId
+ * 且事务内实际端态=该单元前值（完全抵消）时移除；不以「实际端态碰巧等于某
+ * past 单元前值」移除任何其他单元（同值巧合不是抵消证据，可执行历史保留）；
+ * 实际端态等于关联单元后值→栈不变；介于两者按 replaceUnits 语义改指实际端态。
+ * future 侧与链式重做维持排除（拒绝零写兜底）。零 SQL 写；栈实际变化才递增版本。
+ */
+export function runReconcileSettlement(input: {
+  session: TopicSessionState
+  record: TopicRequestRecord
+  judge: TextLocalReconcileJudge
+}): TopicReconcileOutcome {
+  const { session, record, judge } = input
+  const request = record.request
+  if (!isReconcileRequest(request)) {
+    return { status: 'rejected', reason: 'reconcile-payload-conflict' }
+  }
+  const payload = request.reconcile
+  if (payload.expectedHistoryVersion !== session.version) {
+    return { status: 'rejected', reason: 'history-version-conflict' }
+  }
+  let judgedOutcome: TopicHistoryReconcileOutcome | null = null
+  let stackChanged = false
+  const located = session.stack.findUnit(payload.relatedUnitId)
+  if (located === null && payload.source === 'local-redo' && payload.remount !== undefined) {
+    if (payload.remount.unit.unitId !== payload.relatedUnitId) {
+      return { status: 'rejected', reason: 'reconcile-unit-payload-conflict' }
+    }
+    const judgement = judge({
+      relatedUnit: payload.remount.unit,
+      actualEndRow: payload.actualEndRow,
+      source: payload.source
+    })
+    if (judgement.kind !== 'unit-after') {
+      return { status: 'rejected', reason: 'reconcile-remount-state-conflict' }
+    }
+    const inserted = session.stack.insertPastAfter(
+      payload.remount.anchor.predecessorUnitId,
+      payload.remount.unit
+    )
+    if (!inserted) return { status: 'rejected', reason: 'reconcile-remount-anchor-missing' }
+    session.version += 1
+    return {
+      status: 'committed',
+      committedVersion: session.version,
+      reconcile: { outcome: 'remounted', remountedUnit: payload.remount.unit }
+    }
+  }
+  if (located !== null && located.side === 'future') {
+    return { status: 'rejected', reason: 'reconcile-future-side' }
+  }
+  if (located !== null) {
+    const judgement = judge({
+      relatedUnit: located.unit,
+      actualEndRow: payload.actualEndRow,
+      source: payload.source
+    })
+    if (judgement.kind === 'unrelated') {
+      return { status: 'rejected', reason: 'reconcile-unit-payload-conflict' }
+    }
+    if (judgement.kind === 'unit-after') {
+      judgedOutcome = { outcome: 'unchanged' }
+    } else if (judgement.kind === 'unit-before') {
+      const removed = session.stack.removePastUnit(located.unit.unitId)
+      if (removed === null) return { status: 'rejected', reason: 'reconcile-unit-unknown' }
+      stackChanged = true
+      judgedOutcome = {
+        outcome: 'removed',
+        removedUnit: removed.unit,
+        removedAnchor: { side: 'past', predecessorUnitId: removed.predecessorUnitId }
+      }
+    } else {
+      session.stack.replaceUnits(new Map([[judgement.unit.unitId, judgement.unit]]))
+      stackChanged = true
+      judgedOutcome = { outcome: 'repointed', repointedUnit: judgement.unit }
+    }
+  }
+  if (!stackChanged) {
+    return { status: 'no_change', reason: 'unchanged', reconcile: { outcome: 'unchanged' } }
+  }
+  session.version += 1
+  return {
+    status: 'committed',
+    committedVersion: session.version,
+    reconcile: judgedOutcome ?? { outcome: 'unchanged' }
   }
 }

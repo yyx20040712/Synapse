@@ -32,7 +32,15 @@ const coordinator = {
     currentGeneration: generation,
     currentVersion: 0
   })),
-  acknowledgeThrough: vi.fn(() => true)
+  acknowledgeThrough: vi.fn(() => true),
+  cancelRequest: vi.fn((generation: string) => ({
+    generation,
+    requestId: 1,
+    status: 'cancelled',
+    reason: 'before-dispatch',
+    currentGeneration: generation,
+    currentVersion: 0
+  })),
 }
 
 beforeEach(() => {
@@ -73,5 +81,30 @@ describe('W2 隔离 IPC binding', () => {
       status: 'committed'
     })))
     expect(coordinator.submit).toHaveBeenCalledWith('random-next:2', request.request)
+  })
+
+  it('cancel 返回登记后的实际终态响应（renderer 据此观察推进确认水位，未知不伪记）', async () => {
+    registerTopicHistoryIsolationIpc({
+      coordinator,
+      workspaceId: () => 'next',
+      generation: () => 'random-next:2'
+    })
+    const cancel = handlers.get('topic-history/cancel') as (_e: unknown, raw: unknown) => Promise<unknown>
+    const request = {
+      generation: 'random-next:2',
+      request: {
+        requestId: 1,
+        direction: 'undo' as const,
+        expectedUnitId: 'unit-1',
+        expectedHistoryVersion: 0
+      }
+    }
+    const cancelled = await cancel(undefined, request)
+    expect(coordinator.cancelRequest).toHaveBeenCalledWith('random-next:2', request.request)
+    expect(cancelled).toEqual(ok(expect.objectContaining({
+      generation: 'random-next:2',
+      requestId: 1,
+      status: 'cancelled'
+    })))
   })
 })

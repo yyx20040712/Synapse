@@ -26,7 +26,8 @@ it('真实 moveNode 入图链，投影后改不改写冻结坐标，且仅有 W1
       start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
       submit: async req => ({ ok: true, data: topicHistoryResponseSchema.parse(await coordinator.submit(req.generation, req.request)) }),
       snapshot: async req => ({ ok: true, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }),
-      acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } })
+      acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } }),
+      cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } })
     }
     configureReaderHistoryBackend('reader')
     resetTopicHistoryClientForTests()
@@ -64,7 +65,8 @@ it('drain 成功后真实位移 IPC 前恢复 saving，收尾恢复 clean', asyn
         return await new Promise<typeof result>((resolve) => { releaseSubmit = () => resolve(result) })
       },
       snapshot: async req => ({ ok: true, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }),
-      acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } })
+      acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } }),
+      cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } })
     }
     configureReaderHistoryBackend('reader')
     resetTopicHistoryClientForTests()

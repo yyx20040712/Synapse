@@ -5,7 +5,8 @@
 import { HISTORY_ISOLATION_BUILD } from '../../../shared/history/isolation-build'
 import {
   readerAnnotationCreateChangeSchema,
-  readerAnnotationDeleteChangeSchema
+  readerAnnotationDeleteChangeSchema,
+  readerAnnotationCommentSaveChangeSchema
 } from '../../../shared/history/reader-topic-contract'
 import type { LineageNodeMove } from '../../../shared/history/lineage-topic-contract'
 import type { Annotation, AnnotationInput } from '../../../shared/models/annotation'
@@ -36,6 +37,7 @@ interface ClientState {
   nextRequestId: number
   projection: TopicHistoryProjection
 }
+export type { ClientState as TopicHistoryClientState }
 
 let state: ClientState | null = null
 let startFlight: Promise<ClientState> | null = null
@@ -49,7 +51,8 @@ export function resetTopicHistoryClientForTests(): void {
   startFlight = null
 }
 
-function api() {
+/** W4 客户端共用：隔离桥可用性门（不可用抛错，行为面单源=本件）。 */
+export function api() {
   if (!topicHistoryIsolationActive() || window.apiHistoryIsolation === undefined) {
     throw new Error('课题历史隔离传输不可用')
   }
@@ -101,8 +104,10 @@ function failure(reason: TopicHistoryFailureReason, detail?: string) {
 }
 
 type SubmitResponse = Extract<Awaited<ReturnType<ReturnType<typeof api>['submit']>>, { ok: true }>['data']
+export type { SubmitResponse as TopicHistorySubmitResponseData }
 
-async function observeAndRefresh(session: ClientState, response: SubmitResponse): Promise<void> {
+/** W4 客户端共用：响应观察与连续确认水位（行为面单源=本件）。 */
+export async function observeAndRefresh(session: ClientState, response: SubmitResponse): Promise<void> {
   session.projection.observeResponse({
     requestId: response.requestId,
     generation: response.generation,
@@ -127,7 +132,7 @@ async function observeAndRefresh(session: ClientState, response: SubmitResponse)
 }
 
 /** 已观察终态的最大连续水位确认；缺口保留在既有账本等待补齐。 */
-async function acknowledgeReady(session: ClientState): Promise<boolean> {
+export async function acknowledgeReady(session: ClientState): Promise<boolean> {
   const requestId = session.projection.continuousAcknowledgementRequestId()
   if (requestId === null) return true
   const ack = await unwrap(api().acknowledge({ generation: session.generation, requestId }))
@@ -217,6 +222,33 @@ export interface PreparedTopicHistoryReverse {
   selected: TopicHistoryUnit
 }
 
+/**
+ * W4：已分配而不再提交的请求按原冻结载荷登记已取消终态（零业务写）。
+ * W4-RR1：取消与 committed/no_change/rejected 同为终态——按请求 ID 观察实际终
+ * 态后并入连续确认水位推进（观察→acknowledgeReady）；unknown/result_unknown/
+ * unrecorded 不入投影账本（不得把未知、未登记或失败伪记为已取消，结果未知待
+ * 业务真实终态补齐）。返回是否登记为已取消终态。
+ */
+export async function cancelTopicHistoryRequest(prepared: {
+  session: ClientState
+  request: { generation: string; request: TopicHistoryRequest }
+}): Promise<boolean> {
+  const response = await unwrap(api().cancel(prepared.request as Parameters<ReturnType<typeof api>['cancel']>[0]))
+  if (response.status !== 'result_unknown' && !response.unrecorded) {
+    prepared.session.projection.observeResponse({
+      requestId: response.requestId,
+      generation: response.generation,
+      currentGeneration: response.currentGeneration,
+      currentVersion: response.currentVersion,
+      status: response.status,
+      ...(response.reason === undefined ? {} : { reason: response.reason }),
+      ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion })
+    })
+    await acknowledgeReady(prepared.session).catch(() => false)
+  }
+  return response.status === 'cancelled'
+}
+
 /** 逆向必须在入篇链前取投影顶并冻结版本；拒绝也保留同号重试能力。 */
 export async function prepareTopicHistoryReverse(input: {
   workspaceId: string
@@ -262,6 +294,22 @@ export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicH
     direction === 'undo'
       ? snapshot?.future.find((candidate) => candidate.unitId === prepared.selected.unitId)
       : snapshot?.past.find((candidate) => candidate.unitId === prepared.selected.unitId))
+  // W4：comment 保存单元的逆向按结算载荷更新原 tab（撤销回前值行、重做写后值
+  // 行；重建重映射后的最新载荷优先），入口成功返回并可从实际顶继续推进。
+  const commentUnit = settled !== undefined && settled.command === 'annotation-comment-save'
+    ? settled
+    : (direction === 'undo'
+        ? snapshot?.future.find((candidate) => candidate.unitId === prepared.selected.unitId && candidate.command === 'annotation-comment-save')
+        : snapshot?.past.find((candidate) => candidate.unitId === prepared.selected.unitId && candidate.command === 'annotation-comment-save'))
+  if (commentUnit !== undefined) {
+    const change = readerAnnotationCommentSaveChangeSchema.safeParse(commentUnit.forward)
+    if (!change.success) return failure('stale')
+    void confirmationOk
+    return {
+      done: true,
+      apply: { type: 'upsert', annotation: direction === 'undo' ? change.data.before : change.data.after }
+    }
+  }
   if (direction === 'undo') {
     const id = removeIdFromUnit(prepared.selected)
     if (id === null) return failure('stale')

@@ -114,6 +114,9 @@ function installApi(): void {
       acknowledged.push(req.requestId)
       calls.push(`ack:${req.requestId}`)
       return { ok: true, data: { ok: true } }
+    },
+    async cancel() {
+      return { ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: past.length } }
     }
   }
   window.apiHistoryIsolation = api

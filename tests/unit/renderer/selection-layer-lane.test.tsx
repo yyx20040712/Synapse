@@ -173,3 +173,25 @@ describe('B4-A R1 SelectionLayer 创建标注写经 per-tab lane', () => {
     expect(stackDepth('p-1')).toBe(1)
   })
 })
+
+// [W4-REV6-2 回归锚] 常规 B8 档：高亮已派发后按 Esc，保存成功仍沿原语义清 DOM
+// 选区（选区身份守卫仅限隔离档——「派发后 Esc 不清除选区」是隔离档回显语义，
+// 不进常规档；修复前常规档共用身份判断跳过 removeAllRanges，Range 残留 1）。
+it('W4 REV6-2 锚：常规档派发后 Esc——保存成功保留原 B8 选区收尾（Range=0）', async () => {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  mocks.annoCreate.mockImplementationOnce(async () => {
+    await held
+    return { ok: true as const, data: { ...makeAnnotation(''), id: 'b8-cleanup', page: 0 } }
+  })
+  const highlight = await mountSelection()
+  await highlight()
+  expect(mocks.annoCreate).toHaveBeenCalledTimes(1)
+  act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  expect(host!.querySelector('[data-testid="selection-toolbar"]')).toBeNull()
+  expect(window.getSelection()?.rangeCount).toBe(1)
+  release()
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(useReaderStore.getState().tabs['p-1']?.annotations[0]?.id).toBe('b8-cleanup')
+  expect(window.getSelection()?.rangeCount).toBe(0)
+})
