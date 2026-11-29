@@ -186,6 +186,8 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** 撤销/重做（flush-then-unit；true=完整动作成功——#12 no-op/失败=false） */
   undo(): Promise<boolean>
   redo(): Promise<boolean>
+  /** W3 隔离构建受控课题历史入口；不接常规图历史按钮。 */
+  isolationHistory(direction: 'undo' | 'redo'): Promise<boolean>
   /** [B4 L2 §6.1 O2] 已恢复会话放弃副本的目标会话清理（queue/IO/历史/U/needsReload
    *  清——不落库）；缺省=活动会话 */
   discardSession(folderId?: string): void

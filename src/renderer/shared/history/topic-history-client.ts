@@ -7,6 +7,7 @@ import {
   readerAnnotationCreateChangeSchema,
   readerAnnotationDeleteChangeSchema
 } from '../../../shared/history/reader-topic-contract'
+import type { LineageNodeMove } from '../../../shared/history/lineage-topic-contract'
 import type { Annotation, AnnotationInput } from '../../../shared/models/annotation'
 import {
   topicHistorySnapshotSchema,
@@ -25,6 +26,9 @@ export type TopicAnnotationCreateOutcome =
 export type TopicHistoryOpOutcome =
   | { done: true; apply: { type: 'none' } | { type: 'remove'; id: string } | { type: 'upsert'; annotation: Annotation } }
   | { done: false; reason: TopicHistoryFailureReason; detail?: string }
+export type TopicHistoryUnitOutcome =
+  | { done: true; response: SubmitResponse }
+  | { done: false; reason: 'empty' | 'stale' | 'rejected' | 'failed'; detail?: string }
 
 interface ClientState {
   generation: string
@@ -271,4 +275,132 @@ export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicH
   if (annotation === null) return failure('stale')
   void confirmationOk
   return { done: true, apply: { type: 'upsert', annotation } }
+}
+
+/** W3 与 reader 共用请求序号、投影及连续确认；请求号留给图链内实际提交。 */
+export interface FrozenTopicNodeMove {
+  change: LineageNodeMove
+  session: ClientState
+  request?: { generation: string; request: TopicHistoryRequest }
+}
+
+export type PreparedTopicNodeMove =
+  | { done: true; prepared: FrozenTopicNodeMove }
+  | { done: false; reason: 'stale'; detail?: string }
+
+export async function prepareTopicNodeMove(change: LineageNodeMove): Promise<PreparedTopicNodeMove> {
+  const frozen = structuredClone(change)
+  const session = await ensureTopicHistorySession()
+  if (session.workspaceId !== frozen.workspaceId) return { done: false, reason: 'stale' }
+  return { done: true, prepared: { change: frozen, session } }
+}
+
+export async function submitPreparedTopicNodeMove(
+  prepared: FrozenTopicNodeMove
+): Promise<TopicHistoryUnitOutcome> {
+  const session = prepared.session
+  const request = prepared.request ?? {
+    generation: session.generation,
+    request: {
+      requestId: session.nextRequestId++,
+      unit: {
+        unitId: crypto.randomUUID(),
+        domain: 'lineage',
+        command: 'node-move',
+        scopeId: [prepared.change.folderId],
+        forward: structuredClone(prepared.change),
+        inverse: {
+          undo: structuredClone(prepared.change),
+          redo: structuredClone(prepared.change)
+        }
+      } satisfies TopicHistoryUnit
+    }
+  }
+  prepared.request = request
+  const response = await unwrap(api().submit(request))
+  await observeAndRefresh(session, response).catch(() => undefined)
+  if (response.currentGeneration !== session.generation) return { done: false, reason: 'stale' }
+  const confirmationOk = await acknowledgeReady(session).catch(() => false)
+  void confirmationOk
+  if (response.status === 'committed' || response.status === 'no_change') return { done: true, response }
+  return {
+    done: false,
+    reason: response.status === 'stale' || response.status === 'cancelled'
+      ? 'stale'
+      : response.status === 'rejected' ? 'rejected' : 'failed',
+    ...(response.reason === undefined ? {} : { detail: response.reason })
+  }
+}
+
+export interface PreparedTopicHistoryUnitReverse {
+  session: ClientState
+  direction: 'undo' | 'redo'
+  domain: TopicHistoryUnit['domain']
+  scopeId: string
+  expectedUnitId: string
+  expectedHistoryVersion: number
+  selected: TopicHistoryUnit
+  request?: { generation: string; request: TopicHistoryRequest }
+}
+
+export type PreparedTopicHistoryUnitResult =
+  | { done: true; prepared: PreparedTopicHistoryUnitReverse }
+  | { done: false; reason: TopicHistoryFailureReason; detail?: string }
+
+/** 逆向先取权威投影顶；scope 相同且身份版本冻结后，才允许进入领域链。 */
+export async function prepareTopicHistoryUnitReverse(input: {
+  workspaceId: string
+  domain: TopicHistoryUnit['domain']
+  scopeId: string
+  direction: 'undo' | 'redo'
+}): Promise<PreparedTopicHistoryUnitResult> {
+  const session = await syncSnapshot()
+  if (session.workspaceId !== input.workspaceId) return failure('stale')
+  const snapshot = session.projection.snapshot
+  if (snapshot === null) return failure('stale')
+  const selected = input.direction === 'undo' ? session.projection.nextUndo() : snapshot.future.at(0)
+  if (selected === null || selected === undefined || selected.domain !== input.domain ||
+      selected.scopeId.length !== 1 || selected.scopeId[0] !== input.scopeId) {
+    return failure('empty')
+  }
+  return {
+    done: true,
+    prepared: {
+      session,
+      direction: input.direction,
+      domain: input.domain,
+      scopeId: input.scopeId,
+      expectedUnitId: selected.unitId,
+      expectedHistoryVersion: snapshot.version,
+      selected: structuredClone(selected)
+    }
+  }
+}
+
+export async function submitPreparedTopicHistoryUnitReverse(
+  prepared: PreparedTopicHistoryUnitReverse
+): Promise<TopicHistoryUnitOutcome> {
+  const request = prepared.request ?? {
+    generation: prepared.session.generation,
+    request: {
+      requestId: prepared.session.nextRequestId++,
+      direction: prepared.direction,
+      expectedUnitId: prepared.expectedUnitId,
+      expectedHistoryVersion: prepared.expectedHistoryVersion
+    } satisfies TopicHistoryRequest
+  }
+  prepared.request = request
+  const response = await unwrap(api().submit(request))
+  await observeAndRefresh(prepared.session, response).catch(() => undefined)
+  if (response.currentGeneration !== prepared.session.generation) return { done: false, reason: 'stale' }
+  const confirmationOk = await acknowledgeReady(prepared.session).catch(() => false)
+  void confirmationOk
+  if (response.status === 'committed' || response.status === 'no_change') return { done: true, response }
+  return {
+    done: false,
+    reason: response.status === 'stale' || response.status === 'cancelled'
+      ? 'stale'
+      : response.status === 'rejected' ? 'rejected' : 'failed',
+    ...(response.reason === undefined ? {} : { detail: response.reason })
+  }
 }

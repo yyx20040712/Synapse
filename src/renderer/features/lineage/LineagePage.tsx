@@ -30,6 +30,7 @@ import { gotoLibraryPlan } from './goto-library-plan'
 import { LineagePageBody } from './LineagePageBody'
 import { useLineageEscapeKey } from './use-lineage-esc'
 import { useLineageHistoryShortcuts } from './use-lineage-history-shortcuts'
+import { lineagePageMounted, lineagePageUnmounted } from './lineage-page-presence'
 
 export function LineagePage(): JSX.Element {
   // [B5 设计稿 §2.2 #23/§3.3] graph loading/error 只收 palette（mode、focusSet 与画线工具不动——
@@ -38,6 +39,11 @@ export function LineagePage(): JSX.Element {
   useEffect(() => {
     if (graphStatus !== 'ready') useLineageViewStore.getState().closePalette()
   }, [graphStatus])
+
+  useEffect(() => {
+    lineagePageMounted()
+    return () => lineagePageUnmounted()
+  }, [])
 
   useEffect(() => {
     // [F-LGRAPH-01②A1 兑现] 挂载恒走视图态 reset（只收 tool/paletteFor）；[B5 设计稿 §2.2 #2/#5、

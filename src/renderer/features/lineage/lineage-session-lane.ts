@@ -72,6 +72,8 @@ import { createNoteOps, type NoteOps } from './lineage-note-ops'
 import { createHistoryUnit } from './lineage-history-unit'
 import { reconcileAtTail } from './lineage-reconcile-tail'
 import { createIdleScheduler } from './lineage-idle-scheduler'
+import { topicHistoryIsolationActive } from '../../shared/history/topic-history-client'
+import { createLineageTopicIsolationLane } from './lineage-topic-isolation-lane'
 import { reanchorHistory, type EntityEcho } from './lineage-history-commands'
 import { isLineageBusy } from './lineage-session-model'
 import { writeFailure, type LineageWriteErrorSource } from './lineage-write-failure'
@@ -84,6 +86,8 @@ export interface SessionLaneDeps {
   write(patch: SessionPatch): void
   /** 活动会话（悬浮笔记草稿只属活动图） */
   isActive(): boolean
+  /** 脉络页挂载边界（ViewHost 生命周期——隔离命令准入） */
+  pageVisible(): boolean
   /** 未完成拖拽两态（§9.3——闸面） */
   dragPending(): boolean
   /** keyed 权威和解读（loader——#34/#35/#41/#43） */
@@ -109,6 +113,8 @@ export interface SessionLane {
   /** [回炉 W-B2·D-3] 草稿内容变更沿：活动会话重排 idle timer（草稿属活动图） */
   draftChanged(): void
   historyCommand(direction: LineageHistoryDirection): Promise<boolean>
+  /** W3 受控入口：走课题历史权威顶；不接入常规图历史按钮。 */
+  isolationHistory(direction: LineageHistoryDirection): Promise<boolean>
   /** 显式保存（#20-#23）：true=已定稿 */
   finalize(): Promise<boolean>
   /** IO 收口（不定稿）——可等待 */
@@ -193,6 +199,16 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
     enterChain()
     return wq.flush()
   }
+  const topicIsolation = createLineageTopicIsolationLane({
+    get,
+    write,
+    isActive: deps.isActive,
+    alive: deps.alive,
+    pageVisible: deps.pageVisible,
+    chainTask,
+    drain: () => wq.drain(),
+    settleIoPhase
+  })
   const recorder = createSessionRecorder({ get, set: hostSet<Parameters<SessionRecorderDeps['set']>[0]> })
   const frozen = (): boolean => quitWriteBlocked() || recoveryBlocked() || conflictWaitBlocked()
   /** [回炉 W-B2·R-B2] 内部 settle 域标记：仅 settleEdit 的 body() 同步执行期间为真——其后的
@@ -243,7 +259,14 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       return applied
     })
   }
-  const commands = createEditCommands({ get, enqueue: wq.enqueue, editUnit })
+  const commands = createEditCommands({ get, enqueue: wq.enqueue, editUnit,
+    isolatedMove(node, x, y) {
+      // F-UNDOHIST-02：普通 B8 由 editUnit 保留 settleEdit 同步放行语义。
+      if (!topicHistoryIsolationActive()) return false
+      if (get().flushing || deps.dragPending() || frozen()) return true
+      return topicIsolation.move(node, x, y)
+    }
+  })
   const noteOps = createNoteOps({ get, editUnit, enqueue: wq.enqueue })
   const history = createHistoryUnit({
     set: hostSet<Parameters<Parameters<typeof createHistoryUnit>[0]['set']>[0]>,
@@ -269,6 +292,13 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       if (deps.isActive()) fireLineageNoteCommit() // #13：先提交悬浮笔记草稿
       idle.cancel() // §9.2：undo/redo 前 flush——取消旧 idle timer（命令接管写链）
       return chainTask(() => history.run(direction))
+    },
+    async isolationHistory(direction) {
+      const s = get()
+      if (s.status !== 'ready' || frozen() || deps.dragPending() || !deps.pageVisible()) return false
+      if (deps.isActive()) fireLineageNoteCommit()
+      idle.cancel()
+      return topicIsolation.history(direction)
     },
     async finalize() {
       const s = get()

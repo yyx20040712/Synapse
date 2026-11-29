@@ -48,6 +48,7 @@ export interface EditCommandHost {
 }
 
 export interface EditCommandsDeps {
+  isolatedMove?(node: LineageNode, x: number, y: number): boolean
   get(): EditCommandHost
   enqueue(action: WriteAction): void
   /** 同步编辑单元边界（gate 拒绝返回 false——零副作用） */
@@ -129,7 +130,8 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
 
   return {
     moveNode(id, x, y) {
-      mustNode(get().nodes, id)
+      const node = mustNode(get().nodes, id)
+      if (deps.isolatedMove?.(node, x, y)) return
       editUnit('moveNode', (u) => {
         u.watchNode(id)
         enqueue({ kind: 'patch-node', id, patch: { x, y } })

@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议和 W2 阅读器批注新增隔离接线。状态：共享内核、reader 启用、W1 隔离协议和 W2 隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线和 W3 脉络单节点位移隔离接线。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线和 W3 单节点隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -8,8 +8,8 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 尚无撤销历史。三域的深度、生命周期、冲突裁决和写序相似，但接口不同。统一
 撤销已由用户裁决采用共享内核加域适配器，不为历史新增 SQL 表；实施分批。
 第一批建立契约、行为基线、共享内核和启动装配。第二批交付 reader 条件写、
-共享栈接线、结构事件和解与 `reader` 生产档；lineage 与 library 仍在
-F-UNDOHIST-02 后续范围。
+共享栈接线、结构事件和解与 `reader` 生产档。W3 只把脉络单节点位移接入隔离
+课题历史；脉络复合写、删除、图替换和 library 仍在 F-UNDOHIST-02 后续范围。
 
 ## 决策
 
@@ -78,6 +78,29 @@ F-UNDOHIST-02 后续范围。
 10. W1 增设隔离的课题会话历史协议，生产入口仍按第 1–9 条运行。一个活跃课题会话的 main 协调器唯一持有全局 past/future、历史版本、代际和请求终态账本；renderer 只读投影和局部文本栈不写该栈。新课题会话清掉旧代栈与账本，旧代命令零写并返回过期。每代请求序号由调用端从 1 连续分配；同号同冻结载荷共享执行与终态，异载荷拒绝且保留原记录。已登记拒绝、无变化、回滚失败和派发前取消不移栈、不改版本，同 ID 重试返回原终态；执行等待取消返回结果未知，事务结果仍是权威。已分配而命令未到达的请求可用原冻结载荷登记已取消，避免确认水位永久缺号。请求查询携带被查代际和当前权威代际、版本。
     线性化点是最外层同步 SQLite 事务成功返回。逆向命令按当前栈顶单元所属领域等待领域队列，在事务内复核预期版本和栈顶，领域适配器核方向、unitId、归属和端态后才写。协调器在同一事务内校验实际写回身份并准备结算单元，事务成功后按实际回显移栈和推进版本。非提交结果和写回校验失败均回滚事务。提交事实、已提交终态、版本和栈先登记完成，然后才发布通知或让响应可取。发布异常保留提交事实，只冻结依赖历史游标的逆向命令；已在领域 admit 上等待的逆向恢复后仍做终检。恢复重发当前权威快照，发布仍失败时保持逆向冻结。renderer 经 rebind 显式装入新代并重置确认水位，同代按版本推进，旧代消息不改变投影。只有已登记的终态可参与连续确认，版本拒绝和结果查询可触发读取权威快照。W2 在显式隔离构建、`SYNAPSE_USER_DATA` 临时课题目录和非打包进程中装配最小 IPC 与受控逆向入口；常规构建、打包产物或显式 `off` 不装配；空字符串目录覆盖视为默认启动。main 按实际启用结果传递 preload 参数，renderer 按实际桥选择入口。W2 正向 IPC 白名单只接收 reader/annotation-create、单篇 scope、草稿 schema 和两侧 pending，SQLite 异常按 failed 回滚，只有 Reader 条件冲突为 rejected。正向只支持真实 `SelectionLayer` 批注新增：入口先预备并冻结课题、代际、请求号、tab 实例和输入，再沿原篇链提交；成功不调用 B8 本地 `pushUndo`。提交结果未知时，同一 tab 实例、选区与输入保留原冻结请求并按原号核账；明确终态后释放。已提交终态携带本次冻结的 `settledUnit`，同号重试复用原结算单元，当前版本和提交版本保持原义。新增及重做新增的回显在已知更晚权威快照存在时使用 past 中该单元的当前批注身份；该单元不在 past 时只完成 UI 收尾，不重新显示旧行；当前 UUID 已在标签页显示时同样只收尾，不重复追加。隔离驱动按课题、篇、标签页实例和方向在异步准备前同步共享一次逆向入口执行；结果未知时仅保留原请求号、版本和目标供重试，明确终态后释放。业务回显独立于快照同步与连续确认；后二者传输失败不改变已提交结果，确认缺口留待下次现有交互处理。撤销移除使用已冻结目标，不依赖可能被后续新增清空的 future。逆向由受控入口先冻结投影顶和版本，再入篇链用原冻结代际提交；成功和拒绝都复用 W1 投影账本并按最大连续终态水位确认。协调器沿用默认随机 processEpoch；组合根在启动和成功切换到不同 workspaceId 后显式建会话并持有当前 generation；同课题改名导致的目录迁移保留代次和历史，隔离 IPC start 只读该 binding。reader 适配器复用条件写事务内同步体；重做用最近实际标注 ID 声明缺行，每次重建由真实 insert 生成新 UUID，并在同事务准备同篇类型化引用单元的完整替换，事务成功后安装到两侧栈。
 
+11. W3 只在既有 W1/W2 隔离组合中启用脉络单节点位移。普通构建、打包产物、显式
+    `off`、复合拖拽和既有拖动落位仍走 B8 原路径；不新增常规用户手势或图历史按钮。
+    正向入口复用现有图 store `moveNode`，在图页挂载和图链闸通过后冻结 workspace
+    store 已发布的当前课题、图、节点、前后坐标和同一课题 session 引用；链入口同步
+    占位，请求号留到链内 drain 后真实提交前分配，transport 异常留下结果未知时按原
+    意图保留原冻结请求。每幅图一次只保留一个结果未知隔离意图；同图其他隔离意图
+    等待其明确终态，同图写链继续保持串行，不建跨图恢复层或全局重试设施。
+    链任务走同一图写队列；W1 最外层事务复核节点身份、图归属、方向和精确前置坐标，
+    只通过既有 `patchNode` 写 x/y 并保留非坐标列；null 坐标按原值恢复。drain 成功的
+    clean 收尾不得让链停留在 clean；真实位移或逆写 IPC 前恢复 saving，链收口仍用
+    现有相位结算。逆向入口同样取已发布课题 ID，先取权威投影顶并冻结 unitId、版本、
+    领域和图 scope，再入图链；pending 只在 drain 和当前图、图页准入通过后、真实
+    submit 前登记。drain 失败、派发前切图或离开页面不遗留未发出的旧栈顶。跨域权威
+    顶不跳过，栈顶不符按 W1 拒绝。已提交回显只按响应结算单元更新原会话坐标，准入
+    判据是原会话存活、folderId 和图代际未换；已切到另一幅图时目标图投影不变，切回
+    原图可见落库端态。快照或确认传输失败不改变已提交业务结果，确认缺口沿 W1 投影
+    水位在下一次现有交互补齐。已提交回显每条只推进一次本图 `unfinalized` 和
+    `editRevision`；无变化、拒绝、重放和已知重复回执不多计。不使用全局课题版本比较
+    丢弃原图回执；reader 或第二幅图推进版本不使原图坐标失效。逆向选顶快照异常走
+    现有方向错误反馈并收尾失败，准备失败不分配请求号。两域使用同一课题权威顺序；
+    先提交的正向单元可迟到交付。迟到旧撤销命中新顶时零写、不移栈，后续从实际顶
+    继续撤销或重做。
+
 ## 生命周期
 
 - 新建或空栈只读不建 scope；noop 不新增历史边界。
@@ -99,7 +122,7 @@ F-UNDOHIST-02 后续范围。
 行为基线登记在三域现有实现的 characterization 测试中。第二批扩展 reader
 四个写入口的 strict expected，把操作层与文本层迁到共享 registry，并在 App
 组合根接入 folders/lineage 结构事件。快照导入前置检查使用现有 App
-保存聚合与 reader 待写状态。W1 隔离协议新增 `src/shared/history/topic-contract.ts`、main 协调器和 renderer 只读投影。W2 新增共享隔离传输契约、reader 领域适配器、隔离 preload/client 和受控逆向入口；IPC 装配在 `src/main/ipc/topic-isolation.ts`。装配只由隔离组合根启用，B8 生产入口、工具栏 undo/redo 和共享 registry 契约不变。F-UNDOHIST-02 继续跟踪 lineage 和 library 迁移。
+保存聚合与 reader 待写状态。W1 隔离协议新增 `src/shared/history/topic-contract.ts`、main 协调器和 renderer 只读投影。W2 新增共享隔离传输契约、reader 领域适配器、隔离 preload/client 和受控逆向入口；IPC 装配在 `src/main/ipc/topic-isolation.ts`。W3 新增 lineage 单节点载荷、领域适配器、图链正向入口、受控图逆向入口和显式隔离 e2e 入口。装配只由隔离组合根启用，B8 生产入口、工具栏 undo/redo 和共享 registry 契约不变。F-UNDOHIST-02 继续跟踪 lineage 复合写和 library 迁移。
 
 后续 library 的用户补裁（2026-11-28，不在第一批实施范围内）：
 
@@ -117,6 +140,9 @@ F-UNDOHIST-02 后续范围。
 - `tests/unit/renderer/topic-history-client.test.ts` 锁定投影乱序回执、`unrecorded` 不入确认候选和最大连续确认水位。
 - `tests/unit/main/topic-isolation-ipc.test.ts` 锁定 start 只读组合根 binding；renderer 迟到回显合约锁定旧 tab 成功/失败不写重开同篇。
 - `node scripts/run-w2-isolation-e2e.mjs` 是显式 opt-in 入口；默认 CI 只保留常规 `out`，不依赖隔离目录。
+- `tests/unit/main/lineage-topic-adapter.test.ts` 用真实 SQLite 锁定 W3 null 坐标、提交/撤销/重做、非坐标和其他节点保留、前置冲突与实际结算回显。
+- `tests/unit/renderer/w3-history-client.test.ts`、`w3-node-isolation.test.ts`、`w3-node-reverse-guard.test.ts`、`w3-rework-races.test.ts`、`w3-page-admission.test.tsx` 和 `w3-two-domain-order.test.ts` 锁定提交前请求号分配、图链冻结、同图未知意图重试与互斥、页面准入、原会话迟到回显、方向错误反馈和两域权威顺序。
+- `node scripts/run-w3-isolation-e2e.mjs` 用真实批注、真实图卡 `data-node-id` 和现有 `moveNode` 验证持久化坐标、撤销/重做、批注留存和课题栈。
 - `tests/unit/renderer/history-characterization.test.ts` 锁定预写时序、
   FIFO、重基、失败后新输入、非空 redo 保存、实际导入快照保留未触及撤销、
   触及项条件写拒绝和恢复目标隔离。

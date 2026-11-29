@@ -3,6 +3,7 @@
  * preload 桥。请求载荷复用 W1 topic 类型，zod 只描述可跨进程传输的形状。
  */
 import { z } from 'zod'
+import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import { readerAnnotationCreateDraftSchema } from './reader-topic-contract'
 import type { Result } from '../app-error'
 import type { TopicHistoryRequest } from './topic-contract'
@@ -25,6 +26,14 @@ export const topicHistoryUnitSchema = z
   .strict()
 
 export const topicHistoryRequestSchema = z.union([
+  z.object({
+    requestId: z.number().int().min(1),
+    unit: topicHistoryUnitSchema.extend({
+      domain: z.literal('lineage'), command: z.literal('node-move'),
+      scopeId: z.tuple([z.string().min(1)]), forward: lineageNodeMoveSchema,
+      inverse: z.object({ undo: lineageNodeMoveSchema, redo: lineageNodeMoveSchema }).strict()
+    }).strict()
+  }).strict(),
   z
     .object({
       requestId: z.number().int().min(1),

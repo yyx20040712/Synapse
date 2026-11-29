@@ -151,6 +151,7 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
     saveActiveFolder: () => activeEntry().lane.finalize(),
     undo: () => activeEntry().lane.historyCommand('undo'),
     redo: () => activeEntry().lane.historyCommand('redo'),
+    isolationHistory: (direction) => activeEntry().lane.isolationHistory(direction),
 
     discardSession(folderId = registry.activeFolder()) {
       const old = registry.ensure(folderId)

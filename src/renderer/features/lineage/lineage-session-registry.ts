@@ -71,6 +71,7 @@ import { createSessionLane, type SessionLane } from './lineage-session-lane'
 import { createRemapFinalizer } from './lineage-session-remap'
 import { emptyDrag, type RegistryCore } from './lineage-session-core'
 import { createSessionDrag, type DragBridge } from './lineage-session-drag'
+import { isLineagePageMounted } from './lineage-page-presence'
 import { ioUnsettled } from './lineage-io-phase'
 import type { LineageDragTarget } from './lineage-session-model'
 import { freshSession } from './lineage-session-fresh'
@@ -234,6 +235,7 @@ export function createSessionRegistry(): LineageRegistry {
       entry,
       write: (patch) => apply(entry, resolvePatch(patch, entry.data)),
       isActive: () => activeEntry() === entry,
+      pageVisible: isLineagePageMounted,
       dragPending: () => drag.busy(entry),
       reconcile: () => loader.reconcile(entry),
       clearFocus: () => registry.clearFocusOf(entry.key),

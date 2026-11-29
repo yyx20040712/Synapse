@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
+import { openDatabase } from '../../../src/main/db/connection'
+import { migrate } from '../../../src/main/db/migrate'
+import { createRepos } from '../../../src/main/db/repos'
+import { seedPaper } from '../../utils/lineage-history-db'
+import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
+import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
+import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
+import {
+  prepareTopicAnnotationCreate,
+  prepareTopicHistoryUnitReverse,
+  prepareTopicNodeMove,
+  resetTopicHistoryClientForTests,
+  submitPreparedTopicHistoryUnitReverse,
+  submitPreparedTopicNodeMove,
+  submitPreparedTopicAnnotationCreate
+} from '../../../src/renderer/shared/history/topic-history-client'
+import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
+
+let root: string
+let db: ReturnType<typeof openDatabase>
+let repos: ReturnType<typeof createRepos>
+let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
+let generation: string
+let node: ReturnType<ReturnType<typeof createRepos>['lineage']['upsertNode']>
+const submitted: number[] = []
+const delivered: number[] = []
+let holdReaderReverse = false
+let resolveHeld: (() => void) | null = null
+let releaseForwardA: (() => void) | null = null
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'w3-two-domain-'))
+  db = openDatabase(join(root, 'test.db'))
+  migrate(db)
+  seedPaper(db, 'annotation-a')
+  seedPaper(db, 'moved-b')
+  repos = createRepos(db)
+  node = repos.lineage.upsertNode({
+    id: 'node-b', paperId: 'moved-b', title: 'B 图卡', year: 2026, month: 1, slot: 0, x: null, y: null
+  })
+  const reader = createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })
+  const lineage = createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })
+  coordinator = createTopicHistoryCoordinator({
+    domainAdapters: new Map([
+      ['reader', {
+        ...reader,
+        async admit(request) {
+          if (holdReaderReverse && !('unit' in request)) {
+            await new Promise<void>((resolve) => { resolveHeld = resolve })
+          }
+          await reader.admit(request)
+        }
+      }],
+      ['lineage', lineage]
+    ]),
+    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+  })
+  generation = coordinator.newSession('default').sessionGeneration
+  holdReaderReverse = false
+  resolveHeld = null
+  releaseForwardA = null
+  submitted.length = 0
+  delivered.length = 0
+  resetTopicHistoryClientForTests()
+  resetReaderHistoryBackendForTests()
+  configureReaderHistoryBackend('reader')
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    submit: async req => {
+      submitted.push(req.request.requestId)
+      const response = await coordinator.submit(req.generation, req.request)
+      const result = { ok: true as const, data: topicHistoryResponseSchema.parse(response) }
+      if (req.request.requestId === 1 && 'unit' in req.request) {
+        // A 先落库，但其客户端回执被传输夹具扣住；B 的回执必须先交付。
+        return await new Promise<typeof result>((resolve) => {
+          releaseForwardA = () => {
+            delivered.push(1)
+            resolve(result)
+          }
+        })
+      }
+      delivered.push(req.request.requestId)
+      return result
+    },
+    snapshot: async req => ({ ok: true, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }),
+    acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } })
+  }
+})
+
+afterEach(() => {
+  holdReaderReverse = false
+  resolveHeld?.()
+  db.close()
+  rmSync(root, { recursive: true, force: true })
+  delete window.apiHistoryIsolation
+  resetTopicHistoryClientForTests()
+  resetReaderHistoryBackendForTests()
+})
+
+async function prepareAnnotation() {
+  const prepared = await prepareTopicAnnotationCreate({
+    workspaceId: 'default', paperId: 'annotation-a',
+    annotation: {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: '可见批注', prefixText: '', suffixText: '',
+      startOffset: 0, endOffset: 1, rects: [], comment: ''
+    }
+  })
+  if (!prepared.done) throw new Error('A 批注准备失败')
+  return prepared.prepared
+}
+
+async function prepareUndoOrThrow(input: Parameters<typeof prepareTopicHistoryUnitReverse>[0]) {
+  const prepared = await prepareTopicHistoryUnitReverse(input)
+  if (!prepared.done) throw new Error(`逆向准备失败：${prepared.reason}`)
+  return prepared.prepared
+}
+
+it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { timeout: 20_000 }, async () => {
+  const forwardA = submitPreparedTopicAnnotationCreate(await prepareAnnotation())
+  await vi.waitFor(() => expect(repos.annotations.listByPaper('annotation-a')).toHaveLength(1))
+  const oldAnnotationId = repos.annotations.listByPaper('annotation-a')[0]!.id
+  expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 1 })
+  await vi.waitFor(() => expect(releaseForwardA).not.toBeNull())
+
+  const staleUndo = await prepareTopicHistoryUnitReverse({
+    workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo'
+  })
+  expect(staleUndo.done).toBe(true)
+  if (!staleUndo.done) return
+
+  holdReaderReverse = true
+  const lateUndo = submitPreparedTopicHistoryUnitReverse(staleUndo.prepared)
+  await vi.waitFor(() => expect(resolveHeld).not.toBeNull())
+
+  const move = await prepareTopicNodeMove({
+    kind: 'node-move', workspaceId: 'default', folderId: node.folderId, nodeId: node.id,
+    before: { x: null, y: null }, after: { x: 30, y: 40 }
+  })
+  expect(move.done).toBe(true)
+  if (!move.done) return
+  const moveOutcome = await submitPreparedTopicNodeMove(move.prepared)
+
+  expect(moveOutcome).toMatchObject({ done: true, response: { status: 'committed', requestId: 3 } })
+  expect(delivered).toEqual([3])
+  releaseForwardA!()
+  const annotationOutcome = await forwardA
+  expect(annotationOutcome).toMatchObject({ done: true, annotation: { id: oldAnnotationId } })
+  expect(delivered).toEqual([3, 1])
+  expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: 30, y: 40 })
+  expect(repos.annotations.findById(oldAnnotationId)).not.toBeNull()
+  expect(coordinator.getSnapshot(generation).past.at(-1)?.unitId).not.toBe(staleUndo.prepared.expectedUnitId)
+  expect(coordinator.getSnapshot(generation).version).toBe(2)
+
+  holdReaderReverse = false
+  resolveHeld!()
+  await expect(lateUndo).resolves.toMatchObject({ done: false, reason: 'rejected' })
+  expect(delivered).toEqual([3, 1, 2])
+  expect(repos.annotations.findById(oldAnnotationId)).not.toBeNull()
+  expect(coordinator.getSnapshot(generation).past.at(-1)?.scopeId).toEqual([node.folderId])
+
+  const undoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'undo' })
+  expect((await submitPreparedTopicHistoryUnitReverse(undoB)).done).toBe(true)
+  expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: null, y: null })
+  const undoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo' })
+  expect((await submitPreparedTopicHistoryUnitReverse(undoA)).done).toBe(true)
+  expect(repos.annotations.findById(oldAnnotationId)).toBeNull()
+
+  const redoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'redo' })
+  expect((await submitPreparedTopicHistoryUnitReverse(redoA)).done).toBe(true)
+  const rebuilt = repos.annotations.listByPaper('annotation-a')
+  expect(rebuilt).toHaveLength(1)
+  expect(rebuilt[0]!.id).not.toBe(oldAnnotationId)
+  const redoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'redo' })
+  expect((await submitPreparedTopicHistoryUnitReverse(redoB)).done).toBe(true)
+  expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: 30, y: 40 })
+  expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 6, past: [expect.anything(), expect.anything()], future: [] })
+})
