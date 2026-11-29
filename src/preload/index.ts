@@ -37,6 +37,8 @@ import {
 } from '../shared/ipc/events.schemas'
 import { err, type Result } from '../shared/app-error'
 import { planDroppedImports } from './drag-import'
+import { buildTopicHistoryIsolationApi } from './topic-isolation'
+import { HISTORY_ISOLATION_BUILD } from '../shared/history/isolation-build'
 
 function buildApi(): PreloadApi {
   const api: Record<string, Record<string, (req: unknown) => Promise<unknown>>> = {}
@@ -175,4 +177,7 @@ export function buildEvents(): PreloadEvents {
 
 contextBridge.exposeInMainWorld('api', buildApi())
 contextBridge.exposeInMainWorld('apiDrag', buildDrag())
+if (HISTORY_ISOLATION_BUILD && process.argv.includes('--synapse-history-isolation')) {
+  contextBridge.exposeInMainWorld('apiHistoryIsolation', buildTopicHistoryIsolationApi())
+}
 contextBridge.exposeInMainWorld('apiEvents', buildEvents())

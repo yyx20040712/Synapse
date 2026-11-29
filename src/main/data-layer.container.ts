@@ -42,6 +42,8 @@ export interface DataLayer {
 export interface DataLayerContainer {
   /** 稳定 services facade（createIpcHandlers 的 deps.services——访问即取当前课题层） */
   services: ServiceBundle
+  /** W2 隔离历史适配器消费当前课题 repos；常规构建不访问。 */
+  repos: Repos
   /** 稳定 fileStore facade（app-file 协议读受管 PDF/图表资产的活指向） */
   fileStore: FileStore & FigureFileStore
   /** 协议回调：paperId → file_ref（经容器间接取，switch 后指向新课题库） */
@@ -86,6 +88,7 @@ export function createDataLayerContainer(deps: DataLayerContainerDeps): DataLaye
 
   return {
     services: liveProxy(() => requireCurrent().services),
+    repos: liveProxy(() => requireCurrent().repos),
     fileStore: liveProxy(() => requireCurrent().fileStore),
     papersFileRef: async (paperId) => requireCurrent().repos.papers.fileRefById(paperId),
     // [F-VISFB-42] figure 查表（〔F-VISFB-43 条件⑤〕Repos.figures 已转必选——

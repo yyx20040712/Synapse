@@ -45,7 +45,11 @@ import { createRepos } from './db/repos'
 import { createFileStore } from './services/import_/file-store'
 import { createServices } from './services'
 import { readThemeSync } from './services/settings.service'
+import { HISTORY_ISOLATION_BUILD } from '../shared/history/isolation-build'
 import { parseUndoRollout } from '../shared/undo-rollout'
+import { createReaderTopicAdapter } from './services/history/reader-topic-adapter'
+import { createTopicHistoryCoordinator } from './services/history/topic-history-coordinator'
+import { registerTopicHistoryIsolationIpc } from './ipc/topic-isolation'
 import { runStartupRecovery } from './services/ai/ai-recovery'
 import { AI_SENSOR_DIR_NAME } from './services/ai_sensor/ai-sensor.service'
 import { resolveTemplateDir } from './services/ai_sensor/zcode-link.service'
@@ -134,6 +138,12 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
   //    busy 不参与（两进程面各自独立）。C-3 N1 转正：闭包计数拆 createImportGate
   //    模块（并发中间态 2→1→0 语义入测试锚），行为逐位一致 ──
   const importGate = createImportGate()
+  const undoRollout = parseUndoRollout(process.env.SYNAPSE_UNDO_ROLLOUT)
+  if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
+  // W2 隔离能力只允许显式 SYNAPSE_USER_DATA + 非打包构建；误用默认课题路径
+  // 或打包产物启动时保持常规 B8 行为，不注册隔离 IPC。
+  const isolationHistoryEnabled =
+    Boolean(override) && !app.isPackaged && HISTORY_ISOLATION_BUILD && undoRollout.rollout !== 'off'
 
   // ── 数据层容器（课题级可重建；与库无关项=闭包外参——票面 P1）──
   const container = createDataLayerContainer({
@@ -201,6 +211,18 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
     }
   })
   await container.assembleInto(layout.dataDir)
+  const topicHistoryCoordinator = isolationHistoryEnabled
+    ? createTopicHistoryCoordinator({
+        domainAdapters: new Map([
+          ['reader', createReaderTopicAdapter({ repos: container.repos, currentWorkspaceId: () => currentWorkspaceId })]
+        ]),
+        withTransaction: <T>(fn: () => T): T => container.repos.withTransaction(fn)
+      })
+    : null
+  let topicHistoryGeneration: string | null = null
+  if (topicHistoryCoordinator !== null) {
+    topicHistoryGeneration = topicHistoryCoordinator.newSession(currentWorkspaceId).sessionGeneration
+  }
 
   // 课题域服务（workspace 管理面在容器外——管理的是容器本身；空库迁移经
   // initWorkspaceDb 注入——services 层禁直连 db，装配面在 main 根）。
@@ -217,7 +239,11 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
       await container.assembleInto(dataDir)
       // [F-VISFB-65] 恢复服务根随课题装配原子切换（B-05 workspaceId 校验源——
       // legacy-fresh 数据目录=userData，工作区 id 归一 default）
+      const previousWorkspaceId = currentWorkspaceId
       currentWorkspaceId = dataDir === userDataDir ? DEFAULT_WS_ID : basename(dataDir)
+      if (topicHistoryCoordinator !== null && currentWorkspaceId !== previousWorkspaceId) {
+        topicHistoryGeneration = topicHistoryCoordinator.newSession(currentWorkspaceId).sessionGeneration
+      }
     }
   })
 
@@ -261,6 +287,16 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
     workspaces: workspaceService
   }
   registerIpc(ipcHandlers)
+  if (topicHistoryCoordinator !== null) {
+    registerTopicHistoryIsolationIpc({
+      coordinator: topicHistoryCoordinator,
+      workspaceId: () => currentWorkspaceId,
+      generation: () => {
+        if (topicHistoryGeneration === null) throw new Error('课题历史会话未绑定')
+        return topicHistoryGeneration
+      }
+    })
+  }
   applyCsp(session.defaultSession)
 
   // ── 主窗口 ──
@@ -279,8 +315,6 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
   // renderer 首帧脚本（public/theme-boot.js）写 documentElement.dataset.theme
   // （首帧前生效）。运行时单点真源仍=App effect（两者值一致——INV-71）
   const startupTheme = readThemeSync(userDataDir)
-  const undoRollout = parseUndoRollout(process.env.SYNAPSE_UNDO_ROLLOUT)
-  if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
   const window = createMainWindow(
     BrowserWindow,
     {
@@ -289,6 +323,7 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
       preloadScript: join(__dirname, '../preload/index.cjs'),
       isDev,
       startupTheme,
+      isolationHistoryEnabled,
       undoRollout: undoRollout.rollout
     },
     {

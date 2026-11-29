@@ -52,9 +52,11 @@ export function createTopicHistoryCoordinator(input: {
     status: TopicHistoryResponse['status'],
     reason?: string,
     committedVersion?: number,
-    unrecorded?: true
+    unrecorded?: true,
+    settledUnit?: TopicHistoryUnit
   ): TopicHistoryResponse {
     return {
+      ...(settledUnit === undefined ? {} : { settledUnit }),
       generation,
       requestId,
       status,
@@ -78,7 +80,7 @@ export function createTopicHistoryCoordinator(input: {
     record.reason = reason
     record.committedVersion = committedVersion
     record.response.resolve(
-      response(session.generation, record.request.requestId, status, reason, committedVersion)
+      response(session.generation, record.request.requestId, status, reason, committedVersion, undefined, record.settledUnit)
     )
   }
 
@@ -155,7 +157,16 @@ export function createTopicHistoryCoordinator(input: {
         unitId: requestUnitId(request),
         selectedUnit,
         unit: isForwardRequest(request) ? request.unit.forward : null,
-        expectedHistoryVersion: expectedVersion
+        expectedHistoryVersion: expectedVersion,
+        relatedUnits: [
+          ...session.stack.snapshot().past,
+          ...session.stack.snapshot().future
+        ].filter((unit) =>
+          unit.domain === domain &&
+          unit.unitId !== (selectedUnit?.unitId ?? '') &&
+          unit.scopeId.length === (selectedUnit?.scopeId.length ?? 0) &&
+          unit.scopeId.every((value, index) => value === selectedUnit?.scopeId[index])
+        )
       }
       let settlement: PreparedTopicSettlement
       try {
@@ -181,10 +192,12 @@ export function createTopicHistoryCoordinator(input: {
         return
       }
 
+      session.stack.replaceUnits(settlement.dependencyById)
       if (settlement.direction === 'forward') session.stack.pushForward(settlement.settlementUnit)
       else if (settlement.direction === 'undo') session.stack.settleUndo(settlement.settlementUnit)
       else session.stack.settleRedo(settlement.settlementUnit)
       session.version += 1
+      record.settledUnit = settlement.settlementUnit
       finishRecord(session, record, 'committed', undefined, session.version)
       if (!publish(session)) session.publishFault = true
     })
@@ -265,7 +278,9 @@ export function createTopicHistoryCoordinator(input: {
             requestId,
             existing.status as TopicHistoryResponse['status'],
             existing.reason,
-            existing.committedVersion
+            existing.committedVersion,
+            undefined,
+            existing.settledUnit
           )
         )
       }

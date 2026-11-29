@@ -80,6 +80,7 @@ export interface MainWindowLoad {
    *  renderer 首帧脚本（public/theme-boot.js）消费；缺省=零附参（旧调用面兼容） */
   startupTheme?: AppSettings['theme']
   /** bootstrap 显式传入已解析档位；缺字段保留旧调用零附参行为。 */
+  isolationHistoryEnabled?: boolean
   undoRollout?: UndoRollout
 }
 
@@ -131,6 +132,7 @@ export function createMainWindow(
     webPreferences: {
       ...WINDOW_SECURITY_FLAGS,
       preload: load.preloadScript,
+      ...(load.isolationHistoryEnabled ? { additionalArguments: ['--synapse-history-isolation'] } : {}),
       devTools: load.isDev
     } as WebPreferences
   })

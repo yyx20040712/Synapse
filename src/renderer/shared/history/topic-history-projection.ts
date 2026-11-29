@@ -102,6 +102,14 @@ export class TopicHistoryProjection {
     }
   }
 
+  /** 已观察终态构成的最大连续请求号；缺口或 unrecorded 前缀不存在时为 null。 */
+  continuousAcknowledgementRequestId(): number | null {
+    if (this.applied === null) return null
+    let target = this.localAcknowledged
+    while (this.terminalResponses.has(target + 1)) target += 1
+    return target > this.localAcknowledged ? target : null
+  }
+
   acknowledgeThrough(requestId: number): boolean {
     if (!this.applied || !Number.isSafeInteger(requestId) || requestId < 0) return false
     if (requestId <= this.localAcknowledged) return true

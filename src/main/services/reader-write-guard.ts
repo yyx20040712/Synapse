@@ -13,7 +13,7 @@ import type {
 import type { Repos } from '../db/repos'
 import { DomainError } from './shared/domain-error'
 
-class ReaderExpectationError extends DomainError {}
+export class ReaderExpectationError extends DomainError {}
 
 export interface ReaderConditionalWriteDeps {
   repos: Pick<Repos, 'annotations' | 'notes' | 'papers' | 'withTransaction'>
@@ -116,8 +116,8 @@ function requireNote(deps: ReaderConditionalWriteDeps, expected: ReaderNoteExpec
   return current
 }
 
-/** 新建：expected 必须声明缺行；缺 workspace 依赖或端态不符时零写。 */
-export function guardAnnotationCreate<T>(
+/** 新建同步体：外层事务由调用方持有；检查与写不拆事务。 */
+export function annotationCreateInTransaction<T>(
   deps: ReaderConditionalWriteDeps,
   expected: ReaderAnnotationExpectation,
   requestPaperId: string,
@@ -125,10 +125,20 @@ export function guardAnnotationCreate<T>(
 ): T {
   requireRequestIdentity(expected.paperId, requestPaperId)
   if (expected.row !== null) conflict('HISTORY_INVALID', '创建 expected 必须声明目标缺席')
-  return deps.repos.withTransaction(() => {
-    requireAnnotation(deps, expected, false)
-    return write()
-  })
+  requireAnnotation(deps, expected, false)
+  return write()
+}
+
+/** 新建：expected 必须声明缺行；缺 workspace 依赖或端态不符时零写。 */
+export function guardAnnotationCreate<T>(
+  deps: ReaderConditionalWriteDeps,
+  expected: ReaderAnnotationExpectation,
+  requestPaperId: string,
+  write: () => T
+): T {
+  return deps.repos.withTransaction(() =>
+    annotationCreateInTransaction(deps, expected, requestPaperId, write)
+  )
 }
 
 /** 更新：expected 必须命中同一行；查询与写同事务。 */
@@ -150,6 +160,19 @@ export function guardAnnotationUpdate<T>(
   })
 }
 
+/** 删除同步体：外层事务由调用方持有；检查与写不拆事务。 */
+export function annotationDeleteInTransaction<T>(
+  deps: ReaderConditionalWriteDeps,
+  expected: ReaderAnnotationExpectation,
+  requestAnnotationId: string,
+  write: (() => T) | null
+): T {
+  requireRequestIdentity(expected.annotationId, requestAnnotationId)
+  requireAnnotation(deps, expected, expected.row !== null)
+  if (write === null) return { ok: true } as T
+  return write()
+}
+
 /** 删除：expected 可声明命中或缺席；缺席匹配保持幂等 ack。 */
 export function guardAnnotationDelete<T>(
   deps: ReaderConditionalWriteDeps,
@@ -157,12 +180,9 @@ export function guardAnnotationDelete<T>(
   requestAnnotationId: string,
   write: (() => T) | null
 ): T {
-  requireRequestIdentity(expected.annotationId, requestAnnotationId)
-  return deps.repos.withTransaction(() => {
-    requireAnnotation(deps, expected, expected.row !== null)
-    if (write === null) return { ok: true } as T
-    return write()
-  })
+  return deps.repos.withTransaction(() =>
+    annotationDeleteInTransaction(deps, expected, requestAnnotationId, write)
+  )
 }
 
 /** 总评 upsert：expected 命中或声明缺行；查询与写同事务。 */

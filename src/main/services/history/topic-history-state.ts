@@ -28,6 +28,7 @@ export interface TopicRequestRecord {
   request: TopicHistoryRequest
   status: TopicHistoryRequestStatus
   reason?: string
+  settledUnit?: TopicHistoryUnit
   committedVersion?: number
   response: DeferredResponse
 }

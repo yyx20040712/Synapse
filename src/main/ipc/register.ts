@@ -14,9 +14,9 @@ import { err, ok, toAppError } from '../../shared/app-error'
 export type RawHandler = (rawReq: unknown) => Promise<unknown>
 
 /** 纯函数核心：校验 + 调用 + 折叠（单测覆盖，不经 ipcMain） */
-export function makeChannelHandler(
-  reqSchema: z.ZodType,
-  fn: (req: unknown) => Promise<unknown>
+export function makeChannelHandler<S extends z.ZodType>(
+  reqSchema: S,
+  fn: (req: z.output<S>) => Promise<unknown>
 ): RawHandler {
   return async (rawReq: unknown) => {
     const parsed = reqSchema.safeParse(rawReq ?? {})

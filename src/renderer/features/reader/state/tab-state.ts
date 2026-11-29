@@ -96,6 +96,9 @@ export interface TabState {
    *  待决（是/否）；error=flush 失败（error=真实失败原因——只提供重试/留下）。
    *  重入只返回同一关闭流程（closingTabs 锁在 reader-close-tab）。 */
   closing?: TabClosingState
+  /** W2 隔离历史回显绑定实例；同 paperId 关闭重开必得新值。可选字段保持
+   *  既有测试夹具零破坏，消费方只在隔离构建读取。 */
+  instanceId?: string
 }
 
 /** [B4-A R2 §2.1] reader tab 关闭子态四相（closing 轴投影类型） */
@@ -138,6 +141,7 @@ export function makeLoadingTab(paperId: string, prev: TabState | undefined): Tab
     status: 'loading',
     dirty: false,
     selectionMode: false,
-    pageLayout: 'single'
+    pageLayout: 'single',
+    instanceId: crypto.randomUUID()
   }
 }

@@ -77,6 +77,13 @@ import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import { annotationWriteExpectation } from '../state/annotation-write-expected'
+import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import {
+  prepareTopicAnnotationCreate,
+  submitPreparedTopicAnnotationCreate,
+  topicHistoryIsolationActive,
+  type PreparedTopicAnnotationCreate
+} from '../../../shared/history/topic-history-client'
 
 // 纯函数页盒遍历（F-02）在 selection-geometry.ts——F-A4 拆件，导出面经本文件再导出（票面 §2）
 export { closestPageRoot, pageIndexOf } from './selection-geometry'
@@ -97,6 +104,9 @@ export function SelectionLayer(props: {
   // per-tab 选择器（TABS-01）：active tab 颜色（无 tab 回退默认黄）
   const color = useReaderStore((s) => s.tabs[s.activeId ?? '']?.color ?? 'yellow')
   const setColor = useReaderStore((s) => s.setColor)
+  const tabInstanceId = useReaderStore((s) => s.tabs[paperId]?.instanceId)
+  // W2：仅结果未知时保留同一用户输入的冻结请求；终态后释放。
+  const unknownCreate = useRef<{ key: string; prepared: PreparedTopicAnnotationCreate } | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   // [F-VISFB-53] 事件接线域件句柄（save 侧失效口消费——闸①拆件后 effect 外可达）
   const eventsRef = useRef<SelectionEventsHandle | null>(null)
@@ -127,19 +137,49 @@ export function SelectionLayer(props: {
       comment: ''
     }
     setBusy(true)
+    // W2 冻结面：发起前先固定课题、tab 实例、篇、锚和完整输入；异步回显前复核
+    const isolation = topicHistoryIsolationActive()
+    const frozenWorkspaceId = isolation ? currentReaderHistoryWorkspaceId() : ''
+    const frozenInstanceId = isolation ? tabInstanceId : undefined
+    const frozenInput: AnnotationInput = { ...input }
     try {
-      // [B4-A R1 §4.3/§11.1] 创建标注写经 per-tab lane（与批注文本写/操作层
-      // undo-redo 反向写互斥不并发——同一标注的增删与历史命令不同时在途）
-      const saved = await enqueueTabTask(paperId, () =>
-        unwrap(api.reader.saveAnnotation({
-          paperId,
-          annotation: input,
-          expected: annotationWriteExpectation(paperId, `create:${pending.pageNo}:${Date.now()}`, null)
-        }))
-      )
-      onSaved(saved)
-      // 撤销栈：create 逆=delete（UNDO-01 成功路径入栈）
-      pushUndo(paperId, { kind: 'create', annotation: saved })
+      let saved: Annotation | null
+      if (isolation) {
+        if (frozenInstanceId === undefined) throw new ApiClientError('CONFLICT', '标签页实例已过期')
+        // 入链前冻结代际和请求号；链内只提交已准备载荷。
+        const key = JSON.stringify([frozenWorkspaceId, frozenInstanceId, paperId, frozenInput])
+        let preparedFlight = unknownCreate.current?.key === key ? unknownCreate.current.prepared : null
+        if (preparedFlight === null) {
+          const prepared = await prepareTopicAnnotationCreate({ workspaceId: frozenWorkspaceId, paperId, annotation: frozenInput })
+          if (!prepared.done) throw new ApiClientError('CONFLICT', prepared.detail ?? '批注历史准备失败')
+          preparedFlight = prepared.prepared
+          unknownCreate.current = { key, prepared: preparedFlight }
+        }
+        const flight = preparedFlight
+        const outcome = await enqueueTabTask(paperId, () =>
+          submitPreparedTopicAnnotationCreate(flight)
+        )
+        unknownCreate.current = null
+        if (!outcome.done) throw new ApiClientError('CONFLICT', outcome.detail ?? '批注历史提交失败')
+        if (useReaderStore.getState().tabs[paperId]?.instanceId !== frozenInstanceId) return
+        saved = outcome.annotation
+      } else {
+        // [B4-A R1 §4.3/§11.1] 创建标注写经 per-tab lane（与批注文本写/操作层
+        // undo-redo 反向写互斥不并发——同一标注的增删与历史命令不同时在途）
+        saved = await enqueueTabTask(paperId, () =>
+          unwrap(api.reader.saveAnnotation({
+            paperId,
+            annotation: input,
+            expected: annotationWriteExpectation(paperId, `create:${pending.pageNo}:${Date.now()}`, null)
+          }))
+        )
+      }
+      // W2：重做可能已显示同一当前 UUID；重试仍完成选区收尾。
+      if (saved !== null && (!isolation || !useReaderStore.getState().tabs[paperId]?.annotations.some((item) => item.id === saved.id))) onSaved(saved)
+      if (!isolation && saved !== null) {
+        // 撤销栈：create 逆=delete（UNDO-01 成功路径入栈）
+        pushUndo(paperId, { kind: 'create', annotation: saved })
+      }
       // [B4-A R2 §2.5 #2] 操作单元成功提交=新编辑事件：U=1
       useReaderStore.getState().markTabUnfinalized(paperId)
       // 保存落地即清除该面灰点（TABS-03 乐观清除语义）
@@ -151,9 +191,11 @@ export function SelectionLayer(props: {
       // [F-VISFB-53] 保存清选区=签名缓存失效（同段再选不被旧签名吞——B4 锚）
       eventsRef.current?.invalidate()
     } catch (e) {
-      // 保存失败：tab 灰点置位（失败残留可见——TABS-03 两写面之一）
-      useReaderStore.getState().markTabDirty(paperId)
-      showToast(e instanceof ApiClientError ? e.message : SAVE_FAILED, 'error')
+      // 旧 tab 回执不写重开的同篇标签；失败提示也先复核同一实例。
+      if (!isolation || frozenInstanceId === undefined || useReaderStore.getState().tabs[paperId]?.instanceId === frozenInstanceId) {
+        useReaderStore.getState().markTabDirty(paperId)
+        showToast(e instanceof ApiClientError ? e.message : SAVE_FAILED, 'error')
+      }
     } finally {
       setBusy(false)
     }

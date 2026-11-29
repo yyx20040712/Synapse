@@ -1,0 +1,77 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const handlers = new Map<string, unknown>()
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: vi.fn((channel: string, handler: unknown) => {
+      handlers.set(channel, handler)
+    })
+  }
+}))
+
+import { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-isolation'
+import { ok } from '../../../src/shared/app-error'
+
+const newSession = vi.fn(() => ({ workspaceId: 'next', sessionGeneration: 'random-next:2' }))
+const coordinator = {
+  newSession,
+  submit: vi.fn(async (generation: string) => ({
+    generation,
+    requestId: 1,
+    status: 'committed' as const,
+    committedVersion: 1,
+    currentGeneration: generation,
+    currentVersion: 1
+  })),
+  getSnapshot: vi.fn((generation: string) => ({
+    status: 'active' as const,
+    generation,
+    version: 0,
+    past: [],
+    future: [],
+    currentGeneration: generation,
+    currentVersion: 0
+  })),
+  acknowledgeThrough: vi.fn(() => true)
+}
+
+beforeEach(() => {
+  handlers.clear()
+  vi.clearAllMocks()
+})
+
+describe('W2 隔离 IPC binding', () => {
+  it('start 只读组合根当前 generation；submit 原样携带冻结 generation', async () => {
+    registerTopicHistoryIsolationIpc({
+      coordinator,
+      workspaceId: () => 'next',
+      generation: () => 'random-next:2'
+    })
+    expect(handlers.get('topic-history/start')).toBeTypeOf('function')
+
+    const start = handlers.get('topic-history/start') as (_e: unknown, raw: unknown) => Promise<unknown>
+    const started = await start(undefined, {})
+    expect(started).toEqual(ok({
+      workspaceId: 'next',
+      snapshot: expect.objectContaining({ generation: 'random-next:2' })
+    }))
+    expect(newSession).not.toHaveBeenCalled()
+
+    const submit = handlers.get('topic-history/submit') as (_e: unknown, raw: unknown) => Promise<unknown>
+    const request = {
+      generation: 'random-next:2',
+      request: {
+        requestId: 1,
+        direction: 'undo' as const,
+        expectedUnitId: 'unit-1',
+        expectedHistoryVersion: 0
+      }
+    }
+    const submitted = await submit(undefined, request)
+    expect(submitted).toEqual(ok(expect.objectContaining({
+      generation: 'random-next:2',
+      status: 'committed'
+    })))
+    expect(coordinator.submit).toHaveBeenCalledWith('random-next:2', request.request)
+  })
+})

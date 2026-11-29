@@ -1,0 +1,130 @@
+/**
+ * W2 隔离课题历史传输契约。只允许显式隔离构建暴露；常规构建不注册、不上
+ * preload 桥。请求载荷复用 W1 topic 类型，zod 只描述可跨进程传输的形状。
+ */
+import { z } from 'zod'
+import { readerAnnotationCreateDraftSchema } from './reader-topic-contract'
+import type { Result } from '../app-error'
+import type { TopicHistoryRequest } from './topic-contract'
+
+export const topicHistoryChangeSchema = z.record(z.string(), z.unknown())
+export const topicHistoryUnitSchema = z
+  .object({
+    unitId: z.string().min(1),
+    domain: z.enum(['reader', 'lineage']),
+    scopeId: z.array(z.string()).min(1),
+    command: z.string().min(1),
+    forward: topicHistoryChangeSchema,
+    inverse: z
+      .object({
+        undo: topicHistoryChangeSchema,
+        redo: topicHistoryChangeSchema
+      })
+      .strict()
+  })
+  .strict()
+
+export const topicHistoryRequestSchema = z.union([
+  z
+    .object({
+      requestId: z.number().int().min(1),
+      unit: topicHistoryUnitSchema.extend({
+        domain: z.literal('reader'),
+        command: z.literal('annotation-create'),
+        scopeId: z.tuple([z.string().min(1)]),
+        forward: readerAnnotationCreateDraftSchema,
+        inverse: z.object({
+          undo: z.object({ kind: z.literal('pending') }).strict(),
+          redo: z.object({ kind: z.literal('pending') }).strict()
+        }).strict()
+      }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().min(1),
+      direction: z.enum(['undo', 'redo']),
+      expectedUnitId: z.string().min(1),
+      expectedHistoryVersion: z.number().int().min(0)
+    })
+    .strict()
+])
+export type TopicHistoryIpcRequest = z.infer<typeof topicHistoryRequestSchema>
+export type TopicHistoryIpcUnit = z.infer<typeof topicHistoryUnitSchema>
+
+export const topicHistoryResponseSchema = z
+  .object({
+    generation: z.string(),
+    requestId: z.number().int().min(1),
+    status: z.enum([
+      'committed',
+      'no_change',
+      'rejected',
+      'failed',
+      'cancelled',
+      'stale'
+    ]),
+    reason: z.string().optional(),
+    settledUnit: topicHistoryUnitSchema.optional(),
+    committedVersion: z.number().int().min(0).optional(),
+    unrecorded: z.literal(true).optional(),
+    currentGeneration: z.string(),
+    currentVersion: z.number().int().min(0)
+  })
+  .strict()
+
+export const topicHistorySnapshotSchema = z
+  .object({
+    status: z.enum(['active', 'stale']),
+    generation: z.string(),
+    version: z.number().int().min(0),
+    past: z.array(topicHistoryUnitSchema),
+    future: z.array(topicHistoryUnitSchema),
+    currentGeneration: z.string(),
+    currentVersion: z.number().int().min(0)
+  })
+  .strict()
+
+export const topicHistoryStartReqSchema = z.object({}).strict()
+
+export const topicHistoryStartResSchema = z
+  .object({
+    workspaceId: z.string().min(1),
+    snapshot: topicHistorySnapshotSchema
+  })
+  .strict()
+export type TopicHistoryStartResponse = z.infer<typeof topicHistoryStartResSchema>
+export type TopicHistorySubmitResponse = z.infer<typeof topicHistoryResponseSchema>
+export type TopicHistorySnapshotResponse = z.infer<typeof topicHistorySnapshotSchema>
+
+export const topicHistorySubmitReqSchema = z
+  .object({
+    generation: z.string().min(1),
+    request: topicHistoryRequestSchema
+  })
+  .strict()
+export interface TopicHistorySubmitRequest {
+  generation: string
+  request: TopicHistoryRequest
+}
+
+export const topicHistorySnapshotReqSchema = z
+  .object({ generation: z.string().min(1) })
+  .strict()
+
+export const topicHistoryAckReqSchema = z
+  .object({ generation: z.string().min(1), requestId: z.number().int().min(1) })
+  .strict()
+
+export interface TopicHistoryIsolationApi {
+  start(): Promise<Result<TopicHistoryStartResponse>>
+  submit(req: TopicHistorySubmitRequest): Promise<Result<z.infer<typeof topicHistoryResponseSchema>>>
+  snapshot(req: z.infer<typeof topicHistorySnapshotReqSchema>): Promise<Result<z.infer<typeof topicHistorySnapshotSchema>>>
+  acknowledge(req: z.infer<typeof topicHistoryAckReqSchema>): Promise<Result<{ ok: boolean }>>
+}
+
+declare global {
+  interface Window {
+    apiHistoryIsolation?: TopicHistoryIsolationApi
+  }
+}

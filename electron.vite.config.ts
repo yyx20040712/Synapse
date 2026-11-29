@@ -31,9 +31,13 @@ function cspMetaPlugin(): Plugin {
  *   沙箱 preload 只允许 require('electron')，不能加载外部模块）
  * - renderer：React SPA，root 限定 src/renderer，禁止访问 main/preload 源码
  */
+const historyIsolation = process.env.SYNAPSE_BUILD_HISTORY_ISOLATION === '1'
+const isolationDefine = { __SYNAPSE_HISTORY_ISOLATION__: JSON.stringify(historyIsolation) }
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    define: isolationDefine,
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/main/index.ts') }
@@ -42,6 +46,7 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: ['zod'] })],
+    define: isolationDefine,
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/preload/index.ts') },
@@ -60,6 +65,7 @@ export default defineConfig({
     resolve: {
       alias: { '@shared': resolve(__dirname, 'src/shared') }
     },
+    define: isolationDefine,
     plugins: [cspMetaPlugin(), react(), tailwindcss()],
     build: {
       rollupOptions: {

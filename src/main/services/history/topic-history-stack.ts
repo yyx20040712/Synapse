@@ -28,6 +28,13 @@ export class TopicHistoryStack {
     this.pastUnits.push(unit)
   }
 
+  /** 安装事务内已验证且按 ID 冻结的唯一替换项；本方法不做第二次失败判定。 */
+  replaceUnits(units: ReadonlyMap<string, TopicHistoryUnit>): void {
+    if (units.size === 0) return
+    this.pastUnits = this.pastUnits.map((unit) => units.get(unit.unitId) ?? unit)
+    this.futureUnits = this.futureUnits.map((unit) => units.get(unit.unitId) ?? unit)
+  }
+
   clear(): void {
     this.pastUnits = []
     this.futureUnits = []

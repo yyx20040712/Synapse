@@ -61,6 +61,7 @@ export interface TopicHistoryResponse {
   status: TopicHistoryResponseStatus
   reason?: string
   /** 已提交且移栈成功后的权威版本；提交时发布异常也保留该版本。 */
+  settledUnit?: TopicHistoryUnit
   committedVersion?: number
   /** 入口拒绝，没有替该 ID 登记终态。 */
   unrecorded?: true
@@ -106,6 +107,8 @@ export interface TopicHistoryDomainInput {
   selectedUnit: TopicHistoryUnit | null
   unit: TopicHistoryChange | null
   expectedHistoryVersion: number
+  /** 同域同 scope 的两侧现有单元；依赖重映射必须从这里按 ID 选择。 */
+  relatedUnits: readonly TopicHistoryUnit[]
 }
 
 export interface TopicHistoryActualWrite {
@@ -118,6 +121,8 @@ export interface TopicHistoryActualWrite {
 export interface TopicHistoryCommittedWrite {
   actualWrite: TopicHistoryActualWrite
   settlementUnit: TopicHistoryUnit
+  /** 事务内准备的完整替换单元；ID 必须命中 relatedUnits 且仍在两侧栈中。 */
+  dependencyUnits?: readonly TopicHistoryUnit[]
 }
 
 export type TopicHistoryDomainResult =

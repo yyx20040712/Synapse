@@ -74,6 +74,52 @@ describe('W1 topic history projection', () => {
     expect(projection.snapshot?.version).toBe(3)
     expect(projection.acknowledgeThrough(1)).toBe(true)
   })
+  it('连续确认取已观察终态最大连续水位；unrecorded 不参与候选', async () => {
+    const projection = new TopicHistoryProjection()
+    const generation = 'generation:1'
+    projection.rebind({
+      status: 'active',
+      generation,
+      version: 0,
+      past: [],
+      future: [],
+      currentGeneration: generation,
+      currentVersion: 0
+    })
+    projection.observeResponse({
+      generation,
+      requestId: 2,
+      status: 'committed',
+      committedVersion: 1,
+      currentGeneration: generation,
+      currentVersion: 1
+    })
+    expect(projection.continuousAcknowledgementRequestId()).toBeNull()
+
+    projection.observeResponse({
+      generation,
+      requestId: 1,
+      status: 'rejected',
+      reason: 'history-top-conflict',
+      currentGeneration: generation,
+      currentVersion: 1
+    })
+    projection.observeResponse({
+      generation,
+      requestId: 3,
+      status: 'committed',
+      committedVersion: 2,
+      unrecorded: true,
+      currentGeneration: generation,
+      currentVersion: 2
+    })
+    expect(projection.continuousAcknowledgementRequestId()).toBe(2)
+    expect(projection.acknowledgeThrough(2)).toBe(true)
+    expect(projection.queryRequest(1).status).toBe('stale')
+    expect(projection.queryRequest(2).status).toBe('stale')
+    expect(projection.queryRequest(3).status).toBe('unknown')
+  })
+
   it('refresh 不隐式切换代际，显式 rebind 后安装新代并清确认水位', async () => {
     const projection = new TopicHistoryProjection()
     const harness = makeHarness()
