@@ -1,0 +1,172 @@
+/**
+ * W1 课题会话历史的隔离协议合约。类型只描述 main 协调器、测试领域适配器
+ * 和 renderer 只读投影之间的数据面；本波不声明 IPC 通道。
+ */
+
+export type TopicHistoryDomain = 'reader' | 'lineage'
+export type TopicHistoryDirection = 'forward' | 'undo' | 'redo'
+export type TopicHistorySessionGeneration = string
+
+export interface TopicHistoryChange {
+  readonly [key: string]: unknown
+}
+
+export interface TopicHistoryUnit {
+  unitId: string
+  domain: TopicHistoryDomain
+  scopeId: readonly string[]
+  command: string
+  forward: TopicHistoryChange
+  inverse: {
+    undo: TopicHistoryChange
+    redo: TopicHistoryChange
+  }
+}
+
+export interface TopicHistoryForwardRequest {
+  requestId: number
+  unit: TopicHistoryUnit
+}
+
+export interface TopicHistoryReverseRequest {
+  requestId: number
+  direction: 'undo' | 'redo'
+  expectedUnitId: string
+  expectedHistoryVersion: number
+}
+
+export type TopicHistoryRequest =
+  | TopicHistoryForwardRequest
+  | TopicHistoryReverseRequest
+
+export type TopicHistoryRequestStatus =
+  | 'unknown'
+  | 'accepted'
+  | 'executing'
+  | 'committed'
+  | 'no_change'
+  | 'rejected'
+  | 'failed'
+  | 'cancelled'
+  | 'stale'
+
+export type TopicHistoryResponseStatus = Extract<
+  TopicHistoryRequestStatus,
+  'committed' | 'no_change' | 'rejected' | 'failed' | 'cancelled' | 'stale'
+>
+
+export interface TopicHistoryResponse {
+  generation: TopicHistorySessionGeneration
+  requestId: number
+  status: TopicHistoryResponseStatus
+  reason?: string
+  /** 已提交且移栈成功后的权威版本；提交时发布异常也保留该版本。 */
+  committedVersion?: number
+  /** 入口拒绝，没有替该 ID 登记终态。 */
+  unrecorded?: true
+  currentGeneration: TopicHistorySessionGeneration
+  currentVersion: number
+}
+
+export interface TopicHistoryRequestSnapshot {
+  requestId: number
+  /** 被查询的请求所属代际；已回收或未登记仍返回原代际。 */
+  generation: TopicHistorySessionGeneration
+  status: TopicHistoryRequestStatus
+  reason?: string
+  committedVersion?: number
+  unrecorded?: true
+  currentGeneration: TopicHistorySessionGeneration
+  currentVersion: number
+}
+
+export interface TopicHistorySnapshot {
+  status: 'active' | 'stale'
+  generation: TopicHistorySessionGeneration
+  version: number
+  past: readonly TopicHistoryUnit[]
+  future: readonly TopicHistoryUnit[]
+  currentGeneration: TopicHistorySessionGeneration
+  currentVersion: number
+}
+
+export interface TopicHistoryEvent {
+  generation: TopicHistorySessionGeneration
+  version: number
+  past: readonly TopicHistoryUnit[]
+  future: readonly TopicHistoryUnit[]
+}
+
+export interface TopicHistoryDomainInput {
+  sessionGeneration: TopicHistorySessionGeneration
+  requestId: number
+  direction: TopicHistoryDirection
+  command: string
+  unitId: string | null
+  selectedUnit: TopicHistoryUnit | null
+  unit: TopicHistoryChange | null
+  expectedHistoryVersion: number
+}
+
+export interface TopicHistoryActualWrite {
+  unitId: string
+  domain: TopicHistoryDomain
+  change: TopicHistoryChange
+}
+
+/** SQLite 成功写入后由领域适配器返回的实际回显和用它准备好的结算单元。 */
+export interface TopicHistoryCommittedWrite {
+  actualWrite: TopicHistoryActualWrite
+  settlementUnit: TopicHistoryUnit
+}
+
+export type TopicHistoryDomainResult =
+  | { kind: 'committed'; committedWrite: TopicHistoryCommittedWrite }
+  | { kind: 'noop'; reason: 'empty' | 'unchanged' }
+  | { kind: 'rejected'; reason: string }
+  | { kind: 'failed'; rolledBack: boolean; reason: string; message: string }
+
+/** admit 等待领域队列；execute 在协调器提供的最外层同步事务中读写。 */
+export interface TopicHistoryDomainAdapter {
+  admit(request: TopicHistoryRequest): Promise<void>
+  execute(input: TopicHistoryDomainInput): TopicHistoryDomainResult
+}
+
+export interface TopicHistoryTransactionPort {
+  withTransaction<T>(fn: () => T): T
+}
+
+/** 冻结请求与栈内单元，防止调用方在等待领域队列时改写冻结内容。 */
+export function freezeTopicHistoryUnit(unit: TopicHistoryUnit): TopicHistoryUnit {
+  const freezeValue = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      Object.freeze(value)
+      value.forEach(freezeValue)
+      return
+    }
+    if (value === null || typeof value !== 'object') return
+    Object.freeze(value)
+    Object.values(value).forEach(freezeValue)
+  }
+  freezeValue(unit.scopeId)
+  freezeValue(unit.forward)
+  freezeValue(unit.inverse)
+  return Object.freeze(unit)
+}
+
+export function isSameTopicHistoryRequest(
+  left: TopicHistoryRequest,
+  right: TopicHistoryRequest
+): boolean {
+  return canonicalTopicHistoryJson(left) === canonicalTopicHistoryJson(right)
+}
+
+function canonicalTopicHistoryJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalTopicHistoryJson).join(',')}]`
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record).sort()
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${canonicalTopicHistoryJson(record[key])}`)
+    .join(',')}}`
+}
