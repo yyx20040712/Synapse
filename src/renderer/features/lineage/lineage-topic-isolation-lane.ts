@@ -12,6 +12,8 @@ import {
   type PreparedTopicHistoryUnitReverse
 } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { peekTopicHistorySession } from '../../shared/history/topic-history-client'
+import { peekTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
 import { showToast } from '../../shared/ui/toast-store'
 import { lineageNodeMoveSchema, type LineageNodeMove } from '@shared/history/lineage-topic-contract'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
@@ -61,10 +63,22 @@ function applyTopicNodeEcho(
   deps: LineageTopicIsolationDeps,
   unit: TopicHistoryUnit | undefined,
   folderId: string,
-  generation: number
+  generation: number,
+  committedVersion?: number
 ): void {
   const echo = topicNodeMoveEcho(unit)
   if (echo === null || !admissionFor(deps, folderId, generation, false)) return
+  // W5r1（审核 #2）：定稿边界前的提交回执且投影已推进=该单元已被定稿过期——
+  // 坐标已在库且可能被后续编辑覆盖，不回写旧坐标覆盖新投影（边界后/无更晚投
+  // 影照常回显）。
+  if (committedVersion !== undefined) {
+    const session = peekTopicHistorySession()
+    const boundary = session !== null ? peekTopicFinalizeBoundary(session.generation) : null
+    const projection = session?.projection.snapshot ?? null
+    if (boundary !== null && committedVersion <= boundary.sealedVersion && projection !== null && projection.version > committedVersion) {
+      return
+    }
+  }
   deps.write((s) => ({
     nodes: s.nodes.map((item) => item.id === echo.nodeId
       ? { ...item, x: echo.after.x, y: echo.after.y }
@@ -135,7 +149,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
               return false
             }
             if (outcome.response.status === 'committed') {
-              applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation)
+              applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion)
             }
             return true
           }).then((applied) => {
@@ -211,7 +225,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
               return false
             }
             // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
-            applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation)
+            applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion)
             return true
           }).then((applied) => {
             deps.settleIoPhase()

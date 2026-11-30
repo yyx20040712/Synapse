@@ -16,9 +16,16 @@ import {
   type TopicHistoryIpcUnit
 } from '../../../shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest, TopicHistorySnapshot, TopicHistoryUnit } from '../../../shared/history/topic-contract'
+import { annotationListResSchema } from '../../../shared/ipc/schemas'
 import { unwrap } from '../../api/client'
 import { currentReaderHistoryBackend } from './reader-history-backend'
 import { TopicHistoryProjection } from './topic-history-projection'
+import {
+  clearTopicFinalizeIntents,
+  registerTopicFinalizeIntent,
+  settleTopicFinalizeIntent
+} from './topic-finalize-intent-registry'
+import { peekTopicFinalizeBoundary } from './topic-finalize-boundary'
 
 export type TopicHistoryFailureReason = 'unavailable' | 'empty' | 'busy' | 'rejected' | 'failed' | 'stale'
 export type TopicAnnotationCreateOutcome =
@@ -70,7 +77,28 @@ function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot): Clie
   if (snapshot.status !== 'active') throw new Error('课题历史会话不可用')
   const projection = new TopicHistoryProjection()
   projection.rebind(snapshot)
+  // W5：会话首次绑定=旧代意图随会话消亡（main newSession 已清账本，旧代不再可核账）
+  clearTopicFinalizeIntents()
   state = { generation: snapshot.generation, workspaceId, nextRequestId: 1, projection }
+  return state
+}
+
+/**
+ * W5：请求号分配单点（全部课题历史请求号经此分配）。分配即登记在途意图；
+ * settle 点=响应终态观察（observeAndRefresh）与取消核账
+ * （cancelTopicHistoryRequest）——回显 bookkeeping 窗不在此等待，由全局定稿
+ * 参与者的修订/IO 复核兜底（reader/lineage closeout 端口）。丢回执且未核账
+ * 的号保持 pending（结果未知不得清）。
+ */
+export function allocateTopicHistoryRequestId(session: ClientState): number {
+  const requestId = session.nextRequestId
+  session.nextRequestId += 1
+  registerTopicFinalizeIntent({ requestId, generation: session.generation })
+  return requestId
+}
+
+/** W5 只读读面：当前绑定会话（未绑定=null）——定稿凭证谓词用，不改绑定。 */
+export function peekTopicHistorySession(): ClientState | null {
   return state
 }
 
@@ -118,17 +146,28 @@ export async function observeAndRefresh(session: ClientState, response: SubmitRe
     ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion }),
     ...(response.unrecorded === undefined ? {} : { unrecorded: response.unrecorded })
   })
-  const current = session.projection.snapshot
-  if (
-    response.currentGeneration === session.generation &&
-    current !== null &&
-    response.currentVersion > current.version
-  ) {
-    const snapshot = topicHistorySnapshotSchema.parse(
-      await unwrap(api().snapshot({ generation: session.generation }))
-    )
-    session.projection.refresh(snapshot)
+  // 投影重读是响应观察的尽力跟进（失败不反改业务终态——W5r2 审核 R2-P3：
+  // 刷新异常不得使已获终态的意图永久残留假在途；刷新失败造成的水位落后由
+  // main 侧严格确认水位门兜底，不阻塞本表释放）
+  try {
+    const current = session.projection.snapshot
+    if (
+      response.currentGeneration === session.generation &&
+      current !== null &&
+      response.currentVersion > current.version
+    ) {
+      const snapshot = topicHistorySnapshotSchema.parse(
+        await unwrap(api().snapshot({ generation: session.generation }))
+      )
+      session.projection.refresh(snapshot)
+    }
+  } catch {
+    // 刷新失败——意图释放与业务终态判定不依赖投影重读成功
   }
+  // 意图释放：响应携带实际终态且已观察即释放（result_unknown 只出现在取消
+  // 响应，由 cancelTopicHistoryRequest 按核账结果判定释放时机——未获确认保留
+  // 可核账路径）。确认（ack）失败的兜底=main 严格确认水位门拒绝定稿。
+  settleTopicFinalizeIntent(response.requestId)
 }
 
 /** 已观察终态的最大连续水位确认；缺口保留在既有账本等待补齐。 */
@@ -138,6 +177,37 @@ export async function acknowledgeReady(session: ClientState): Promise<boolean> {
   const ack = await unwrap(api().acknowledge({ generation: session.generation, requestId }))
   if (!ack.ok) return false
   return session.projection.acknowledgeThrough(requestId)
+}
+
+/**
+ * W5r4（审核）：回显时点的当前权威业务行读取（main 权威行通道）——返回行=null
+ * 行不存在（判空/none 不复活）。旧回执仅用于定位 annotationId 与触发回显；
+ * 回显内容必须取验证后的当前权威行（正文、锚等全部字段均为当前值）。
+ */
+async function readAuthorityRow(
+  paperId: string,
+  annotationId: string | null
+): Promise<Annotation | null> {
+  if (annotationId === null) return null
+  try {
+    const res = await window.api.reader.listAnnotations({ paperId })
+    if (!res.ok) return null
+    const parsedRows = annotationListResSchema.safeParse(res.data)
+    if (!parsedRows.success) return null
+    return parsedRows.data.find((row) => row.id === annotationId) ?? null
+  } catch {
+    // 权威行读失败=无法确认行存在——保守判不存在（不复活）
+    return null
+  }
+}
+
+/** create 单元的批注 id（回显行核对键；comment-save 单元无此语义返回 null）。 */
+function annotationIdOfCreateUnit(unit: TopicHistoryUnit | undefined): string | null {
+  if (unit === undefined) return null
+  const change = readerAnnotationCreateChangeSchema.safeParse(unit.forward)
+  if (change.success && change.data.annotation !== null) return change.data.annotation.id
+  const undo = readerAnnotationDeleteChangeSchema.safeParse(unit.inverse.undo)
+  return undo.success ? undo.data.annotationId : null
 }
 
 function createFromUnit(unit: TopicHistoryUnit | undefined): Annotation | null {
@@ -160,8 +230,7 @@ export async function prepareTopicAnnotationCreate(input: {
 }): Promise<{ done: true; prepared: PreparedTopicAnnotationCreate } | { done: false; reason: TopicHistoryFailureReason; detail?: string }> {
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return failure('stale')
-  const requestId = session.nextRequestId
-  session.nextRequestId += 1
+  const requestId = allocateTopicHistoryRequestId(session)
   const unit: TopicHistoryIpcUnit = {
     unitId: crypto.randomUUID(),
     domain: 'reader',
@@ -209,7 +278,26 @@ export async function submitPreparedTopicAnnotationCreate(
   const newer = snapshot !== null && snapshot.version > (response.committedVersion ?? response.currentVersion)
   const unit = newer ? snapshot.past.find((candidate) => candidate.unitId === prepared.unitId)
     : response.settledUnit ?? snapshot?.past.find((candidate) => candidate.unitId === prepared.unitId)
-  if (newer && unit === undefined) return { done: true, annotation: null }
+  if (newer && unit === undefined) {
+    // W5r1（审核 #2）+W5r3（审核 R3-P1）：定稿边界判读按**当前权威业务行**——
+    // 曾撤销事件集不是当前状态（撤销后重做行仍在）。回显时点读权威行：
+    // 行存在=定稿过期的仍存行（settledUnit 回显）；行不存在=已撤销判空。
+    // 无边界=已撤销实体（W2 语义——判空）。
+    const boundary = peekTopicFinalizeBoundary(prepared.session.generation)
+    if (
+      boundary !== null &&
+      (response.committedVersion ?? 0) <= boundary.sealedVersion
+    ) {
+      // W5r4：回显内容取验证后的当前权威行（正文/锚等全部字段=当前值）——
+      // 旧回执载荷仅用于定位 annotationId 与触发回显
+      const authorityRow = await readAuthorityRow(
+        (response.settledUnit ?? unit)?.scopeId[0] ?? '',
+        annotationIdOfCreateUnit(response.settledUnit ?? unit)
+      )
+      if (authorityRow !== null) return { done: true, annotation: authorityRow }
+    }
+    return { done: true, annotation: null }
+  }
   const annotation = createFromUnit(unit)
   if (annotation === null) return failure('stale')
   void confirmationOk
@@ -245,6 +333,9 @@ export async function cancelTopicHistoryRequest(prepared: {
       ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion })
     })
     await acknowledgeReady(prepared.session).catch(() => false)
+    // W5r1（审核偏离 1）：取消核账完成（终态观察+确认尝试完毕）才释放意图；
+    // result_unknown/unrecorded 保持 pending（结果未知不得清）。
+    settleTopicFinalizeIntent(response.requestId)
   }
   return response.status === 'cancelled'
 }
@@ -264,8 +355,7 @@ export async function prepareTopicHistoryReverse(input: {
   if (selected === null || selected === undefined || selected.domain !== 'reader' || selected.scopeId[0] !== input.paperId) {
     return failure('empty')
   }
-  const requestId = session.nextRequestId
-  session.nextRequestId += 1
+  const requestId = allocateTopicHistoryRequestId(session)
   const request: TopicHistoryRequest = {
     requestId,
     direction: input.direction,
@@ -318,7 +408,27 @@ export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicH
   }
   const newer = snapshot !== null && snapshot.version > (response.committedVersion ?? response.currentVersion)
   const current = newer ? snapshot.past.find((candidate) => candidate.unitId === prepared.selected.unitId) : settled
-  if (newer && current === undefined) return { done: true, apply: { type: 'none' } }
+  if (newer && current === undefined) {
+    // W5r1（审核 #2）+W5r3（R3-P1 对照面）：redo 提交在定稿边界前——按**当前
+    // 权威业务行**判读（撤销后重做的行仍在库必须回显）：行存在=settledUnit
+    // 回显；行不存在=后续已撤销（判 none 不复活）；无边界=已撤销实体判 none。
+    const boundary = peekTopicFinalizeBoundary(prepared.session.generation)
+    if (
+      boundary !== null &&
+      (response.committedVersion ?? 0) <= boundary.sealedVersion &&
+      settled !== undefined
+    ) {
+      // W5r4：upsert 内容取验证后的当前权威行（正文/锚等全部字段=当前值）——
+      // 旧回执载荷仅用于定位 annotationId 与触发回显；实例或投影已更新时不得
+      // 用旧载荷覆盖
+      const authorityRow = await readAuthorityRow(
+        settled.scopeId[0] ?? '',
+        annotationIdOfCreateUnit(settled)
+      )
+      if (authorityRow !== null) return { done: true, apply: { type: 'upsert', annotation: authorityRow } }
+    }
+    return { done: true, apply: { type: 'none' } }
+  }
   const annotation = createFromUnit(current)
   if (annotation === null) return failure('stale')
   void confirmationOk
@@ -350,7 +460,7 @@ export async function submitPreparedTopicNodeMove(
   const request = prepared.request ?? {
     generation: session.generation,
     request: {
-      requestId: session.nextRequestId++,
+      requestId: allocateTopicHistoryRequestId(session),
       unit: {
         unitId: crypto.randomUUID(),
         domain: 'lineage',
@@ -431,7 +541,7 @@ export async function submitPreparedTopicHistoryUnitReverse(
   const request = prepared.request ?? {
     generation: prepared.session.generation,
     request: {
-      requestId: prepared.session.nextRequestId++,
+      requestId: allocateTopicHistoryRequestId(prepared.session),
       direction: prepared.direction,
       expectedUnitId: prepared.expectedUnitId,
       expectedHistoryVersion: prepared.expectedHistoryVersion

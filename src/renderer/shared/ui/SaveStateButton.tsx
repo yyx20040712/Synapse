@@ -56,17 +56,21 @@ export function SaveStateButton(props: {
   className?: string
   /** [B6] 显式命令门优先；未传时沿用四态视图禁用——显示态仍由 state 单源 */
   disabled?: boolean
+  /** [W5b] 可见实字覆盖（裁决 10：隔离档传「定稿本篇」标明范围；常规构建
+   *  不传——四态语义与图标不变）。覆盖时 title/aria-label/文本同源替换。 */
+  labelOverride?: string
   onClick(): void
 }): JSX.Element {
   const { state, busy = false, testId, className, onClick } = props
   const view = deriveSaveButtonView(busy ? 'saving' : state)
+  const title = props.labelOverride ?? view.title
   return (
     <button
       type="button"
       data-testid={testId}
       disabled={props.disabled ?? view.disabled}
-      title={view.title}
-      aria-label={view.title}
+      title={title}
+      aria-label={title}
       aria-live="polite"
       className={`syn-btn-${view.variant} syn-icon-btn rounded border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50${className !== undefined ? ` ${className}` : ''}`}
       onMouseDown={(event) => event.preventDefault()}
@@ -79,7 +83,9 @@ export function SaveStateButton(props: {
         </span>
       )}
       {!view.spinner && ICONS[view.icon]}
-      <span className={view.visibleText ? '' : 'sr-only'}>{view.text}</span>
+      <span className={props.labelOverride !== undefined || view.visibleText ? '' : 'sr-only'}>
+        {props.labelOverride ?? view.text}
+      </span>
     </button>
   )
 }

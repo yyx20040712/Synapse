@@ -45,14 +45,8 @@ import {
 import {
   prepareTopicAnnotationCommentSave,
   submitPreparedTopicAnnotationCommentSave,
-  submitTopicTextLocalReconcile,
   type PreparedTopicAnnotationCommentSave
 } from '../../../shared/history/topic-comment-client'
-import { readerAnnotationCommentSaveChangeSchema } from '@shared/history/reader-topic-contract'
-import type {
-  TopicHistoryReconcileOutcome,
-  TopicHistoryUnit
-} from '@shared/history/topic-contract'
 import { showToast } from '../../../shared/ui/Toast'
 import {
   normalizeTextRawWriteResult,
@@ -69,6 +63,10 @@ import {
   annotationWriteGen,
   isAnnotationWriteLive
 } from './annotation-draft-registry'
+import {
+  recordCommentUnitAssociation,
+  resetCommentAssociationsForTests
+} from './annotation-comment-reconcile'
 
 const COMMENT_SAVE_FAILED = '标注保存失败'
 
@@ -148,7 +146,9 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
   if (outcome.done && outcome.status === 'committed' && outcome.row !== null) {
     const saved = outcome.row
     applyCommentEcho(args, saved, comment)
-    if (outcome.unit !== undefined) recordCommentUnitAssociation(annotation.id, annotation.paperId, outcome.unit)
+    if (outcome.unit !== undefined) {
+      recordCommentUnitAssociation(annotation.id, annotation.paperId, outcome.unit, outcome.committedVersion ?? 0)
+    }
     return { kind: 'result', result: { ok: true, row: saved } }
   }
   if (outcome.done && outcome.status === 'no_change') {
@@ -389,75 +389,20 @@ export async function submitCommentSaveRaw(args: CommentIsolationWriteArgs): Pro
   return bookkeeping.kind === 'cancelled' ? { ok: false, row: null } : bookkeeping.result
 }
 
-// ── 局部文本撤销和解（裁决 1/5）──
-
-interface CommentUnitAssociation {
-  unitId: string
-  beforeComment: string
-  /** 当前有效后值（部分抵消改指后同步；重挂后恢复原后值）。 */
-  afterComment: string
-  originalAfterComment: string
-  /** 完全抵消移栈后由协调器响应持有的重挂锚与原载荷。 */
-  removed?: { anchor: { side: 'past'; predecessorUnitId: string | null }; unit: TopicHistoryUnit }
-}
-
-const associationsByAnnotation = new Map<string, CommentUnitAssociation[]>()
-
-/** comment 保存提交回执登记关联单元（局部撤销的和解目标单源）。 */
-function recordCommentUnitAssociation(annotationId: string, paperId: string, unit: TopicHistoryUnit): void {
-  if (unit.command !== 'annotation-comment-save') return
-  const change = readerAnnotationCommentSaveChangeSchema.safeParse(unit.forward)
-  if (!change.success) return
-  const list = associationsByAnnotation.get(annotationId) ?? []
-  list.push({
-    unitId: unit.unitId,
-    beforeComment: change.data.before.comment,
-    afterComment: change.data.after.comment,
-    originalAfterComment: change.data.after.comment
-  })
-  associationsByAnnotation.set(annotationId, list)
-  void paperId
-}
-
-function applyReconcileOutcome(related: CommentUnitAssociation, reconcile: TopicHistoryReconcileOutcome): void {
-  if (reconcile.outcome === 'removed') {
-    if (reconcile.removedUnit === undefined) return
-    related.removed = {
-      anchor: reconcile.removedAnchor ?? { side: 'past', predecessorUnitId: null },
-      unit: reconcile.removedUnit
-    }
-    return
-  }
-  if (reconcile.outcome === 'repointed') {
-    const change = reconcile.repointedUnit === undefined
-      ? undefined
-      : readerAnnotationCommentSaveChangeSchema.safeParse(reconcile.repointedUnit.forward)
-    if (change?.success) related.afterComment = change.data.after.comment
-    return
-  }
-  if (reconcile.outcome === 'remounted') {
-    related.removed = undefined
-    related.afterComment = related.originalAfterComment
-  }
-}
-
-export interface CommentReconcileArgs {
-  annotationId: string
-  paperId: string
-  /** 局部命令方向；实际逆写已按严格整行条件写落库。 */
-  direction: 'undo' | 'redo'
-  /** 被逆转逻辑单元的 afterText（和解目标=关联后值与之相等的单元）。 */
-  reversedFrom: string
-  /** 实际逆写落库后的真实端态行（回执行，非伪行）。 */
-  actualEndRow: Annotation
-}
+// ── 局部文本撤销和解（裁决 1/5）——关联表/和解派发迁驻 annotation-comment-
+// ── reconcile（[W5a-2] 本件触 500 硬限拆件；函数与注释随代码迁移，消费面经
+// ── 本件 re-export 兼容——annotation-popups-actions 的 import 零改动）──
+export {
+  dispatchCommentTextReconcile,
+  clearCommentAssociationsBeforeBoundary
+} from './annotation-comment-reconcile'
 
 /** 测试隔离锚：清空收口句柄表、等待表、终态记录与关联表（生产代码不调用——resetTabLanes 同口径）。 */
 export function resetCommentIsolationForTests(): void {
   closeoutsByAnnotation.clear()
   closeoutWaitTable.clear()
   closeoutVerdictRecords.clear()
-  associationsByAnnotation.clear()
+  resetCommentAssociationsForTests()
 }
 
 /**
@@ -468,34 +413,4 @@ export function abandonCommentCloseout(annotationId: string): void {
   for (const records of closeoutVerdictRecords.values()) {
     records.delete(annotationId)
   }
-}
-
-/**
- * 局部撤销/重做实际逆写成功后的和解派发：一次 SQLite 逆写、零新增全局正向记
- * 录；协调器按实际端态做移栈/改指/重挂结算。结果未知沿 W1 惯例（同号核账），
- * 失败保留现状待下次局部命令再核。
- */
-export function dispatchCommentTextReconcile(args: CommentReconcileArgs): void {
-  if (!commentIsolationWriteActive()) return
-  const list = associationsByAnnotation.get(args.annotationId)
-  if (list === undefined) return
-  const related = [...list].reverse().find((item) => item.afterComment === args.reversedFrom)
-  if (related === undefined) return
-  const source = args.direction === 'undo' ? 'local-undo' as const : 'local-redo' as const
-  const remount = source === 'local-redo' && related.removed !== undefined
-    ? { anchor: { ...related.removed.anchor }, unit: related.removed.unit }
-    : undefined
-  void submitTopicTextLocalReconcile({
-    workspaceId: currentReaderHistoryWorkspaceId(),
-    paperId: args.paperId,
-    annotationId: args.annotationId,
-    relatedUnitId: related.unitId,
-    source,
-    actualEndRow: args.actualEndRow,
-    ...(remount === undefined ? {} : { remount })
-  })
-    .then((outcome) => {
-      if (outcome.done) applyReconcileOutcome(related, outcome.reconcile)
-    })
-    .catch(() => undefined)
 }

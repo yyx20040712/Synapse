@@ -20,6 +20,7 @@ import type {
 import { unwrap } from '../../api/client'
 import {
   acknowledgeReady,
+  allocateTopicHistoryRequestId,
   api,
   ensureTopicHistorySession,
   observeAndRefresh,
@@ -52,8 +53,7 @@ export async function prepareTopicAnnotationCommentSave(input: {
 }): Promise<{ done: true; prepared: PreparedTopicAnnotationCommentSave } | { done: false; reason: TopicHistoryFailureReason }> {
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return { done: false, reason: 'stale' }
-  const requestId = session.nextRequestId
-  session.nextRequestId += 1
+  const requestId = allocateTopicHistoryRequestId(session)
   const unit: TopicHistoryIpcUnit = {
     unitId: crypto.randomUUID(),
     domain: 'reader',
@@ -145,8 +145,7 @@ export async function submitTopicTextLocalReconcile(input: {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const snapshot = session.projection.snapshot
     const expectedHistoryVersion = snapshot?.version ?? 0
-    const requestId = session.nextRequestId
-    session.nextRequestId += 1
+    const requestId = allocateTopicHistoryRequestId(session)
     const request: TopicHistoryRequest = {
       requestId,
       reconcile: {

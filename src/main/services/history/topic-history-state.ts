@@ -36,6 +36,16 @@ export interface TopicRequestRecord {
   response: DeferredResponse
 }
 
+/**
+ * W5 重挂资格（主控裁决 3）：W4 真实 removed 结算登记的可重挂凭据（unitId→
+ * 原锚+冻结载荷）。合法 remount 消费（settlement 核实后删除）；全局定稿成功
+ * 全表失效；换代（newSession）随会话自然废弃。不是第三个业务栈。
+ */
+export interface TopicRemountGrant {
+  anchor: { side: 'past'; predecessorUnitId: string | null }
+  unit: TopicHistoryUnit
+}
+
 export interface TopicSessionState {
   generation: string
   active: boolean
@@ -47,6 +57,10 @@ export interface TopicSessionState {
   domainQueues: Map<TopicHistoryUnit['domain'], Promise<void>>
   listeners: Set<(event: TopicHistoryEvent) => void>
   publishFault: boolean
+  /** W5 最近一次成功定稿边界（committedVersion=定稿后的新版本；undefined=未定稿）。 */
+  lastFinalizedVersion?: number
+  /** W5 重挂资格表（W4 removed 登记；定稿成功/换代失效）。 */
+  remountGrants: Map<string, TopicRemountGrant>
 }
 
 export function createDeferredResponse(): DeferredResponse {
@@ -73,15 +87,24 @@ export function isReconcileRequest(
   return 'reconcile' in request
 }
 
+/** W5 全局定稿请求判别（零领域写；enqueue 路由到 commandQueue）。 */
+export function isFinalizeRequest(
+  request: TopicHistoryRequest
+): request is Extract<TopicHistoryRequest, { finalize: unknown }> {
+  return 'finalize' in request
+}
+
 export function requestCommand(request: TopicHistoryRequest): string {
   if (isForwardRequest(request)) return request.unit.command
   if (isReconcileRequest(request)) return request.reconcile.kind
+  if (isFinalizeRequest(request)) return request.finalize.kind
   return request.direction
 }
 
 export function requestUnitId(request: TopicHistoryRequest): string {
   if (isForwardRequest(request)) return request.unit.unitId
   if (isReconcileRequest(request)) return request.reconcile.relatedUnitId
+  if (isFinalizeRequest(request)) return ''
   return request.expectedUnitId
 }
 
@@ -102,6 +125,9 @@ export function cloneRequest(request: TopicHistoryRequest): TopicHistoryRequest 
         })
       }
     }
+  }
+  if (isFinalizeRequest(request)) {
+    return { requestId: request.requestId, finalize: { ...request.finalize } }
   }
   return { ...request }
 }

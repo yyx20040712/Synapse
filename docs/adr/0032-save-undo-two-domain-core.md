@@ -23,7 +23,13 @@ folder 分栈挂起、单 recovery 槽不扩。删除节点的原 id 恢复又�
 
 1. IO 与 unfinalized 分为两个状态轴（INV-187）。新编辑/undo/redo 置 U；
    idle-flush（1.5s）只清 IO；显式保存 drain 成功后清 redo 和 U，保留
-   undo。
+   undo。隔离构建（HISTORY_ISOLATION_BUILD）另提供显式「课题全局定稿」
+   命令（图工具栏按钮与图页 Ctrl+S 同一命令）：定稿成功经 main 协调器
+   `finalize-topic` 清 W1 权威历史两侧（past/future 同时）并按首次封口向量
+   （修订+tab 实例身份）清参与者 U；本裁决的「显式保存清 redo/U、undo 保
+   留」仍约束逐篇保存（reader 各入口=本篇 finalizeTab；图页保存钮=单图
+   finalize），全局定稿不替代逐篇语义，也不 reset 本地文本栈、B8 域栈与
+   图 focusSet。常规构建（非隔离档）不注册该命令，行为不变。
 2. reader 使用操作层与文本值层两层历史，由 per-tab 串行命令链统一写、
    保存和代际失效；每层深度 10（INV-23）。
 3. lineage 退役 SessionSnapshot，历史项只记录受影响实体的可逆

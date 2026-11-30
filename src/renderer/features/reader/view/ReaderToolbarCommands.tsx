@@ -13,6 +13,7 @@
 import { ICON_REDO, ICON_UNDO } from '../../../shared/icons'
 import { keepNativeButtonSpace } from '../../../shared/ui/native-button-keys'
 import { SaveStateButton } from '../../../shared/ui/SaveStateButton'
+import { topicHistoryIsolationActive } from '../../../shared/history/topic-history-client'
 import { finalizeActiveTab, redoActiveTab, undoActiveTab } from '../state/reader-save-coordinator'
 import { useActiveTabCommandState } from '../state/tab-dirty'
 
@@ -25,6 +26,9 @@ export function ReaderToolbarCommands(): JSX.Element {
         testId="reader-toolbar-save"
         state={command.saveState}
         disabled={!command.canSave || command.saveState === 'saved'}
+        /* [W5b] 隔离档实字标明定稿范围（裁决 10）；命令不变=本篇显式保存。
+            常规构建不传——四态语义与图标不变（负向：无 W5 文案）。 */
+        labelOverride={topicHistoryIsolationActive() ? '定稿本篇' : undefined}
         onClick={() => {
           void finalizeActiveTab()
         }}

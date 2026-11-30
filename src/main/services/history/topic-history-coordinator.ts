@@ -30,12 +30,15 @@ import {
   createDeferredResponse,
   isForwardRequest,
   isReconcileRequest,
+  isFinalizeRequest,
   isTerminal,
   requestCommand,
   requestUnitId,
   type TopicRequestRecord,
   type TopicSessionState
 } from './topic-history-state'
+import { buildResponse, finishRecord, publishSession } from './topic-history-coordinator-internals'
+import { runFinalizeSettlement } from './topic-history-finalize'
 
 export function createTopicHistoryCoordinator(input: {
   processEpoch?: string
@@ -62,62 +65,17 @@ export function createTopicHistoryCoordinator(input: {
     settledUnit?: TopicHistoryUnit,
     reconcile?: TopicHistoryReconcileOutcome
   ): TopicHistoryResponse {
-    return {
-      ...(settledUnit === undefined ? {} : { settledUnit }),
+    return buildResponse(
+      active,
       generation,
       requestId,
       status,
-      ...(reason === undefined ? {} : { reason }),
-      ...(committedVersion === undefined ? {} : { committedVersion }),
-      ...(unrecorded ? { unrecorded } : {}),
-      ...(reconcile === undefined ? {} : { reconcile }),
-      currentGeneration: active?.generation ?? '',
-      currentVersion: active?.version ?? 0
-    }
-  }
-
-  function finishRecord(
-    session: TopicSessionState,
-    record: TopicRequestRecord,
-    status: TopicHistoryResponse['status'],
-    reason?: string,
-    committedVersion?: number
-  ): void {
-    if (isTerminal(record.status)) return
-    record.status = status
-    record.reason = reason
-    record.committedVersion = committedVersion
-    record.response.resolve(
-      response(
-        session.generation,
-        record.request.requestId,
-        status,
-        reason,
-        committedVersion,
-        undefined,
-        record.settledUnit,
-        record.reconcile
-      )
+      reason,
+      committedVersion,
+      unrecorded,
+      settledUnit,
+      reconcile
     )
-  }
-
-  function publish(session: TopicSessionState): boolean {
-    let published = true
-    const snapshot = session.stack.snapshot()
-    const event: TopicHistoryEvent = {
-      generation: session.generation,
-      version: session.version,
-      past: snapshot.past,
-      future: snapshot.future
-    }
-    for (const listener of session.listeners) {
-      try {
-        listener(event)
-      } catch {
-        published = false
-      }
-    }
-    return published
   }
 
   function runOnDomain(
@@ -127,43 +85,43 @@ export function createTopicHistoryCoordinator(input: {
     selectedUnit: TopicHistoryUnit
   ): Promise<void> {
     const request = record.request
-    // 和解命令不经领域路径（enqueue 已路由到 commandQueue）——本域执行面只收
-    // 正向与逆向请求
-    if (isReconcileRequest(request)) {
-      finishRecord(session, record, 'rejected', 'domain-scope-conflict')
+    // 和解/定稿命令不经领域路径（enqueue 已路由到 commandQueue）——本域执行面
+    // 只收正向与逆向请求
+    if (isReconcileRequest(request) || isFinalizeRequest(request)) {
+      finishRecord(active, session, record, 'rejected', 'domain-scope-conflict')
       return Promise.resolve()
     }
     const adapter = domainAdapters.get(domain)
     if (!adapter) {
-      finishRecord(session, record, 'rejected', 'domain-missing')
+      finishRecord(active, session, record, 'rejected', 'domain-missing')
       return Promise.resolve()
     }
     const previous = session.domainQueues.get(domain) ?? Promise.resolve()
     const task = previous.then(async () => {
       if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
       if (!session.active) {
-        finishRecord(session, record, 'stale', 'generation-stale')
+        finishRecord(active, session, record, 'stale', 'generation-stale')
         return
       }
       const reverseCommand = !isForwardRequest(request)
       if (reverseCommand && session.publishFault) {
-        finishRecord(session, record, 'rejected', 'publish-fault')
+        finishRecord(active, session, record, 'rejected', 'publish-fault')
         return
       }
       try {
         await adapter.admit(request)
       } catch {
-        if (session.active) finishRecord(session, record, 'failed', 'admit-failed')
-        else finishRecord(session, record, 'stale', 'generation-stale')
+        if (session.active) finishRecord(active, session, record, 'failed', 'admit-failed')
+        else finishRecord(active, session, record, 'stale', 'generation-stale')
         return
       }
       if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
       if (!session.active) {
-        finishRecord(session, record, 'stale', 'generation-stale')
+        finishRecord(active, session, record, 'stale', 'generation-stale')
         return
       }
       if (reverseCommand && session.publishFault) {
-        finishRecord(session, record, 'rejected', 'publish-fault')
+        finishRecord(active, session, record, 'rejected', 'publish-fault')
         return
       }
 
@@ -209,9 +167,9 @@ export function createTopicHistoryCoordinator(input: {
         })
       } catch (error) {
         const result = error instanceof TopicTransactionAbort ? error.result : undefined
-        if (result?.kind === 'noop') finishRecord(session, record, 'no_change', result.reason)
-        else if (result?.kind === 'rejected') finishRecord(session, record, 'rejected', result.reason)
-        else finishRecord(session, record, 'failed', 'rolled-back')
+        if (result?.kind === 'noop') finishRecord(active, session, record, 'no_change', result.reason)
+        else if (result?.kind === 'rejected') finishRecord(active, session, record, 'rejected', result.reason)
+        else finishRecord(active, session, record, 'failed', 'rolled-back')
         return
       }
 
@@ -221,8 +179,8 @@ export function createTopicHistoryCoordinator(input: {
       else session.stack.settleRedo(settlement.settlementUnit)
       session.version += 1
       record.settledUnit = settlement.settlementUnit
-      finishRecord(session, record, 'committed', undefined, session.version)
-      if (!publish(session)) session.publishFault = true
+      finishRecord(active, session, record, 'committed', undefined, session.version)
+      if (!publishSession(session)) session.publishFault = true
     })
     session.domainQueues.set(
       domain,
@@ -230,7 +188,7 @@ export function createTopicHistoryCoordinator(input: {
         () => undefined,
         () => {
           if (!isTerminal(record.status)) {
-            finishRecord(session, record, 'failed', 'coordinator-error')
+            finishRecord(active, session, record, 'failed', 'coordinator-error')
           }
         }
       )
@@ -248,30 +206,51 @@ export function createTopicHistoryCoordinator(input: {
     // 协调器内执行（零 SQL 写），栈实际变化才递增版本并发布。
     if (isReconcileRequest(request)) {
       if (reconcileJudge === undefined) {
-        finishRecord(session, record, 'rejected', 'reconcile-judge-missing')
+        finishRecord(active, session, record, 'rejected', 'reconcile-judge-missing')
         return
       }
       const previous = session.commandQueue
       const task = previous.then(async () => {
         if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
         if (!session.active) {
-          finishRecord(session, record, 'stale', 'generation-stale')
+          finishRecord(active, session, record, 'stale', 'generation-stale')
           return
         }
         if (session.publishFault) {
-          finishRecord(session, record, 'rejected', 'publish-fault')
+          finishRecord(active, session, record, 'rejected', 'publish-fault')
           return
         }
         let outcome
         try {
           outcome = runReconcileSettlement({ session, record, judge: reconcileJudge })
         } catch {
-          finishRecord(session, record, 'failed', 'coordinator-error')
+          finishRecord(active, session, record, 'failed', 'coordinator-error')
           return
         }
+        // W5 重挂资格登记：removed 的真实锚与原载荷进入本代资格表（settlement
+        // 核实消费；定稿成功清表、换代随会话废弃——主控裁决 3）。
+        if (outcome.reconcile?.outcome === 'removed' && outcome.reconcile.removedUnit !== undefined) {
+          session.remountGrants.set(outcome.reconcile.removedUnit.unitId, {
+            anchor: outcome.reconcile.removedAnchor ?? { side: 'past', predecessorUnitId: null },
+            unit: outcome.reconcile.removedUnit
+          })
+        }
         if (outcome.reconcile !== undefined) record.reconcile = outcome.reconcile
-        if (outcome.status === 'committed' && !publish(session)) session.publishFault = true
-        finishRecord(session, record, outcome.status, outcome.reason, outcome.committedVersion)
+        if (outcome.status === 'committed' && !publishSession(session)) session.publishFault = true
+        finishRecord(active, session, record, outcome.status, outcome.reason, outcome.committedVersion)
+      })
+      session.commandQueue = task.then(
+        () => undefined,
+        () => undefined
+      )
+      return
+    }
+    // W5 全局定稿（finalize-topic）：零领域写，与逆向/和解同走 commandQueue
+    // 序列化；守卫与清史结算本体在 topic-history-finalize（同一同步段完成）。
+    if (isFinalizeRequest(request)) {
+      const previous = session.commandQueue
+      const task = previous.then(async () => {
+        runFinalizeSettlement(active, session, record)
       })
       session.commandQueue = task.then(
         () => undefined,
@@ -283,21 +262,21 @@ export function createTopicHistoryCoordinator(input: {
     const task = previous.then(async () => {
       if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
       if (!session.active) {
-        finishRecord(session, record, 'stale', 'generation-stale')
+        finishRecord(active, session, record, 'stale', 'generation-stale')
         return
       }
       if (session.publishFault) {
-        finishRecord(session, record, 'rejected', 'publish-fault')
+        finishRecord(active, session, record, 'rejected', 'publish-fault')
         return
       }
       const selected =
         request.direction === 'undo' ? session.stack.top('undo') : session.stack.top('redo')
       if (!selected || selected.unitId !== request.expectedUnitId) {
-        finishRecord(session, record, 'rejected', 'history-top-conflict')
+        finishRecord(active, session, record, 'rejected', 'history-top-conflict')
         return
       }
       if (request.expectedHistoryVersion !== session.version) {
-        finishRecord(session, record, 'rejected', 'history-version-conflict')
+        finishRecord(active, session, record, 'rejected', 'history-version-conflict')
         return
       }
       await runOnDomain(session, record, selected.domain, selected)
@@ -386,7 +365,7 @@ export function createTopicHistoryCoordinator(input: {
         response: createDeferredResponse()
       }
       session.requests.set(requestId, cancelledRecord)
-      finishRecord(session, cancelledRecord, 'cancelled', 'before-arrival')
+      finishRecord(active, session, cancelledRecord, 'cancelled', 'before-arrival')
       return response(generation, requestId, 'cancelled', 'before-arrival')
     }
     if (isTerminal(record.status)) {
@@ -401,7 +380,7 @@ export function createTopicHistoryCoordinator(input: {
     if (record.status === 'executing') {
       return { ...response(generation, requestId, 'committed'), status: 'result_unknown' }
     }
-    finishRecord(session, record, 'cancelled', 'before-dispatch')
+    finishRecord(active, session, record, 'cancelled', 'before-dispatch')
     return response(generation, requestId, 'cancelled', 'before-dispatch')
   }
   function queryRequest(generation: string, requestId: number): TopicHistoryRequestSnapshot {
@@ -496,7 +475,8 @@ export function createTopicHistoryCoordinator(input: {
       commandQueue: Promise.resolve(),
       domainQueues: new Map(),
       listeners: new Set(),
-      publishFault: false
+      publishFault: false,
+      remountGrants: new Map()
     }
     active = session
     return { workspaceId, sessionGeneration: generation }
@@ -506,7 +486,7 @@ export function createTopicHistoryCoordinator(input: {
     const session = sessionFor(generation)
     if (!session || !session.active) return { status: 'stale' as const }
     if (!session.publishFault) return { status: 'committed' as const }
-    session.publishFault = !publish(session)
+    session.publishFault = !publishSession(session)
     if (session.publishFault) return { status: 'active' as const }
     return { status: 'committed' as const }
   }

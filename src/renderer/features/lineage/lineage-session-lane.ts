@@ -101,6 +101,14 @@ export interface SessionLaneDeps {
   alive(): boolean
 }
 
+/** [W5a-2] 只收口不清账体的结果（revisionAtEnd 供捕获修订比对）。 */
+export interface LineageCloseoutOutcome {
+  ok: boolean
+  /** 失败原因：busy=入口守卫拒绝 / flush-failed=预 flush 失败 / conflict=CONFLICT 丢弃 / reconcile-not-applied=和解未应用 */
+  reason?: 'busy' | 'flush-failed' | 'conflict' | 'reconcile-not-applied'
+  revisionAtEnd: number
+}
+
 export interface SessionLane {
   readonly commands: EditCommands
   readonly noteOps: NoteOps
@@ -117,6 +125,8 @@ export interface SessionLane {
   isolationHistory(direction: LineageHistoryDirection): Promise<boolean>
   /** 显式保存（#20-#23）：true=已定稿 */
   finalize(): Promise<boolean>
+  /** [W5a-2] 全局收口的只收口不清账体（drain+必要和解+冲突判据——见 lineage-closeout-port） */
+  closeout(): Promise<LineageCloseoutOutcome>
   /** IO 收口（不定稿）——可等待 */
   save(): Promise<void>
   /** 切换离场 flush-first（fire-and-forget） */
@@ -339,6 +349,50 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
           ...(get().editRevision === finalizeRevision ? { unfinalized: false } : {})
         })
         return true
+      })
+    },
+    async closeout() {
+      const s = get()
+      // 未载入/空态且零待办=无收口对象（W5 计划：干净无待办的空/未载入页面不凭
+      // ready 阻止定稿；确有待处理写而目标不可用才失败）；Q0/F0 的既往 error 不
+      // 是永久定稿门（原方向错误仍按原 UI 呈现）
+      if (s.status !== 'ready') {
+        const unsettled = s.queue.length > 0 || s.inflight !== null || s.needsReload
+        if (!unsettled) return { ok: true, revisionAtEnd: get().editRevision }
+        return { ok: false, reason: 'busy' as const, revisionAtEnd: get().editRevision }
+      }
+      // 入口守卫（W5r1 审核偏离 5）：quit/recovery/conflict 冻结与拖拽两态拒绝；
+      // 历史/和解命令在途=拒重复命令（busy）；普通写/flush 在途=本 closeout 排
+      // 在链后自然等待（计划 W5a-2：普通 IO saving 并非 busy——正是要等的对象）
+      if (frozen() || deps.dragPending() || s.inflight?.kind === 'history') {
+        return { ok: false, reason: 'busy' as const, revisionAtEnd: get().editRevision }
+      }
+      idle.cancel()
+      return chainTask(async (): Promise<LineageCloseoutOutcome> => {
+        // 只收口不清账：drain+必要和解+冲突判据与 finalize 链内序一致；
+        // 不写 redoStack/U/staleHistory patch（全局清账归 W5a-3 成功边界）
+        let drained: DrainOutcome = await wq.drain()
+        if (!drained.ok) {
+          return { ok: false, reason: 'flush-failed' as const, revisionAtEnd: get().editRevision }
+        }
+        if (get().needsReload) {
+          // 和解先行（#20a-#20c 同体）：和解被丢→链在 drain 新 Q 后按当前 epoch 有界续拉
+          const tail = await reconcileAtTail({ reconcile: () => runReconcile('save'), drain: () => wq.drain(), alive: deps.alive })
+          if (tail.outcome !== 'applied') {
+            return { ok: false, reason: 'reconcile-not-applied' as const, revisionAtEnd: get().editRevision }
+          }
+          if (tail.followed !== null) {
+            drained = {
+              ok: true,
+              conflictTouched: drained.conflictTouched || tail.followed.conflictTouched,
+              conflictMessage: tail.followed.conflictMessage ?? drained.conflictMessage
+            }
+          }
+        }
+        if (drained.conflictTouched) {
+          return { ok: false, reason: 'conflict' as const, revisionAtEnd: get().editRevision }
+        }
+        return { ok: true, revisionAtEnd: get().editRevision }
       })
     },
     async save() {

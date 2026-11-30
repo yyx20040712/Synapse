@@ -5,6 +5,7 @@
  */
 import {
   freezeTopicHistoryUnit,
+  isSameTopicHistoryUnit,
   type TopicHistoryDomainInput,
   type TopicHistoryDomainResult,
   type TopicHistoryReconcileOutcome,
@@ -118,6 +119,16 @@ export function runReconcileSettlement(input: {
     if (payload.remount.unit.unitId !== payload.relatedUnitId) {
       return { status: 'rejected', reason: 'reconcile-unit-payload-conflict' }
     }
+    // W5 清史守卫（主控裁决 3）：空栈/null 锚不再天然可插——重挂必须命中本代
+    // removed 资格表（unitId+原锚+冻结载荷核实）。定稿成功清表后旧 remount 在此
+    // 被拒（reconcile-remount-grant-missing），不能把 pre-clear 移除单元插回。
+    const grant = session.remountGrants.get(payload.remount.unit.unitId)
+    const grantUsable = grant !== undefined &&
+      grant.anchor.predecessorUnitId === payload.remount.anchor.predecessorUnitId &&
+      isSameTopicHistoryUnit(grant.unit, payload.remount.unit)
+    if (!grantUsable) {
+      return { status: 'rejected', reason: 'reconcile-remount-grant-missing' }
+    }
     const judgement = judge({
       relatedUnit: payload.remount.unit,
       actualEndRow: payload.actualEndRow,
@@ -131,6 +142,7 @@ export function runReconcileSettlement(input: {
       payload.remount.unit
     )
     if (!inserted) return { status: 'rejected', reason: 'reconcile-remount-anchor-missing' }
+    session.remountGrants.delete(payload.remount.unit.unitId)
     session.version += 1
     return {
       status: 'committed',

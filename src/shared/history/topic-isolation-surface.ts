@@ -98,6 +98,17 @@ export const topicHistoryRequestSchema = z.union([
       expectedUnitId: z.string().min(1),
       expectedHistoryVersion: z.number().int().min(0)
     })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().min(1),
+      finalize: z
+        .object({
+          kind: z.literal('finalize-topic'),
+          expectedHistoryVersion: z.number().int().min(0)
+        })
+        .strict()
+    })
     .strict()
 ])
 export type TopicHistoryIpcRequest = z.infer<typeof topicHistoryRequestSchema>

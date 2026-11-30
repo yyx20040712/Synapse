@@ -39,6 +39,7 @@ import { LineageHistoryButtons } from './LineageHistoryButtons'
 import { LineageModeBar, LineageFocusClearButton } from './LineageModeBar'
 import { LineagePaneToggles } from './LineagePaneToggles'
 import { LineageWriteErrorAlert } from './LineageWriteErrorAlert'
+import { LineageFinalizeButton, LineageFinalizeResultLine } from './lineage-finalize-ui'
 import { LineageZoomControls } from './LineageZoomControls'
 import { useLineageCommandState } from './use-lineage-command-state'
 import type { LineagePaneControls } from './use-lineage-pane-controls'
@@ -55,6 +56,8 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
           <LineageModeBar />
           <span className="lg-sep" />
           <LineageSaveButton state={command.saveState} canSave={command.canSave} onSave={() => void store().saveActiveFolder()} />
+          {/* [W5b] 隔离档课题定稿薄按钮（同一保存槽旁；常规构建不渲染） */}
+          <LineageFinalizeButton />
           <LineageHistoryButtons
             canUndo={command.canUndo}
             canRedo={command.canRedo}
@@ -79,6 +82,9 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
       </div>
       {/* 写失败告警=滚动区外的兄弟节点（§3.2：不占工具控件轨道，工具控件行 top/height 不因告警出现而变） */}
       <LineageWriteErrorAlert />
+      {/* [W5b] 课题定稿结果行=同一 .lg-toolbar-shell 槽的独立只读行（主控裁决 1
+          第三案：零 store 三字段写、零 retrySave 复用；常规构建不渲染） */}
+      <LineageFinalizeResultLine />
     </div>
   )
 }

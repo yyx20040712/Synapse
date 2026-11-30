@@ -41,6 +41,17 @@ import {
 import { fireLineageNoteCommit, hasNoteDraftFlushHandle, noteDraftPending } from '../features/lineage/lineage-note-draft'
 import { settleNoteDraftResidual } from '../features/lineage/lineage-note-draft-settle'
 import { laneDrain } from '../shared/tab-write-lane'
+import { topicFinalizeBusy } from './topic-finalize/finalize-coordinator'
+
+/**
+ * W5r1（审核 #6）：课题切换准备与 W5 定稿 flight 互斥——双向拒并发（切换准备
+ * 在途时定稿发令前复核取消；定稿 flight 在途时切换准备拒绝并留旧课题可重试）。
+ */
+let prepareInFlight = false
+
+export function isWorkspaceSwitchPreparing(): boolean {
+  return prepareInFlight
+}
 
 /** 挂载句柄全量 flush（异常归 'failed'——查态面统一） */
 async function flushAllDraftHandles(): Promise<boolean> {
@@ -73,6 +84,17 @@ function allIoClean(): boolean {
  * false=留旧课题（零副作用——不 discard 不清史，用户可重试）。
  */
 export async function prepareWorkspaceSwitch(): Promise<boolean> {
+  // W5r1（审核 #6）：定稿 flight 在途——拒并发（留旧课题，用户可重试）
+  if (topicFinalizeBusy()) return false
+  prepareInFlight = true
+  try {
+    return await prepareWorkspaceSwitchBody()
+  } finally {
+    prepareInFlight = false
+  }
+}
+
+async function prepareWorkspaceSwitchBody(): Promise<boolean> {
   // ① notes 全量立存（串行逐篇——flushAllNow）
   await useNotesStore.getState().flushAllNow()
   // ② 批注/总评挂载句柄全量 flush（clean 编辑器 no-op；failed=收口失败）

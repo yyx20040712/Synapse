@@ -20,6 +20,8 @@ import { resolveStartupUndoRollout } from '@shared/undo-rollout'
 import { configureReaderHistoryBackend } from './features/reader/state/reader-history-backend'
 import { installTopicHistoryIsolationCommands } from './features/reader/state/topic-isolation-commands'
 import { installLineageTopicHistoryCommands } from './features/lineage/topic-isolation-commands'
+// [W5 裁决 12] 失败注入测试钩子（隔离构建受控入口；W11 前移除并申报）
+import { installW5FinalizeTestHooks } from './app/topic-finalize/finalize-coordinator'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('找不到 #root 挂载点')
@@ -29,6 +31,7 @@ if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
 configureReaderHistoryBackend(undoRollout.rollout)
 installTopicHistoryIsolationCommands()
 installLineageTopicHistoryCommands()
+installW5FinalizeTestHooks()
 // P7X-02 启动闸门（回炉 W1：渲染先行+后台回放）——重放存量（T5 恢复+按序
 // 排空）不阻塞首帧：send 挂起只停在后台排空循环（UI 活），ToastHost 在 App
 // 子树=回放期死信/退化 WARN 实时可见（pre-render toast 的自动消失计时从调用

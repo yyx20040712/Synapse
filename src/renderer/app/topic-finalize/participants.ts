@@ -1,0 +1,287 @@
+/**
+ * [W5a-3] topic-finalize/participants —— 课题定稿参与者捕获与收口（组合根装配
+ * 面）。
+ *
+ * ── 行为层（捕获与校验顺序——w5 实现计划参与者表）──
+ * - captureParticipants（同步快照）：冻结当前课题全部相关参与者的身份与修订——
+ *   reader 打开 tab（paperId/instanceId/editRevision）、全 registry 图 entry
+ *   （folderId/sessionGeneration/editRevision）、comment 关联证据集（封口快照——
+ *   主控裁决 7 的 old/new 边界）；workspaceId+sessionGeneration 同批冻结。
+ * - settleParticipants（W5r1 修订）：悬浮笔记交接先行（fire/残留入队并更新这
+ *   些 entry 的捕获修订基准——交接产生的修订前进不算新编辑）→ notes 全量立存
+ *  （含未开 tab 的待写篇）→ reader 每篇 flush-only 段+comment 收口凭据（领域
+ *   端口）→ lineage 每 entry 只收口不清账（挂起图用 registry 原 entry 原 lane）。
+ *   篇与图并行，失败也等待已启动分支，不短路；手持无主失败草稿/意图结果未知
+ *   不静默丢。anySuccess 只认实际提交（收口前确有待写且收口成功）。
+ * - recaptureParticipants（checking 重枚举）：修订向量比对——任一参与者修订
+ *   前进（含改回原值）或新增/消失未收口对象=changed；意图未终态=不得清。
+ * - clearParticipantUnfinalized：定稿成功后按捕获身份清参与者 U（reader 面核
+ *   对 workspace/paperId/instanceId/修订——审核 #9；revision 前进的新编辑不被
+ *   旧回执误清）。
+ *
+ * ── 架构层 ──
+ * - app 组合根件（可跨 feature 聚合——workspace-switch 同层先例）；领域细节经
+ *   reader-finalize-port / lineage-closeout-port，不直改域内 store 状态机。
+ */
+import { useNotesStore } from '../../features/notes/notes.store'
+import { useReaderStore } from '../../features/reader/state/reader.store'
+import {
+  flushTabForFinalize,
+  readerTabCloseoutVerdict,
+  clearReaderTabUnfinalized
+} from '../../features/reader/state/reader-finalize-port'
+import { flushNotesForTab, tabNotePending } from '../../features/reader/state/reader-close-tab'
+import {
+  captureLineageEntries,
+  settleLineageEntry,
+  clearLineageEntryUnfinalized,
+  settleFloatingNoteDraft,
+  type LineageEntryCapture
+} from '../../features/lineage/lineage-closeout-port'
+import {
+  hasUnsettledTopicFinalizeIntents
+} from '../../shared/history/topic-finalize-intent-registry'
+import { laneDrain } from '../../shared/tab-write-lane'
+import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
+import { ioUnsettled } from '../../features/lineage/lineage-io-phase'
+import {
+  consumeReaderFlushGate,
+  consumeReaderFlushFailure,
+  consumeLineageCloseoutFailure
+} from './finalize-coordinator'
+
+export interface ReaderTabParticipant {
+  paperId: string
+  instanceId: string | undefined
+  editRevision: number
+}
+
+export interface FinalizeCapture {
+  workspaceId: string
+  generation: string
+  readerTabs: ReaderTabParticipant[]
+  lineageEntries: LineageEntryCapture[]
+}
+
+/** 同步捕获（发起/checking 各一次；两捕获之间的修订前进=新用户意图）。 */
+export function captureParticipants(workspaceId: string, generation: string): FinalizeCapture {
+  const reader = useReaderStore.getState()
+  const readerTabs = reader.order.map((paperId) => ({
+    paperId,
+    instanceId: reader.tabs[paperId]?.instanceId,
+    editRevision: reader.tabs[paperId]?.editRevision ?? 0
+  }))
+  return {
+    workspaceId,
+    generation,
+    readerTabs,
+    lineageEntries: captureLineageEntries()
+  }
+}
+
+export interface SettleFailure {
+  kind: 'reader' | 'lineage' | 'floating-note' | 'notes' | 'intent'
+  /** 失败对象标识（篇名/图键/悬浮笔记）——呈现用。 */
+  label: string
+  /** 领域端口的真实失败原因文字（已是中文单源；不透传底层 detail）。 */
+  message: string
+}
+
+export interface SettleOutcome {
+  /** 全部参与者收口成功且零失败凭据。 */
+  ok: boolean
+  failures: SettleFailure[]
+  /** 有分支实际提交（收口前确有待写且收口成功——W5r1 审核 W2/D：不接受
+   *  无待办 clean 替代实际提交作为部分成功的成功分支）。 */
+  anySuccess: boolean
+}
+
+const INTENT_WAIT_ROUNDS = 20
+
+/** 等待在途意图落定（有限轮宏任务轮询；仍 pending=结果未知→失败凭据）。 */
+async function waitForIntentsSettled(): Promise<boolean> {
+  for (let round = 0; round < INTENT_WAIT_ROUNDS; round += 1) {
+    if (!hasUnsettledTopicFinalizeIntents()) return true
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+  return !hasUnsettledTopicFinalizeIntents()
+}
+
+/**
+ * 参与者收口（settling 相位）。notes 先全量立存（未开 tab 的待写篇在此落库；
+ * flushNow 幂等——挂载总评不双写）；reader/lineage 并行、失败也等待全部已启动
+ * 分支；收口后再等意图终态（等待窗口内新写入的请求在 drain/收口落定）。
+ */
+export async function settleParticipants(capture: FinalizeCapture): Promise<SettleOutcome> {
+  const failures: SettleFailure[] = []
+  let anySuccess = false
+  // W5r1（审核 #4）：悬浮笔记交接先行——编辑中草稿 fire-first 入暂存、卸载残
+  // 留走内部 settle 写路径；交接产生的 entry 修订前进随后并入捕获基准（同一草
+  // 稿的交接结果更新可确认修订，单调输入修订只挡真正新编辑），再逐图收口
+  // drain 落库。
+  const floatingNote = await settleFloatingNoteDraft()
+  for (const folderId of floatingNote.folderIds) {
+    const entry = lineageRegistry.entry(folderId)
+    if (entry !== undefined && lineageRegistry.isAlive(entry)) {
+      const capturedEntry = capture.lineageEntries.find((item) => item.folderId === folderId)
+      if (capturedEntry !== undefined) capturedEntry.editRevision = entry.data.editRevision
+    }
+  }
+  if (!floatingNote.ok) {
+    failures.push({ kind: 'floating-note', label: '悬浮笔记', message: '悬浮笔记草稿未落库' })
+  }
+  // notes 全量立存（workspace-switch ① 同源语义——未开 tab 的待写篇在此收口）
+  await useNotesStore.getState().flushAllNow().catch(() => undefined)
+  // reader 各打开 tab 的收口（并行；每篇=flush-only 段+comment 收口凭据）。
+  // actualWork=收口前确有待写（dirty/notePending/修订推进）——W5r1 审核 W2/D：
+  // 部分成功的成功分支必须来自实际提交，不接受无待办 clean 替代。
+  const readerResults = await Promise.all(
+    capture.readerTabs.map(async (participant) => {
+      // e2e 失败注入钩子（裁决 12）：延迟门与一次性失败凭据——生产路径恒空
+      const gate = consumeReaderFlushGate(participant.paperId)
+      if (gate !== null) await gate.catch(() => undefined)
+      if (consumeReaderFlushFailure(participant.paperId)) {
+        return {
+          ok: false,
+          failure: { kind: 'reader' as const, label: participant.paperId, message: '保存失败' }
+        }
+      }
+      const tabBefore = useReaderStore.getState().tabs[participant.paperId]
+      const hadWork = tabBefore?.dirty === true || tabNotePending(participant.paperId)
+      const flush = await flushTabForFinalize(participant.paperId, participant.editRevision)
+      if (!flush.ok) {
+        return {
+          ok: false,
+          failure: {
+            kind: 'reader' as const,
+            label: participant.paperId,
+            message: flush.failureReason ?? '保存失败'
+          }
+        }
+      }
+      const verdict = await readerTabCloseoutVerdict({
+        workspaceId: capture.workspaceId,
+        paperId: participant.paperId,
+        tabInstanceId: participant.instanceId
+      })
+      if (verdict !== 'ok') {
+        return {
+          ok: false,
+          failure: {
+            kind: 'reader' as const,
+            label: participant.paperId,
+            message: '标注收口失败'
+          }
+        }
+      }
+      return { ok: true, actualWork: hadWork || flush.revisionAtEnd > participant.editRevision }
+    })
+  )
+  for (const result of readerResults) {
+    if (result.ok && result.actualWork) anySuccess = true
+    else if (!result.ok && result.failure !== undefined) failures.push(result.failure)
+  }
+  // lineage 各 entry 收口（挂起图独立判定——B 的真实失败不被 A 的 clean 遮住）
+  const lineageResults = await Promise.all(
+    capture.lineageEntries.map(async (entryCapture) => {
+      if (consumeLineageCloseoutFailure(entryCapture.folderId)) {
+        return {
+          ok: false,
+          failure: { kind: 'lineage' as const, label: entryCapture.folderId, message: '保存失败' }
+        }
+      }
+      const entryBefore = lineageRegistry.entry(entryCapture.folderId)
+      const hadWork = entryBefore !== undefined && ioUnsettled(entryBefore.data)
+      const outcome = await settleLineageEntry(entryCapture)
+      if (outcome.ok) return { ok: true, actualWork: hadWork }
+      return {
+        ok: false,
+        failure: {
+          kind: 'lineage' as const,
+          label: entryCapture.folderId,
+          message: lineageFailureMessage(outcome.reason)
+        }
+      }
+    })
+  )
+  for (const result of lineageResults) {
+    if (result.ok && result.actualWork) anySuccess = true
+    else if (!result.ok && result.failure !== undefined) failures.push(result.failure)
+  }
+  // 未开 tab 的残余写链 drain（notes 之外的 reader 残余——已由每篇 flush-only
+  // 覆盖打开 tab；order 外 tab 不存在——写链按篇键隔离，此处兜底等待）
+  await Promise.all(useReaderStore.getState().order.map((id) => laneDrain(id).catch(() => undefined)))
+  // notes 仍未落库的篇（首载门控/结构冲突保留）——失败凭据不静默丢
+  const notes = useNotesStore.getState().noteByPaper
+  for (const [paperId, draft] of Object.entries(notes)) {
+    if (draft.pending || draft.saveFailed) {
+      const opened = capture.readerTabs.some((tab) => tab.paperId === paperId)
+      if (!opened) {
+        await flushNotesForTab(paperId, { bypassStructureConflict: true })
+        const after = useNotesStore.getState().noteByPaper[paperId]
+        if (after !== undefined && (after.pending || after.saveFailed)) {
+          failures.push({ kind: 'notes', label: paperId, message: '笔记尚未落库' })
+        }
+      }
+    }
+  }
+  // 在途课题历史意图终态（结果未知不得清）
+  const intentsSettled = await waitForIntentsSettled()
+  if (!intentsSettled) {
+    failures.push({ kind: 'intent', label: '课题历史', message: '有结果未知的在途命令' })
+  }
+  return { ok: failures.length === 0, failures, anySuccess }
+}
+
+/** lineage 收口失败的呈现文字（真实原因分类；不透传底层英文 detail）。 */
+function lineageFailureMessage(reason: string | undefined): string {
+  if (reason === 'busy') return '该图有在途命令'
+  if (reason === 'conflict') return '保存冲突'
+  if (reason === 'reconcile-not-applied') return '结构和解未完成'
+  if (reason === 'stale') return '图会话已变化'
+  return '保存失败'
+}
+
+export interface RecaptureResult {
+  /** 新用户修订（含改回原值）或未收口对象增减——本轮不得清。 */
+  changed: boolean
+  /** 重枚举快照（checking 的当前修订向量——sealing 同步核对用）。 */
+  current: FinalizeCapture
+}
+
+/** checking 重枚举：修订/身份向量比对（不以最初 dirty 列表或 U 的 OR 为判据）。 */
+export function recaptureParticipants(capture: FinalizeCapture): RecaptureResult {
+  const current = captureParticipants(capture.workspaceId, capture.generation)
+  let changed = false
+  // reader：修订前进、实例换代或集合增减
+  if (current.readerTabs.length !== capture.readerTabs.length) changed = true
+  for (const tab of current.readerTabs) {
+    const before = capture.readerTabs.find((item) => item.paperId === tab.paperId)
+    if (before === undefined || tab.editRevision !== before.editRevision || tab.instanceId !== before.instanceId) {
+      changed = true
+    }
+  }
+  // lineage：修订前进、换代或集合增减
+  if (current.lineageEntries.length !== capture.lineageEntries.length) changed = true
+  for (const entry of current.lineageEntries) {
+    const before = capture.lineageEntries.find((item) => item.folderId === entry.folderId)
+    if (before === undefined || entry.editRevision !== before.editRevision || entry.sessionGeneration !== before.sessionGeneration) {
+      changed = true
+    }
+  }
+  return { changed, current }
+}
+
+/** 定稿成功后按捕获身份清参与者 U（W5r1 审核 #9：reader 面核对 workspace/
+ *  paperId/instanceId/修订；lineage 面核对同代/修订）。 */
+export function clearParticipantUnfinalized(capture: FinalizeCapture): void {
+  for (const tab of capture.readerTabs) {
+    clearReaderTabUnfinalized(tab.paperId, tab.editRevision, {
+      workspaceId: capture.workspaceId,
+      instanceId: tab.instanceId
+    })
+  }
+  for (const entry of capture.lineageEntries) {
+    clearLineageEntryUnfinalized(entry)
+  }
+}

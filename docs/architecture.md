@@ -244,6 +244,40 @@ flush 内部传递，在途失败回执仍作为该次句柄终态，不在同�
 定稿后重新发起导入。显式 `off` 在重启时选择旧 reader 后端。lineage 沿用原
 历史，library 历史由后续批次实施。
 
+隔离课题历史（W2–W5，F-UNDOHIST-02）只在显式隔离构建
+（`HISTORY_ISOLATION_BUILD`＋`SYNAPSE_USER_DATA`＋非打包＋rollout 非 `off`）装配：
+main 协调器唯一持有 W1 权威历史（past/future/版本/代际/请求账本），IPC 面仅
+start/submit/snapshot/acknowledge/cancel 五通道（`src/shared/history/topic-
+isolation-surface.ts`）。按构建档与入口分清三个保存面：常规构建与逐篇保存
+（reader 各入口=本篇 finalizeTab、图页保存钮=单图 finalize）遵循 ADR-0032 的
+「显式保存清 redo/U、undo 保留」，本波零改动；逐篇正向提交的自然清 future
+仍由 W1 pushForward 承担；隔离档独有的课题全局定稿（`finalize-topic`）只经
+图工具栏「定稿课题」按钮与图页 Ctrl+S（同一命令）触发：main 守卫（活跃会
+话、期望版本、**严格确认水位=N−1**、无本命令外未终态请求、无发布故障）全
+通过后同一同步段清两侧、撤销 W4 重挂资格并递增版本；renderer 组合根
+（`src/renderer/app/topic-finalize/`）单飞状态机按参与者端口收口——reader
+flush-only 段单源=`reader-finalize-port`（finalizeTab 重构复用，逐篇路径行为
+不变）；lineage 只收口不清账体=`lane.closeout`（普通写/flush 在途排队等待，
+历史命令在途拒绝；未载入且零待办放行）+`lineage-closeout-port`；悬浮笔记交
+接先行（fire/残留入队并更新捕获修订基准）；在途意图登记
+=`topic-finalize-intent-registry`（请求号分配即登记、**响应终态观察+投影重读
+尝试完毕**释放——重读失败不阻塞释放，确认失败造成的水位落后由 main 严格确
+认水位门兜底；取消核账未知不释放）。定稿成功登记**定稿边界**
+（`topic-finalize-boundary`：generation+sealedVersion+finalizeRequestId）——
+迟到业务回执（reader create/redo、W3 图回显）按**当前权威业务行**判读与取
+值（旧回执仅用于定位 ID 与触发回显；回显时点经 main 权威行通道核对——撤销
+后重做的行仍在库必须回显）：行存在=按验证后的当前权威整行回显（正文、锚等
+全部字段取当前行，不用旧载荷）；行不存在=已撤销判空（不复活）。comment 关联按**原
+提交的已提交版本**对封口版本双向守卫：清理侧判旧移除＋**登记入口拒绝门**
+（定稿清理后的旧 comment 后置步骤不得重新登记）；边界后新提交保留。丢回执或权威回显未确认冻结
+**首次封口向量与已知提交版本**；恢复核对时同号重放若已确认回收
+（request-reclaimed）则按已知提交版本确认（不依赖重放）；committed 后须完成
+权威快照核对（消费快照刷新投影）与连续确认才建凭证并按首次封口向量清参与
+者 U（核对 workspace/paperId/instanceId/修订）；收口
+与封口复核 quit 冻结与课题切换准备（与 `workspace-switch` 互斥拒并发）；
+`.lg-toolbar-shell` 槽内独立只读结果行承载定稿终态呈现（零写 lineage store
+三字段）；常规构建不注册命令、无 W5 文案。
+
 ### 3.5 域结构速览
 
 **lineage（发展脉络图，第四视图）**

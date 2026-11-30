@@ -55,10 +55,23 @@ export interface TopicHistoryReconcileRequest {
   }
 }
 
+/**
+ * W5 课题全局定稿请求：零领域/SQL 写，条件双侧过期（past 与 future 同时清）。
+ * 载荷只含期望历史版本；generation 由既有 submit 通道绑定，本请求不携带。
+ */
+export interface TopicHistoryFinalizeRequest {
+  requestId: number
+  finalize: {
+    kind: 'finalize-topic'
+    expectedHistoryVersion: number
+  }
+}
+
 export type TopicHistoryRequest =
   | TopicHistoryForwardRequest
   | TopicHistoryReverseRequest
   | TopicHistoryReconcileRequest
+  | TopicHistoryFinalizeRequest
 
 export type TopicHistoryRequestStatus =
   | 'unknown'
@@ -210,6 +223,14 @@ export function freezeTopicHistoryUnit(unit: TopicHistoryUnit): TopicHistoryUnit
 export function isSameTopicHistoryRequest(
   left: TopicHistoryRequest,
   right: TopicHistoryRequest
+): boolean {
+  return canonicalTopicHistoryJson(left) === canonicalTopicHistoryJson(right)
+}
+
+/** W5 重挂资格核实：单元按规范化 JSON 全等比较（冻结载荷不被旧引用混淆）。 */
+export function isSameTopicHistoryUnit(
+  left: TopicHistoryUnit,
+  right: TopicHistoryUnit
 ): boolean {
   return canonicalTopicHistoryJson(left) === canonicalTopicHistoryJson(right)
 }
