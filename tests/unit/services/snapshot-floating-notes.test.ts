@@ -231,7 +231,17 @@ describe('F-B4-L1 §7.5 快照三段闭环（floating_notes 侧——真库序�
     expect(a.stats?.skippedRevive).toBe(1)
     expect(noteRow(y, 'fn-1')).toBeUndefined()
     // x 侧先行删除（其 tombstone 早于 y 的恢复）→携带该 tombstone 的卷
-    x.repos.floatingNotes.remove('fn-1')
+    // [flake 立案修复 2026-12-01，用户裁决「预置 tombstone」] 生产 remove 经 028
+    // 触发器以 SQLite 时钟写 deleted_at，而 237 行 restore(y) 以 Node 时钟写恢复行
+    // updated_at——两钟读同一系统钟，Windows 时间 API 亚毫秒读数偏斜可令 tombstone
+    // 超前恢复行、翻 (b) 的 localAt >= d.deleted_at 代际胜负（台账 2026-11-30 首现/
+    // 12-01 二现，签名逐字同）。改为守卫抑制下直删活行（deletion-log.test.ts 同款
+    // deletion_log_guard 先例）＋presetTombstone 预置固定旧时间戳＝确定性序，断言
+    // 与生产代码零动；不用 UPDATE 改事件（append-only 守卫禁改）。
+    x.db.prepare('UPDATE deletion_log_guard SET stop=1').run()
+    x.db.prepare("DELETE FROM floating_notes WHERE id = 'fn-1'").run()
+    x.db.prepare('UPDATE deletion_log_guard SET stop=0').run()
+    presetTombstone(x.db, 'floating_notes', 'fn-1', U1)
     const volTomb = exportSide(x)
     // (b) 删除→history-unit 原 id 恢复→旧卷（更旧 tombstone）不吞活行
     restore(y, note)

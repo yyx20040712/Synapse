@@ -323,7 +323,7 @@
       "spec": "tests/unit/services/snapshot-floating-notes.test.ts:243（CI windows runner 单测步——非 e2e 用例，记入供不确定面归档）",
       "count": 2,
       "cause": "CI 单测非确定首现（run 46325654192 attempt1：expected undefined to be 1＝b.stats?.skippedSuperseded 缺省≠1；--failed rerun 全绿放行——单次复跑定绿记台账不销项）。机制定位（读码定性非定论）：序列 1(b) 断言依赖两套时间 API 读同一系统钟的单调序——tombstone deleted_at=SQLite 时钟（028 触发器 strftime('%Y-%m-%dT%H:%M:%fZ','now')）、恢复行 updated_at=Node 时钟（lineage-history-unit.service.ts:95 toISOString），导入段 import-snapshot.service.ts:241 以字符串 >= 判代际；操作间隔亚毫秒时读数偏斜可翻胜负（tombstone 胜出→skippedSuperseded 键缺省=undefined≠1，与失败签名逐字吻合）。实测：本地 Linux 120 轮全绿＋双钟偏斜探针 20000 轮 SQLite 读数恒不超前 Node（偏斜 −4..0ms、零反序）——反序仅 Windows 时间 API 读数形态下偶发成立，历史 CI 全绿。复现凭据=CI run 46325654192 attempt1 日志；探针=仓外 scripts-audits/20261130-ci-unit-flake/probe-clock-skew.mjs。二现（2026-12-01 run 46564997673，W6 推送 a4eb872a——同签名 expected undefined to be 1、同文件同行号，W6 diff 零触及 src/main 与 src/shared＝与波次无关的既有不确定面）：达「2 次立案」线，按台账预记候选处置呈裁（夹具注入受控时钟或预置 tombstone 确定性写法——属修改既有测试断言，须用户裁决后动）；复跑 CI 失败步按通则放行不销项",
-      "status": "立案排查（候选处置待用户裁决）",
+      "status": "已修（2026-12-01 用户裁决「预置 tombstone」：夹具改守卫抑制直删活行＋presetTombstone 预置固定旧时间戳，确定性序；断言与生产代码零动；变异 U1→远未来 T 转红锁机制、还原复绿、本地 5 轮全绿）",
       "first_seen": "2026-11-30"
     }
   ]
