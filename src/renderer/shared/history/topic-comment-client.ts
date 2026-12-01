@@ -50,6 +50,9 @@ export async function prepareTopicAnnotationCommentSave(input: {
   annotationId: string
   before: Annotation
   after: Annotation
+  /** W7d/R3-补编：意图创建时绑定的来源实例（TabState.instanceId；strict 必填，
+   *  main 结算面登记为单元 sourceInstance——截止集等值匹配的传输面）。 */
+  originInstance: string
 }): Promise<{ done: true; prepared: PreparedTopicAnnotationCommentSave } | { done: false; reason: TopicHistoryFailureReason }> {
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return { done: false, reason: 'stale' }
@@ -73,7 +76,7 @@ export async function prepareTopicAnnotationCommentSave(input: {
     done: true,
     prepared: {
       session,
-      request: { generation: session.generation, request: { requestId, unit } },
+      request: { generation: session.generation, request: { requestId, unit, originInstance: input.originInstance } },
       unitId: unit.unitId
     }
   }

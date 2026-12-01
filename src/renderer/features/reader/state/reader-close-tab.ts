@@ -27,7 +27,9 @@
  *   同一查态复查（§4.3 #4、§2.5 #23）。
  *
  * ── 接口层 ──
- * - export function requestCloseTab(paperId): Promise<boolean>
+ * - export function requestCloseTab(paperId, onAccepted?): Promise<boolean>
+ *   （[F6/W7d] onAccepted=已定「关闭」后的可选收尾回调，隔离档 TabBar 注入；
+ *   异常不改变 boolean 结果——记日志＋置 historyFault 锁）
  * - export type CloseTabDecision
  * - export function chooseCloseTabDecision(paperId, decision): void
  * - export function tabFlushError(paperId): string | null
@@ -41,6 +43,7 @@
  */
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { laneDrain } from '../../../shared/tab-write-lane'
+import { markTopicScopeBoundaryFault } from '../../../shared/history/topic-scope-boundary'
 import { useNotesStore } from '../../notes/notes.store'
 import { allDraftFlushHandles } from '../interact/annotation-draft-registry'
 import { useReaderStore } from './reader.store'
@@ -164,8 +167,12 @@ async function closeFlushPhase(paperId: string): Promise<string | null> {
  * 关 tab 请求（关闭叉/Delete 键两入口共用）：返回 true=应关闭（调用方执行
  * closeTab——清史接缝在 store）；false=留下/冻结。
  * 重入（该 tab 关闭流程在途）：返回首入的同一 promise——不二次 flush、同终态。
+ * [F6/W7d] onAccepted：已定「关闭」后的可选收尾回调（隔离档由 TabBar 注入
+ * 编排器——store 移除与作用域边界提交在原 finally 释 closing 前完成交接；常规
+ * 档缺省=行为零变）。回调异常不改变已通过的关闭结果：记日志＋置 historyFault
+ * 锁（后续边界提交零调用——R3.3 良性降级），boolean 语义零改动。
  */
-export function requestCloseTab(paperId: string): Promise<boolean> {
+export function requestCloseTab(paperId: string, onAccepted?: (paperId: string) => void): Promise<boolean> {
   // [F-VISFB-64] closing gate：冻结期关 tab 命令整体拒绝（不触发 flush 写面）
   if (quitWriteBlocked()) return Promise.resolve(false)
   // #24 重入：同一在途关闭 promise（不二次写）
@@ -173,12 +180,22 @@ export function requestCloseTab(paperId: string): Promise<boolean> {
   if (inFlight !== undefined) return inFlight
   // 流程本体的同步前段（相位=flushing、句柄快照）不让出控制权，登记与起步同在
   // 本同步段内完成——其后的任何重入都命中在途表
-  const flight = closeTabFlow(paperId)
+  const flight = closeTabFlow(paperId, onAccepted)
   return startTabClosing(paperId, flight)
 }
 
+/** [F6/W7d] 收尾回调异常处置：关闭结果保持已通过值，锁后续隔离边界提交。 */
+function runAcceptedCallback(onAccepted: (paperId: string) => void, paperId: string): void {
+  try {
+    onAccepted(paperId)
+  } catch (error) {
+    console.warn('[reader-close-tab] 关页收尾回调异常（关闭结果保持；historyFault 锁置位）', error)
+    markTopicScopeBoundaryFault()
+  }
+}
+
 /** 关闭流程本体（#24-#29）：在途登记与重入由 requestCloseTab 承担 */
-async function closeTabFlow(paperId: string): Promise<boolean> {
+async function closeTabFlow(paperId: string, onAccepted?: (paperId: string) => void): Promise<boolean> {
   try {
     setClosing(paperId, { phase: 'flushing', error: null })
     let error = await closeFlushPhase(paperId)
@@ -193,12 +210,18 @@ async function closeTabFlow(paperId: string): Promise<boolean> {
       error = await closeFlushPhase(paperId)
     }
     // #25/#26：成功后按 U 分流（灰点=unfinalized 单源——§10.1）
+    let accepted: boolean
     if (useReaderStore.getState().tabs[paperId]?.unfinalized === true) {
       setClosing(paperId, { phase: 'confirm', error: null })
       // #27/#28：是=关闭并清史；否=留下（tab 栈原样）
-      return (await awaitDecision(paperId)) === true
+      accepted = (await awaitDecision(paperId)) === true
+    } else {
+      accepted = true
     }
-    return true
+    // [F6/W7d] 两个 true 出口的可选收尾（U=0 直通/U=1「是」）；留页（否）、
+    // flush 失败留下与重试途中零调用。回调在原 finally 释 closing 前完成交接。
+    if (accepted && onAccepted !== undefined) runAcceptedCallback(onAccepted, paperId)
+    return accepted
   } finally {
     // 流程终结：相位回 none（各出口与异常路径同）；在途表随 promise settle 出表
     setClosing(paperId, { phase: 'none', error: null })

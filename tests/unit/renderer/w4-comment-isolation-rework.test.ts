@@ -102,6 +102,7 @@ describe('W4 返工与复审回归', () => {
     const prepared = await prepareTopicAnnotationCreate({
       workspaceId: 'default',
       paperId,
+      originInstance: 'tab-w4r',
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: '重建锚文本',
         prefixText: '', suffixText: '', startOffset: 0, endOffset: 1,

@@ -35,14 +35,14 @@ beforeEach(() => {
 })
 afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); delete window.apiHistoryIsolation; resetTopicHistoryClientForTests() })
 async function prepare(paperId: string) {
-  const result = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId, annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible quote', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
+  const result = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId, originInstance: 'tab-w2', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible quote', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
   if (!result.done) throw new Error('prepare failed')
   return result.prepared
 }
 it('A 撤销提交后 B 清 future，迟到成功仍返回 A 精确删除回显', async () => {
   await submitPreparedTopicAnnotationCreate(await prepare('a'))
   const oldId = repos.annotations.listByPaper('a')[0]!.id
-  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId: 'a', direction: 'undo' })
+  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId: 'a', direction: 'undo', originInstance: 'tab-w2' })
   if (!undo.done) throw new Error('undo prepare failed')
   const submit = window.apiHistoryIsolation!.submit
   window.apiHistoryIsolation!.submit = async req => {

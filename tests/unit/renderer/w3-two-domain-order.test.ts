@@ -108,7 +108,7 @@ afterEach(() => {
 
 async function prepareAnnotation() {
   const prepared = await prepareTopicAnnotationCreate({
-    workspaceId: 'default', paperId: 'annotation-a',
+    workspaceId: 'default', paperId: 'annotation-a', originInstance: 'tab-order',
     annotation: {
       page: 0, kind: 'highlight', color: 'yellow', quoteText: '可见批注', prefixText: '', suffixText: '',
       startOffset: 0, endOffset: 1, rects: [], comment: ''
@@ -132,7 +132,7 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   await vi.waitFor(() => expect(releaseForwardA).not.toBeNull())
 
   const staleUndo = await prepareTopicHistoryUnitReverse({
-    workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo'
+    workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo', originInstance: 'tab-order'
   })
   expect(staleUndo.done).toBe(true)
   if (!staleUndo.done) return
@@ -144,7 +144,7 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   const move = await prepareTopicNodeMove({
     kind: 'node-move', workspaceId: 'default', folderId: node.folderId, nodeId: node.id,
     before: { x: null, y: null }, after: { x: 30, y: 40 }
-  })
+  }, 'graph-order')
   expect(move.done).toBe(true)
   if (!move.done) return
   const moveOutcome = await submitPreparedTopicNodeMove(move.prepared)
@@ -167,19 +167,19 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   expect(repos.annotations.findById(oldAnnotationId)).not.toBeNull()
   expect(coordinator.getSnapshot(generation).past.at(-1)?.scopeId).toEqual([node.folderId])
 
-  const undoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'undo' })
+  const undoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'undo', originInstance: 'graph-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(undoB)).done).toBe(true)
   expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: null, y: null })
-  const undoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo' })
+  const undoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo', originInstance: 'tab-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(undoA)).done).toBe(true)
   expect(repos.annotations.findById(oldAnnotationId)).toBeNull()
 
-  const redoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'redo' })
+  const redoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'redo', originInstance: 'tab-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(redoA)).done).toBe(true)
   const rebuilt = repos.annotations.listByPaper('annotation-a')
   expect(rebuilt).toHaveLength(1)
   expect(rebuilt[0]!.id).not.toBe(oldAnnotationId)
-  const redoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'redo' })
+  const redoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'redo', originInstance: 'graph-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(redoB)).done).toBe(true)
   expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: 30, y: 40 })
   expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 6, past: [expect.anything(), expect.anything()], future: [] })

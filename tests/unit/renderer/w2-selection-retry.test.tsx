@@ -173,7 +173,7 @@ it('逆向提交回执丢失后同实例同方向重试只删除原目标', asyn
     return result
   }
   for (let index = 0; index < 2; index++) {
-    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
+    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-sel', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
     if (!prepared.done) throw new Error('prepare')
     const result = await client.submitPreparedTopicAnnotationCreate(prepared.prepared)
     if (result.done && result.annotation !== null) useReaderStore.getState().addAnnotation('p-1', result.annotation)
@@ -199,7 +199,7 @@ it('重叠逆向共享入口且丢失回执后仅重试原目标', async () => {
     return result
   }
   for (let index = 0; index < 2; index++) {
-    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
+    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-sel', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
     if (!prepared.done) throw new Error('prepare')
     const result = await client.submitPreparedTopicAnnotationCreate(prepared.prepared)
     if (result.done && result.annotation !== null) useReaderStore.getState().addAnnotation('p-1', result.annotation)

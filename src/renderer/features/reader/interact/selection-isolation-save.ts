@@ -61,7 +61,9 @@ export async function saveSelectionViaTopicHistory(args: SelectionIsolationSaveA
   const key = JSON.stringify([workspaceId, instanceId, paperId, frozenInput])
   let preparedFlight = unknownCreate.current?.key === key ? unknownCreate.current.prepared : null
   if (preparedFlight === null) {
-    const prepared = await prepareTopicAnnotationCreate({ workspaceId, paperId, annotation: frozenInput })
+    // W7d/R3-补编：originInstance 在第一次异步等待前绑定（args.instanceId 即
+    // 发起前冻结的 tab 实例），冻结载荷携带（同号同载荷规则不变）。
+    const prepared = await prepareTopicAnnotationCreate({ workspaceId, paperId, annotation: frozenInput, originInstance: instanceId })
     if (!prepared.done) throw new ApiClientError('CONFLICT', prepared.detail ?? '批注历史准备失败')
     preparedFlight = prepared.prepared
     unknownCreate.current = { key, prepared: preparedFlight }

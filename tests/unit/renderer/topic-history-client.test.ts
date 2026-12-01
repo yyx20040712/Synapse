@@ -143,8 +143,8 @@ afterEach(() => {
 
 describe('W2 topic history client', () => {
   it('乱序 #2 先到不确认，#1 到达后按连续水位确认至 #2', async () => {
-    const first = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('one') })
-    const second = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('two') })
+    const first = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('one'), originInstance: 'tab-t' })
+    const second = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('two'), originInstance: 'tab-t' })
     expect(first.done && second.done).toBe(true)
     if (!first.done || !second.done) return
 
@@ -160,13 +160,13 @@ describe('W2 topic history client', () => {
 })
 
 it('已提交新增不因确认传输失败而失败，后续交互继续确认', async () => {
-  const prepared = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('ack-loss') })
+  const prepared = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('ack-loss'), originInstance: 'tab-t' })
   if (!prepared.done) throw new Error('prepare failed')
   const ack = window.apiHistoryIsolation!.acknowledge
   window.apiHistoryIsolation!.acknowledge = async () => { throw new Error('lost ack') }
   await expect(submitPreparedTopicAnnotationCreate(prepared.prepared)).resolves.toMatchObject({ done: true, annotation: { comment: 'ack-loss' } })
   window.apiHistoryIsolation!.acknowledge = ack
-  const next = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('next') })
+  const next = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('next'), originInstance: 'tab-t' })
   if (!next.done) throw new Error('prepare failed')
   await submitPreparedTopicAnnotationCreate(next.prepared)
   expect(acknowledged).toEqual([2])

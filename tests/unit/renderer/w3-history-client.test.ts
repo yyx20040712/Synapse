@@ -114,7 +114,7 @@ afterEach(() => {
 })
 
 it('节点位移在图链前只冻结业务载荷，不预占请求号', async () => {
-  const prepared = await prepareTopicNodeMove(lineageChange)
+  const prepared = await prepareTopicNodeMove(lineageChange, 'graph-1')
   expect(prepared.done).toBe(true)
   if (!prepared.done) return
   const frozen = prepared.prepared as FrozenTopicNodeMove
@@ -126,7 +126,7 @@ it('节点位移在图链前只冻结业务载荷，不预占请求号', async (
 })
 
 it('已提交位移不因快照或确认传输失败丢失业务回执', async () => {
-  const prepared = await prepareTopicNodeMove(lineageChange)
+  const prepared = await prepareTopicNodeMove(lineageChange, 'graph-1')
   if (!prepared.done) return
   let snapshotCalls = 0
   let acknowledgeCalls = 0
@@ -151,7 +151,7 @@ it('已提交位移不因快照或确认传输失败丢失业务回执', async (
 
 it('逆向在入图链前冻结身份和版本，请求号提交时才分配', async () => {
   const prepared = await prepareTopicHistoryUnitReverse({
-    workspaceId: 'default', domain: 'lineage', scopeId: lineageChange.folderId, direction: 'undo'
+    workspaceId: 'default', domain: 'lineage', scopeId: lineageChange.folderId, direction: 'undo', originInstance: 'graph-1'
   })
   expect(prepared.done).toBe(true)
   if (!prepared.done) return

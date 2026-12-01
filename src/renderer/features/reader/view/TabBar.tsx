@@ -44,6 +44,12 @@ import { ICON_X } from '../../../shared/icons'
 import { useReaderStore } from '../state/reader.store'
 import { switchTabFlushFirst } from '../state/tab-dirty'
 import { requestCloseTab } from '../state/reader-close-tab'
+import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import {
+  peekTopicHistorySession,
+  topicHistoryIsolationActive
+} from '../../../shared/history/topic-history-client'
+import { commitReaderScopeClosedInstance } from '../../../shared/history/topic-scope-boundary'
 import { CloseTabDialogHost } from './CloseTabDialogHost'
 import type { TabState } from '../state/reader.store'
 
@@ -84,12 +90,41 @@ export function TabBar(): JSX.Element | null {
     next?.focus()
   }
 
+  /** [W7d/R3] 隔离档关页收尾编排（requestCloseTab 的 onAccepted 回调，仅隔离
+   *  构建注入）：取得关闭许可后在本回调内完成交接——读取原实例身份（回调同步
+   *  段执行，无 await 空档）→closeTab（store 移除单点）→确认原实例已移除→单相
+   *  commit 作用域边界（closedInstance=该 tab instanceId；真关闭点=移除后的
+   *  commit）。留页（U=1「否」）、flush 失败留下、重试途中零调用；未绑定 W1
+   *  会话或无实例身份=零受控工作免请求（R3）；边界提交失败不回滚关闭（R3.3
+   *  良性降级——客户端内部同号重试，耗尽置 historyFault 锁）。 */
+  const scopeHandover = (): ((paperId: string) => void) | undefined => {
+    if (!topicHistoryIsolationActive()) return undefined
+    return (paperId: string) => {
+      const tab = useReaderStore.getState().tabs[paperId]
+      if (tab === undefined) return
+      const instanceId = tab.instanceId
+      closeTab(paperId)
+      if (useReaderStore.getState().tabs[paperId] !== undefined) return
+      if (instanceId === undefined) return
+      const session = peekTopicHistorySession()
+      if (session === null) return
+      void commitReaderScopeClosedInstance({
+        workspaceId: currentReaderHistoryWorkspaceId(),
+        sessionGeneration: session.generation,
+        paperId,
+        closedInstance: instanceId
+      })
+    }
+  }
+
   /** 关闭命令（关闭叉/Delete 键两位）：requestCloseTab 二选/失败状态机收口——
    *  true 才执行 closeTab（清史接缝在 store）。关闭流程在途期间的重复请求拿到的
    *  是同一 promise（§2.5 #24），多个等待方同获 true——tab 仍在才收口，store 接缝
-   *  只执行一次 */
+   *  只执行一次。[W7d/R3] 隔离成功路径：onAccepted 回调已完成 store 移除，本守卫
+   *  不再重复 close（F6）；常规路径与回调异常回退仍由本守卫执行 closeTab（boolean
+   *  语义零改动）。 */
   const runClose = (id: string): void => {
-    void requestCloseTab(id)
+    void requestCloseTab(id, scopeHandover())
       .then((allow) => {
         if (allow && useReaderStore.getState().tabs[id] !== undefined) closeTab(id)
       })

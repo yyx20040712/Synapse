@@ -8,24 +8,49 @@ import {
   readerAnnotationDeleteChangeSchema,
   readerAnnotationCommentSaveChangeSchema
 } from '../../../shared/history/reader-topic-contract'
-import type { LineageNodeMove } from '../../../shared/history/lineage-topic-contract'
-import type { Annotation, AnnotationInput } from '../../../shared/models/annotation'
+import type { Annotation } from '../../../shared/models/annotation'
 import {
   topicHistorySnapshotSchema,
-  topicHistoryStartResSchema,
-  type TopicHistoryIpcUnit
+  topicHistoryStartResSchema
 } from '../../../shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest, TopicHistorySnapshot, TopicHistoryUnit } from '../../../shared/history/topic-contract'
 import { annotationListResSchema } from '../../../shared/ipc/schemas'
 import { unwrap } from '../../api/client'
 import { currentReaderHistoryBackend } from './reader-history-backend'
 import { TopicHistoryProjection } from './topic-history-projection'
+// F5 残留（r4）：绑定安装新代时剪旧代作用域边界待确认条目（单点观察口；
+// topic-scope-boundary 反向经本件取桥——函数级引用，运行期无初始化环）。
+import { notifyTopicScopeBoundaryGenerationSwitch } from './topic-scope-boundary'
 import {
   clearTopicFinalizeIntents,
   registerTopicFinalizeIntent,
   settleTopicFinalizeIntent
 } from './topic-finalize-intent-registry'
 import { peekTopicFinalizeBoundary } from './topic-finalize-boundary'
+
+// W7 返工 F8：请求构建件（prepare 族与冻结对象类型，注释随迁）迁至
+// topic-reader-request——本体只留传输/观察/确认与结算判读；此处薄接再导出
+// （消费者 import 面零改动）。
+export {
+  prepareTopicAnnotationCreate,
+  prepareTopicHistoryReverse,
+  prepareTopicNodeMove,
+  prepareTopicHistoryUnitReverse
+} from './topic-reader-request'
+export type {
+  PreparedTopicAnnotationCreate,
+  PreparedTopicHistoryReverse,
+  FrozenTopicNodeMove,
+  PreparedTopicNodeMove,
+  PreparedTopicHistoryUnitReverse,
+  PreparedTopicHistoryUnitResult
+} from './topic-reader-request'
+import type {
+  PreparedTopicAnnotationCreate,
+  PreparedTopicHistoryReverse,
+  FrozenTopicNodeMove,
+  PreparedTopicHistoryUnitReverse
+} from './topic-reader-request'
 
 export type TopicHistoryFailureReason = 'unavailable' | 'empty' | 'busy' | 'rejected' | 'failed' | 'stale'
 export type TopicAnnotationCreateOutcome =
@@ -79,6 +104,10 @@ function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot): Clie
   projection.rebind(snapshot)
   // W5：会话首次绑定=旧代意图随会话消亡（main newSession 已清账本，旧代不再可核账）
   clearTopicFinalizeIntents()
+  // F5 残留（r4）：绑定安装新代=权威当前代切换观察口——丢弃严格更旧代的作用
+  // 域边界待确认条目（代际剪枝单点；边界响应处理内不做代际剪枝，迟到终态只
+  // 摘自身条目）。
+  notifyTopicScopeBoundaryGenerationSwitch(snapshot.generation)
   state = { generation: snapshot.generation, workspaceId, nextRequestId: 1, projection }
   return state
 }
@@ -119,7 +148,8 @@ export async function ensureTopicHistorySession(): Promise<ClientState> {
   }
 }
 
-async function syncSnapshot(): Promise<ClientState> {
+/** W4/W3 逆向准备的权威投影同步（单一同步路径——topic-reader-request 共用）。 */
+export async function syncSnapshot(): Promise<ClientState> {
   const session = await ensureTopicHistorySession()
   const snapshot = topicHistorySnapshotSchema.parse(await unwrap(api().snapshot({ generation: session.generation })))
   if (snapshot.generation !== session.generation) throw new Error('课题历史代际已变化')
@@ -127,7 +157,8 @@ async function syncSnapshot(): Promise<ClientState> {
   return session
 }
 
-function failure(reason: TopicHistoryFailureReason, detail?: string) {
+/** W4/W3 逆向准备失败折叠（行为面单源——topic-reader-request 共用）。 */
+export function failure(reason: TopicHistoryFailureReason, detail?: string) {
   return { done: false as const, reason, ...(detail === undefined ? {} : { detail }) }
 }
 
@@ -222,42 +253,34 @@ function removeIdFromUnit(unit: TopicHistoryUnit | undefined): string | null {
   return parsed.success ? parsed.data.annotationId : null
 }
 
-/** 分配请求号即冻结正向载荷；后续同号重试必须复用返回请求。 */
-export async function prepareTopicAnnotationCreate(input: {
-  workspaceId: string
-  paperId: string
-  annotation: AnnotationInput
-}): Promise<{ done: true; prepared: PreparedTopicAnnotationCreate } | { done: false; reason: TopicHistoryFailureReason; detail?: string }> {
-  const session = await ensureTopicHistorySession()
-  if (session.workspaceId !== input.workspaceId) return failure('stale')
-  const requestId = allocateTopicHistoryRequestId(session)
-  const unit: TopicHistoryIpcUnit = {
-    unitId: crypto.randomUUID(),
-    domain: 'reader',
-    scopeId: [input.paperId],
-    command: 'annotation-create',
-    forward: {
-      kind: 'annotation-create',
-      workspaceId: input.workspaceId,
-      paperId: input.paperId,
-      input: input.annotation
-    },
-    inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-  }
-  return {
-    done: true,
-    prepared: {
-      session,
-      request: { generation: session.generation, request: { requestId, unit } },
-      unitId: unit.unitId
-    }
-  }
-}
-
-export interface PreparedTopicAnnotationCreate {
+/**
+ * W4：已分配而不再提交的请求按原冻结载荷登记已取消终态（零业务写）。
+ * W4-RR1：取消与 committed/no_change/rejected 同为终态——按请求 ID 观察实际终
+ * 态后并入连续确认水位推进（观察→acknowledgeReady）；unknown/result_unknown/
+ * unrecorded 不入投影账本（不得把未知、未登记或失败伪记为已取消，结果未知待
+ * 业务真实终态补齐）。返回是否登记为已取消终态。
+ */
+export async function cancelTopicHistoryRequest(prepared: {
   session: ClientState
   request: { generation: string; request: TopicHistoryRequest }
-  unitId: string
+}): Promise<boolean> {
+  const response = await unwrap(api().cancel(prepared.request as Parameters<ReturnType<typeof api>['cancel']>[0]))
+  if (response.status !== 'result_unknown' && !response.unrecorded) {
+    prepared.session.projection.observeResponse({
+      requestId: response.requestId,
+      generation: response.generation,
+      currentGeneration: response.currentGeneration,
+      currentVersion: response.currentVersion,
+      status: response.status,
+      ...(response.reason === undefined ? {} : { reason: response.reason }),
+      ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion })
+    })
+    await acknowledgeReady(prepared.session).catch(() => false)
+    // W5r1（审核偏离 1）：取消核账完成（终态观察+确认尝试完毕）才释放意图；
+    // result_unknown/unrecorded 保持 pending（结果未知不得清）。
+    settleTopicFinalizeIntent(response.requestId)
+  }
+  return response.status === 'cancelled'
 }
 
 export async function submitPreparedTopicAnnotationCreate(
@@ -302,67 +325,6 @@ export async function submitPreparedTopicAnnotationCreate(
   if (annotation === null) return failure('stale')
   void confirmationOk
   return { done: true, annotation }
-}
-
-export interface PreparedTopicHistoryReverse {
-  session: ClientState
-  request: { generation: string; request: TopicHistoryRequest }
-  selected: TopicHistoryUnit
-}
-
-/**
- * W4：已分配而不再提交的请求按原冻结载荷登记已取消终态（零业务写）。
- * W4-RR1：取消与 committed/no_change/rejected 同为终态——按请求 ID 观察实际终
- * 态后并入连续确认水位推进（观察→acknowledgeReady）；unknown/result_unknown/
- * unrecorded 不入投影账本（不得把未知、未登记或失败伪记为已取消，结果未知待
- * 业务真实终态补齐）。返回是否登记为已取消终态。
- */
-export async function cancelTopicHistoryRequest(prepared: {
-  session: ClientState
-  request: { generation: string; request: TopicHistoryRequest }
-}): Promise<boolean> {
-  const response = await unwrap(api().cancel(prepared.request as Parameters<ReturnType<typeof api>['cancel']>[0]))
-  if (response.status !== 'result_unknown' && !response.unrecorded) {
-    prepared.session.projection.observeResponse({
-      requestId: response.requestId,
-      generation: response.generation,
-      currentGeneration: response.currentGeneration,
-      currentVersion: response.currentVersion,
-      status: response.status,
-      ...(response.reason === undefined ? {} : { reason: response.reason }),
-      ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion })
-    })
-    await acknowledgeReady(prepared.session).catch(() => false)
-    // W5r1（审核偏离 1）：取消核账完成（终态观察+确认尝试完毕）才释放意图；
-    // result_unknown/unrecorded 保持 pending（结果未知不得清）。
-    settleTopicFinalizeIntent(response.requestId)
-  }
-  return response.status === 'cancelled'
-}
-
-/** 逆向必须在入篇链前取投影顶并冻结版本；拒绝也保留同号重试能力。 */
-export async function prepareTopicHistoryReverse(input: {
-  workspaceId: string
-  paperId: string
-  direction: 'undo' | 'redo'
-}): Promise<{ done: true; prepared: PreparedTopicHistoryReverse } | { done: false; reason: TopicHistoryFailureReason; detail?: string }> {
-  const session = await syncSnapshot()
-  if (session.workspaceId !== input.workspaceId) return failure('stale')
-  const snapshot = session.projection.snapshot
-  if (snapshot === null) return failure('stale')
-  const undoTop = input.direction === 'undo' ? session.projection.nextUndo() : null
-  const selected = input.direction === 'undo' ? undoTop : snapshot.future.at(0)
-  if (selected === null || selected === undefined || selected.domain !== 'reader' || selected.scopeId[0] !== input.paperId) {
-    return failure('empty')
-  }
-  const requestId = allocateTopicHistoryRequestId(session)
-  const request: TopicHistoryRequest = {
-    requestId,
-    direction: input.direction,
-    expectedUnitId: selected.unitId,
-    expectedHistoryVersion: snapshot.version
-  }
-  return { done: true, prepared: { session, request: { generation: session.generation, request }, selected } }
 }
 
 export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicHistoryReverse): Promise<TopicHistoryOpOutcome> {
@@ -435,24 +397,6 @@ export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicH
   return { done: true, apply: { type: 'upsert', annotation } }
 }
 
-/** W3 与 reader 共用请求序号、投影及连续确认；请求号留给图链内实际提交。 */
-export interface FrozenTopicNodeMove {
-  change: LineageNodeMove
-  session: ClientState
-  request?: { generation: string; request: TopicHistoryRequest }
-}
-
-export type PreparedTopicNodeMove =
-  | { done: true; prepared: FrozenTopicNodeMove }
-  | { done: false; reason: 'stale'; detail?: string }
-
-export async function prepareTopicNodeMove(change: LineageNodeMove): Promise<PreparedTopicNodeMove> {
-  const frozen = structuredClone(change)
-  const session = await ensureTopicHistorySession()
-  if (session.workspaceId !== frozen.workspaceId) return { done: false, reason: 'stale' }
-  return { done: true, prepared: { change: frozen, session } }
-}
-
 export async function submitPreparedTopicNodeMove(
   prepared: FrozenTopicNodeMove
 ): Promise<TopicHistoryUnitOutcome> {
@@ -461,6 +405,9 @@ export async function submitPreparedTopicNodeMove(
     generation: session.generation,
     request: {
       requestId: allocateTopicHistoryRequestId(session),
+      // W7c/R3-补编：来源实例身份随正向信封（strict 必填——main 结算面据此登
+      // 记单元 sourceInstance，恢复替换边界按它等值匹配清除）
+      originInstance: prepared.originInstance,
       unit: {
         unitId: crypto.randomUUID(),
         domain: 'lineage',
@@ -490,51 +437,6 @@ export async function submitPreparedTopicNodeMove(
   }
 }
 
-export interface PreparedTopicHistoryUnitReverse {
-  session: ClientState
-  direction: 'undo' | 'redo'
-  domain: TopicHistoryUnit['domain']
-  scopeId: string
-  expectedUnitId: string
-  expectedHistoryVersion: number
-  selected: TopicHistoryUnit
-  request?: { generation: string; request: TopicHistoryRequest }
-}
-
-export type PreparedTopicHistoryUnitResult =
-  | { done: true; prepared: PreparedTopicHistoryUnitReverse }
-  | { done: false; reason: TopicHistoryFailureReason; detail?: string }
-
-/** 逆向先取权威投影顶；scope 相同且身份版本冻结后，才允许进入领域链。 */
-export async function prepareTopicHistoryUnitReverse(input: {
-  workspaceId: string
-  domain: TopicHistoryUnit['domain']
-  scopeId: string
-  direction: 'undo' | 'redo'
-}): Promise<PreparedTopicHistoryUnitResult> {
-  const session = await syncSnapshot()
-  if (session.workspaceId !== input.workspaceId) return failure('stale')
-  const snapshot = session.projection.snapshot
-  if (snapshot === null) return failure('stale')
-  const selected = input.direction === 'undo' ? session.projection.nextUndo() : snapshot.future.at(0)
-  if (selected === null || selected === undefined || selected.domain !== input.domain ||
-      selected.scopeId.length !== 1 || selected.scopeId[0] !== input.scopeId) {
-    return failure('empty')
-  }
-  return {
-    done: true,
-    prepared: {
-      session,
-      direction: input.direction,
-      domain: input.domain,
-      scopeId: input.scopeId,
-      expectedUnitId: selected.unitId,
-      expectedHistoryVersion: snapshot.version,
-      selected: structuredClone(selected)
-    }
-  }
-}
-
 export async function submitPreparedTopicHistoryUnitReverse(
   prepared: PreparedTopicHistoryUnitReverse
 ): Promise<TopicHistoryUnitOutcome> {
@@ -544,7 +446,8 @@ export async function submitPreparedTopicHistoryUnitReverse(
       requestId: allocateTopicHistoryRequestId(prepared.session),
       direction: prepared.direction,
       expectedUnitId: prepared.expectedUnitId,
-      expectedHistoryVersion: prepared.expectedHistoryVersion
+      expectedHistoryVersion: prepared.expectedHistoryVersion,
+      originInstance: prepared.originInstance
     } satisfies TopicHistoryRequest
   }
   prepared.request = request

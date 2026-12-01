@@ -249,6 +249,9 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
   }
   const workspaceId = currentReaderHistoryWorkspaceId()
   const tabInstanceId = useReaderStore.getState().tabs[args.annotation.paperId]?.instanceId
+  // W7d/R3-补编：无实例身份=无受控写身份——零意图零分配（fail-closed；生产
+  // 隔离档 tab 恒有 instanceId，此径仅测试夹具或异常态可达）。
+  if (tabInstanceId === undefined) return Promise.resolve({ ok: false, row: null })
   const key = waitTableKey(workspaceId, args.annotation.paperId, tabInstanceId)
   const target: TextTargetKey = {
     paperId: args.annotation.paperId,
@@ -277,7 +280,8 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
         paperId: args.annotation.paperId,
         annotationId: args.annotation.id,
         before: rows.before,
-        after: rows.after
+        after: rows.after,
+        originInstance: tabInstanceId
       })
       if (!prepared.done) {
         entry.settledOk = false
@@ -376,13 +380,17 @@ export async function waitForPaperCommentCloseouts(input: {
 export async function submitCommentSaveRaw(args: CommentIsolationWriteArgs): Promise<TextRawWriteResult> {
   const gen = annotationWriteGen(args.annotation.id)
   if (!isAnnotationWriteLive(args.annotation.id, gen)) return { ok: false, row: null }
+  // W7d/R3-补编：意图绑定=裸写体内的第一次异步等待前（无实例身份 fail-closed）。
+  const originInstance = useReaderStore.getState().tabs[args.annotation.paperId]?.instanceId
+  if (originInstance === undefined) return { ok: false, row: null }
   const rows = freezeCommentRows(args.annotation, args.comment)
   const prepared = await prepareTopicAnnotationCommentSave({
     workspaceId: currentReaderHistoryWorkspaceId(),
     paperId: args.annotation.paperId,
     annotationId: args.annotation.id,
     before: rows.before,
-    after: rows.after
+    after: rows.after,
+    originInstance
   })
   if (!prepared.done) return { ok: false, row: null }
   const bookkeeping = await submitWithBookkeeping({ ...args, prepared: prepared.prepared, gen })
