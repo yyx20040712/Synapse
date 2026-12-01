@@ -39,8 +39,8 @@ export interface LineageTopicIsolationLane {
 }
 
 type UnknownTopicCommand =
-  | { kind: 'move'; key: string; prepared: FrozenTopicNodeMove }
-  | { kind: 'reverse'; key: string; prepared: PreparedTopicHistoryUnitReverse }
+  | { kind: 'move'; key: string; prepared: FrozenTopicNodeMove; epochAtFreeze?: number }
+  | { kind: 'reverse'; key: string; prepared: PreparedTopicHistoryUnitReverse; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -64,10 +64,15 @@ function applyTopicNodeEcho(
   unit: TopicHistoryUnit | undefined,
   folderId: string,
   generation: number,
-  committedVersion?: number
+  committedVersion?: number,
+  /** [W7b/R6] 意图冻结时的目标图 invalidationEpoch；已推进=旧回执跳过目标图回显。 */
+  epochAtFreeze?: number
 ): void {
   const echo = topicNodeMoveEcho(unit)
   if (echo === null || !admissionFor(deps, folderId, generation, false)) return
+  // W7b/R6：结构失效已推进（如快照导入改写坐标）=冻结前的旧回执跳过旧 UI 上
+  // 下文（权威值随图和解重读；不重发 SQL、不构造 W1 快照代次）。
+  if (epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return
   // W5r1（审核 #2）：定稿边界前的提交回执且投影已推进=该单元已被定稿过期——
   // 坐标已在库且可能被后续编辑覆盖，不回写旧坐标覆盖新投影（边界后/无更晚投
   // 影照常回显）。
@@ -111,16 +116,22 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       const retained = sameUnknown(intentKey) && unknownTopicCommand?.kind === 'move'
         ? unknownTopicCommand.prepared
         : null
+      const generation = get().sessionGeneration
+      const folderId = get().folderId
+      // W7b/R6：意图冻结时捕获目标图结构失效代（真实派发紧前复核）。
+      const epochAtFreeze = retained === null
+        ? get().invalidationEpoch
+        : (unknownTopicCommand?.kind === 'move' ? unknownTopicCommand.epochAtFreeze : undefined)
       // 坐标与 session 在入链前冻结；链入口同步占位，让现有 save 等待位移。
+      // W7c/R3-补编：正向意图携带来源图会话身份（strict 必填——恢复替换边界据
+      // 它等值匹配清除旧会话单元；身份入冻结对象，重试沿原冻结件不换身份）。
       const preparation = retained === null
         ? prepareTopicNodeMove({
             kind: 'node-move', workspaceId: currentReaderHistoryWorkspaceId(),
-            folderId: get().folderId, nodeId: node.id,
+            folderId, nodeId: node.id,
             before: { x: node.x, y: node.y }, after: { x, y }
-          })
+          }, String(generation))
         : Promise.resolve({ done: true as const, prepared: retained })
-      const generation = get().sessionGeneration
-      const folderId = get().folderId
 
       const execute = async (): Promise<boolean> => {
         try {
@@ -136,8 +147,15 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
             if (!(await deps.drain()).ok) return false
             if (!admissionFor(deps, folderId, generation, false)) return false
             if (!deps.pageVisible()) return false
+            // W7b/R6 事务前准入＋W7 返工 F1：epoch 拦截只作用于**从未派发**的
+            // 新意图（结构失效已推进→不派发不分配请求号，零写零账目缺口；新
+            // 意图捕获新代不受影响）。已派发回执未知的保留意图走同号同载荷核
+            // 账（重试=提交原号查终态并 ack/reclaim），捕获 epoch 只由回显段
+            // 跳过旧 UI 上下文，不拦核账提交。
+            const dispatched = retained !== null && retained.request !== undefined
+            if (!dispatched && epochAtFreeze !== undefined && get().invalidationEpoch !== epochAtFreeze) return false
             if (unknownTopicCommand === null) {
-              unknownTopicCommand = { kind: 'move', key: intentKey, prepared: prepared.prepared }
+              unknownTopicCommand = { kind: 'move', key: intentKey, prepared: prepared.prepared, epochAtFreeze }
             } else if (unknownTopicCommand.key !== intentKey) return false
             write({ saveStatus: 'saving' })
             const outcome = await submitPreparedTopicNodeMove(prepared.prepared)
@@ -149,7 +167,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
               return false
             }
             if (outcome.response.status === 'committed') {
-              applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion)
+              applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
             }
             return true
           }).then((applied) => {
@@ -183,6 +201,10 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       ])
       if (blocked(intentKey)) return false
       if (sameFlight(intentKey)) return await topicCommandFlight!.running
+      // W7b/R6：意图冻结时捕获目标图结构失效代（真实派发紧前复核与回显跳过）。
+      const epochAtFreeze = sameUnknown(intentKey) && unknownTopicCommand?.kind === 'reverse'
+        ? unknownTopicCommand.epochAtFreeze
+        : s.invalidationEpoch
 
       const execute = async (): Promise<boolean> => {
         const retained = sameUnknown(intentKey) && unknownTopicCommand?.kind === 'reverse'
@@ -193,7 +215,11 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
           prepared = retained === null
             ? await prepareTopicHistoryUnitReverse({
                 workspaceId: currentReaderHistoryWorkspaceId(),
-                domain: 'lineage', scopeId: folderId, direction
+                domain: 'lineage', scopeId: folderId, direction,
+                // W7d：逆向信封 originInstance 为 strict 必填——lineage 携带图会
+                // 话身份过门（registry 计数为 number，身份以字符串过契约）；
+                // W7c：同身份即恢复替换边界的清除匹配键（来源实例等值）
+                originInstance: String(generation)
               })
             : { done: true, prepared: retained }
         } catch (error: unknown) {
@@ -210,8 +236,14 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
             if (!(await deps.drain()).ok) return false
             // 真实 submit 前才登记 pending；drain 或切图拒绝不遗留旧栈顶。
             if (!admissionFor(deps, folderId, generation, true)) return false
+            // W7b/R6 事务前准入＋W7 返工 F1：epoch 拦截只作用于**从未派发**的
+            // 新意图（请求号在 submit 内才分配，跳过=零账目缺口；新意图捕获新
+            // 代不受影响）。已派发回执未知的保留意图走同号同载荷核账（提交原
+            // 号查终态并 ack/reclaim），捕获 epoch 只由回显段跳过旧 UI 上下文。
+            const dispatched = retained !== null && retained.request !== undefined
+            if (!dispatched && epochAtFreeze !== undefined && get().invalidationEpoch !== epochAtFreeze) return false
             if (unknownTopicCommand === null) {
-              unknownTopicCommand = { kind: 'reverse', key: intentKey, prepared: prepared.prepared }
+              unknownTopicCommand = { kind: 'reverse', key: intentKey, prepared: prepared.prepared, epochAtFreeze }
             } else if (unknownTopicCommand.key !== intentKey) return false
             write({ saveStatus: 'saving' })
             const outcome = await submitPreparedTopicHistoryUnitReverse(prepared.prepared)
@@ -225,7 +257,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
               return false
             }
             // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
-            applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion)
+            applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
             return true
           }).then((applied) => {
             deps.settleIoPhase()

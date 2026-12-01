@@ -13,6 +13,10 @@
  *   冲突=清单再确认〔D2〕，清单携替换警示——一次确认不二问）→替换确认（触发条件
  *   见下）→载入→takeOver 原样回写（≤3 次；stale 采纳重试；pending|queue-overflow
  *   =break 条保留可重试——N8）→水化计划→路由。
+ * - [W7c/R4] 载入编排分流：隔离档（宿主装配 loadPayloadIsolated）经专用端口载入
+ *   ——真实换代鉴别→lineage 域作用域边界单相 commit（W1 旧图会话单元过期）→
+ *   等待权威收口→原序 onLoaded/takeOver；false=替换未发生（零清双侧保持，条回
+ *   可重试）。B8/off 原同步端口与顺序零改动（编排体=recovery-topic-replace）。
  * - 替换确认的触发（[回炉 W-B3·R-B5] 设计稿 §6.3、§2.5 #39）：落定步/冲突清单
  *   都未确认过，且（defer 过〔pendingChip——沿用既有条件：仅宿主接了预检时确认〕
  *   或替换守卫为真）。替换守卫=hasReplaceableSession(payload.folderId)：副本目标会话
@@ -190,7 +194,25 @@ export function createRestoreFlow(deps: RestoreFlowDeps): RestoreFlow {
           }
         }
         if (!alive()) return // [B-3] 载入前末守卫——旧操作不得 loadPayload
-        deps.getHost()?.loadPayload(payload)
+        // [W7c/R4] 载入编排分流：隔离档走专用端口（旧 entry 捕获→载入→registry
+        // 旧/新引用鉴别真实换代→lineage 域作用域边界单相 commit，等待权威收口）；
+        // B8/off 原同步端口零改动。false=替换未发生（真 replace 前失败——取消/
+        // 过代/未实际换代）：零清双侧保持，条回 busy=f 可重试；true=替换已发生
+        // （R4 成功点）：边界终态沿 R3.3 良性降级不阻塞——原序 onLoaded/takeOver
+        // 照走；replace 后 takeOver 失败=清除保持、槽按旧规则重试（不回装旧历史）；
+        // 「已 replace 但回执未知」由边界客户端续同 boundaryId 查/补 commit，禁止
+        // 重跑整次 replace 当重试。
+        const isolatedLoad = deps.getHost()?.loadPayloadIsolated
+        if (isolatedLoad === undefined) {
+          deps.getHost()?.loadPayload(payload)
+        } else {
+          const replaced = await isolatedLoad(payload, alive)
+          if (!alive()) return // [B-3] 迟到操作零簿记（边界提交已派发，清除沿同号重试自愈）
+          if (!replaced) {
+            deps.emit({ busy: false })
+            return
+          }
+        }
         deps.onLoaded()
         // takeOver：原 payload 原样回写（draft 不可能 null 覆盖唯一副本）
         let ok = false

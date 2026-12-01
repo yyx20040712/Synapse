@@ -36,6 +36,9 @@ export interface RecoverySchedulerInit {
   snapshot(): LineageRecoveryPayload | null
   /** 恢复载入 store（置 dirty+两栈清——宿主=lineage.store.applyRecoverySession） */
   loadPayload(payload: LineageRecoveryPayload): void
+  /** [W7c/R4] 隔离档恢复替换载入端口（语义见 RecoveryEntryHost.loadPayloadIsolated——
+   *  生产宿主仅隔离档装配；缺省=旧同步语义零改动） */
+  loadPayloadIsolated?(payload: LineageRecoveryPayload, alive: () => boolean): Promise<boolean>
   /** 载入+接管完成后回调（草稿再水化计划驻宿主） */
   onRestored(payload: LineageRecoveryPayload): void
   openLineageView(): void

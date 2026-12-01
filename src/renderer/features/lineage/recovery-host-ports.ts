@@ -40,6 +40,8 @@ import { notifyRecoveryFolderRemoved, patchRecoveryUi, type RecoverySchedulerIni
 import { setLineageFolderRemovedHook } from './lineage-folder-reconcile'
 import { hasReplaceableSession, hasUnsettledWrites } from './recovery-clean-lifecycle'
 import { buildPreflightView, preflightRestorePayload } from './recovery-restore-preflight'
+import { createRecoveryTopicReplacePort } from './recovery-topic-replace'
+import { topicHistoryIsolationActive } from '../../shared/history/topic-history-client'
 import { requestOpenLineage } from '../../shared/open-lineage-bus'
 import type { LineageRecoveryPayload } from '@shared/recovery/schemas'
 
@@ -121,16 +123,21 @@ export function buildRecoverySchedulerInit(
 ): RecoverySchedulerInit {
   /** 恢复目标会话（loadPayload 捕获——放弃分支/discardLoadedSession 绑定目标，非全局误删） */
   let loadedFolderId: string | null = null
+  /** 原同步载入体（B8/off 端口零改动；隔离端口复用同一份——loadedFolderId 绑定单源） */
+  const loadPayloadImpl = (p: LineageRecoveryPayload): void => {
+    loadedFolderId = p.folderId
+    useLineageStore.getState().applyRecoverySession(p)
+  }
   return {
     workspaceId: ports.workspaceId,
     snapshot: () => {
       const first = protectedSessions()[0]
       return first === undefined ? null : sessionSnapshotOf(first)
     },
-    loadPayload: (p) => {
-      loadedFolderId = p.folderId
-      useLineageStore.getState().applyRecoverySession(p)
-    },
+    loadPayload: loadPayloadImpl,
+    // [W7c/R4] 隔离档专用载入端口（换代鉴别＋lineage 域作用域边界提交）；常规
+    // 档 undefined=流程走原同步 loadPayload，语义零改动
+    loadPayloadIsolated: topicHistoryIsolationActive() ? createRecoveryTopicReplacePort(loadPayloadImpl) : undefined,
     // 载入+接管完成后再水化草稿（§5——去重判据+noteId 不在图归新笔记）；
     // [回炉 W1] 同沿拉 graph 派生三面（失败容错=缺省，下次 load 自愈）
     onRestored: (p) => {

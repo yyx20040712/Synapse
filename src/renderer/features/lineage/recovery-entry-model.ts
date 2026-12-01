@@ -79,6 +79,14 @@ export interface SchedulerPorts {
  *  F-RECOV-04 四项可选钩子未注入=旧语义，见头注缺省表） */
 export interface RecoveryEntryHost {
   loadPayload(payload: unknown): void
+  /**
+   * [W7c/R4] 隔离档恢复替换专用载入端口（装配=recovery-host-ports，仅隔离档
+   * 提供；缺省=旧同步语义零改动）。编排：旧 entry 捕获→载入→registry 旧/新
+   * 引用鉴别真实换代→lineage 域作用域边界单相 commit（等待权威收口）。返回
+   * true=替换已发生（R4 成功点——边界终态沿 R3.3 良性降级不阻塞原序后续）；
+   * false=替换未发生（取消/过代/未实际换代）→零清，条回可重试。
+   */
+  loadPayloadIsolated?(payload: LineageRecoveryPayload, alive: () => boolean): Promise<boolean>
   onRestored(payload: unknown): void
   openLineageView(): void
   discardLoadedSession(): void
