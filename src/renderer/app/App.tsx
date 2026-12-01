@@ -26,6 +26,7 @@ import { TitleBarControls } from './TitleBarControls'
 import { useViewBridges } from './useViewBridges'
 import { switchViewWithFlush } from './view-flush'
 import { bindStructureEvents } from './structure-events'
+import { topicSwitchGateVerdict } from './topic-finalize/switch-gate'
 import { RecoveryBarHost } from './RecoveryBarHost'
 import { useWsGuideImportBridge } from './useWsGuideImportBridge'
 import { ViewHost } from './ViewHost'
@@ -44,9 +45,17 @@ export function App(): JSX.Element {
   // 灰点不卡退出）；lineagePending=INV-91 结构写互斥输入。hook 内部多订阅
   // 无条件调用（Rules of Hooks——P7-C 崩溃回归锁 app-quit-dirty.test.tsx）。
   const { quitDirty, readerUnfinalized, lineageUnfinalized, lineagePending } = useSaveAggregates()
+  // [F-UNDOHIST-02 W7b] 快照导入前置门扩隔离档：旧 B8 阻断条件（quitDirty/两域
+  // U/篇链待写——即使 W6 第零级 pass 任一旧条件仍然拦）之外，隔离档再复合
+  // topicSwitchGateVerdict()!=='pass'（W6 门件单点判定：常规构建与显式 off 在
+  // switch-gate 内短路 'pass'——常规档零行为变化；隔离档先空参与者豁免，再
+  // busy，再凭证失配 blocked）。被拦=零 importFromFile 零文件对话框、仅一次
+  // 「请先定稿保存，再导入快照」提示（SnapshotImportButton 文案与次序零改），
+  // 不自动定稿不重试。
   const snapshotImportBlocked = useCallback(
     () => quitDirty || readerUnfinalized || lineageUnfinalized ||
-      useReaderStore.getState().order.some((paperId) => laneDepth(paperId) > 0),
+      useReaderStore.getState().order.some((paperId) => laneDepth(paperId) > 0) ||
+      topicSwitchGateVerdict() !== 'pass',
     [quitDirty, readerUnfinalized, lineageUnfinalized]
   )
   // AI-04：AI 语料导出事件桥（progress→store/extract-request→提取器/终局

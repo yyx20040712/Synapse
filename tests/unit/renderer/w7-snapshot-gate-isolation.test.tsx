@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+/**
+ * [F-UNDOHIST-02 W7b] 快照导入前置门·隔离档（真实 App 组合根 + 真实
+ * SnapshotImportButton；文件级 vi.mock 一文件一档位，常规档矩阵在
+ * w7-snapshot-gate-regular.test.tsx；挂载链桩=W7 返工 F8 共享夹具）。
+ *
+ * 锁面（W7b 计划「对话框前门」）：App.tsx 谓词复合「旧 B8 阻断条件 ||
+ * topicSwitchGateVerdict()!=='pass'」——空课题豁免放行；凭证失配/两侧仅一侧
+ * 非空→blocked；定稿 flight 在途→busy；B8 旧条件（U/quitDirty/篇链待写）
+ * 在 W6 第零级 pass 时仍然拦；off 档门件短路照常导入。被拦=零
+ * importFromFile（零文件对话框——INV-07 路径只在 main 侧系统框）、仅一次
+ * 「请先定稿保存，再导入快照」；不自动定稿不重试。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
+import {
+  clickImport,
+  resetGateCommonEnv,
+  settle,
+  stubApi,
+  teardownGateHost,
+  toastSpy
+} from './w7-snapshot-gate-fixture'
+
+import { makeTab } from '../../utils/factories'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { enqueueTabTask, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import {
+  configureReaderHistoryBackend,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
+import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
+import {
+  ensureTopicHistorySession,
+  resetTopicHistoryClientForTests
+} from '../../../src/renderer/shared/history/topic-history-client'
+import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
+import {
+  installW5FinalizeTestHooks,
+  resetTopicFinalizeCoordinatorForTests,
+  runTopicGlobalFinalize
+} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+
+const generation = 'w7b-gate:1'
+let bridgeVersion = 0
+
+function snapshotOf(version: number, pastUnitIds: string[] = []) {
+  return topicHistorySnapshotSchema.parse({
+    status: 'active', generation, version,
+    past: pastUnitIds.map((unitId) => ({
+      unitId, domain: 'reader', scopeId: ['p-any'], command: 'annotation-create',
+      forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-any', input: {} },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+    })),
+    future: [], currentGeneration: generation, currentVersion: version
+  })
+}
+
+function installBridge(pastUnitIds: string[] = []): void {
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion, pastUnitIds) } }),
+    submit: async () => {
+      bridgeVersion += 1
+      return { ok: true as const, data: topicHistoryResponseSchema.parse({
+        generation, requestId: 1, status: 'committed', committedVersion: bridgeVersion,
+        currentGeneration: generation, currentVersion: bridgeVersion
+      }) }
+    },
+    snapshot: async () => ({ ok: true as const, data: snapshotOf(bridgeVersion, pastUnitIds) }),
+    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
+    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
+  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+}
+
+function seedReaderTab(paperId: string, unfinalized = false): void {
+  useReaderStore.setState((s) => ({
+    tabs: { ...s.tabs, [paperId]: makeTab(paperId, { instanceId: 'i1', editRevision: 0, unfinalized } as never) },
+    order: [...s.order, paperId],
+    activeId: paperId
+  }))
+}
+
+async function finalizeSuccessfully(): Promise<void> {
+  const outcome = await runTopicGlobalFinalize()
+  expect(outcome.outcome).toBe('success')
+}
+
+beforeEach(() => {
+  resetGateCommonEnv()
+  bridgeVersion = 0
+  resetTabLanes()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  useNotesStore.setState({ noteByPaper: {} })
+  useNotesStore.getState().resetEditStateForTests()
+  resetLineageSessionsForTests()
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeIntentsForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('default')
+  installBridge()
+  installW5FinalizeTestHooks()
+})
+
+afterEach(async () => {
+  await teardownGateHost()
+  resetLineageSessionsForTests()
+  resetTabLanes()
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeIntentsForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  configureReaderHistoryBackend('off')
+  delete window.apiHistoryIsolation
+  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
+})
+
+describe('W7b 快照导入前置门·隔离档', () => {
+  it('空课题豁免（第零级 pass）＋B8 全空：门放行，importFromFile 恰一次', async () => {
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
+    expect(toastSpy).not.toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
+    expect(toastSpy).toHaveBeenCalledWith('第 1 卷此前已导入，本次未重复应用', 'info')
+  })
+
+  it('凭证失配（参与者非空未定稿）：blocked——零 importFromFile、提示恰一次', async () => {
+    seedReaderTab('p-gate')
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledTimes(1)
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
+  })
+
+  it('定稿 flight 在途（真实 busy）：blocked 零导入；flight 完成后不自动重试', async () => {
+    seedReaderTab('p-busy')
+    type W5Hooks = { deferReaderTabFlush(id: string): { release(): void } }
+    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: W5Hooks }).__synapseW5FinalizeTestHooks
+    if (hooks === undefined) throw new Error('W5 失败注入钩子缺失')
+    const gate = hooks.deferReaderTabFlush('p-busy')
+    const flight = runTopicGlobalFinalize()
+    await settle(2)
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
+    gate.release()
+    expect((await flight).outcome).toBe('success')
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+  })
+
+  it('凭证有效（真实定稿成功）：verdict pass 门放行，importFromFile 恰一次', async () => {
+    seedReaderTab('p-ok')
+    await finalizeSuccessfully()
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('两侧仅一侧非空（W1 past 非零、其余参与者全空）：不豁免→blocked', async () => {
+    await ensureTopicHistorySession()
+    installBridge(['past-unit-1'])
+    resetTopicHistoryClientForTests()
+    await ensureTopicHistorySession()
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
+  })
+
+  it('B8 旧条件仍拦：U 角标（定稿成功后新编辑）——W6 第零级不豁免', async () => {
+    seedReaderTab('p-u')
+    await finalizeSuccessfully()
+    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-u': { ...s.tabs['p-u']!, unfinalized: true } as never } }))
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
+  })
+
+  it('B8 旧条件仍拦：篇链待写 laneDepth>0（凭证有效也拦）', async () => {
+    seedReaderTab('p-lane')
+    await finalizeSuccessfully()
+    let releaseLane!: () => void
+    void enqueueTabTask('p-lane', () => new Promise<boolean>((resolve) => { releaseLane = () => resolve(true) }))
+    await settle(2)
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    releaseLane()
+    await settle()
+  })
+
+  it('off 档（backend=off）：门件短路 pass，凭证缺失也照常导入', async () => {
+    seedReaderTab('p-off')
+    configureReaderHistoryBackend('off')
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
+  })
+})

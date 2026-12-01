@@ -106,7 +106,7 @@ afterEach(() => {
 async function submitCreateViaRenderer(): Promise<void> {
   const client = await import('../../../src/renderer/shared/history/topic-history-client')
   const prepared = await client.prepareTopicAnnotationCreate({
-    workspaceId: 'default', paperId,
+    workspaceId: 'default', paperId, originInstance: 'tab-r2',
     annotation: {
       page: 0, kind: 'highlight', color: 'yellow', quoteText: 'R2', prefixText: '', suffixText: '',
       startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''

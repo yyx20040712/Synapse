@@ -140,6 +140,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
     const prepared = await prepareTopicAnnotationCreate({
       workspaceId: 'default',
       paperId: 'p-1',
+      originInstance: 'tab-late',
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: 'W5r1', prefixText: '', suffixText: '',
         startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
@@ -184,7 +185,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       currentGeneration: generation, currentVersion: 1
     }))
     const prepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'redo'
+      workspaceId: 'default', paperId: 'p-1', direction: 'redo', originInstance: 'tab-late'
     })
     if (!prepared.done) throw new Error('redo prepare 失败')
     lastReverseUnit = prepared.prepared.selected
@@ -253,7 +254,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       currentGeneration: generation, currentVersion: 1
     }))
     const undoPrepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'undo'
+      workspaceId: 'default', paperId: 'p-1', direction: 'undo', originInstance: 'tab-late'
     })
     if (!undoPrepared.done) throw new Error('undo prepare 失败')
     lastReverseUnit = undoPrepared.prepared.selected
@@ -263,7 +264,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       currentGeneration: generation, currentVersion: 2
     }))
     const redoPrepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'redo'
+      workspaceId: 'default', paperId: 'p-1', direction: 'redo', originInstance: 'tab-late'
     })
     if (!redoPrepared.done) throw new Error('redo prepare 失败')
     lastReverseUnit = redoPrepared.prepared.selected
@@ -331,7 +332,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
     const intents = await import('../../../src/renderer/shared/history/topic-finalize-intent-registry')
     const session = await client.ensureTopicHistorySession()
     const prepared = await client.prepareTopicAnnotationCreate({
-      workspaceId: 'default', paperId: 'p-1',
+      workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-late',
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: 'P3', prefixText: '', suffixText: '',
         startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
@@ -367,7 +368,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       currentGeneration: generation, currentVersion: 1
     }))
     const undoPrepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'undo'
+      workspaceId: 'default', paperId: 'p-1', direction: 'undo', originInstance: 'tab-late'
     })
     if (!undoPrepared.done) throw new Error('undo prepare 失败')
     lastReverseUnit = undoPrepared.prepared.selected
@@ -383,7 +384,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
     authorityRows = []
     // 同一 unitId 的 create 迟到回执：已撤销的行不得因旧回执复活
     const prepared = await client.prepareTopicAnnotationCreate({
-      workspaceId: 'default', paperId: 'p-1',
+      workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-late',
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: 'W5r1', prefixText: '', suffixText: '',
         startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
@@ -406,7 +407,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
     const client = await import('../../../src/renderer/shared/history/topic-history-client')
     const session = await client.ensureTopicHistorySession()
     const prepared = await client.prepareTopicAnnotationCreate({
-      workspaceId: 'default', paperId: 'p-1',
+      workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-late',
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: 'W2', prefixText: '', suffixText: '',
         startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
