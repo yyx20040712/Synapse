@@ -319,11 +319,11 @@
       "cause": "环境污染事件（台账记录供区分自然 flake，2026-11-20 条同例）：/tmp（7.6G tmpfs）被两类遗留压到 80%——①1238 个 e2e 泄漏的一次性 userData（53 个 spec 各自 mkdtemp /tmp synapse-* 且正常路径零回收；启动挂起缓解 SIGKILL 与用例失败后夹具清理不可达＝泄漏机制）；②三个子代理遗留隔离副本（各含 node_modules，共 3.5G）。Chromium font_data_service 写入撞配额 EDQUOT FATAL（errno 122）→渲染进程全灭→202 例各烧 60s click 超时（全程 3.4 小时）；清理后 tmpfs 降至 5%，session-closed 消失，残余 3 例=凌晨闲置会话遮挡的 rAF 饿死（显式 show() 探针 rAF 恢复；hit-target 遮挡仍在＝F-E2EFLK-01 同族输入面）。非代码回归凭据：同二进制三套隔离 e2e 真实点击全绿＋CI Windows 全量 e2e 绿（run 46305746271，基线 5930f983）。根治＝同批落地的下一轮 e2e 启动前过期清扫（tests/utils/e2e-userdata-sweep.ts，stale 24h，B5 快照 openItem⑥ 挂账缺陷闭合；单条目 rm 失败不阻塞＝配额保护对卡死目录免疫）；子代理隔离副本用毕即清＝派工纪律非代码面。定位与清理实录=上一任主控会话（sess_a1226bfb）＋仓外 scripts-audits/20261129-undo-global-coordinator/waves/w4-delivery.md"
     },
     {
-      "date": "2026-11-30",
+      "date": "2026-11-30（二现 2026-12-01）",
       "spec": "tests/unit/services/snapshot-floating-notes.test.ts:243（CI windows runner 单测步——非 e2e 用例，记入供不确定面归档）",
-      "count": 1,
-      "cause": "CI 单测非确定首现（run 46325654192 attempt1：expected undefined to be 1＝b.stats?.skippedSuperseded 缺省≠1；--failed rerun 全绿放行——单次复跑定绿记台账不销项）。机制定位（读码定性非定论）：序列 1(b) 断言依赖两套时间 API 读同一系统钟的单调序——tombstone deleted_at=SQLite 时钟（028 触发器 strftime('%Y-%m-%dT%H:%M:%fZ','now')）、恢复行 updated_at=Node 时钟（lineage-history-unit.service.ts:95 toISOString），导入段 import-snapshot.service.ts:241 以字符串 >= 判代际；操作间隔亚毫秒时读数偏斜可翻胜负（tombstone 胜出→skippedSuperseded 键缺省=undefined≠1，与失败签名逐字吻合）。实测：本地 Linux 120 轮全绿＋双钟偏斜探针 20000 轮 SQLite 读数恒不超前 Node（偏斜 −4..0ms、零反序）——反序仅 Windows 时间 API 读数形态下偶发成立，历史 CI 全绿。复现凭据=CI run 46325654192 attempt1 日志；探针=仓外 scripts-audits/20261130-ci-unit-flake/probe-clock-skew.mjs。同用例再红即达「2 次立案」线；候选处置=夹具注入受控时钟或预置 tombstone 确定性写法（属修改既有测试断言，须用户裁决后动）",
-      "status": "observing",
+      "count": 2,
+      "cause": "CI 单测非确定首现（run 46325654192 attempt1：expected undefined to be 1＝b.stats?.skippedSuperseded 缺省≠1；--failed rerun 全绿放行——单次复跑定绿记台账不销项）。机制定位（读码定性非定论）：序列 1(b) 断言依赖两套时间 API 读同一系统钟的单调序——tombstone deleted_at=SQLite 时钟（028 触发器 strftime('%Y-%m-%dT%H:%M:%fZ','now')）、恢复行 updated_at=Node 时钟（lineage-history-unit.service.ts:95 toISOString），导入段 import-snapshot.service.ts:241 以字符串 >= 判代际；操作间隔亚毫秒时读数偏斜可翻胜负（tombstone 胜出→skippedSuperseded 键缺省=undefined≠1，与失败签名逐字吻合）。实测：本地 Linux 120 轮全绿＋双钟偏斜探针 20000 轮 SQLite 读数恒不超前 Node（偏斜 −4..0ms、零反序）——反序仅 Windows 时间 API 读数形态下偶发成立，历史 CI 全绿。复现凭据=CI run 46325654192 attempt1 日志；探针=仓外 scripts-audits/20261130-ci-unit-flake/probe-clock-skew.mjs。二现（2026-12-01 run 46564997673，W6 推送 a4eb872a——同签名 expected undefined to be 1、同文件同行号，W6 diff 零触及 src/main 与 src/shared＝与波次无关的既有不确定面）：达「2 次立案」线，按台账预记候选处置呈裁（夹具注入受控时钟或预置 tombstone 确定性写法——属修改既有测试断言，须用户裁决后动）；复跑 CI 失败步按通则放行不销项",
+      "status": "立案排查（候选处置待用户裁决）",
       "first_seen": "2026-11-30"
     }
   ]
