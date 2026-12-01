@@ -51,6 +51,12 @@ export function WorkspacesPage(props: {
   /** [B4-A R2 §2.5 #38] 全量 flush+清史编排（App 注入 workspace-switch） */
   prepare?: () => Promise<boolean>
   onSwitched?: () => void | Promise<void>
+  /** [F-UNDOHIST-02 W6] 定稿门（true=拦——App 注入 blockTopicSwitchUnlessFinalized；
+   *  可选：既有测试不传零改，缺省零门） */
+  gate?: () => boolean
+  /** [F-UNDOHIST-02 W6] switch 成功后回调（隔离档清史——App 条件注入
+   *  clearAllMemoryHistoryForSwitch；缺省 undefined=零操作） */
+  afterSwitch?: () => void
 }): JSX.Element {
   const items = useWorkspaceStore((s) => s.items)
   const currentId = useWorkspaceStore((s) => s.currentId)
@@ -88,8 +94,16 @@ export function WorkspacesPage(props: {
     try {
       // 成功即 reload（store 内触发）；取消/flush 失败留在本页可换选或重试。
       // [F-VISFB-65 回炉 R3] onConfirmed 前移（confirm+flush 过→api.switch 前
-      // release）；[B4-A R2] prepare=全量 flush 编排（失败 false 留旧课题）
-      await switchTo(id, { dirty: props.dirty, prepare: props.prepare, onConfirmed: props.onSwitched })
+      // release）；[B4-A R2] prepare=全量 flush 编排（失败 false 留旧课题）；
+      // [F-UNDOHIST-02 W6] gate/afterSwitch 双向透传（C4——pick 与 submitCreate
+      // 两处 switchTo 均透传）
+      await switchTo(id, {
+        dirty: props.dirty,
+        prepare: props.prepare,
+        onConfirmed: props.onSwitched,
+        gate: props.gate,
+        afterSwitch: props.afterSwitch
+      })
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')
     } finally {
@@ -108,7 +122,15 @@ export function WorkspacesPage(props: {
     setBusy(true)
     try {
       const id = await create(trimmed)
-      await switchTo(id, { dirty: props.dirty, prepare: props.prepare, onConfirmed: props.onSwitched })
+      // [F-UNDOHIST-02 W6] 新建即切走同一 store 门位（C4 双透传）：被拦不删除
+      // 新课题（create 已成功、清单已刷新——本来无删除路径）
+      await switchTo(id, {
+        dirty: props.dirty,
+        prepare: props.prepare,
+        onConfirmed: props.onSwitched,
+        gate: props.gate,
+        afterSwitch: props.afterSwitch
+      })
       setNewName('')
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')

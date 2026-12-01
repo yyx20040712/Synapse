@@ -21,7 +21,9 @@ import { LineagePage } from '../features/lineage/LineagePage'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
 import { prepareRecoveryWorkspaceSwitch } from '../features/lineage/recoveryScheduler'
 import { ErrorBoundary } from './ErrorBoundary'
-import { prepareWorkspaceSwitch } from './workspace-switch'
+import { clearAllMemoryHistoryForSwitch, prepareWorkspaceSwitch } from './workspace-switch'
+import { blockTopicSwitchUnlessFinalized } from './topic-finalize/switch-gate'
+import { topicHistoryIsolationActive } from '../shared/history/topic-history-client'
 import type { ViewId } from './Rail'
 
 const ReaderPage = lazy(() => import('../features/reader/view/ReaderPage').then((module) => ({ default: module.ReaderPage })))
@@ -51,6 +53,10 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
             dirty={props.quitDirty}
             prepare={prepareWorkspaceSwitch}
             onSwitched={prepareRecoveryWorkspaceSwitch}
+            // [F-UNDOHIST-02 W6] 定稿门与清史后移注入（C4——prepare 注入零改动；
+            // afterSwitch 仅隔离档条件注入，常规/off=undefined 零操作=B8 零行为变化）
+            gate={blockTopicSwitchUnlessFinalized}
+            afterSwitch={topicHistoryIsolationActive() ? clearAllMemoryHistoryForSwitch : undefined}
           />
         )}
       </ErrorBoundary>
