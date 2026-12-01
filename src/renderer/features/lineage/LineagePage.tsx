@@ -27,6 +27,10 @@ import { useLibraryStore } from '../library/library.store'
 import { useLineageStore } from './lineage.store'
 import { useLineageViewStore } from './lineage-view.store'
 import { gotoLibraryPlan } from './goto-library-plan'
+import {
+  blockFolderScopeSwitchUnlessFinalized,
+  blockGraphSwitchUnlessFinalized
+} from '../../app/topic-finalize/switch-gate'
 import { LineagePageBody } from './LineagePageBody'
 import { useLineageEscapeKey } from './use-lineage-esc'
 import { useLineageHistoryShortcuts } from './use-lineage-history-shortcuts'
@@ -73,6 +77,10 @@ export function LineagePage(): JSX.Element {
     // 目标≠当前：[F-LGRAPH-01②U1] 原按「会话 dirty 跳过同步=暂存图保留」处理——[回炉 W-B2·R-W2]
     // 按 flush-first 语义迁移（§2.5 #32、§8.1、§8.3「离场 flush-first」）：离场会话的未落定写由
     // setFolder 取消 timer→快照请求→flush-first 承接，跨页返回的暂存图不丢，不以 IO 状态阻切。
+    // [F-UNDOHIST-02 W6] 定稿门（W6b 用户挂点——同图短路保持在其前=天然豁免；恢复载入
+    // 后异图首次挂载同按门拦——已决②）：被拒 early return+toast，页面呈现当前活动会话
+    // 投影；重新发起=离开脉络页再进入（挂载效应 mount-only 重跑）或经 picker 显式选图。
+    if (blockGraphSwitchUnlessFinalized(target, current.folderId)) return
     useLineageStore.getState().setFolder(target)
   }, [])
 
@@ -105,6 +113,10 @@ export function LineagePage(): JSX.Element {
    *  requestOpenLibrary 切视图。跨域写接缝锚=library.store 头注 */
   const handleCardGotoLibrary = (paperId: string | null, folderId: string): void => {
     const plan = gotoLibraryPlan(paperId, folderId)
+    // [F-UNDOHIST-02 W6] 定稿门（W6a 用户点——裁决书已决 11/N7：plan 计算后、
+    // setQuery 前，值级键需 plan.folderScope）；被拒零 setQuery 零 selectPaper
+    // 零 requestOpenLibrary（筛选、选中、视图均不变）
+    if (blockFolderScopeSwitchUnlessFinalized(plan.folderScope, useLibraryStore.getState().query.folderScope)) return
     const lib = useLibraryStore.getState()
     lib.setQuery({ folderScope: plan.folderScope })
     if (plan.paperId !== null) useLibraryStore.getState().selectPaper(plan.paperId)

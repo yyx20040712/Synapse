@@ -35,6 +35,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, unwrap, apiEvents } from '../../api/client'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { useImportBusyStore } from '../../shared/import-busy.store'
+import { blockGraphSwitchUnlessFinalized } from '../../app/topic-finalize/switch-gate'
 import { useLineageStore } from './lineage.store'
 import { lineageFolderReconcile } from './lineage-folder-reconcile'
 
@@ -136,6 +137,9 @@ export function NavGraphPicker(props: {
                 // （不等回执、不弹弃改框）→activeFolder 同步切；草稿提交在 setFolder 内。
                 // 同值重选=既有会话不双取（§8.3）
                 setOpen(false)
+                // [F-UNDOHIST-02 W6] 定稿门（W6b 用户点——同图重选豁免在守卫内）：
+                // 被拒保留菜单关闭（上方 setOpen）+toast，零 setFolder
+                if (blockGraphSwitchUnlessFinalized(f.id, folderId)) return
                 setFolder(f.id)
               }}
             >
