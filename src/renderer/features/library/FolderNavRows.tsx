@@ -13,6 +13,7 @@ import type { Folder } from '@shared/models/folder'
 import type { LibraryQuery } from '@shared/models/paper'
 import type { DndTarget } from './library-dnd.store'
 import { inlineKeyDown } from '../../shared/inline-keys'
+import { blockFolderScopeSwitchUnlessFinalized } from '../../app/topic-finalize/switch-gate'
 
 /** 行内重命名在途态（value 持父态——外部重拉不卸载不丢输入） */
 export interface RenameState {
@@ -84,7 +85,11 @@ export function FolderNavRows(props: {
             aria-current={selected ? 'true' : undefined}
             data-folder-id={f.id}
             disabled={importBusy}
-            onClick={() => props.onChange({ folderScope: { kind: 'folder', folderId: f.id } })}
+            onClick={() => {
+              // [F-UNDOHIST-02 W6] 定稿门（W6a 用户点——同值豁免在守卫内；被拒零 store 写）
+              if (blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: f.id }, scope)) return
+              props.onChange({ folderScope: { kind: 'folder', folderId: f.id } })
+            }}
             onContextMenu={(e) => {
               e.preventDefault()
               props.onFolderContextMenu(f, { x: e.clientX, y: e.clientY })

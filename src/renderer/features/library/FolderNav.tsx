@@ -27,6 +27,7 @@ import type { Folder } from '@shared/models/folder'
 import type { LibraryQuery } from '@shared/models/paper'
 import { useImportBusyStore } from '../../shared/import-busy.store'
 import { requestOpenLineage } from '../../shared/open-lineage-bus'
+import { blockFolderScopeSwitchUnlessFinalized, blockLineageOpenUnlessFinalized } from '../../app/topic-finalize/switch-gate'
 import { FolderDeleteDialog } from './FolderDialogs'
 import { FolderMenu } from './FolderMenu'
 import { FolderNavRows } from './FolderNavRows'
@@ -115,7 +116,12 @@ export function FolderNav(props: {
   const allCount = (folders ?? []).reduce((acc, f) => acc + f.paperCount, 0)
 
   function openInLineageGraph(folderId: string): void {
+    // [F-UNDOHIST-02 W6][裁决 12] 右键进图=组合预检（本次导航终态两维度——
+    // 目标图≠当前活动图或 folderScope 值级将变→未定稿即拦）：被拒保留菜单
+    // 关闭（交互反馈非数据面）+toast，零 onChange 零 requestOpenLineage；
+    // 同图且同夹→豁免；放行→原两行原序
     setMenu(null)
+    if (blockLineageOpenUnlessFinalized(folderId, { kind: 'folder', folderId }, scope)) return
     onChange({ folderScope: { kind: 'folder', folderId } })
     requestOpenLineage()
   }
@@ -136,7 +142,12 @@ export function FolderNav(props: {
         className={`lib-fn-row${isAll ? ' sel' : ''}`}
         aria-current={isAll ? 'true' : undefined}
         disabled={importBusy}
-        onClick={() => onChange({ folderScope: undefined })}
+        onClick={() => {
+          // [F-UNDOHIST-02 W6] 定稿门（W6a 用户点）：同值豁免在守卫内（scope
+          // 已是全部文献=原语义零触）；被拒零 store 写
+          if (blockFolderScopeSwitchUnlessFinalized(undefined, scope)) return
+          onChange({ folderScope: undefined })
+        }}
       >
         <svg aria-hidden="true" viewBox="0 0 24 24">
           <rect x="4" y="5" width="16" height="14" rx="2" />
