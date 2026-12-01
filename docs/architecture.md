@@ -278,6 +278,119 @@ flush-only 段单源=`reader-finalize-port`（finalizeTab 重构复用，逐篇�
 `.lg-toolbar-shell` 槽内独立只读结果行承载定稿终态呈现（零写 lineage store
 三字段）；常规构建不注册命令、无 W5 文案。
 
+按键清除与拒绝复活（G 批，F-UNDOHIST-02）随隔离档装配：单元可选 `entityDeps`
+（类型化实体键，单源=`src/shared/history/topic-entity-deps.ts`，forward 与
+inverse 两端引用键并集判整单元）与可选 `sourceInstance`（来源实例身份；经请
+求契约必填字段传输，reader/lineage 生产接线分别随 W7d/W7c 落地）。生产适配器
+在事务内以实读/回显身份重建可信 deps（W2=paper+实际 annotation id、重建改指
+新 UUID；W4=paper+annotation+comment 同 id；W3=graph+node、节点有 paperId 加
+paper）；renderer 指定 deps 不作清除判据。清除只经协调器
+`evict(generation, cause)` 同步单口（领域执行体迁
+`src/main/services/history/topic-history-domain-runner.ts`，协调器薄转发）：
+`delete-entities` 只收 main 删除事务实读键（双侧稳定过滤＋摘相交重挂资格＋
+登记会话内永久拒绝键，换代废弃、finalize 不解禁）；`expire-scope` 只收旧实
+例边界（按来源实例身份等值匹配＋该实例记入截止集，不登记永久实体键——同篇
+重开/新图会话的新单元永不被旧边界命中，撤销正常可用）。三次准入（选顶、领
+域 admit 前后、最外层事务结算面）共用同一匹配器，命中即终态 rejected（稳定
+reason `history-entity-missing`/`history-instance-expired`）零 SQL，事务内
+命中回滚零残留；实际变化才 version+1 并同同步段发布，请求号账本/已提交终态
+/确认水位不清，重复事件无第二次副作用。清除同步段登记后发隔离单向事件
+`topic-history/evicted`（generation+version 严格 schema；无实体自由清除接
+口，main 侧发送口=`sendTopicHistoryEvicted`）；renderer 订阅件
+`src/renderer/shared/history/topic-lifecycle-client.ts` 仅同代且较新才拉现
+有权威快照并按投影单调 refresh（迟到/重复事件不覆盖新版本，未绑定不自动
+bind；常规构建零通道、订退成对）。
+
+删除入口接线（W7a，F-UNDOHIST-02）只随隔离档装配：足迹 repo
+（`src/main/db/repos/history-delete-footprint.repo.ts`，静态预编译按根实读）
+在组合根 assemble 闭包内为当次课题库同一 db 创建；边界件
+（`src/main/services/history/history-delete-boundary.ts`＋键构建半件
+`history-delete-footprint-keys.ts`）把实读行转不可变冻结键并惰性绑定协调器
+代次，papers/folders 两 delete 在删除事务内第一条 DELETE 前实读、最外层
+事务成功返回后无 await 立即 evict（早于 PDF 隔离/图表清理/结构双播/删除
+IPC 返回）；NOT_FOUND/闸拒/事务失败零清零登记。evict 抛错=historyFault 进
+程级终态锁（协调器内三面复核：入口新请求未登记拒绝、领域执行面/事务准入对
+已入队未提交请求登记拒绝终态零 SQL、已提交账本同号核对不受锁影响；
+resumePublish 不解），删除事实与双播照常。冻结键域语义与副作用矩阵见
+ADR-0034 生命周期；常规根零创建零 prepare 零通知。
+
+关页作用域过期（W7d，F-UNDOHIST-02；单相协议——R3 裁决三相
+reserve/commit/cancel 不做）只随隔离档装配：reader 域 submit 契约（W2
+annotation-create、W4 comment-save 正向请求与 undo/redo 逆向信封）增必填
+`originInstance`（=TabState.instanceId，strict schema 拒绝缺省；意图创建时
+绑定、冻结载荷携带、同号同载荷不变；lineage 正向与逆向信封同由图链 lane
+携带图会话身份——lineage 正向必填随 W7c 落地，作用域清除见下条）。main 领域执行件
+（`topic-history-domain-runner.ts`）在 admit/事务终检把意图身份映射进准入
+视图——已截止实例的迟到意图终态拒绝 `history-instance-expired` 零 SQL——
+并在结算面把该身份登记为单元 `sourceInstance`。真关闭点=store 移除后的
+commit：TabBar 隔离编排器经 `requestCloseTab` 的 F6 可选收尾回调完成交接
+（回调异常不改变已通过的关闭结果——记日志＋置 renderer 侧 historyFault
+锁；TabBar 对同一次隔离成功不重复 close，boolean 语义零改动，常规档零变），
+经幂等 invoke `topic-history/scope-boundary` 提交边界（契约单源=
+`src/shared/history/topic-scope-boundary.ts` 严格判别联合）。main 服务
+（`src/main/services/history/topic-scope-boundary.ts`）同步段核课题与会话
+代际（不匹配 stale 零清除）后按来源实例等值走 `expire-scope`（双侧清除＋
+摘重挂资格＋实例入截止集，不登记永久实体键），按 boundaryId 幂等记账：同
+号丢回执重放返回原终态，不重跑匹配、不删后来同篇新单元。renderer 客户端
+（`src/renderer/shared/history/topic-scope-boundary.ts`）同 scope 串行交
+接、同 boundaryId 重试（耗尽=本轮 failed 返出＋保留待确认记录——每个尚未
+确认的关闭动作按实例分账保存完整冻结提交载荷（原 boundaryId＋closedInstance
+等全元组），同 scope 未决记录按入队顺序逐个独立续试至终态、终态摘除该条；
+同一关闭动作（完整身份元组精确匹配）按原载荷同号续试，绝不复用旧号发新实
+例载荷——新入队请求先行持久化，任何一轮提前失败（含在途续试耗尽/传输异常）
+都保住本轮关闭的完整载荷，传输恢复后各实例边界独立收口互不丢弃；迟到终态
+（任何回执）只摘自身条目，响应处理内零代际剪枝；换代随会话消亡（代际剪枝
+单点=权威当前代绑定切换观察口，丢弃严格更旧代条目）——良性降级，旧单元残
+留可撤；不置全局锁）。留页（U=1「否」）、flush
+失败留下、B8 常规路径、
+全关循环
+（closeAll）与课题切换零调用该通道；跨图单元不受 reader 边界清除；evict
+抛错沿 F1 同型置进程级 historyFault 锁。
+
+恢复替换作用域过期（W7c，F-UNDOHIST-02；复用同通道单相协议）只随隔离档
+装配：lineage 正向 node-move 请求增必填 `originInstance`（=entry.sessionGeneration
+字符串形，图链 lane 意图创建时绑定入冻结对象——重试沿原冻结件不换身份；
+逆向信封沿 W7d 携带同一身份，同身份即清除匹配键）。成功界线=实际
+`registry.replace`（R4 裁决）：replace 前（取消/预检失败/死夹/过代）零清双
+侧保持；replace 后 takeOver 失败=「已替换、槽待接管」——清除保持、槽按既
+有规则重试、不回装旧历史；「已 replace 但回执未知」沿 boundaryId 同号查/补
+commit，禁止重跑整次 replace 当重试。隔离档恢复载入端口
+（`src/renderer/features/lineage/recovery-topic-replace.ts`，生产宿主经
+`loadPayloadIsolated` 可选成员装配——常规档 undefined，B8/off 原同步端口与
+load→onLoaded→save 顺序零改动）：载入前捕获目标图旧 entry 身份→原宿主
+loadPayload（applyRecoverySession 内 registry.replace 真实换代）→registry
+旧/新 entry 引用鉴别真实换代（载入体抛错不误判未替换，按实际 entry 身份收
+口）→换代确认经 `topic-history/scope-boundary` 提交
+`{domain:'lineage', scopeId=folderId, closedInstance=旧图会话身份}`→等待权
+威收口→按原序 onLoaded/takeOver；端口返回 false=替换未发生，零清、条回可
+重试。shared 边界契约沿 domain 判别联合扩展 lineage 域成员，main 边界服务
+把请求 domain 传入 `expire-scope`（两域同一匹配算法：来源实例等值＋scope
+防呆，双侧＋摘资格＋旧会话入截止集，不登记永久实体键；无旧 entry=无实例身
+份可判，保守零清）。reader 域单元（同夹篇/批注/comment）因域限定保持；其
+他图两侧顺序/资格/水线原样；W1 课题 sessionGeneration 不动；
+discardLoadedSession 与弃会话 replace（registry.replace 通用方法）不挂清除。
+
+快照导入前置门与竞态防线（W7b，F-UNDOHIST-02；R5/R6 裁决落地）前置门
+部分随隔离档行为变化：App 组合根导入前置谓词复合「旧 B8 阻断条件
+（quitDirty/两域 U/篇链待写）|| `topicSwitchGateVerdict()!=='pass'`」——
+常规构建与显式 off 经 switch-gate 单点短路零变化（W6 门件复用：第零级空
+课题豁免→busy→blocked）；SnapshotImportButton 次序与文案零改，被拦=零
+importFromFile 零文件对话框（INV-07）、仅一次「请先定稿保存，再导入快照」
+不自动定稿。互斥口径（R5）：不新增互斥门、`topic-snapshot-admission.ts`
+不创建——导入期间不保证整体互斥，正确性由同进程同步 SQLite 事务串行＋事
+务内端态裁决＋INV-132 防复活承担。应用面对 W1 协调器零接触（F-UNDOTEST-01①
+现状锁）：applied 非 noop 双播沿 folders→lineage（noop 先返零双播零版本动
+作），不增减 W1 单元、不换课题代；触及/未触及、预写后逆写前、逆写提交后
+回显前四时点（F3）以真实 SQLite 格锁端态裁决（A 权威顶逆写拒绝零 SQL、B
+未触及可撤、C 过期冻结意图取消原号零逆写〔renderer 篇链闸＋main admit 排
+队两径〕、D 迟到回执不覆盖且结构 epoch 推进先于旧回执交付〔F7〕，W4
+comment/W2 重做/W3 node 三旁路）。R6 薄补丁=`topic-isolation-commands.ts`
+（reader 逆向派发紧前复核结构代，过期未派发 cancel 原号；提交后仅跳过旧
+UI 上下文）与 `lineage-topic-isolation-lane.ts`（目标图回显与该图事务前准
+入同口径——请求号 submit 内分配，跳过即零账目缺口）；不重发 SQL、不构造
+W1 快照代次。F4 跨切片格锁 W7a 删除→拒绝表→导入含该实体行快照的防复活
+与拒绝表双生效。
+
 切换定稿门（W6，形态 A）只随隔离档装配：三类用户切换共用单一判定点
 `topicSwitchGateVerdict`（`src/renderer/app/topic-finalize/switch-gate.ts`，
 纯同步谓词）——常规构建与显式 off 在此单点短路（零门装配、原行为零变化）；

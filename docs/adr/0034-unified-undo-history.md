@@ -77,6 +77,7 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 
 10. W1 增设隔离的课题会话历史协议，生产入口仍按第 1–9 条运行。一个活跃课题会话的 main 协调器唯一持有全局 past/future、历史版本、代际和请求终态账本；renderer 只读投影和局部文本栈不写该栈。新课题会话清掉旧代栈与账本，旧代命令零写并返回过期。每代请求序号由调用端从 1 连续分配；同号同冻结载荷共享执行与终态，异载荷拒绝且保留原记录。已登记拒绝、无变化、回滚失败和派发前取消不移栈、不改版本，同 ID 重试返回原终态；执行等待取消返回结果未知，事务结果仍是权威。已分配而命令未到达的请求可用原冻结载荷登记已取消，避免确认水位永久缺号。请求查询携带被查代际和当前权威代际、版本。
     线性化点是最外层同步 SQLite 事务成功返回。逆向命令按当前栈顶单元所属领域等待领域队列，在事务内复核预期版本和栈顶，领域适配器核方向、unitId、归属和端态后才写。协调器在同一事务内校验实际写回身份并准备结算单元，事务成功后按实际回显移栈和推进版本。非提交结果和写回校验失败均回滚事务。提交事实、已提交终态、版本和栈先登记完成，然后才发布通知或让响应可取。发布异常保留提交事实，只冻结依赖历史游标的逆向命令；已在领域 admit 上等待的逆向恢复后仍做终检。恢复重发当前权威快照，发布仍失败时保持逆向冻结。renderer 经 rebind 显式装入新代并重置确认水位，同代按版本推进，旧代消息不改变投影。只有已登记的终态可参与连续确认，版本拒绝和结果查询可触发读取权威快照。W2 在显式隔离构建、`SYNAPSE_USER_DATA` 临时课题目录和非打包进程中装配最小 IPC 与受控逆向入口；常规构建、打包产物或显式 `off` 不装配；空字符串目录覆盖视为默认启动。main 按实际启用结果传递 preload 参数，renderer 按实际桥选择入口。W2 正向 IPC 白名单只接收 reader/annotation-create、单篇 scope、草稿 schema 和两侧 pending，SQLite 异常按 failed 回滚，只有 Reader 条件冲突为 rejected。正向只支持真实 `SelectionLayer` 批注新增：入口先预备并冻结课题、代际、请求号、tab 实例和输入，再沿原篇链提交；成功不调用 B8 本地 `pushUndo`。提交结果未知时，同一 tab 实例、选区与输入保留原冻结请求并按原号核账；明确终态后释放。已提交终态携带本次冻结的 `settledUnit`，同号重试复用原结算单元，当前版本和提交版本保持原义。新增及重做新增的回显在已知更晚权威快照存在时使用 past 中该单元的当前批注身份；该单元不在 past 时只完成 UI 收尾，不重新显示旧行；当前 UUID 已在标签页显示时同样只收尾，不重复追加。隔离驱动按课题、篇、标签页实例和方向在异步准备前同步共享一次逆向入口执行；结果未知时仅保留原请求号、版本和目标供重试，明确终态后释放。业务回显独立于快照同步与连续确认；后二者传输失败不改变已提交结果，确认缺口留待下次现有交互处理。撤销移除使用已冻结目标，不依赖可能被后续新增清空的 future。逆向由受控入口先冻结投影顶和版本，再入篇链用原冻结代际提交；成功和拒绝都复用 W1 投影账本并按最大连续终态水位确认。协调器沿用默认随机 processEpoch；组合根在启动和成功切换到不同 workspaceId 后显式建会话并持有当前 generation；同课题改名导致的目录迁移保留代次和历史，隔离 IPC start 只读该 binding。reader 适配器复用条件写事务内同步体；重做用最近实际标注 ID 声明缺行，每次重建由真实 insert 生成新 UUID，并在同事务准备同篇类型化引用单元的完整替换，事务成功后安装到两侧栈。
+    G 批（按键清除与拒绝复活）增补：`TopicHistoryUnit` 增可选 `entityDeps`（类型化实体键，单源=`src/shared/history/topic-entity-deps.ts`；键区分 paper/folder/graph/node/annotation/comment/note/floating-note/tag/graph-meta/edge 及 edge-pair/paper-tag 复合键；forward 与 inverse 两端引用键的并集判整单元）与可选 `sourceInstance`（来源实例身份）。生产适配器在事务内以实读/回显身份重建可信 deps（W2 两端=paper+实际 annotation id、重建后两端改指新 UUID；W4 两端=paper+annotation+comment 同 id；W3 两端=graph(folderId)+node(nodeId)、节点有 paperId 时加 paper、不加相邻节点；renderer 指定值不作清除判据）。清除只经协调器 `evict(generation, cause)` 同步单口（领域执行体已迁 `topic-history-domain-runner.ts`，协调器薄转发）：`cause=delete-entities` 只收 main 删除事务实读键，双侧稳定过滤命中单元（保序、不逐顶 pop、不清无关 future）、独立遍历 remountGrants 的 grant.unit 摘相交资格，并把键登记为会话内永久拒绝键（换代随会话废弃、finalize 不解禁）；`cause=expire-scope` 只收旧实例边界（reader=已关 tab instanceId、lineage=被替换图旧会话身份），按来源实例身份等值匹配双侧清除并把该实例记入截止集，不登记任何永久实体键——同篇重开/新图会话的新单元永不被旧边界命中，撤销正常可用（G 放行用例）。sourceInstance 经请求契约必填字段传输，reader/lineage 生产接线分别随 W7d/W7c 落地；单元缺席该字段保守不命中 expire-scope 匹配。三次准入（选顶、领域 admit 前后、最外层事务结算面）共用同一匹配器：命中已删键或截止实例即终态 rejected（稳定 reason `history-entity-missing`/`history-instance-expired`，CONFLICT 语义）零 SQL；离事务提交最近处由适配器重建可信 deps 终检，命中即回滚零残留。实际改变双侧或摘资格才递增一次版本并在同一同步段发布；请求号账本、已提交终态与确认水位不清；`lastFinalizedVersion` 不动；重复事件无第二次副作用；发布失败沿 publishFault（重读权威，不重放写）。清除同步段登记后经隔离单向事件 `topic-history/evicted`（generation+version，严格 schema；无实体自由清除接口）通知 renderer；renderer 订阅件（`topic-lifecycle-client.ts`）仅同代且较新才拉现有权威快照并按投影单调 refresh，未绑定不自动 bind，常规构建零通道、订退成对。
 
 11. W3 只在既有 W1/W2 隔离组合中启用脉络单节点位移。普通构建、打包产物、显式
     `off`、复合拖拽和既有拖动落位仍走 B8 原路径；不新增常规用户手势或图历史按钮。
@@ -229,16 +230,109 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
   理侧判旧移除＋登记入口拒绝门）。
   定稿零 SQL 写，失败/取消不清史也不回滚已提交领域写；封口前 quit 冻结或
   课题切换准备中=取消零清史。
-- reader 关 tab 真正 close 后清本篇历史并换代；重开从空栈开始。
+- reader 关 tab 真正 close 后清本篇历史并换代；重开从空栈开始。（W7d 已
+  落地，仅隔离课题历史构建装配，单相协议〔R3：三相 reserve/commit/cancel
+  不做〕）：W2 create/W4 comment-save 正向请求与 undo/redo 逆向信封增必填
+  `originInstance`（=TabState.instanceId，strict schema 拒绝缺省；意图创建
+  时绑定、冻结载荷携带、同号同载荷不变；lineage 正向的身份传输已随 W7c 落地——见恢复条）。
+  main 领域执行件在 admit/事务终检把意图身份映射进准入视图——已截止实例的
+  迟到意图（含已关 tab 的冻结信封重试）终态拒绝 `history-instance-expired`
+  零 SQL，并在结算面把该身份登记为单元 `sourceInstance`（依赖替换单元保留
+  各自既有身份）。真关闭点=store 移除后的 commit：TabBar 隔离编排器在
+  requestCloseTab 的 F6 收尾回调内完成交接（回调异常不改变已通过的关闭结
+  果——记日志＋置 renderer 侧 historyFault 锁，后续边界提交零调用；TabBar
+  对同一次隔离成功不重复 close，boolean 语义零改动，常规档缺省回调行为零
+  变），经幂等 invoke `topic-history/scope-boundary`（严格判别联合：`{workspaceId,
+  sessionGeneration, domain:'reader', scopeId=paperId, closedInstance,
+  boundaryId}`→`{phase:committed|stale|failed, …}`）提交边界：main 同步段核
+  课题与会话代际（不匹配 stale 零清除）、按来源实例等值走 `expire-scope` 双
+  侧清除＋摘重挂资格＋实例记入截止集（不登记永久实体键），并按 boundaryId
+  幂等记账——同号丢回执重放返回原终态，不重跑匹配、不删后来同篇新单元（新
+  实例单元携新身份永不被旧边界命中，撤销正常可用）。renderer 客户端同
+  scope 串行交接、同号重试（耗尽即锁＋诊断日志——R3.3 良性降级：旧单元短
+  暂残留可撤，自愈于同号重试/会话结束）。留页（U=1「否」）、flush 失败留
+  下、B8 常规路径、全关循环（closeAll）与课题切换零调用该通道；跨图
+  （lineage 域单元）不受 reader 边界清除。lineage 域的边界形态已随 W7c 接
+  线（见恢复条）。）
 - 恢复副本实际载入只替换目标 folder，换代并清该 folder 历史；其他 folder
-  不动。移动和实际应用快照不清三域历史，旧项由事务内预期端态裁决。
+  不动。移动和实际应用快照不清三域历史，旧项由事务内预期端态裁决。（W7c 已
+  落地，仅隔离课题历史构建装配，复用 W7d 单相通道）：成功界线=实际
+  `registry.replace`（R4 裁决）——replace 前（取消/预检失败/死夹/过代）零清
+  双侧保持；replace 后 takeOver 失败=「已替换、槽待接管」，清除保持、槽按
+  既有规则重试、不回装旧历史；「已 replace 但回执未知」沿 boundaryId 同号
+  查/补 commit，禁止重跑整次 replace 当重试。lineage 正向 node-move 请求增
+  必填 `originInstance`（=entry.sessionGeneration 字符串形，lane 意图创建时
+  绑定入冻结对象，重试沿原冻结件不换身份；逆向信封沿 W7d 既有携带——同身
+  份即清除匹配键）。隔离档恢复载入端口（`recovery-topic-replace.ts`，宿主经
+  `loadPayloadIsolated` 装配；常规档 undefined=B8/off 原同步端口与
+  load→onLoaded→save 顺序零改动）：载入前捕获目标图旧 entry 身份→原宿主
+  loadPayload（applyRecoverySession 内 registry.replace 真实换代）→registry
+  旧/新 entry 引用鉴别真实换代（载入体抛错不误判未替换——按实际 entry 身份
+  收口）→换代确认经 `topic-history/scope-boundary` 单相 commit
+  （`{domain:'lineage', scopeId=folderId, closedInstance=旧图会话身份}`）→
+  等待权威收口→按原序 onLoaded/takeOver；端口返回 false=替换未发生，零清、
+  条回可重试。main 侧沿 W7d 边界服务同算法清除（shared 判别联合增 lineage
+  域成员；来源实例等值＋scope 防呆，双侧＋摘资格＋旧会话入截止集，不登记永
+  久实体键；无旧 entry=无实例身份可判，沿等值匹配保守零清）。reader 域的
+  篇/批注/comment 单元即使属于目标图也因域限定保持；其他图两侧顺序/资格/
+  水线原样；W1 课题 sessionGeneration 不动；discardLoadedSession 与弃会话
+  replace（registry.replace 通用方法）不挂清除。）
+- 删除成功后清除触及实体的历史项（`delete-entities`：双侧稳定过滤＋按
+  grant.unit 摘相交重挂资格＋登记会话内永久拒绝键——同会话内命中键的新单元
+  终态拒绝、不复活；实际变化才推进版本并发布，已提交事实与确认水位不清）。
+  删除入口接线已落地（W7a，仅隔离课题历史构建装配）：papers/folders 两
+  delete 在删除事务内第一条 DELETE 前实读冻结键（篇=paper＋图节点＋批注
+  〔comment 同 id〕＋笔记＋实际 paper_tags 挂接＋触及边〔去重 edgeId 与有序
+  pair，存活对端不入删键〕；夹=folder＋graph(F)＋逐篇 P 路＋按夹取全部图
+  节点〔含主题节点〕＋悬浮笔记＋夹属标签定义＋所删 tag 的实际挂接〔异篇
+  不当删键〕＋存在的 lineTypeNamesKey meta），最外层事务成功返回后无 await
+  立即 evict（早于 PDF 隔离/图表清理/结构双播/删除 IPC 返回），并经
+  `topic-history/evicted` 单向通知；NOT_FOUND/闸拒/事务失败零清零登记。
+  evict 抛错=historyFault 进程级终态锁（协调器内三面复核：入口新请求未登记
+  拒绝、领域执行面/事务准入对已入队未提交请求登记拒绝终态零 SQL、已提交账
+  本同号核对不受锁影响；resumePublish 不解），删除事实与双播照常、IPC 返回
+  删除成功。常规根（B8/off 档）不创建足迹 repo、不装配端口、零清除调用。
+  删除副作用矩阵（DDL/触发器面——均无历史单元、不参与清除匹配）：ai_notes
+  FK 级联；papers/collections 两 anchor_cascade 删 ai_memory/ai_sessions/
+  ai_tasks（messages 随 session）；figure_jobs/paper_figures 级联＋磁盘篇
+  目录硬删；papers/notes/annotations FTS 触发器自清；change_epochs 自增；
+  deletion_events append-only 落账——派生/审计足迹只作验收核对对象，不编
+  造可撤销键。篇删只摘 paper_tags 挂接（标签定义行保留）；夹删标签定义随
+  tags.folder_id CASCADE 真删；PDF 按 INV-133 最后引用方 .trash 隔离。
+  快照导入前置门与竞态防线已随 W7b 落地（前置门扩隔离档；仅隔离课题历史
+  构建行为变化，常规/off 在 switch-gate 单点短路零变化）：App 组合根的导入
+  前置谓词复合「旧 B8 阻断条件（quitDirty/两域 U/篇链待写——任一仍拦）||
+  topicSwitchGateVerdict()!=='pass'」（W6 门件谓词族复用：第零级空课题豁
+  免→busy→blocked）；SnapshotImportButton 点击次序与文案零改——被拦=零
+  importFromFile 零文件对话框（INV-07 路径只在 main 侧）、仅一次「请先定稿
+  保存，再导入快照」，不自动定稿不重试；显式定稿（W5 全局定稿，凭证建立）
+  后重新发起导入。
+  互斥口径（R5 裁决）：不新增 structuralImportBusy/importGate 扩面互斥门，
+  `topic-snapshot-admission.ts` 不创建——快照导入期间不保证整体互斥，正确
+  性由既有机制承担：同进程同步 SQLite 事务串行＋事务内端态裁决＋快照轴防
+  复活合同（INV-132），不得声称全期互斥。
+  快照应用对 W1 协调器零接触（F-UNDOTEST-01① 现状锁，导入三件对 history
+  零命中读码结论的增量行为固化）：applied 非 noop 双播沿 folders→lineage、
+  noop 零双播零版本动作；导入不增减 W1 单元、不换代、不动课题/局部水线与
+  定稿边界；端态仍是业务保护字段（触及拒绝按严格整行/前坐标端态门，不凭
+  「触过同一 ID」一概拒逆向）。四时点格（F3）以真实 SQLite＋真实双播锁定：
+  A 命令前触及→权威顶逆写 main 端态拒绝零 SQL、DB/DOM=导入值（W4 comment
+  与 W3 坐标两例）；B 命令前未触及→零增减单元可撤一次；C 预写已提交逆写
+  未执行→过期冻结意图取消原号零逆写（renderer 篇链闸＋main admit 排队两
+  径）；D 逆写已提交回显未应用→迟到回执不覆盖导入值、无二次 SQL、版本只
+  计逆写一次、同号取已提交、连续确认水位成功（W4 comment/W2 重做/W3 node
+  三旁路），且断言结构 epoch（readerAuthorityEpoch/目标图 invalidationEpoch）
+  推进先于旧回执交付（F7）。R6 处置：C/D 真卷测试先行转红后按裁决原案落
+  薄补丁——隔离冻结意图时捕获现有结构代，真实派发紧前复核，过期未派发取
+  消原号（reader 经 cancel 登记已取消终态；W3 请求号在 submit 内分配，跳过
+  即零账目缺口）；提交后仅跳过旧 UI 上下文/关联，不重发 SQL、不构造 W1 快
+  照代次；一次全局版本前进不否决未触及项下一次新意图。F4 跨切片格：W7a 删
+  除→拒绝表登记→导入含该实体行快照→防复活（skippedRevive）与拒绝表均生
+  效、冻结 redo 仍拒零写。文献移动的前置保存门仍由 F-STRUCTGATE-01 跟踪。
 - 课题切换：B8/off 档清史仍在切换准备段内（原序=prepare 清史→release→
   switch→reload）；隔离档（W6 形态 A）清史移到 switch 成功后、reload 前
   （afterSwitch 注入），失败窗（确认取消/准备失败/switch 抛错/门拦）零失
   效动作、可重试。课题切换、退出或重启后内存历史消亡。崩溃后不恢复历史。
-- 删除成功后清除触及实体的历史项。设置页发现未定稿或待写时，在打开
-  快照文件对话框前停止本次导入并提示先定稿。用户定稿后重新发起导入。
-  文献移动的前置保存门由 F-STRUCTGATE-01 跟踪。
 
 ## 影响
 
@@ -267,6 +361,7 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 - `node scripts/run-w2-isolation-e2e.mjs` 是显式 opt-in 入口；默认 CI 只保留常规 `out`，不依赖隔离目录。
 - `tests/unit/main/lineage-topic-adapter.test.ts` 用真实 SQLite 锁定 W3 null 坐标、提交/撤销/重做、非坐标和其他节点保留、前置冲突与实际结算回显。
 - `tests/unit/main/reader-comment-save.test.ts` 用真实 SQLite 锁定 W4 comment 保存 A→B→C 粒度、补写结算取事务内实读行、no_change 零单元、行缺席拒绝、逆写严格整行与非 reader 域拒绝。
+- `tests/unit/main/w7-topic-snapshot-characterization.test.ts`（F-UNDOTEST-01① 增量现状锁：真实双签名库＋生产 adapter——卷业务差异/applied 非 noop/updated·deleted 计数、导入对 W1 代际/版本/两侧/原请求终态零接触、同卷二次 noop）、`tests/unit/renderer/w7-topic-snapshot-interleavings.test.ts`（四时点格 A–D＋noop/拒收/双播对照格，R6 红转绿）、`tests/unit/main/w7-topic-snapshot-crosscut.test.ts`（C main admit 排队变体＋F4 跨切片格）、`tests/unit/renderer/w7-snapshot-gate-isolation.test.tsx`＋`w7-snapshot-gate-regular.test.tsx`（App 组合根前门复合谓词两档矩阵）；e2e=`tests/e2e/w7-snapshot-isolation.spec.ts`（b 旅程＋四格核心路径受控注入）与 `w7-lifecycle-regular.spec.ts` 常规快照旅程。
 - `tests/unit/main/topic-history-reconcile.test.ts` 用真实 SQLite 锁定局部和解完全抵消移栈（可执行顶后移+重挂锚）、端态等于后值零变化、部分抵消改指（全局重做写实际端态）、future 侧拒绝、原位重挂（邻接锚+future 保留+同号重试只插一次）、版本门与两域联验。
 - `tests/unit/renderer/w4-comment-isolation.test.ts`、`w4-comment-isolation-rework.test.ts`、`w4-comment-isolation-selection.test.ts`（共享夹具 `tests/utils/w4-isolation-fixture.ts`）锁定隔离档 comment 全部自动保存路径恰一条单元、意图排在在途写后补写、旧写失败冻结值落库、丢回执同号核账、快照换代判废、收口句柄复用、篇级等待表、局部撤销移栈与重挂、取消/放弃与业务失败凭据分流、终态后放弃资格复核与同号重试不重发取消、派发后回显按 tab 实例、常规档 blur 不接新面与总评零 W1 单元。
 - `node scripts/run-w4-isolation-e2e.mjs` 是 W4 显式 opt-in 入口；真实编辑器失焦后真实画高亮，断言真实文本、写入顺序和无重复业务 push。
