@@ -44,6 +44,7 @@ import type { ApiHandlers } from '../../shared/ipc/api-surface'
 import type { Repos } from '../db/repos'
 import type { ImportGate } from '../import-gate'
 import { DomainError } from './shared/domain-error'
+import type { HistoryDeletePort } from './history/history-delete-boundary'
 import { normalizeMonthSlot, nextSlotInGroup } from './lineage/lineage.write-guards'
 
 /**
@@ -104,6 +105,10 @@ export interface LibraryServiceDeps {
    *  services/index folderDeps 注入；可选缺省=旧单测装配兼容（无互斥面），
    *  生产装配恒真值——fileStore 先例） */
   importGate?: ImportGate
+  /** W7a 删除历史边界口（history-delete-boundary——可选缺省=常规根/旧单测装配
+   *  零接线零清除；生产仅隔离构建注入）。注入面只收端口类型，服务不触碰
+   *  repo/SQL（分层单向不变） */
+  historyDelete?: HistoryDeletePort
 }
 
 export function createLibraryService(deps: LibraryServiceDeps): ApiHandlers['library'] {
@@ -311,10 +316,20 @@ export function createPapersService(deps: LibraryServiceDeps): ApiHandlers['pape
       if (paper === null) throw paperNotFound(req.paperId)
       gate?.enter('delete')
       try {
+        // [W7a] 冻结集=删除事务内第一条 DELETE 前的实读（边界件纯读转换、不开
+        // 第二事务）；NOT_FOUND/闸拒/事务失败路径回调零调用=零清零登记
+        const plan: { run: (() => void) | null } = { run: null }
         // [RR1-3/d1-N1] removed===false=并发窗口已被删——如实 NOT_FOUND 非假成功
         //（findById 前置后单进程同步序不可达，防御面；gate 段内上抛经 finally 释计数）
-        const removed = deps.repos.withTransaction(() => papers.remove(req.paperId))
+        const removed = deps.repos.withTransaction(() => {
+          plan.run = deps.historyDelete?.onPaperDelete(req.paperId) ?? null
+          return papers.remove(req.paperId)
+        })
         if (!removed) throw paperNotFound(req.paperId)
+        // [W7a] 最外层成功返回→无 await 立即 evict（首次 count/moveToTrash/
+        // figureAssets 与 gate.exit 之前；F1 try/catch 在边界件内置——异常=
+        // historyFault 锁，删除事实与双播照常）
+        plan.run?.()
         if (fileStore !== undefined && papers.countBySha256(paper.sha256) === 0) {
           try {
             await fileStore.moveToTrash(paper.file_ref)

@@ -84,6 +84,7 @@ import {
 } from './snapshot/import-snapshot.service'
 import { createFigureStoreService } from './figure-store.service'
 import { createFigureTaskService, type FigureTaskService } from './figure-tasks.service'
+import type { HistoryDeletePort } from './history/history-delete-boundary'
 
 export interface HttpFns {
   fetchJson: (url: string, schema: z.ZodType) => Promise<unknown>
@@ -122,6 +123,9 @@ export interface ServiceDeps {
   zcodeBaseDir: string
   /** AI-10 技能模板源（resolveTemplateDir 产物——bootstrap 注入） */
   templateDir: string
+  /** W7a 删除历史边界口（仅隔离课题历史构建由 bootstrap 注入——常规根零创建
+   *  零 prepare 零通知；可选缺省=删除入口零清除接线） */
+  historyDelete?: HistoryDeletePort
 }
 
 export interface EnrichServiceShape {
@@ -212,7 +216,9 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
     sendLineageChanged: deps.sendLineageChanged ?? (() => undefined),
     fileStore: deps.fileStore,
     importGate: deps.importGate,
-    figureAssets: figureStore
+    figureAssets: figureStore,
+    // [W7a] 可选删除历史端口（隔离构建专用——常规根 undefined=零接线）
+    historyDelete: deps.historyDelete
   }
   const corpusExport = createCorpusExportService({
     repos: deps.repos,

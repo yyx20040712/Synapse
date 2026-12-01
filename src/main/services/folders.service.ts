@@ -32,6 +32,7 @@ import type { Repos } from '../db/repos'
 import { lineTypeNamesKey } from '../db/repos/lineage.repo'
 import type { ImportGate } from '../import-gate'
 import { DomainError } from './shared/domain-error'
+import type { HistoryDeletePort } from './history/history-delete-boundary'
 import type { FigureAssetsCleanup, PaperFileTrash } from './library.service'
 
 /** 域错误载体（基类一行继承=F-DEDUP-01 单源） */
@@ -66,6 +67,9 @@ export interface FoldersServiceDeps {
   /** [F-IMPORTGATE-01 INV-133] import↔delete 互斥 gate（可选缺省=旧单测装配
    *  兼容（无互斥面），生产装配恒真值——services/index folderDeps 注入） */
   importGate?: ImportGate
+  /** W7a 删除历史边界口（可选缺省=常规根/旧单测装配零接线零清除——同
+   *  library.service 注入面纪律：服务不触碰 repo/SQL） */
+  historyDelete?: HistoryDeletePort
 }
 
 export function createFoldersService(deps: FoldersServiceDeps): ApiHandlers['folders'] {
@@ -138,19 +142,47 @@ export function createFoldersService(deps: FoldersServiceDeps): ApiHandlers['fol
       // 路径行为与现状逐位一致）
       let refs: Array<{ sha256: string; fileRef: string }> = []
       let paperIds: string[] = []
+      // [W7a] 冻结集回调槽（对象属性载体——事务闭包内赋值不被 TS 收窄）
+      const plan: { run: (() => void) | null } = { run: null }
+      // [W7a 返工 F2] 删除核验=仅隔离档（historyDelete 接线在场）：常规根行为
+      // 逐位不变；隔离档在事务内核对删除返回值与可验证冻结足迹后态。
+      const verifyDelete = deps.historyDelete !== undefined
+      const verifyFailed = (what: string): void => {
+        throw new FoldersDomainError('CONFLICT', `删除结果核验失败（${what}），本次删除已整体回滚`)
+      }
       deps.importGate?.enter('delete')
       try {
         deps.repos.withTransaction(() => {
+          // [W7a] 冻结集=事务内第一条 DELETE 前的实读（逐篇 P 路＋主题节点＋
+          // 域标签挂接＋悬浮笔记＋graph meta＋边——边界件纯读转换）
+          plan.run = deps.historyDelete?.onFolderDelete(req.id) ?? null
           refs = deps.repos.papers.listFileRefsByFolder(req.id)
           paperIds = deps.repos.papers.listIdsByFolder(req.id)
           for (const id of paperIds) {
-            deps.repos.papers.remove(id)
+            const removedPaper = deps.repos.papers.remove(id)
+            // [W7a 返工 F2] Q4 结果核验：隔离档逐篇 remove 必须 true——零变化
+            // 即抛错回滚（evict/双播/IPC 成功路径全部不达）
+            if (verifyDelete && removedPaper !== true) verifyFailed(`文献 ${id}`)
           }
-          folders.remove(req.id)
+          const removedRoot = folders.remove(req.id)
+          // [W7a 返工 F2] 夹根 changes 必须=1；根行与域内可精确核对的足迹行
+          // （图节点/悬浮笔记）必须确已消失——任一不满足=假成功，抛错回滚：
+          // 零清史零双播零 evict（夹仍在而历史被清的审核反例在此拦截）
+          if (verifyDelete && removedRoot !== 1) verifyFailed('夹根')
+          if (verifyDelete) {
+            if (folders.findById(req.id) !== null) verifyFailed('夹根足迹')
+            if (deps.repos.lineage.listGraph().nodes.some((node) => node.folderId === req.id)) {
+              verifyFailed('域内图节点足迹')
+            }
+            if (deps.repos.floatingNotes.listByFolder(req.id).length > 0) verifyFailed('域内悬浮笔记足迹')
+          }
           // [B4 L1 D2 §5.4] 同事务清理该夹 keyed 色行名 meta 行（无孤儿残留；
           // 删事件随卷携带——对端经 graph_meta 删事件与 collections 派生清理双路闭合）
           deps.repos.lineage.removeMeta(lineTypeNamesKey(req.id))
         })
+        // [W7a] 最外层成功返回→无 await 立即 evict（逐 sha count/moveToTrash 与
+        // figureAssets 循环、gate.exit 之前；F1 try/catch 在边界件内置）
+        plan.run?.()
         if (deps.fileStore !== undefined) {
           const seen = new Set<string>()
           for (const r of refs) {

@@ -42,16 +42,22 @@ import {
 import { openDatabase } from './db/connection'
 import { migrate } from './db/migrate'
 import { createRepos } from './db/repos'
+import { createHistoryDeleteFootprintRepo } from './db/repos/history-delete-footprint.repo'
 import { createFileStore } from './services/import_/file-store'
 import { createServices } from './services'
 import { readThemeSync } from './services/settings.service'
+import {
+  createHistoryDeletePort,
+  type HistoryDeleteEvictBinding
+} from './services/history/history-delete-boundary'
 import { HISTORY_ISOLATION_BUILD } from '../shared/history/isolation-build'
 import { parseUndoRollout } from '../shared/undo-rollout'
 import { createLineageTopicAdapter } from './services/history/lineage-topic-adapter'
 import { createReaderTopicAdapter } from './services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from './services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from './services/history/topic-history-coordinator'
-import { registerTopicHistoryIsolationIpc } from './ipc/topic-isolation'
+import { createTopicScopeBoundaryService } from './services/history/topic-scope-boundary'
+import { registerTopicHistoryIsolationIpc, sendTopicHistoryEvicted } from './ipc/topic-isolation'
 import { runStartupRecovery } from './services/ai/ai-recovery'
 import { AI_SENSOR_DIR_NAME } from './services/ai_sensor/ai-sensor.service'
 import { resolveTemplateDir } from './services/ai_sensor/zcode-link.service'
@@ -147,6 +153,24 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
   const isolationHistoryEnabled =
     Boolean(override) && !app.isPackaged && HISTORY_ISOLATION_BUILD && undoRollout.rollout !== 'off'
 
+  // [W7a] 删除入口清除接线（仅隔离档）：惰性 coordinator binding——首装 services
+  // 先于下方 coordinator 创建，闭包直引下方 let/const（TDZ 不可能触发：删除 IPC
+  // 必然晚于 registerIpc 到达）。F1 historyFault 锁=进程级终态：evict 抛错后隔离
+  // submit 一律拒绝（关闭该隔离全局接线——禁受影响动作），删除事实与双播照常。
+  let topicHistoryFault = false
+  const historyDeleteTarget: HistoryDeleteEvictBinding | null = isolationHistoryEnabled
+    ? {
+        currentGeneration: () => topicHistoryGeneration,
+        evict: (generation, cause) => {
+          if (topicHistoryFault) return undefined
+          return topicHistoryCoordinator?.evict(generation, cause)
+        },
+        markHistoryFault: () => {
+          topicHistoryFault = true
+        }
+      }
+    : null
+
   // ── 数据层容器（课题级可重建；与库无关项=闭包外参——票面 P1）──
   const container = createDataLayerContainer({
     assemble: async (dataDir) => {
@@ -164,10 +188,17 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
       // 缺席才生成、在场永不覆写；同闭包单路径覆盖默认库首装+课题切换）
       repos.snapshot.ensureSyncKey()
       const fileStore = createFileStore(filesDir)
+      // [W7a] 隔离档为当次 assemble 的同一 db 装删除足迹 repo（常规根零创建零
+      // prepare）；惰性 binding 见上方 historyDeleteTarget
+      const historyDeletePort =
+        isolationHistoryEnabled && historyDeleteTarget !== null
+          ? createHistoryDeletePort(createHistoryDeleteFootprintRepo(db), historyDeleteTarget)
+          : undefined
       const services = createServices({
         repos,
         fileStore,
         importGate,
+        historyDelete: historyDeletePort,
         currentWorkspaceId: () => currentWorkspaceId,
         contactEmail: () => contactEmail,
         sendProgress: (e) => {
@@ -220,7 +251,13 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
           ['lineage', createLineageTopicAdapter({ repos: container.repos, currentWorkspaceId: () => currentWorkspaceId })]
         ]),
         withTransaction: <T>(fn: () => T): T => container.repos.withTransaction(fn),
-        reconcileJudge: createReaderTextReconcileJudge()
+        reconcileJudge: createReaderTextReconcileJudge(),
+        // G 投影缺口：清除同步段登记后的单向事件出口（IPC 单口，无请求响应）
+        onEvicted: sendTopicHistoryEvicted,
+        // [W7a/F1→W7 返工 F3] historyFault 锁在协调器内三面闭合：入口未登记拒
+        // 绝、领域执行面/事务准入复核（已入队未提交登记拒绝终态零 SQL）、已提
+        // 交账本同号核对不受锁影响——原 gate 包装件（只拦新 submit）删除。
+        isHistoryFaulted: () => topicHistoryFault
       })
     : null
   let topicHistoryGeneration: string | null = null
@@ -293,12 +330,31 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
   registerIpc(ipcHandlers)
   if (topicHistoryCoordinator !== null) {
     registerTopicHistoryIsolationIpc({
+      // [W7 返工 F3] historyFault 锁在协调器内复核（入口/执行面/事务准入）——
+      // IPC 直连协调器本体，不再包 gate 包装件
       coordinator: topicHistoryCoordinator,
       workspaceId: () => currentWorkspaceId,
       generation: () => {
         if (topicHistoryGeneration === null) throw new Error('课题历史会话未绑定')
         return topicHistoryGeneration
-      }
+      },
+      // [W7d/R3] 关页作用域边界（单相协议）：store 移除后 renderer 幂等提交；
+      // evict 沿 F1 同型 fault 门（异常置进程级锁，零清除），常规根零装配零通道
+      scopeBoundary: createTopicScopeBoundaryService({
+        isGenerationActive: (generationValue) =>
+          topicHistoryCoordinator.getSnapshot(generationValue).status === 'active',
+        currentWorkspaceId: () => currentWorkspaceId,
+        isHistoryFaulted: () => topicHistoryFault,
+        evict: (generationValue, cause) => {
+          if (topicHistoryFault) {
+            return { status: 'stale', removedPastUnitIds: [], removedFutureUnitIds: [], removedGrantIds: [], version: 0 }
+          }
+          return topicHistoryCoordinator.evict(generationValue, cause)
+        },
+        markHistoryFault: () => {
+          topicHistoryFault = true
+        }
+      }).apply
     })
   }
   applyCsp(session.defaultSession)
