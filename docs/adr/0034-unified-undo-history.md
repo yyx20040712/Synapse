@@ -167,6 +167,50 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     档，常规 B8 档保存成功保留原收尾（清选区/自绘层/签名缓存，派发后 Esc 不豁
     免——REV6-2）。和解已提交但响应丢失时按同号核账补齐终态。
 
+8. W6 三类用户切换定稿门（形态 A）。单一判定点 `topicSwitchGateVerdict`
+   （`src/renderer/app/topic-finalize/switch-gate.ts`）：常规构建与显式
+   `off` 在此单点短路 pass=零门装配（不依赖调用方判档）；隔离档第零级
+   空课题豁免——当前课题无可定稿对象（`topic-work-empty.hasNoFinalizableWork`：
+   reader tab、总评待写、脉络会话、悬浮笔记草稿、在途历史意图五类全空，
+   其中脉络会话按**可定稿内容与待写承载**判〔启动期物化的零内容 `__main__`
+   会话不算〕，且 W1 投影两侧零有效单元）时直接 pass、不要求凭证；此后
+   flight 在途=busy、定稿凭证失配或缺失=blocked（第零级→busy→blocked
+   优先序；W1 past 或 future 任一单侧非空即不豁免）。三类用户
+   挂点各自薄守卫一行：库页选夹与去文献库共用
+   `blockFolderScopeSwitchUnlessFinalized`（值级键 `sameFolderScope` 同值
+   豁免——同夹重选原语义零触）；右键进图=组合预检
+   `blockLineageOpenUnlessFinalized`（本次导航终态两维：目标图≠当前活动
+   图 ∨ folderScope 值级将变，任一变化＝**进入门判定**——非无条件拦，仅
+   verdict=busy 或 blocked 才拦，常规档、第零级空课题豁免命中、有效凭证
+   放行均照常；同图且同夹沿原语义豁免——纯值级键会漏拦同夹异图换图）；
+   图页 picker 与挂载效应共用
+   `blockGraphSwitchUnlessFinalized`（同图重选豁免、同图挂载短路保持其
+   前；恢复载入后异图首次挂载同按门拦——被拦留在恢复图，定稿入口同页可
+   达）；课题卡与新建即切经 `workspace.store.switchTo` 的可选 `gate`
+   注入（幂等之后、dirty 确认之前；被拦返回 false 零副作用零 IPC）。文案
+   三常量（wrapper 各持本面、toast kind=info，不做文案参数穿透）：
+   W6a/W6c=「请先到脉络图定稿课题，再切换」、W6b=「请先定稿课题，再切
+   换」、busy 三面共用「定稿进行中，请稍候」。内部收口不消费门：删夹回
+   退、folders.changed 选中夹消失回退、reconcile fallbackToMain、
+   applyRecoverySession 恢复载入、open-lineage/open-library 总线消费。
+   W6c 清史时机（形态 A——单一入口、档位判定在内部）：`prepareWorkspaceSwitch`
+   签名与注入面零变，内部按 `!topicHistoryIsolationActive()` 判档——
+   B8/off 档清史仍在 prepare 内（原行为逐位不变），隔离档跳过清史；
+   release 保持 prepare 成功后、switch IPC 前的现位（onConfirmed 链零改
+   动）；清史（reader close+registry resetWorkspace）迁出为导出函数
+   `clearAllMemoryHistoryForSwitch`，由 ViewHost 仅在隔离档经
+   `switchTo` 的可选 `afterSwitch` 注入，在 switch 成功后、reload 前同
+   步执行；store 层以 try/finally 保证 reload 必达（afterSwitch 抛错不
+   得使 renderer 滞留旧课题）。失败窗三段边界：拒绝窗（busy/
+   importInFlight/NOT_FOUND[W 态]/confirm 取消/prepare false/门拦）零库
+   副作用可重试；半程窗（assembleInto 抛=旧库句柄已关、指针已写、main
+   代际未换，按档分写：隔离档清史未执行〔afterSwitch 仅成功路径〕→历史
+   保留——历史保留≠库连接保留；B8/off 档 prepare 内已清史→历史不保留；
+   两档均不保证旧库句柄可用，不新增回滚机制）；成功
+   窗 reload 后旧代随 main newSession 换代失效；再次切换仍经同门——当前
+   课题无可定稿对象（第零级豁免）时直接放行，否则须先定稿。W5r1 互斥（topicFinalizeBusy 拒并发＋
+   prepareInFlight 包装）留在 prepare 外层包住两档。
+
 ## 生命周期
 
 - 新建或空栈只读不建 scope；noop 不新增历史边界。
@@ -188,7 +232,10 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 - reader 关 tab 真正 close 后清本篇历史并换代；重开从空栈开始。
 - 恢复副本实际载入只替换目标 folder，换代并清该 folder 历史；其他 folder
   不动。移动和实际应用快照不清三域历史，旧项由事务内预期端态裁决。
-- 课题切换、退出或重启后内存历史消亡。崩溃后不恢复历史。
+- 课题切换：B8/off 档清史仍在切换准备段内（原序=prepare 清史→release→
+  switch→reload）；隔离档（W6 形态 A）清史移到 switch 成功后、reload 前
+  （afterSwitch 注入），失败窗（确认取消/准备失败/switch 抛错/门拦）零失
+  效动作、可重试。课题切换、退出或重启后内存历史消亡。崩溃后不恢复历史。
 - 删除成功后清除触及实体的历史项。设置页发现未定稿或待写时，在打开
   快照文件对话框前停止本次导入并提示先定稿。用户定稿后重新发起导入。
   文献移动的前置保存门由 F-STRUCTGATE-01 跟踪。

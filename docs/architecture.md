@@ -278,6 +278,34 @@ flush-only 段单源=`reader-finalize-port`（finalizeTab 重构复用，逐篇�
 `.lg-toolbar-shell` 槽内独立只读结果行承载定稿终态呈现（零写 lineage store
 三字段）；常规构建不注册命令、无 W5 文案。
 
+切换定稿门（W6，形态 A）只随隔离档装配：三类用户切换共用单一判定点
+`topicSwitchGateVerdict`（`src/renderer/app/topic-finalize/switch-gate.ts`，
+纯同步谓词）——常规构建与显式 off 在此单点短路（零门装配、原行为零变化）；
+隔离档第零级空课题豁免（`topic-work-empty.hasNoFinalizableWork`：reader
+tab/总评待写/脉络会话〔按可定稿内容与待写承载判——启动期物化零内容
+`__main__` 会话不算〕/悬浮笔记草稿/在途历史意图五类全空 ∧ W1 投影两侧零
+有效单元→直接 pass 不要求凭证）；此后 flight 在途=busy、凭证失配/缺失=
+blocked（第零级→busy→blocked 优先序）。挂点三面各一行守卫：库页选夹/去文
+献库共用 folderScope 值级键守卫（同值豁免=同夹重选原语义零触）；右键进图=
+组合预检（本次导航终态两维：目标图≠当前活动图 ∨ folderScope 值级将变，
+任一变化＝进入门判定——非无条件拦，仅 verdict=busy 或 blocked 才拦，常规
+档、第零级豁免命中、有效凭证放行均照常；同图且同夹沿原语义豁免）；图页 picker 与挂载效应共用图键守卫（同图重选豁免、
+同图挂载短路保持其前；恢复载入后异图首次挂载同按门拦——被拦留在恢复图，定
+稿入口同页可达）；课题卡与新建即切经 `workspace.store.switchTo` 可选 `gate`
+注入（幂等之后、dirty 确认之前；被拦返回 false 零副作用）。文案三常量由各
+wrapper 自持（kind=info，不做参数穿透）；内部收口不消费门：删夹回退、
+folders.changed 选中夹消失回退、reconcile fallbackToMain、
+applyRecoverySession 恢复载入、open-lineage/open-library 总线消费。W6c 清史
+时机：`prepareWorkspaceSwitch` 单一入口内部判档（B8/off 档清史原位=原行为
+逐位不变；隔离档跳过），release 保持 prepare 成功后、switch IPC 前的现位；
+清史两行迁出为 `clearAllMemoryHistoryForSwitch`，ViewHost 仅在隔离档经
+`switchTo` 可选 `afterSwitch` 注入，于 switch 成功后、reload 前执行（store
+层 try/finally 保证 reload 必达）。失败窗三段边界：拒绝窗零库副作用可重试；
+半程窗（assembleInto 抛）按档分写：隔离档清史未执行〔afterSwitch 仅成功
+路径〕→历史保留（历史保留≠库连接保留）；B8/off 档 prepare 内已清史→历史
+不保留；两档均不保证旧库句柄可用（不新增回滚机制）；成功窗
+reload 后旧代随 main newSession 换代失效；再次切换仍经同门——当前课题无可定稿对象（第零级豁免）时直接放行，否则须先定稿。
+
 ### 3.5 域结构速览
 
 **lineage（发展脉络图，第四视图）**
