@@ -4,9 +4,11 @@
  * 保存槽兄弟位与壳内结果行；常规构建运行时判定不渲染、无 W5 文案）。
  *
  * ── 行为层 ──
- * - LineageFinalizeButton：显字「定稿课题」的独立薄按钮（主控裁决 1——不借用
- *   LineageSaveButton 四态、不写 store）。title/aria 同源携带 accessible 说明
- *   「定稿成功后清空本课题的全局撤销和重做」。可用性=隔离会话可执行且非本课
+ * - LineageFinalizeButton：图标钮（用户裁决 2026-12-01——定稿入口只留图形，
+ *   汉字进悬浮说明；「定稿课题」以 sr-only 文本＋title/aria 承载）。独立薄
+ *   按钮（主控裁决 1——不借用 LineageSaveButton 四态、不写 store）。title/aria
+ *   同源携带 accessible 说明「定稿成功后清空本课题的全局撤销和重做」。
+ *   可用性=隔离会话可执行且非本课
  *   题 flight/明确冻结（quit closing gate）；**不依赖当前图 ready/Q/U/tab、不以
  *   两侧都空为禁用条件**（计划 W5b 表——数据已自动写入、仅他篇有修改、仅
  *   future 有记录或只剩已移出栈的 W4 锚都能定稿）。busy=在途 flight 禁用。
@@ -25,6 +27,7 @@ import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { runTopicGlobalFinalize } from '../../app/topic-finalize/finalize-coordinator'
 import { useTopicFinalizeView } from '../../app/topic-finalize/result-store'
 import { topicHistoryIsolationActive } from '../../shared/history/topic-history-client'
+import { ICON_CHECK } from '../../shared/icons'
 import { keepNativeButtonSpace } from '../../shared/ui/native-button-keys'
 
 /** 定稿钮恒定名称（title 与 aria-label 同源单值；清双侧说明=accessible
@@ -53,8 +56,8 @@ export function LineageFinalizeButton(): JSX.Element | null {
           void runTopicGlobalFinalize()
         }}
       >
-        {busy ? <span className="spinner" aria-label="定稿中" /> : null}
-        <span>定稿课题</span>
+        {busy ? <span className="spinner" aria-label="定稿中" /> : ICON_CHECK}
+        <span className="sr-only">定稿课题</span>
       </button>
       <span id={FINALIZE_DESC_ID} className="sr-only">{FINALIZE_DESC}</span>
     </>

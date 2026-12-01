@@ -120,16 +120,19 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     expect(bothSides.future).toEqual(['annotation-create'])
     expect(bothSides.version).toBe(3)
 
-    // W5b 范围实字：reader 保存钮=「定稿本篇」（可见实字，非 sr-only）
+    // W5b 范围标明（用户裁决 2026-12-01 翻案）：reader 保存钮=图标钮，
+    // 「定稿本篇」只以 title+sr-only 承载（无可见实字）
     const readerSave = win.getByTestId('reader-toolbar-save')
     await expect(readerSave).toHaveAttribute('title', '定稿本篇', { timeout: 5_000 })
     expect(await readerSave.textContent()).toContain('定稿本篇')
+    await expect(readerSave.locator('span.sr-only')).toHaveText('定稿本篇')
 
-    // 去脉络：定稿课题钮可见+说明可发现（清双侧说明）
+    // 去脉络：定稿课题钮（图标钮）可见+说明可发现（清双侧说明）
     await win.getByRole('button', { name: '脉络' }).click()
     const finalizeButton = win.getByTestId('lineage-finalize-btn')
     await expect(finalizeButton).toBeVisible({ timeout: 10_000 })
     expect(await finalizeButton.textContent()).toContain('定稿课题')
+    await expect(finalizeButton.locator('span.sr-only')).toHaveText('定稿课题')
     // 清双侧说明=accessible description（aria-describedby 指向的说明可发现）
     const descId = await finalizeButton.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()

@@ -56,8 +56,10 @@ export function SaveStateButton(props: {
   className?: string
   /** [B6] 显式命令门优先；未传时沿用四态视图禁用——显示态仍由 state 单源 */
   disabled?: boolean
-  /** [W5b] 可见实字覆盖（裁决 10：隔离档传「定稿本篇」标明范围；常规构建
-   *  不传——四态语义与图标不变）。覆盖时 title/aria-label/文本同源替换。 */
+  /** [W5b] 范围标明覆盖（裁决 10 立面修订·用户裁决 2026-12-01：隔离档传
+   *  「定稿本篇」只改 title/aria-label 与 sr-only 态语——按钮可见面恒纯图标
+   *  （含 failed 态：可见「重试」也退 sr-only），定稿入口不显示可见汉字；
+   *  常规构建不传——四态语义与图标不变）。 */
   labelOverride?: string
   onClick(): void
 }): JSX.Element {
@@ -83,7 +85,11 @@ export function SaveStateButton(props: {
         </span>
       )}
       {!view.spinner && ICONS[view.icon]}
-      <span className={props.labelOverride !== undefined || view.visibleText ? '' : 'sr-only'}>
+      <span
+        className={
+          view.visibleText && props.labelOverride === undefined ? '' : 'sr-only'
+        }
+      >
         {props.labelOverride ?? view.text}
       </span>
     </button>

@@ -228,10 +228,16 @@ function renderPopups(editing: Annotation): ReturnType<typeof vi.fn> {
   return setEditingSpy
 }
 
-/** 单钮渲染（纯组件四态断言用） */
-function mountButton(state: 'dirty' | 'saving' | 'saved' | 'failed', onClick: () => void): HTMLButtonElement {
+/** 单钮渲染（纯组件四态断言用；labelOverride=W5b 隔离档覆盖语形态） */
+function mountButton(
+  state: 'dirty' | 'saving' | 'saved' | 'failed',
+  onClick: () => void,
+  labelOverride?: string
+): HTMLButtonElement {
   act(() => {
-    root!.render(<SaveStateButton state={state} onClick={onClick} />)
+    root!.render(
+      <SaveStateButton state={state} labelOverride={labelOverride} onClick={onClick} />
+    )
   })
   const btn = host!.querySelector('button')
   expect(btn).not.toBeNull()
@@ -338,6 +344,16 @@ describe('F-VISFB-13 ② SaveStateButton 组件 —— 四态图标与 disabled 
     expect(btn.textContent).toBe('重试')
     expect(btn.className).toContain('syn-btn-danger')
     expect(btn.getAttribute('aria-label')).toBe('重试——上次保存失败')
+  })
+
+  it('labelOverride（W5b 隔离档定稿入口）恒纯图标：failed 态可见「重试」位也退 sr-only，title/aria 为覆盖语', () => {
+    // 用户裁决 2026-12-01：定稿入口不显示可见汉字——覆盖语只入 title/aria 与 sr-only
+    const btn = mountButton('failed', () => undefined, '定稿本篇')
+    expect(btn.querySelector('svg')).not.toBeNull()
+    expect(stateTextSpan(btn, '定稿本篇').classList.contains('sr-only')).toBe(true)
+    expect(btn.textContent).toBe('定稿本篇')
+    expect(btn.getAttribute('title')).toBe('定稿本篇')
+    expect(btn.getAttribute('aria-label')).toBe('定稿本篇')
   })
 
   it('disabled 不可操作：saving/saved 态 .click() 零触发；dirty 态 .click() 触发一次', () => {

@@ -120,11 +120,13 @@ function ShortcutHost(): JSX.Element {
 }
 
 describe('W5b 隔离档入口', () => {
-  it('「定稿课题」按钮渲染实字与说明；点击恰一次 finalize IPC；busy 期禁用', async () => {
+  it('「定稿课题」按钮以图标+sr-only 承载文字与说明；点击恰一次 finalize IPC；busy 期禁用', async () => {
     await render(<LineageFinalizeButton />)
     const button = host!.querySelector('[data-testid="lineage-finalize-btn"]')
     expect(button).not.toBeNull()
     expect(button!.textContent).toContain('定稿课题')
+    // 用户裁决 2026-12-01：定稿入口只留图形——文字仅 sr-only，无可见实字 span
+    expect(button!.querySelector('span.sr-only')?.textContent).toBe('定稿课题')
     const descId = button!.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
     expect(document.getElementById(descId!)?.textContent).toContain('清空本课题的全局撤销和重做')
@@ -166,7 +168,7 @@ describe('W5b 隔离档入口', () => {
     textarea.remove()
   })
 
-  it('reader「定稿本篇」实字仅在隔离档出现且命令仍为本篇保存', async () => {
+  it('reader「定稿本篇」仅在隔离档以 title+sr-only 承载且命令仍为本篇保存', async () => {
     useReaderStore.setState({
       tabs: { 'p-1': makeTab('p-1', { status: 'ready' }) },
       order: ['p-1'],
@@ -177,6 +179,7 @@ describe('W5b 隔离档入口', () => {
     expect(button).not.toBeNull()
     expect(button!.getAttribute('title')).toBe('定稿本篇')
     expect(button!.textContent).toContain('定稿本篇')
+    expect(button!.querySelector('span.sr-only')?.textContent).toBe('定稿本篇')
   })
 })
 
