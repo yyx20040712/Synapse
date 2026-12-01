@@ -1,0 +1,414 @@
+// @vitest-environment jsdom
+/**
+ * [F-UNDOHIST-02 W6 切片 G] switch-gate 隔离档矩阵（复审条件 C1——本文件锁
+ * HISTORY_ISOLATION_BUILD=true＋桥桩＋backend=reader 三要素；常规档矩阵在
+ * switch-gate.test.ts，文件级 vi.mock 一文件一档位）。
+ *
+ * 锁面（计划 §1 验收）：无凭证→blocked；定稿 flight 在途→busy（真实 flight——
+ * hooks.deferReaderTabFlush，非 mock 注入）；凭证+向量匹配→pass；定稿成功后
+ * 新编辑（editRevision 前进/实例换代/新增 tab/投影版本前进）→blocked；
+ * 三 wrapper 文案逐字断言（W6b 与 W6a 文案差别）与值级豁免（隔离档零 toast）。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
+import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
+makeApiStub({})
+import { makeTab } from '../../utils/factories'
+
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { registerTopicFinalizeIntent } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
+import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import {
+  configureReaderHistoryBackend,
+  setReaderHistoryWorkspaceId
+} from '../../../src/renderer/shared/history/reader-history-backend'
+import {
+  topicHistoryResponseSchema,
+  topicHistorySnapshotSchema
+} from '../../../src/shared/history/topic-isolation-surface'
+import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
+import {
+  peekTopicHistorySession,
+  resetTopicHistoryClientForTests
+} from '../../../src/renderer/shared/history/topic-history-client'
+import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
+import {
+  installW5FinalizeTestHooks,
+  resetTopicFinalizeCoordinatorForTests,
+  runTopicGlobalFinalize
+} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import {
+  TOPIC_SWITCH_FINALIZE_BUSY,
+  TOPIC_SWITCH_FINALIZE_REQUIRED,
+  TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH,
+  blockFolderScopeSwitchUnlessFinalized,
+  blockGraphSwitchUnlessFinalized,
+  blockTopicSwitchUnlessFinalized,
+  topicSwitchGateVerdict
+} from '../../../src/renderer/app/topic-finalize/switch-gate'
+
+const generation = 'w6-switch-gate:1'
+let submittedRequests: Array<{ generation: string; request: TopicHistoryRequest }> = []
+let bridgeVersion = 0
+
+function snapshotOf(version: number) {
+  return topicHistorySnapshotSchema.parse({
+    status: 'active', generation, version, past: [], future: [],
+    currentGeneration: generation, currentVersion: version
+  })
+}
+
+function committedResponse(req: { request: TopicHistoryRequest }, committedVersion: number) {
+  return topicHistoryResponseSchema.parse({
+    generation, requestId: req.request.requestId, status: 'committed', committedVersion,
+    currentGeneration: generation, currentVersion: committedVersion
+  })
+}
+
+function installBridge(): void {
+  bridgeVersion = 0
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
+    submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
+      submittedRequests.push(req)
+      bridgeVersion += 1
+      return { ok: true as const, data: committedResponse(req, bridgeVersion) }
+    },
+    snapshot: async () => ({ ok: true as const, data: snapshotOf(bridgeVersion) }),
+    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
+    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
+  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+}
+
+function seedReaderTab(paperId: string): void {
+  useReaderStore.setState((s) => ({
+    tabs: { ...s.tabs, [paperId]: makeTab(paperId, { instanceId: 'i1', editRevision: 0, unfinalized: true } as never) },
+    order: [...s.order, paperId],
+    activeId: paperId
+  }))
+}
+
+/** 真实定稿成功（建立凭证）——隔离档唯一凭证来源=runTopicGlobalFinalize 单飞 */
+async function finalizeSuccessfully(): Promise<void> {
+  const outcome = await runTopicGlobalFinalize()
+  expect(outcome.outcome).toBe('success')
+}
+
+type W5Hooks = { deferReaderTabFlush(id: string): { release(): void } }
+function w5Hooks(): W5Hooks {
+  const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: W5Hooks }).__synapseW5FinalizeTestHooks
+  if (hooks === undefined) throw new Error('W5 失败注入钩子缺失（隔离档应装配）')
+  return hooks
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  submittedRequests = []
+  resetTabLanes()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  useNotesStore.getState().resetEditStateForTests()
+  resetLineageSessionsForTests()
+  setNoteDraftPending(false)
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeIntentsForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('default')
+  installBridge()
+  installW5FinalizeTestHooks()
+  toastStoreSpy.mockClear()
+})
+
+afterEach(() => {
+  resetLineageSessionsForTests()
+  setNoteDraftPending(false)
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeIntentsForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  configureReaderHistoryBackend('off')
+  delete window.apiHistoryIsolation
+  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
+})
+
+describe('W6 隔离档 verdict 矩阵', () => {
+  it('无凭证（隔离档 mock=true 但未定稿——课题有 reader tab 参与者非空）：blocked——blockTopicSwitch 守卫 true+W6a/W6c 文案 toast', () => {
+    // 裁决 13：blocked 判定前提=课题有可定稿对象（空课题走第零级豁免直 pass）
+    seedReaderTab('p-blk0')
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
+  })
+
+  it('定稿 flight 在途（真实 flight——deferReaderTabFlush）：verdict=busy+busy 文案', async () => {
+    seedReaderTab('p-busy')
+    const gate = w5Hooks().deferReaderTabFlush('p-busy')
+    const flight = runTopicGlobalFinalize()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(topicSwitchGateVerdict()).toBe('busy')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
+    gate.release()
+    expect((await flight).outcome).toBe('success')
+  })
+
+  it('凭证+向量匹配（真实定稿成功）：verdict=pass、守卫 false 零 toast', async () => {
+    seedReaderTab('p-ok')
+    await finalizeSuccessfully()
+    expect(topicSwitchGateVerdict()).toBe('pass')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(false)
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+  })
+
+  it('定稿成功后 editRevision 前进（新编辑未定稿）：blocked', async () => {
+    seedReaderTab('p-edit')
+    await finalizeSuccessfully()
+    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-edit': { ...s.tabs['p-edit']!, editRevision: 1, unfinalized: true } as never } }))
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+  })
+
+  it('定稿成功后实例换代（instanceId 变）：blocked', async () => {
+    seedReaderTab('p-inst')
+    await finalizeSuccessfully()
+    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-inst': { ...s.tabs['p-inst']!, instanceId: 'i2' } as never } }))
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+  })
+
+  it('定稿成功后新增 tab（捕获无此篇）：blocked', async () => {
+    seedReaderTab('p-base')
+    await finalizeSuccessfully()
+    seedReaderTab('p-new')
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+  })
+
+  it('定稿成功后投影版本前进（后续 W1 正向提交经桥观察）：blocked', async () => {
+    seedReaderTab('p-fwd')
+    await finalizeSuccessfully()
+    const bridge = window.apiHistoryIsolation!
+    const forwardRequest: TopicHistoryRequest = {
+      requestId: 2,
+      unit: {
+        unitId: 'fwd-w6', domain: 'reader', scopeId: ['p-fwd'], command: 'annotation-create',
+        forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-fwd', input: {} },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+      }
+    }
+    const { observeAndRefresh, peekTopicHistorySession } = await import(
+      '../../../src/renderer/shared/history/topic-history-client'
+    )
+    const session = peekTopicHistorySession()
+    if (session === null) throw new Error('会话未绑定')
+    const submitted = await bridge.submit({ generation, request: forwardRequest })
+    if (!submitted.ok) throw new Error('正向提交失败')
+    const response = topicHistoryResponseSchema.parse(submitted.data)
+    await observeAndRefresh(session, response)
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+  })
+})
+
+describe('W6 隔离档 wrapper 文案与值级豁免（裁决书已决 3/4——不做文案参数穿透）', () => {
+  it('W6a wrapper（异 folderScope）：toast=W6a 文案；同 folderScope 豁免 false 零 toast', async () => {
+    seedReaderTab('p-w6a')
+    // 异值被拦（无凭证）：W6a 文案
+    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
+    // 同值豁免（隔离档零 toast——F3 豁免证词用隔离档用例）
+    toastStoreSpy.mockClear()
+    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, { kind: 'folder', folderId: 'f-1' })).toBe(false)
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+  })
+
+  it('W6b wrapper（异图 id）：toast=W6b 文案（与 W6a 文案逐字有别）；同 id 豁免 false 零 toast', () => {
+    // 裁决 13：blocked 前提=课题非空（空课题走第零级豁免）
+    seedReaderTab('p-w6b')
+    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith('请先定稿课题，再切换', 'info')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).not.toBe(TOPIC_SWITCH_FINALIZE_REQUIRED)
+    toastStoreSpy.mockClear()
+    expect(blockGraphSwitchUnlessFinalized('f-1', 'f-1')).toBe(false)
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+  })
+
+  it('busy 优先于 blocked（flight 在途时三 wrapper 均出 busy 文案）', async () => {
+    seedReaderTab('p-prio')
+    const gate = w5Hooks().deferReaderTabFlush('p-prio')
+    const flight = runTopicGlobalFinalize()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
+    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)).toBe(true)
+    gate.release()
+    expect((await flight).outcome).toBe('success')
+  })
+
+  it('文案三常量逐字断言（裁决书已决 3）', () => {
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先到脉络图定稿课题，再切换')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).toBe('请先定稿课题，再切换')
+    expect(TOPIC_SWITCH_FINALIZE_BUSY).toBe('定稿进行中，请稍候')
+  })
+})
+
+describe('W6 裁决 13：空课题豁免（verdict 第零级——无任何可定稿对象直接 pass）', () => {
+  it('全空正例：零 reader tab/零总评待写/零脉络会话/零悬浮草稿/零在途意图/W1 两侧零单元→pass（无凭证放行、零 toast）', () => {
+    // beforeEach 缺省=全新空课题形态（桥在场、隔离档激活）
+    expect(topicSwitchGateVerdict()).toBe('pass')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(false)
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)).toBe(false)
+    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(false)
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+  })
+
+  it('五类非空负例各一：任一参与者非空即拦（无凭证 blocked）', () => {
+    // ① reader tab 非空
+    seedReaderTab('p-cls1')
+    expect(topicSwitchGateVerdict(), '①reader tab 非空即拦').toBe('blocked')
+    useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+    // ② 总评写链非空（notes pending）
+    useNotesStore.getState().edit('p-note', { contentMd: '待写总评' })
+    expect(useNotesStore.getState().noteByPaper['p-note']?.pending, '前提：notes pending 在场').toBe(true)
+    expect(topicSwitchGateVerdict(), '②总评写链非空即拦').toBe('blocked')
+    useNotesStore.getState().resetEditStateForTests()
+    // ③ 脉络会话按内容/待写承载判（真机启动物化空 __main__ 不算——头注）：
+    //    空会话不拦（真机常态），有内容/待写/未定稿标记才拦
+    lineageRegistry.ensure('g-cls3-empty')
+    expect(topicSwitchGateVerdict(), '③空物化会话不构成可定稿对象（豁免保持）').toBe('pass')
+    const entry = lineageRegistry.ensure('g-cls3')
+    entry.data.unfinalized = true
+    expect(topicSwitchGateVerdict(), '③U（未定稿标记）非空即拦').toBe('blocked')
+    entry.data.unfinalized = false
+    expect(topicSwitchGateVerdict(), '③U 清除回归豁免').toBe('pass')
+    // ③Q（待写队列）非空即拦（审核 F3——第③类空/内容/Q/F/U 分开锁定）
+    entry.data.queue = [{ kind: 'remove-edge', id: 'e-cls3' }]
+    expect(topicSwitchGateVerdict(), '③Q 非空即拦').toBe('blocked')
+    entry.data.queue = []
+    // ③图内容非空即拦
+    entry.data.nodes = [{
+      id: 'n-cls3', paperId: 'p-cls3', title: '内容节点', year: 2026, month: 1, slot: 0,
+      folderId: 'g-cls3', x: 1, y: 1, createdAt: 't', updatedAt: 't'
+    }]
+    expect(topicSwitchGateVerdict(), '③图内容非空即拦').toBe('blocked')
+    entry.data.nodes = []
+    // ③F（在途写）非空即拦
+    entry.data.inflight = { kind: 'write' as const }
+    expect(topicSwitchGateVerdict(), '③F 非空即拦').toBe('blocked')
+    entry.data.inflight = null
+    expect(topicSwitchGateVerdict(), '③F 清除回归豁免').toBe('pass')
+    resetLineageSessionsForTests()
+    // ④ 悬浮笔记草稿非空
+    setNoteDraftPending(true)
+    expect(topicSwitchGateVerdict(), '④悬浮草稿非空即拦').toBe('blocked')
+    setNoteDraftPending(false)
+    // ⑤ 在途历史意图非空
+    const intent = registerTopicFinalizeIntent({ requestId: 901, generation })
+    expect(topicSwitchGateVerdict(), '⑤在途意图非空即拦').toBe('blocked')
+    intent.settle()
+    expect(topicSwitchGateVerdict(), '意图落定后回归豁免判定').toBe('pass')
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+  })
+
+  it('W1 两侧有有效单元（无凭证）：不豁免——blocked', async () => {
+    // 真实定稿建立凭证后经桥正向提交推进投影 past（W1 两侧非空）→清凭证模拟
+    // 「两侧有单元但无凭证」态——第零级不命中，回落 blocked
+    seedReaderTab('p-w1side')
+    await finalizeSuccessfully()
+    const { observeAndRefresh, peekTopicHistorySession } = await import(
+      '../../../src/renderer/shared/history/topic-history-client'
+    )
+    const bridge = window.apiHistoryIsolation!
+    const forwardRequest: TopicHistoryRequest = {
+      requestId: 2,
+      unit: {
+        unitId: 'fwd-empty', domain: 'reader', scopeId: ['p-w1side'], command: 'annotation-create',
+        forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-w1side', input: {} },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+      }
+    }
+    const session = peekTopicHistorySession()
+    if (session === null) throw new Error('会话未绑定')
+    const submitted = await bridge.submit({ generation, request: forwardRequest })
+    if (!submitted.ok) throw new Error('正向提交失败')
+    await observeAndRefresh(session, topicHistoryResponseSchema.parse(submitted.data))
+    // 新编辑使凭证失配（blocked 径）——但课题非空（tab+W1 past）与豁免无关
+    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-w1side': { ...s.tabs['p-w1side']!, editRevision: 1, unfinalized: true } as never } }))
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+  })
+})
+
+describe('W6 裁决 13/F3：W1 单侧锚（五类全空时任一侧有有效单元不豁免）', () => {
+  /** 绑定 W1 会话（不经定稿——凭证保持缺席；会话绑定后投影可注入单侧单元） */
+  async function bindW1Session(): Promise<void> {
+    const { ensureTopicHistorySession } = await import(
+      '../../../src/renderer/shared/history/topic-history-client'
+    )
+    await ensureTopicHistorySession()
+  }
+
+  /** 向已绑定会话投影注入仅 past / 仅 future 非空的权威快照（单元形状按 surface 合约） */
+  function refreshProjectionSides(pastCount: number, futureCount: number): void {
+    const session = peekTopicHistorySession()
+    if (session === null) throw new Error('W1 会话未绑定')
+    const unit = {
+      unitId: 'w6-w1-side',
+      domain: 'reader' as const,
+      scopeId: ['p-w1side'],
+      command: 'annotation-create',
+      forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-w1side' },
+      inverse: { undo: {}, redo: {} }
+    }
+    session.projection.refresh(
+      topicHistorySnapshotSchema.parse({
+        status: 'active',
+        generation,
+        version: pastCount + futureCount,
+        past: Array.from({ length: pastCount }, (_, i) => ({ ...unit, unitId: `w6-past-${i}` })),
+        future: Array.from({ length: futureCount }, (_, i) => ({ ...unit, unitId: `w6-future-${i}` })),
+        currentGeneration: generation,
+        currentVersion: pastCount + futureCount
+      })
+    )
+  }
+
+  it('五类全空＋W1 仅 past 非空：blocked（零凭证零 toast 前提）', async () => {
+    await bindW1Session()
+    refreshProjectionSides(1, 0)
+    expect(topicSwitchGateVerdict(), 'W1 past 单侧非空不豁免').toBe('blocked')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('五类全空＋W1 仅 future 非空：blocked（零凭证）', async () => {
+    await bindW1Session()
+    refreshProjectionSides(0, 1)
+    expect(topicSwitchGateVerdict(), 'W1 future 单侧非空不豁免').toBe('blocked')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+  })
+})
+
+describe('W6 裁决 14②：保存期间编辑与保存后编辑分开验证（三态各自断言）', () => {
+  it('flight 在途 busy 提示→释放后 changed（保存期间新编辑）→用户重试仍被拦（blocked 文案）', async () => {
+    seedReaderTab('p-tri')
+    const gate = w5Hooks().deferReaderTabFlush('p-tri')
+    const flight = runTopicGlobalFinalize()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    // ① 保存期间（flight 在途）：busy 文案
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
+    // ② 保存期间的新编辑（修订前进）→释放→changed（凭证不建档）
+    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-tri': { ...s.tabs['p-tri']!, editRevision: 1, unfinalized: true } as never } }))
+    gate.release()
+    expect((await flight).outcome).toBe('changed')
+    // ③ 释放后用户重试：仍被拦（blocked 文案——凭证未建立）
+    toastStoreSpy.mockClear()
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+  })
+})

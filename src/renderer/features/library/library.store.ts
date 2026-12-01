@@ -75,8 +75,10 @@ const LIST_LOAD_FAILED = '文献列表加载失败'
 
 /** [F-DBCAMP-01 DB-4 / R1] folderScope 值级相等判别（kind+folderId 两字段——
  *  值级变更检出后清 tagIds：旧域标签 id 残留=全局 EXISTS 过滤缺陷
- *  〔papers.queries 的 tagIds 过滤无域限定，跨域 id 恒空集→列表假空〕） */
-function sameFolderScope(
+ *  〔papers.queries 的 tagIds 过滤无域限定，跨域 id 恒空集→列表假空〕）。
+ *  [F-UNDOHIST-02 W6] 加 export：W6a 定稿门的同值豁免键委托本单源（第二
+ *  消费方，尚不触发 Rule of Three——判别不手写两份；零行为变化） */
+export function sameFolderScope(
   a: LibraryQuery['folderScope'],
   b: LibraryQuery['folderScope']
 ): boolean {
