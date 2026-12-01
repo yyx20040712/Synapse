@@ -11,6 +11,13 @@ vi.mock('electron', () => ({
 
 import { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-isolation'
 import { ok } from '../../../src/shared/app-error'
+import { topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
+
+/** W7d/R3：隔离装配恒提供的作用域边界端口（本件只测 IPC 转发，语义归
+ * topic-scope-boundary.test.ts）。 */
+const scopeBoundary = vi.fn((req: { boundaryId: string }) =>
+  topicScopeBoundaryResSchema.parse({ phase: 'committed', boundaryId: req.boundaryId, epoch: 1, version: 2 })
+)
 
 const newSession = vi.fn(() => ({ workspaceId: 'next', sessionGeneration: 'random-next:2' }))
 const coordinator = {
@@ -53,7 +60,8 @@ describe('W2 隔离 IPC binding', () => {
     registerTopicHistoryIsolationIpc({
       coordinator,
       workspaceId: () => 'next',
-      generation: () => 'random-next:2'
+      generation: () => 'random-next:2',
+      scopeBoundary
     })
     expect(handlers.get('topic-history/start')).toBeTypeOf('function')
 
@@ -72,7 +80,8 @@ describe('W2 隔离 IPC binding', () => {
         requestId: 1,
         direction: 'undo' as const,
         expectedUnitId: 'unit-1',
-        expectedHistoryVersion: 0
+        expectedHistoryVersion: 0,
+        originInstance: 'tab-1'
       }
     }
     const submitted = await submit(undefined, request)
@@ -87,7 +96,8 @@ describe('W2 隔离 IPC binding', () => {
     registerTopicHistoryIsolationIpc({
       coordinator,
       workspaceId: () => 'next',
-      generation: () => 'random-next:2'
+      generation: () => 'random-next:2',
+      scopeBoundary
     })
     const cancel = handlers.get('topic-history/cancel') as (_e: unknown, raw: unknown) => Promise<unknown>
     const request = {
@@ -96,7 +106,8 @@ describe('W2 隔离 IPC binding', () => {
         requestId: 1,
         direction: 'undo' as const,
         expectedUnitId: 'unit-1',
-        expectedHistoryVersion: 0
+        expectedHistoryVersion: 0,
+        originInstance: 'tab-1'
       }
     }
     const cancelled = await cancel(undefined, request)

@@ -2,20 +2,28 @@
  * W2 隔离课题历史 IPC 装配。只做 schema 校验、Result 折叠和 coordinator 转发；
  * 只有隔离构建且显式临时课题目录时由 bootstrap 注册。
  */
-import { ipcMain } from 'electron'
+import { ipcMain, BrowserWindow } from 'electron'
 import type { z } from 'zod'
 import type { TopicHistoryRequest, TopicHistoryResponse, TopicHistorySnapshot } from '../../shared/history/topic-contract'
 import {
+  TOPIC_HISTORY_EVICTED_CHANNEL,
   topicHistoryAckReqSchema,
   topicHistoryCancelReqSchema,
   topicHistoryCancelResSchema,
+  topicHistoryEvictedEventSchema,
   topicHistoryResponseSchema,
   topicHistorySnapshotReqSchema,
   topicHistorySnapshotSchema,
   topicHistoryStartReqSchema,
   topicHistoryStartResSchema,
-  topicHistorySubmitReqSchema
+  topicHistorySubmitReqSchema,
+  type TopicHistoryEvictedEvent
 } from '../../shared/history/topic-isolation-surface'
+import {
+  TOPIC_HISTORY_SCOPE_BOUNDARY_CHANNEL,
+  topicScopeBoundaryReqSchema,
+  topicScopeBoundaryResSchema
+} from '../../shared/history/topic-scope-boundary'
 import { makeChannelHandler } from './register'
 
 type Coordinator = {
@@ -32,12 +40,15 @@ type SubmitHandler = (req: z.output<typeof topicHistorySubmitReqSchema>) => Prom
 type SnapshotHandler = (req: z.output<typeof topicHistorySnapshotReqSchema>) => Promise<z.output<typeof topicHistorySnapshotSchema>>
 type AcknowledgeHandler = (req: z.output<typeof topicHistoryAckReqSchema>) => Promise<{ ok: boolean }>
 type CancelHandler = (req: z.output<typeof topicHistoryCancelReqSchema>) => Promise<z.output<typeof topicHistoryCancelResSchema>>
+type ScopeBoundaryHandler = (req: z.output<typeof topicScopeBoundaryReqSchema>) => z.output<typeof topicScopeBoundaryResSchema> | Promise<z.output<typeof topicScopeBoundaryResSchema>>
 
 export function registerTopicHistoryIsolationIpc(input: {
   coordinator: Coordinator
   workspaceId: () => string
   /** 组合根在启动和换库成功后显式更新；IPC 只读当前绑定。 */
   generation: () => string
+  /** W7d/R3：关页作用域边界幂等提交（隔离装配恒提供；常规根不注册本通道）。 */
+  scopeBoundary: ScopeBoundaryHandler
 }): void {
   const start: StartHandler = async () => topicHistoryStartResSchema.parse({
     workspaceId: input.workspaceId(),
@@ -74,4 +85,23 @@ export function registerTopicHistoryIsolationIpc(input: {
   ipcMain.handle('topic-history/cancel', (_event, rawRequest) =>
     makeChannelHandler(topicHistoryCancelReqSchema, cancel)(rawRequest)
   )
+  // W7d/R3（单相协议）：关页作用域边界幂等提交。同步段清除＋截止集登记，响应
+  // 即回执；丢回执由 renderer 同 boundaryId 重放（服务侧幂等记账返回原终态）。
+  ipcMain.handle(TOPIC_HISTORY_SCOPE_BOUNDARY_CHANNEL, (_event, rawRequest) =>
+    makeChannelHandler(topicScopeBoundaryReqSchema, async (req) =>
+      topicScopeBoundaryResSchema.parse(await input.scopeBoundary(req))
+    )(rawRequest)
+  )
+}
+
+/**
+ * G 投影缺口：隔离单向清除事件发送口（main→renderer，无请求/响应回执）。
+ * 协调器清除同步段登记后经组合根注入的 onEvicted 调用；schema 兜底校验，
+ * 损毁帧丢弃不抛出（单向事件丢帧由下一次选顶/核账取权威承接）。
+ */
+export function sendTopicHistoryEvicted(event: TopicHistoryEvictedEvent): void {
+  const payload = topicHistoryEvictedEventSchema.parse(event)
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(TOPIC_HISTORY_EVICTED_CHANNEL, payload)
+  }
 }

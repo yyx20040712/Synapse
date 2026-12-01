@@ -6,6 +6,11 @@ import { z } from 'zod'
 import { annotationSchema } from '../models/annotation'
 import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import { readerAnnotationCreateDraftSchema, readerAnnotationCommentSaveDraftSchema } from './reader-topic-contract'
+import { topicEntityDepsSchema } from './topic-entity-deps'
+import type {
+  TopicScopeBoundaryRequest,
+  TopicScopeBoundaryResponse
+} from './topic-scope-boundary'
 import type { Result } from '../app-error'
 import type { TopicHistoryRequest } from './topic-contract'
 
@@ -22,14 +27,28 @@ export const topicHistoryUnitSchema = z
         undo: topicHistoryChangeSchema,
         redo: topicHistoryChangeSchema
       })
-      .strict()
+      .strict(),
+    // G/R1：实体依赖键与 G/R3 来源实例身份——strict 往返不丢字段，未知形状拒绝
+    entityDeps: topicEntityDepsSchema.optional(),
+    sourceInstance: z.string().min(1).optional()
   })
   .strict()
+
+/**
+ * W7 返工 F4：正向 draft 单元 schema——**排除** sourceInstance 字段（来源身份
+ * 只能由 main 以已校验的信封 originInstance 登记结算单元；请求不可携带第二身
+ * 份字段，携带即 strict 拒绝）。omit 后该键对 strict 解析成为未知键。
+ */
+const topicForwardUnitBaseSchema = topicHistoryUnitSchema.omit({ sourceInstance: true })
 
 export const topicHistoryRequestSchema = z.union([
   z.object({
     requestId: z.number().int().min(1),
-    unit: topicHistoryUnitSchema.extend({
+    // W7c/R3-补编：lineage 正向的来源实例身份必填（=发起图会话 sessionGeneration
+    // 的字符串形——意图创建时绑定、冻结载荷携带；缺省拒绝。main 结算面据此登记
+    // 单元 sourceInstance，恢复替换边界按来源实例等值匹配清除）
+    originInstance: z.string().min(1),
+    unit: topicForwardUnitBaseSchema.extend({
       domain: z.literal('lineage'), command: z.literal('node-move'),
       scopeId: z.tuple([z.string().min(1)]), forward: lineageNodeMoveSchema,
       inverse: z.object({ undo: lineageNodeMoveSchema, redo: lineageNodeMoveSchema }).strict()
@@ -38,7 +57,9 @@ export const topicHistoryRequestSchema = z.union([
   z
     .object({
       requestId: z.number().int().min(1),
-      unit: topicHistoryUnitSchema.extend({
+      // W7d/R3-补编：来源实例身份必填（意图创建时绑定、冻结载荷携带；缺省拒绝）
+      originInstance: z.string().min(1),
+      unit: topicForwardUnitBaseSchema.extend({
         domain: z.literal('reader'),
         command: z.literal('annotation-create'),
         scopeId: z.tuple([z.string().min(1)]),
@@ -53,7 +74,8 @@ export const topicHistoryRequestSchema = z.union([
   z
     .object({
       requestId: z.number().int().min(1),
-      unit: topicHistoryUnitSchema.extend({
+      originInstance: z.string().min(1),
+      unit: topicForwardUnitBaseSchema.extend({
         domain: z.literal('reader'),
         command: z.literal('annotation-comment-save'),
         scopeId: z.tuple([z.string().min(1)]),
@@ -94,6 +116,9 @@ export const topicHistoryRequestSchema = z.union([
   z
     .object({
       requestId: z.number().int().min(1),
+      // W7d/W7c/R3-补编：逆向信封同样必填（reader=TabState.instanceId；lineage=
+      // 图会话身份，lane 携带既有 sessionGeneration 过门——作用域清除接线随 W7c）
+      originInstance: z.string().min(1),
       direction: z.enum(['undo', 'redo']),
       expectedUnitId: z.string().min(1),
       expectedHistoryVersion: z.number().int().min(0)
@@ -228,12 +253,33 @@ export const topicHistoryAckReqSchema = z
   .object({ generation: z.string().min(1), requestId: z.number().int().min(1) })
   .strict()
 
+/**
+ * G 投影缺口：隔离单向清除事件（main 同步段登记后发送；事件名固定，无实体
+ * 自由清除接口）。renderer 收到仅同代且较新才拉现有 snapshot。
+ */
+export const TOPIC_HISTORY_EVICTED_CHANNEL = 'topic-history/evicted'
+export const topicHistoryEvictedEventSchema = z
+  .object({ generation: z.string().min(1), version: z.number().int().min(0) })
+  .strict()
+export type TopicHistoryEvictedEvent = z.infer<typeof topicHistoryEvictedEventSchema>
+
 export interface TopicHistoryIsolationApi {
   start(): Promise<Result<TopicHistoryStartResponse>>
   submit(req: TopicHistorySubmitRequest): Promise<Result<z.infer<typeof topicHistoryResponseSchema>>>
   snapshot(req: z.infer<typeof topicHistorySnapshotReqSchema>): Promise<Result<z.infer<typeof topicHistorySnapshotSchema>>>
   acknowledge(req: z.infer<typeof topicHistoryAckReqSchema>): Promise<Result<{ ok: boolean }>>
   cancel(req: z.infer<typeof topicHistoryCancelReqSchema>): Promise<Result<TopicHistoryCancelResponse>>
+  /**
+   * G：订阅隔离清除单向事件，返回退订函数（订退成对）。可缺席=旧测试夹具
+   * 与常规构建零通道；生产 preload 实桥恒提供。
+   */
+  onEvicted?(listener: (event: TopicHistoryEvictedEvent) => void): () => void
+  /**
+   * W7d/R3（单相协议）：关页作用域边界幂等提交（store 移除后调用；同
+   * boundaryId 重放返回原终态）。可缺席=旧测试夹具与常规构建零通道；
+   * 生产 preload 实桥恒提供。
+   */
+  scopeBoundary?(req: TopicScopeBoundaryRequest): Promise<Result<TopicScopeBoundaryResponse>>
 }
 
 declare global {

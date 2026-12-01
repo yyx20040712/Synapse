@@ -36,6 +36,8 @@ describe('W1 实现评审回归', () => {
   it('已写 SQL 后返回非提交结果仍由外层事务回滚', async () => {
     const { coordinator, generation } = start({
       admit: async () => undefined,
+      // W7 返工 F6：合成测试夹具豁免口（手工造单元不硬迁可信 deps 契约）
+      trustedDepsExempt: true as const,
       execute: () => {
         db.prepare('INSERT INTO history_probe VALUES (?, ?)').run('a', 'A')
         return { kind: 'failed', reason: 'adapter-failure', message: '失败', rolledBack: false }
@@ -49,6 +51,8 @@ describe('W1 实现评审回归', () => {
   it('逆写返回的实际端态用于重做准入', async () => {
     const { coordinator, generation } = start({
       admit: async () => undefined,
+      // W7 返工 F6：合成测试夹具豁免口（手工造单元不硬迁可信 deps 契约）
+      trustedDepsExempt: true as const,
       execute: ({ direction, selectedUnit }) => {
         if (!selectedUnit) throw new Error('缺少历史单元')
         const undo = direction === 'undo'
@@ -127,6 +131,7 @@ describe('W1 实现评审回归', () => {
     let failAdmission!: (error: Error) => void
     const { coordinator, generation } = start({
       admit: () => new Promise((_resolve, reject) => { failAdmission = reject }),
+      trustedDepsExempt: true as const,
       execute: () => { throw new Error('已取消的写入不得进入事务') }
     })
     const request = requestOf(1, makeUnit('a', 'A'))

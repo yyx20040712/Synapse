@@ -10,7 +10,7 @@ const captured = vi.hoisted(() => ({ handlers: null as IpcAssemblyProbe | null, 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, Menu: { setApplicationMenu: () => {} }, clipboard: {}, dialog: {}, net: { fetch: () => {} }, protocol: {}, screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1024, height: 768 } }) }, session: { defaultSession: {} }, shell: {} }))
 vi.mock('../../../src/main/ipc/register', () => ({ registerIpc: (handlers: IpcAssemblyProbe) => { captured.handlers = handlers } }))
-vi.mock('../../../src/main/ipc/topic-isolation', () => ({ registerTopicHistoryIsolationIpc: (input: Parameters<typeof registerTopicHistoryIsolationIpc>[0]) => { captured.isolation = input } }))
+vi.mock('../../../src/main/ipc/topic-isolation', () => ({ registerTopicHistoryIsolationIpc: (input: Parameters<typeof registerTopicHistoryIsolationIpc>[0]) => { captured.isolation = input }, sendTopicHistoryEvicted: () => {} }))
 vi.mock('../../../src/main/protocol/app-file.protocol', () => ({ registerAppFileProtocol: () => {} }))
 vi.mock('../../../src/main/security/csp', () => ({ applyCsp: () => {} }))
 vi.mock('../../../src/main/windows/main-window', () => ({ createMainWindow: (_ctor: unknown, load: MainWindowLoad) => { captured.load = load; return { on: () => {}, webContents: { on: () => {} } } }, setQuitDirty: () => {}, setLineagePending: () => {}, reportQuitFlushResult: () => {}, controlWindow: () => {}, bindWindowStateEvents: () => {}, installQuitCloseInterception: () => {}, getLineagePending: () => false }))

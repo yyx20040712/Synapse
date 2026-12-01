@@ -3,6 +3,8 @@
  * 和 renderer 只读投影之间的数据面；本波不声明 IPC 通道。
  */
 
+import type { TopicEntityDeps } from './topic-entity-deps'
+
 export type TopicHistoryDomain = 'reader' | 'lineage'
 export type TopicHistoryDirection = 'forward' | 'undo' | 'redo'
 export type TopicHistorySessionGeneration = string
@@ -21,11 +23,31 @@ export interface TopicHistoryUnit {
     undo: TopicHistoryChange
     redo: TopicHistoryChange
   }
+  /**
+   * G/R1：单元两端引用的实体键（类型化契约单源=topic-entity-deps）。适配器
+   * 在事务内重建可信值；renderer 指定值不作清除判据。
+   */
+  entityDeps?: TopicEntityDeps
+  /**
+   * G/R3：产生者来源实例身份（reader=提交请求携带的 tab instanceId、
+   * lineage=图会话 sessionGeneration；经请求契约必填字段传输，reader/lineage
+   * 生产接线分别随 W7d/W7c 落地）。缺席=身份未知——expire-scope 等值匹配
+   * 保守不命中，delete-entities 仍按 entityDeps 匹配。
+   */
+  sourceInstance?: string
 }
 
 export interface TopicHistoryForwardRequest {
   requestId: number
   unit: TopicHistoryUnit
+  /**
+   * W7d/W7c/R3-补编：意图创建时绑定的来源实例身份（reader=TabState.instanceId、
+   * lineage=图会话 sessionGeneration 的字符串形）。main 结算面据此登记单元
+   * sourceInstance，admit/事务终检据此拒绝已截止实例的迟到意图——renderer 声明
+   * 的单元字段不作清除判据。strict schema 在两域正向成员均必填拒绝缺省；TS 侧
+   * 可选=非产品合成夹具不强制契约硬迁（生产构造点两域均必填）。
+   */
+  originInstance?: string
 }
 
 export interface TopicHistoryReverseRequest {
@@ -33,6 +55,8 @@ export interface TopicHistoryReverseRequest {
   direction: 'undo' | 'redo'
   expectedUnitId: string
   expectedHistoryVersion: number
+  /** W7d/R3-补编：同正向——提交该逆向意图的来源实例身份（strict schema 必填）。 */
+  originInstance?: string
 }
 
 /** W4 局部文本撤销的和解命令：零 SQL 写，结算本体在协调器栈内执行。 */
@@ -196,6 +220,13 @@ export type TopicHistoryDomainResult =
 export interface TopicHistoryDomainAdapter {
   admit(request: TopicHistoryRequest): Promise<void>
   execute(input: TopicHistoryDomainInput): TopicHistoryDomainResult
+  /**
+   * W7 返工 F6：合成测试夹具豁免口（显式 opt-in——生产 reader/lineage 适配器
+   * 恒不设）。非豁免适配器的正向结算单元/依赖替换单元必须携带事务内重建的
+   * 可信 entityDeps，缺席即 fail-closed 拒绝（trusted-deps-missing，零残留
+   * 回滚）；豁免=既有非产品夹具（手工造单元不硬迁契约）不受此检约束。
+   */
+  trustedDepsExempt?: true
 }
 
 export interface TopicHistoryTransactionPort {
@@ -215,6 +246,7 @@ export function freezeTopicHistoryUnit(unit: TopicHistoryUnit): TopicHistoryUnit
     Object.values(value).forEach(freezeValue)
   }
   freezeValue(unit.scopeId)
+  freezeValue(unit.entityDeps)
   freezeValue(unit.forward)
   freezeValue(unit.inverse)
   return Object.freeze(unit)

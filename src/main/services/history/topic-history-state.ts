@@ -61,6 +61,16 @@ export interface TopicSessionState {
   lastFinalizedVersion?: number
   /** W5 重挂资格表（W4 removed 登记；定稿成功/换代失效）。 */
   remountGrants: Map<string, TopicRemountGrant>
+  /**
+   * G/R1：delete-entities 登记的会话内永久已删实体键（entityKeySetId 规范形）。
+   * 换代（newSession）随会话废弃；finalize 不解禁。
+   */
+  deletedKeys: Set<string>
+  /**
+   * G/R3：expire-scope 截止集（domain→来源实例身份闭集，等值判定）。随会话
+   * 销毁；finalize 不解禁。
+   */
+  expiredInstances: Map<TopicHistoryUnit['domain'], Set<string>>
 }
 
 export function createDeferredResponse(): DeferredResponse {
@@ -110,7 +120,13 @@ export function requestUnitId(request: TopicHistoryRequest): string {
 
 export function cloneRequest(request: TopicHistoryRequest): TopicHistoryRequest {
   if (isForwardRequest(request)) {
-    return { requestId: request.requestId, unit: freezeTopicHistoryUnit(request.unit) }
+    return {
+      requestId: request.requestId,
+      unit: freezeTopicHistoryUnit(request.unit),
+      // W7d/R3-补编：来源实例身份随冻结载荷携带（同号同载荷比较与 admit/结算
+      // 登记都读克隆件；缺省成员不产生形状差异）
+      ...(request.originInstance === undefined ? {} : { originInstance: request.originInstance })
+    }
   }
   if (isReconcileRequest(request)) {
     return {

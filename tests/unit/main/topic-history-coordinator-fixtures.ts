@@ -72,6 +72,9 @@ export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAda
   }
 
   return {
+    // W7 返工 F6：合成测试夹具豁免口——本探针适配器手工造单元不硬迁可信 deps
+    // 契约（生产 reader/lineage 适配器恒不设此标记）。
+    trustedDepsExempt: true,
     admit: async (request) => {
       const gate = control.gates.get(request.requestId)
       if (!gate) return

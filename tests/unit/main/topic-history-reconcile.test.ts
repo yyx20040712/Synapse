@@ -105,7 +105,8 @@ async function saveComment(row: Annotation, afterComment: string): Promise<{ uni
     },
     inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
   }
-  const response = await submitParsed({ requestId, unit })
+  // W7d：W4 comment 保存请求的 originInstance 必填（strict schema 拒绝缺省）
+  const response = await submitParsed({ requestId, unit, originInstance: 'tab-w4' })
   if (response.status !== 'committed') throw new Error(`comment 保存失败：${response.status}`)
   const settled = coordinator.getSnapshot(generation).past.find((candidate) => candidate.unitId === unit.unitId)
   if (settled === undefined) throw new Error('结算单元缺失')
@@ -130,7 +131,7 @@ async function pushCreateUnit(comment: string): Promise<{ unit: TopicHistoryUnit
     },
     inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
   }
-  const response = await submitParsed({ requestId, unit })
+  const response = await submitParsed({ requestId, unit , originInstance: 'tab-w4' })
   if (response.status !== 'committed') throw new Error(`批注新增失败：${response.status}`)
   return { unit, row }
 }
@@ -193,7 +194,7 @@ describe('W4 局部文本和解结算', () => {
     expect(publishCount - publishesBefore).toBe(1)
     expect(lastEvent?.past.map((item) => item.unitId)).toEqual([createUnit.unitId])
     // 可执行顶后移到 X：后续同值失焦零写后全局撤销自 X 连续推进
-    const undoTop = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createUnit.unitId, expectedHistoryVersion: 3 })
+    const undoTop = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createUnit.unitId, expectedHistoryVersion: 3 , originInstance: 'tab-w4' })
     expect(undoTop.status).toBe('committed')
   })
 
@@ -238,11 +239,11 @@ describe('W4 局部文本和解结算', () => {
     expect(repointed?.inverse.redo).toMatchObject({ after: { comment: 'M' } })
     expect(repointed?.inverse.undo).toMatchObject({ before: { comment: 'M' }, after: { comment: 'A' } })
     // 全局撤销：写回前值 A
-    const undo = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unit.unitId, expectedHistoryVersion: 2 })
+    const undo = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unit.unitId, expectedHistoryVersion: 2 , originInstance: 'tab-w4' })
     expect(undo.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('A')
     // 全局重做：写实际端态 M（不再写冻结的 C）
-    const redo = await submitParsed({ requestId: nextRequestId++, direction: 'redo', expectedUnitId: unit.unitId, expectedHistoryVersion: 3 })
+    const redo = await submitParsed({ requestId: nextRequestId++, direction: 'redo', expectedUnitId: unit.unitId, expectedHistoryVersion: 3 , originInstance: 'tab-w4' })
     expect(redo.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('M')
     expect(coordinator.getSnapshot(generation).past).toHaveLength(1)
@@ -251,7 +252,7 @@ describe('W4 局部文本和解结算', () => {
   it('关联单元在 future 侧（先被全局撤销）：拒绝零写——规划外语义不执行', async () => {
     const row = insertAnnotation('A')
     const { unit } = await saveComment(row, 'B')
-    const undone = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unit.unitId, expectedHistoryVersion: 1 })
+    const undone = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unit.unitId, expectedHistoryVersion: 1 , originInstance: 'tab-w4' })
     expect(undone.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('A')
     const response = await submitParsed(reconcileRequest({
@@ -275,7 +276,7 @@ describe('W4 局部文本和解结算', () => {
     const { unit: createX } = await pushCreateUnit('后继高亮')
     const { unit: createY } = await pushCreateUnit('更晚高亮')
     // 全局撤销 Y → future=[Y] 保留断言面
-    const undoY = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createY.unitId, expectedHistoryVersion: 4 })
+    const undoY = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createY.unitId, expectedHistoryVersion: 4 , originInstance: 'tab-w4' })
     expect(undoY.status).toBe('committed')
     // 局部撤销文字（恰一次 SQLite 逆写落库 B）→ 完全抵消 unit2（前驱 unit1、后继 X 仍在 past）
     repos.annotations.update({ ...row, comment: 'B', updatedAt: '2026-01-02T00:00:00.000Z' })
@@ -309,14 +310,14 @@ describe('W4 局部文本和解结算', () => {
     expect(snapshot.future.map((item) => item.unitId)).toEqual([createY.unitId])
     expect(rowOfComment(row.id)).toBe('C')
     // 重挂后两方向全局命令均可用：先重做 Y（future 顶），再按真实顶连续撤销
-    const redoY = await submitParsed({ requestId: nextRequestId++, direction: 'redo', expectedUnitId: createY.unitId, expectedHistoryVersion: 7 })
+    const redoY = await submitParsed({ requestId: nextRequestId++, direction: 'redo', expectedUnitId: createY.unitId, expectedHistoryVersion: 7 , originInstance: 'tab-w4' })
     expect(redoY.status).toBe('committed')
     expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([unit1.unitId, unit2.unitId, createX.unitId, createY.unitId])
-    const undoYAgain = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createY.unitId, expectedHistoryVersion: 8 })
+    const undoYAgain = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createY.unitId, expectedHistoryVersion: 8 , originInstance: 'tab-w4' })
     expect(undoYAgain.status).toBe('committed')
-    const undoX = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createX.unitId, expectedHistoryVersion: 9 })
+    const undoX = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: createX.unitId, expectedHistoryVersion: 9 , originInstance: 'tab-w4' })
     expect(undoX.status).toBe('committed')
-    const undoText = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unit2.unitId, expectedHistoryVersion: 10 })
+    const undoText = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unit2.unitId, expectedHistoryVersion: 10 , originInstance: 'tab-w4' })
     expect(undoText.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('B')
   })
@@ -399,6 +400,8 @@ describe('W4 局部文本和解结算', () => {
     const { unit: unitAB } = await saveComment(row, 'B')
     const moveX = {
       requestId: nextRequestId++,
+      // W7c/R3-补编：lineage 正向信封 originInstance strict 必填（夹具补字段）
+      originInstance: 'graph-reconcile',
       unit: {
         unitId: 'node-x-move',
         domain: 'lineage' as const,
@@ -435,10 +438,10 @@ describe('W4 局部文本和解结算', () => {
     expect(sameValueBlur.status).toBe('no_change')
     expect(coordinator.getSnapshot(generation).version).toBe(4)
     // 全局撤销按真实顶连续推进：先 X（图回原位），再 B→A
-    const undoX = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'node-x-move', expectedHistoryVersion: 4 })
+    const undoX = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'node-x-move', expectedHistoryVersion: 4 , originInstance: 'tab-w4' })
     expect(undoX.status).toBe('committed')
     expect(repos.lineage.listGraph().nodes.find((n) => n.id === 'node-x')).toMatchObject({ x: null, y: null })
-    const undoText = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitAB.unitId, expectedHistoryVersion: 5 })
+    const undoText = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitAB.unitId, expectedHistoryVersion: 5 , originInstance: 'tab-w4' })
     expect(undoText.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('A')
     // 中插 X 的纯全局撤销序列：依次 C→B、X、B→A（无局部往返的对照组）
@@ -446,12 +449,12 @@ describe('W4 局部文本和解结算', () => {
     await saveComment(row2, 'B')
     await submitParsed({ ...moveX, requestId: nextRequestId++ })
     const { unit: unitBC2 } = await saveComment(row2, 'C')
-    const undoC = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitBC2.unitId, expectedHistoryVersion: 9 })
+    const undoC = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitBC2.unitId, expectedHistoryVersion: 9 , originInstance: 'tab-w4' })
     expect(undoC.status).toBe('committed')
     expect(rowOfComment(row2.id)).toBe('B')
-    const undoX2 = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'node-x-move', expectedHistoryVersion: 10 })
+    const undoX2 = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'node-x-move', expectedHistoryVersion: 10 , originInstance: 'tab-w4' })
     expect(undoX2.status).toBe('committed')
-    const undoA = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: row2CommentUnitId(row2.id), expectedHistoryVersion: 11 })
+    const undoA = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: row2CommentUnitId(row2.id), expectedHistoryVersion: 11 , originInstance: 'tab-w4' })
     expect(undoA.status).toBe('committed')
     expect(rowOfComment(row2.id)).toBe('A')
   })
@@ -483,10 +486,10 @@ describe('W4 局部文本和解结算', () => {
     expect(removed.reconcile?.removedUnit?.unitId).toBe(unitAC.unitId)
     expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([unitAB.unitId, unitBA.unitId])
     // 历史未丢：全局撤销依次 B→A 项（写回 B）、A→B 项（写回 A），最后清空
-    const undoSecond = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitBA.unitId, expectedHistoryVersion: 4 })
+    const undoSecond = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitBA.unitId, expectedHistoryVersion: 4 , originInstance: 'tab-w4' })
     expect(undoSecond.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('B')
-    const undoFirst = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitAB.unitId, expectedHistoryVersion: 5 })
+    const undoFirst = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitAB.unitId, expectedHistoryVersion: 5 , originInstance: 'tab-w4' })
     expect(undoFirst.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('A')
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)

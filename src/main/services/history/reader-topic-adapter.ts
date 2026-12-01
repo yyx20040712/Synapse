@@ -18,6 +18,11 @@ import type {
   TopicHistoryDomainResult,
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
+import {
+  repointAnnotationDeps,
+  singleKindKey,
+  type TopicEntityKey
+} from '../../../shared/history/topic-entity-deps'
 import type { Annotation } from '../../../shared/models/annotation'
 import type { Repos } from '../../db/repos'
 import {
@@ -87,6 +92,13 @@ function referencesAnnotation(value: unknown, fromId: string): boolean {
 /** 重建批注时改写同篇关联单元：annotation-reference 类型化 ID 与 W4 comment
  *  保存单元的完整载荷（annotationId+内嵌整行）一律改指新 UUID；rebuilt=重建
  *  回显行（comment 单元的再生字段单源）。 */
+/** W2/W4 依赖键改指：重建批注时相关单元的 entityDeps 与载荷同步替换两侧
+ *  （annotation/comment 键改指新 UUID；paper/复合键语义不变）。 */
+function withRepointedDeps(unit: TopicHistoryUnit, fromId: string, toId: string): TopicHistoryUnit {
+  if (unit.entityDeps === undefined) return unit
+  return { ...unit, entityDeps: repointAnnotationDeps(unit.entityDeps, fromId, toId) }
+}
+
 function dependencyUnits(
   relatedUnits: readonly TopicHistoryUnit[],
   paperId: string,
@@ -105,16 +117,24 @@ function dependencyUnits(
     )
     .map((unit) =>
       unit.command === 'annotation-comment-save' && rebuilt !== undefined
-        ? remapCommentSaveUnit(unit, fromId, toId, rebuilt)
-        : {
+        ? withRepointedDeps(remapCommentSaveUnit(unit, fromId, toId, rebuilt), fromId, toId)
+        : withRepointedDeps({
             ...unit,
             forward: mapReference(unit.forward, fromId, toId),
             inverse: {
               undo: mapReference(unit.inverse.undo, fromId, toId),
               redo: mapReference(unit.inverse.redo, fromId, toId)
             }
-          }
+          }, fromId, toId)
     )
+}
+
+/** W2/W4 结算单元的实体依赖键（G/R1）：事务内实读/回显身份重建，不信任
+ *  renderer 指定值。inverse=undo/redo 两端引用并集——W2 两端=paper+实际
+ *  annotation id（重建后两端改指新 UUID）；W4 两端=paper+annotation+comment
+ *  （comment 是批注行字段，键用 annotationId）。 */
+function ownEntityDeps(keys: readonly TopicEntityKey[]): TopicHistoryUnit['entityDeps'] {
+  return { forward: keys, inverse: keys }
 }
 
 function committedCreate(
@@ -129,6 +149,7 @@ function committedCreate(
   const committed = { kind: 'annotation-create', workspaceId, paperId, input, annotation: echo } as const
   return {
     ...selected,
+    entityDeps: ownEntityDeps([singleKindKey('paper', paperId), singleKindKey('annotation', echo.id)]),
     forward: committed,
     inverse: {
       undo: { kind: 'annotation-delete', workspaceId, paperId, annotationId: echo.id, annotation: echo },
@@ -157,6 +178,11 @@ function commentSaveSettlement(
   }
   return {
     ...selected,
+    entityDeps: ownEntityDeps([
+      singleKindKey('paper', paperId),
+      singleKindKey('annotation', annotationId),
+      singleKindKey('comment', annotationId)
+    ]),
     forward,
     inverse: {
       undo: { ...forward, before: after, after: before },

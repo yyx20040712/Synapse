@@ -76,6 +76,33 @@ export class TopicHistoryStack {
     this.futureUnits = []
   }
 
+  /**
+   * G 按键清除：双侧稳定过滤（保序、不逐顶 pop、不清无关 future）。谓词
+   * 必须是纯函数（对同一单元结果恒定）；返回被移除的单元。
+   */
+  removeUnitsWhere(predicate: (unit: TopicHistoryUnit) => boolean): {
+    past: TopicHistoryUnit[]
+    future: TopicHistoryUnit[]
+  } {
+    const removedPast: TopicHistoryUnit[] = []
+    const removedFuture: TopicHistoryUnit[] = []
+    this.pastUnits = this.pastUnits.filter((unit) => {
+      if (predicate(unit)) {
+        removedPast.push(unit)
+        return false
+      }
+      return true
+    })
+    this.futureUnits = this.futureUnits.filter((unit) => {
+      if (predicate(unit)) {
+        removedFuture.push(unit)
+        return false
+      }
+      return true
+    })
+    return { past: removedPast, future: removedFuture }
+  }
+
   snapshot(): {
     past: readonly TopicHistoryUnit[]
     future: readonly TopicHistoryUnit[]

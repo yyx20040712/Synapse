@@ -20,6 +20,8 @@ import { resolveStartupUndoRollout } from '@shared/undo-rollout'
 import { configureReaderHistoryBackend } from './features/reader/state/reader-history-backend'
 import { installTopicHistoryIsolationCommands } from './features/reader/state/topic-isolation-commands'
 import { installLineageTopicHistoryCommands } from './features/lineage/topic-isolation-commands'
+// G 投影缺口：隔离清除单向事件订阅（常规构建零通道静默不装）
+import { installTopicLifecycleEvictions } from './shared/history/topic-lifecycle-client'
 // [W5 裁决 12] 失败注入测试钩子（隔离构建受控入口；W11 前移除并申报）
 import { installW5FinalizeTestHooks } from './app/topic-finalize/finalize-coordinator'
 
@@ -31,6 +33,7 @@ if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
 configureReaderHistoryBackend(undoRollout.rollout)
 installTopicHistoryIsolationCommands()
 installLineageTopicHistoryCommands()
+installTopicLifecycleEvictions()
 installW5FinalizeTestHooks()
 // P7X-02 启动闸门（回炉 W1：渲染先行+后台回放）——重放存量（T5 恢复+按序
 // 排空）不阻塞首帧：send 挂起只停在后台排空循环（UI 活），ToastHost 在 App

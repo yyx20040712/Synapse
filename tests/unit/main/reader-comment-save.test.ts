@@ -95,7 +95,8 @@ async function submitCommentSave(
   afterComment: string
 ): Promise<ReturnType<typeof topicHistoryResponseSchema.parse>> {
   const unit = commentSaveUnit(annotationId, before, { ...before, comment: afterComment })
-  const request: TopicHistoryRequest = { requestId: nextRequestId, unit }
+  // W7d：W4 comment 保存请求的 originInstance 必填（strict schema 拒绝缺省）
+  const request: TopicHistoryRequest = { requestId: nextRequestId, unit, originInstance: 'tab-w4' }
   nextRequestId += 1
   return submitParsed(request)
 }
@@ -109,7 +110,8 @@ async function submitReverse(
     requestId: nextRequestId,
     direction,
     expectedUnitId,
-    expectedHistoryVersion
+    expectedHistoryVersion,
+    originInstance: 'tab-w4'
   }
   nextRequestId += 1
   return submitParsed(request)

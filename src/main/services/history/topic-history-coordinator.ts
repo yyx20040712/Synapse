@@ -7,7 +7,6 @@ import {
   isSameTopicHistoryRequest,
   type TextLocalReconcileJudge,
   type TopicHistoryDomainAdapter,
-  type TopicHistoryDomainInput,
   type TopicHistoryEvent,
   type TopicHistoryReconcileOutcome,
   type TopicHistoryRequest,
@@ -19,12 +18,7 @@ import {
   type TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
 import { TopicHistoryStack } from './topic-history-stack'
-import {
-  prepareSettlement,
-  runReconcileSettlement,
-  TopicTransactionAbort,
-  type PreparedTopicSettlement
-} from './topic-history-settlement'
+import { runReconcileSettlement } from './topic-history-settlement'
 import {
   cloneRequest,
   createDeferredResponse,
@@ -32,13 +26,13 @@ import {
   isReconcileRequest,
   isFinalizeRequest,
   isTerminal,
-  requestCommand,
-  requestUnitId,
   type TopicRequestRecord,
   type TopicSessionState
 } from './topic-history-state'
 import { buildResponse, finishRecord, publishSession } from './topic-history-coordinator-internals'
 import { runFinalizeSettlement } from './topic-history-finalize'
+import { evictInSession, topicUnitRejectionReason, type EvictionCause, type EvictionOutcome } from './topic-history-eviction'
+import { runTopicDomain } from './topic-history-domain-runner'
 
 export function createTopicHistoryCoordinator(input: {
   processEpoch?: string
@@ -46,8 +40,20 @@ export function createTopicHistoryCoordinator(input: {
   withTransaction: TopicHistoryTransactionPort['withTransaction']
   /** W4 局部文本和解的标准化判定端口（reader 域实现注入；缺省拒绝和解命令）。 */
   reconcileJudge?: TextLocalReconcileJudge
+  /**
+   * G 投影缺口：按键清除同步段登记后的单向通知口（main→renderer 由组合根
+   * 接 IPC 发送；协调器不触 webContents）。
+   */
+  onEvicted?: (event: { generation: string; version: number }) => void
+  /**
+   * W7 返工 F3：historyFault 进程锁读口（bootstrap 注入 evict 一致性故障
+   * latch）。锁置位后：新请求在 submit 入口未登记拒绝；已入队未提交的请求在
+   * 领域执行面（runner 任务起步/admit 放行后/事务准入）与和解/重挂队列起步
+   * （F3 残留 r2）登记拒绝终态（零 SQL）；已提交账本的同号核对不受锁影响。
+   */
+  isHistoryFaulted?: () => boolean
 }) {
-  const { processEpoch = randomUUID(), domainAdapters, withTransaction, reconcileJudge } = input
+  const { processEpoch = randomUUID(), domainAdapters, withTransaction, reconcileJudge, onEvicted, isHistoryFaulted } = input
   let active: TopicSessionState | undefined
   let nextGenerationNumber = 1
 
@@ -78,122 +84,21 @@ export function createTopicHistoryCoordinator(input: {
     )
   }
 
+  // 领域执行整体（含注释与 G 三次准入）在 topic-history-domain-runner：
+  // 协调器只保留薄转发（active 经 getter 注入，不暴露栈与 Map）。
   function runOnDomain(
     session: TopicSessionState,
     record: TopicRequestRecord,
     domain: TopicHistoryUnit['domain'],
     selectedUnit: TopicHistoryUnit
   ): Promise<void> {
-    const request = record.request
-    // 和解/定稿命令不经领域路径（enqueue 已路由到 commandQueue）——本域执行面
-    // 只收正向与逆向请求
-    if (isReconcileRequest(request) || isFinalizeRequest(request)) {
-      finishRecord(active, session, record, 'rejected', 'domain-scope-conflict')
-      return Promise.resolve()
-    }
-    const adapter = domainAdapters.get(domain)
-    if (!adapter) {
-      finishRecord(active, session, record, 'rejected', 'domain-missing')
-      return Promise.resolve()
-    }
-    const previous = session.domainQueues.get(domain) ?? Promise.resolve()
-    const task = previous.then(async () => {
-      if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
-      if (!session.active) {
-        finishRecord(active, session, record, 'stale', 'generation-stale')
-        return
-      }
-      const reverseCommand = !isForwardRequest(request)
-      if (reverseCommand && session.publishFault) {
-        finishRecord(active, session, record, 'rejected', 'publish-fault')
-        return
-      }
-      try {
-        await adapter.admit(request)
-      } catch {
-        if (session.active) finishRecord(active, session, record, 'failed', 'admit-failed')
-        else finishRecord(active, session, record, 'stale', 'generation-stale')
-        return
-      }
-      if ((record.status as TopicHistoryRequestStatus) === 'cancelled') return
-      if (!session.active) {
-        finishRecord(active, session, record, 'stale', 'generation-stale')
-        return
-      }
-      if (reverseCommand && session.publishFault) {
-        finishRecord(active, session, record, 'rejected', 'publish-fault')
-        return
-      }
-
-      const direction = isForwardRequest(request) ? 'forward' : request.direction
-      const expectedId = isForwardRequest(request) ? request.unit.unitId : request.expectedUnitId
-      const expectedVersion = isForwardRequest(request) ? session.version : request.expectedHistoryVersion
-
-      record.status = 'executing'
-      const domainInput: TopicHistoryDomainInput = {
-        sessionGeneration: session.generation,
-        requestId: request.requestId,
-        direction,
-        command: requestCommand(request),
-        unitId: requestUnitId(request),
-        selectedUnit,
-        unit: isForwardRequest(request) ? request.unit.forward : null,
-        expectedHistoryVersion: expectedVersion,
-        relatedUnits: [
-          ...session.stack.snapshot().past,
-          ...session.stack.snapshot().future
-        ].filter((unit) =>
-          unit.domain === domain &&
-          unit.unitId !== (selectedUnit?.unitId ?? '') &&
-          unit.scopeId.length === (selectedUnit?.scopeId.length ?? 0) &&
-          unit.scopeId.every((value, index) => value === selectedUnit?.scopeId[index])
-        )
-      }
-      let settlement: PreparedTopicSettlement
-      try {
-        settlement = withTransaction(() => {
-          if (!isForwardRequest(request)) {
-            const currentTop = session.stack.top(request.direction)
-            if (currentTop?.unitId !== expectedId) {
-              throw new TopicTransactionAbort({ kind: 'rejected', reason: 'history-top-conflict' })
-            }
-            if (expectedVersion !== session.version) {
-              throw new TopicTransactionAbort({ kind: 'rejected', reason: 'history-version-conflict' })
-            }
-          }
-          const result = adapter.execute(domainInput)
-          if (result.kind !== 'committed') throw new TopicTransactionAbort(result)
-          return prepareSettlement(domain, domainInput, result, session.stack)
-        })
-      } catch (error) {
-        const result = error instanceof TopicTransactionAbort ? error.result : undefined
-        if (result?.kind === 'noop') finishRecord(active, session, record, 'no_change', result.reason)
-        else if (result?.kind === 'rejected') finishRecord(active, session, record, 'rejected', result.reason)
-        else finishRecord(active, session, record, 'failed', 'rolled-back')
-        return
-      }
-
-      session.stack.replaceUnits(settlement.dependencyById)
-      if (settlement.direction === 'forward') session.stack.pushForward(settlement.settlementUnit)
-      else if (settlement.direction === 'undo') session.stack.settleUndo(settlement.settlementUnit)
-      else session.stack.settleRedo(settlement.settlementUnit)
-      session.version += 1
-      record.settledUnit = settlement.settlementUnit
-      finishRecord(active, session, record, 'committed', undefined, session.version)
-      if (!publishSession(session)) session.publishFault = true
-    })
-    session.domainQueues.set(
+    return runTopicDomain(
+      { getActive: () => active, domainAdapters, withTransaction, isHistoryFaulted },
+      session,
+      record,
       domain,
-      task.then(
-        () => undefined,
-        () => {
-          if (!isTerminal(record.status)) {
-            finishRecord(active, session, record, 'failed', 'coordinator-error')
-          }
-        }
-      )
+      selectedUnit
     )
-    return task
   }
 
   function enqueue(session: TopicSessionState, record: TopicRequestRecord): void {
@@ -218,6 +123,13 @@ export function createTopicHistoryCoordinator(input: {
         }
         if (session.publishFault) {
           finishRecord(active, session, record, 'rejected', 'publish-fault')
+          return
+        }
+        // W7 返工 F3 残留（r2）：锁置位后已入队未提交的和解/重挂请求在队列起
+        // 步处登记拒绝终态（零 SQL——不进和解结算/重挂插回；已提交账本的同号
+        // 核对不受锁影响，与逆向分支 r1 F3 同口径）。
+        if (isHistoryFaulted?.() === true) {
+          finishRecord(active, session, record, 'rejected', 'history-fault')
           return
         }
         let outcome
@@ -269,6 +181,12 @@ export function createTopicHistoryCoordinator(input: {
         finishRecord(active, session, record, 'rejected', 'publish-fault')
         return
       }
+      // W7 返工 F3：锁置位后已入队未提交的逆向请求在队列起步处登记拒绝终态
+      // （零 SQL——不进选顶/领域执行；已提交账本不受影响）。
+      if (isHistoryFaulted?.() === true) {
+        finishRecord(active, session, record, 'rejected', 'history-fault')
+        return
+      }
       const selected =
         request.direction === 'undo' ? session.stack.top('undo') : session.stack.top('redo')
       if (!selected || selected.unitId !== request.expectedUnitId) {
@@ -277,6 +195,13 @@ export function createTopicHistoryCoordinator(input: {
       }
       if (request.expectedHistoryVersion !== session.version) {
         finishRecord(active, session, record, 'rejected', 'history-version-conflict')
+        return
+      }
+      // G 三次准入之选顶面：栈顶单元命中已删键/截止实例即终态拒绝（零 SQL，
+      // 不把已摘顶交领域执行；已摘顶时由上方 top/version 检查按现有顶拒绝）。
+      const topRejection = topicUnitRejectionReason(session, selected)
+      if (topRejection !== null) {
+        finishRecord(active, session, record, 'rejected', topRejection)
         return
       }
       await runOnDomain(session, record, selected.domain, selected)
@@ -325,6 +250,11 @@ export function createTopicHistoryCoordinator(input: {
     }
     if (requestId <= session.acknowledgedRequestId) {
       return Promise.resolve(response(generation, requestId, 'stale', 'request-reclaimed'))
+    }
+    // W7 返工 F3：锁定期新请求一律未登记拒绝（上方 existing 分支已先行放行
+    // 已登记账本的同号核对——锁不遮蔽已提交事实）。
+    if (isHistoryFaulted?.() === true) {
+      return Promise.resolve(response(generation, requestId, 'rejected', 'history-fault', undefined, true))
     }
     const deferred = createDeferredResponse()
     const record: TopicRequestRecord = {
@@ -476,10 +406,35 @@ export function createTopicHistoryCoordinator(input: {
       domainQueues: new Map(),
       listeners: new Set(),
       publishFault: false,
-      remountGrants: new Map()
+      remountGrants: new Map(),
+      // G/R1：拒绝表与截止集随会话新建（换代自然抛弃旧表——不解禁旧代语义，
+      // 旧代整体 stale）。
+      deletedKeys: new Set(),
+      expiredInstances: new Map()
     }
     active = session
     return { workspaceId, sessionGeneration: generation }
+  }
+
+  /**
+   * G 按键清除薄转发（R1）：同步、先核 generation/active；栈与 Map 不出协调
+   * 器。实际变化的同步段内登记拒绝表/摘资格/推进版本并发布，随后经 onEvicted
+   * 单向通知（renderer 同代较新才拉权威快照）。
+   */
+  function evict(generation: string, cause: EvictionCause): EvictionOutcome {
+    const session = sessionFor(generation)
+    if (!session || !session.active) {
+      return {
+        status: 'stale',
+        removedPastUnitIds: [],
+        removedFutureUnitIds: [],
+        removedGrantIds: [],
+        version: 0
+      }
+    }
+    const outcome = evictInSession(session, cause)
+    if (outcome.status === 'evicted') onEvicted?.({ generation, version: outcome.version })
+    return outcome
   }
 
   function resumePublish(generation: string) {
@@ -499,7 +454,8 @@ export function createTopicHistoryCoordinator(input: {
     getSnapshot,
     acknowledgeThrough,
     subscribe,
-    resumePublish
+    resumePublish,
+    evict
   }
 }
 
