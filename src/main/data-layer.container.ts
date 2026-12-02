@@ -55,6 +55,10 @@ export interface DataLayerContainer {
   assembleInto: (dataDir: string) => Promise<void>
   /** 关当前课题库句柄（幂等性由调用方保证——bootstrap shutdown 的 dbClosed 先例） */
   closeCurrent: () => void
+  /** [F-SESS-01 补充] 装配态只读探测：装配前的 webContents 生命周期回调
+   * （渲染进程启动期崩溃/导航）据此跳过会话中止——装配前无课题库即无在途
+   * 导出会话，liveProxy 访问只会抛主进程异常（W8 隔离 e2e 启动期崩溃暴露）。 */
+  isAssembled: () => boolean
 }
 
 export interface DataLayerContainerDeps {
@@ -101,6 +105,7 @@ export function createDataLayerContainer(deps: DataLayerContainerDeps): DataLaye
     closeCurrent: () => {
       current?.db.close()
       current = null
-    }
+    },
+    isAssembled: () => current !== null
   }
 }
