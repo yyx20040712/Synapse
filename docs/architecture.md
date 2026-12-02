@@ -419,6 +419,35 @@ applyRecoverySession 恢复载入、open-lineage/open-library 总线消费。W6c
 不保留；两档均不保证旧库句柄可用（不新增回滚机制）；成功窗
 reload 后旧代随 main newSession 换代失效；再次切换仍经同门——当前课题无可定稿对象（第零级豁免）时直接放行，否则须先定稿。
 
+全局命令与成功后定位（W8，F-UNDOHIST-02）只随隔离档装配：输入框外 Ctrl+Z
+与重做双键（Ctrl+Shift+Z、Ctrl+Y）由 App 组合根注册的唯一 keymap
+（id=`topic-history-global`，`src/renderer/app/topic-history/global-history-shortcuts.ts`）
+派发——editable 判定沿 keymap 单源（`isEditableTarget`），IME 组词与已消费
+事件守卫先于 preventDefault；reader/lineage 两域键位在隔离档让位
+（ReaderShortcuts 不注册三条 B8 键、lineage 钩子 z/y 在任何 preventDefault
+前返回），常规档 B8 原路由零变化，B8 工具栏按钮语义不动，所有业务视图非
+编辑区可发起（主控裁决 R12）。命令体（`global-history-command.ts`）在第一
+次 await 前同步占域无关在途槽：同向 running 领取共享执行、同向 unknown 走域
+owner 原号核账、反向遇未决安全拒绝（零写/栈不动/不重发/不读新顶）、无未决
+正常读顶——消灭取顶前快照窗竞态与双 unknown 互锁，混合未决按同向优先逐键
+解卡；首次 await 前捕获 workspace/epoch/起步 tabs/可见图身份。reader 顶经
+`topic-reverse-top.ts` 冻结读顶＋`prepareTopicHistoryReverseFromTop` 变体
+（paperId 取 `scopeId[0]`，W2 原入口签名与 empty 语义不变）沿共享执行体
+（`topic-reader-reverse.ts`）执行；lineage 顶经图冻结身份过
+`isolationHistoryFromTop` 前置门（归属/新代/isActive/pageVisible 全部先于
+悬浮草稿提交等写副作用）入既有图 lane。成功后定位：仅「committed 且 reason
+无 `TOPIC_HISTORY_COMMITTED_ZERO_WRITE` 标记」触发一次（判读单源
+`topic-locate-eligibility.ts`，去重键=(generation,requestId)）；reader 沿
+locateAnchor 单入口（INV-20）按篇与锚点跨页定位（`OpenPaperAnchor` 增
+startOffset 并经 openFromBus 透传，闩锁按同一请求单次消费）；图侧本图幂等
+选中（focusSet add＋selectedNodeId 双置位）＋仅越界滚动 `.timeline`
+（`ensure-node-visible.ts`，与选中独立可关，INV-34）；被定稿覆盖的迟到回执
+经 `topic-finalize-boundary` 判读只结算不导航。W4 零写移栈与真写的 reason
+分断语义见 ADR-0034 决策 10 W8 增补；协议总锚见 INV-198。e2e=
+`tests/e2e/w8-global-history-isolation.spec.ts`＋`w8-graph-scope-isolation.spec.ts`，
+runner=`scripts/run-w8-isolation-e2e.mjs`（独立构建目录，test 体首条启用
+守卫，常规构建 skipped 零启动）。
+
 ### 3.5 域结构速览
 
 **lineage（发展脉络图，第四视图）**

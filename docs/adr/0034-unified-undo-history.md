@@ -78,6 +78,14 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 10. W1 增设隔离的课题会话历史协议，生产入口仍按第 1–9 条运行。一个活跃课题会话的 main 协调器唯一持有全局 past/future、历史版本、代际和请求终态账本；renderer 只读投影和局部文本栈不写该栈。新课题会话清掉旧代栈与账本，旧代命令零写并返回过期。每代请求序号由调用端从 1 连续分配；同号同冻结载荷共享执行与终态，异载荷拒绝且保留原记录。已登记拒绝、无变化、回滚失败和派发前取消不移栈、不改版本，同 ID 重试返回原终态；执行等待取消返回结果未知，事务结果仍是权威。已分配而命令未到达的请求可用原冻结载荷登记已取消，避免确认水位永久缺号。请求查询携带被查代际和当前权威代际、版本。
     线性化点是最外层同步 SQLite 事务成功返回。逆向命令按当前栈顶单元所属领域等待领域队列，在事务内复核预期版本和栈顶，领域适配器核方向、unitId、归属和端态后才写。协调器在同一事务内校验实际写回身份并准备结算单元，事务成功后按实际回显移栈和推进版本。非提交结果和写回校验失败均回滚事务。提交事实、已提交终态、版本和栈先登记完成，然后才发布通知或让响应可取。发布异常保留提交事实，只冻结依赖历史游标的逆向命令；已在领域 admit 上等待的逆向恢复后仍做终检。恢复重发当前权威快照，发布仍失败时保持逆向冻结。renderer 经 rebind 显式装入新代并重置确认水位，同代按版本推进，旧代消息不改变投影。只有已登记的终态可参与连续确认，版本拒绝和结果查询可触发读取权威快照。W2 在显式隔离构建、`SYNAPSE_USER_DATA` 临时课题目录和非打包进程中装配最小 IPC 与受控逆向入口；常规构建、打包产物或显式 `off` 不装配；空字符串目录覆盖视为默认启动。main 按实际启用结果传递 preload 参数，renderer 按实际桥选择入口。W2 正向 IPC 白名单只接收 reader/annotation-create、单篇 scope、草稿 schema 和两侧 pending，SQLite 异常按 failed 回滚，只有 Reader 条件冲突为 rejected。正向只支持真实 `SelectionLayer` 批注新增：入口先预备并冻结课题、代际、请求号、tab 实例和输入，再沿原篇链提交；成功不调用 B8 本地 `pushUndo`。提交结果未知时，同一 tab 实例、选区与输入保留原冻结请求并按原号核账；明确终态后释放。已提交终态携带本次冻结的 `settledUnit`，同号重试复用原结算单元，当前版本和提交版本保持原义。新增及重做新增的回显在已知更晚权威快照存在时使用 past 中该单元的当前批注身份；该单元不在 past 时只完成 UI 收尾，不重新显示旧行；当前 UUID 已在标签页显示时同样只收尾，不重复追加。隔离驱动按课题、篇、标签页实例和方向在异步准备前同步共享一次逆向入口执行；结果未知时仅保留原请求号、版本和目标供重试，明确终态后释放。业务回显独立于快照同步与连续确认；后二者传输失败不改变已提交结果，确认缺口留待下次现有交互处理。撤销移除使用已冻结目标，不依赖可能被后续新增清空的 future。逆向由受控入口先冻结投影顶和版本，再入篇链用原冻结代际提交；成功和拒绝都复用 W1 投影账本并按最大连续终态水位确认。协调器沿用默认随机 processEpoch；组合根在启动和成功切换到不同 workspaceId 后显式建会话并持有当前 generation；同课题改名导致的目录迁移保留代次和历史，隔离 IPC start 只读该 binding。reader 适配器复用条件写事务内同步体；重做用最近实际标注 ID 声明缺行，每次重建由真实 insert 生成新 UUID，并在同事务准备同篇类型化引用单元的完整替换，事务成功后安装到两侧栈。
     G 批（按键清除与拒绝复活）增补：`TopicHistoryUnit` 增可选 `entityDeps`（类型化实体键，单源=`src/shared/history/topic-entity-deps.ts`；键区分 paper/folder/graph/node/annotation/comment/note/floating-note/tag/graph-meta/edge 及 edge-pair/paper-tag 复合键；forward 与 inverse 两端引用键的并集判整单元）与可选 `sourceInstance`（来源实例身份）。生产适配器在事务内以实读/回显身份重建可信 deps（W2 两端=paper+实际 annotation id、重建后两端改指新 UUID；W4 两端=paper+annotation+comment 同 id；W3 两端=graph(folderId)+node(nodeId)、节点有 paperId 时加 paper、不加相邻节点；renderer 指定值不作清除判据）。清除只经协调器 `evict(generation, cause)` 同步单口（领域执行体已迁 `topic-history-domain-runner.ts`，协调器薄转发）：`cause=delete-entities` 只收 main 删除事务实读键，双侧稳定过滤命中单元（保序、不逐顶 pop、不清无关 future）、独立遍历 remountGrants 的 grant.unit 摘相交资格，并把键登记为会话内永久拒绝键（换代随会话废弃、finalize 不解禁）；`cause=expire-scope` 只收旧实例边界（reader=已关 tab instanceId、lineage=被替换图旧会话身份），按来源实例身份等值匹配双侧清除并把该实例记入截止集，不登记任何永久实体键——同篇重开/新图会话的新单元永不被旧边界命中，撤销正常可用（G 放行用例）。sourceInstance 经请求契约必填字段传输，reader/lineage 生产接线分别随 W7d/W7c 落地；单元缺席该字段保守不命中 expire-scope 匹配。三次准入（选顶、领域 admit 前后、最外层事务结算面）共用同一匹配器：命中已删键或截止实例即终态 rejected（稳定 reason `history-entity-missing`/`history-instance-expired`，CONFLICT 语义）零 SQL；离事务提交最近处由适配器重建可信 deps 终检，命中即回滚零残留。实际改变双侧或摘资格才递增一次版本并在同一同步段发布；请求号账本、已提交终态与确认水位不清；`lastFinalizedVersion` 不动；重复事件无第二次副作用；发布失败沿 publishFault（重读权威，不重放写）。清除同步段登记后经隔离单向事件 `topic-history/evicted`（generation+version，严格 schema；无实体自由清除接口）通知 renderer；renderer 订阅件（`topic-lifecycle-client.ts`）仅同代且较新才拉现有权威快照并按投影单调 refresh，未绑定不自动 bind，常规构建零通道、订退成对。
+    W8 增补（committed 回执语义）：`TopicHistoryResponse.reason` 取值域扩展——真写
+    （事务内有实际 UPDATE/INSERT/DELETE）维持缺省不携带；零写移栈（W4 逆向目标端态
+    已达，零 SQL 写、仅移栈记账）恒携带共享常量 `TOPIC_HISTORY_COMMITTED_ZERO_WRITE`
+    =`'zero-write-settled'`（单源=`src/shared/history/topic-contract.ts`）；noop 沿用
+    `'empty'`/`'unchanged'`，rejected/failed 携带各自原因词。W4 零写移栈的移栈、版本
+    与载荷行为不变。renderer 成功后定位的判据＝「committed 且 reason 无零写标记」
+    （对应 wave-plan「取消、零写或失败都不触发定位」；判读单源
+    `topic-locate-eligibility.ts`，reader/lineage 两域同引）。
 
 11. W3 只在既有 W1/W2 隔离组合中启用脉络单节点位移。普通构建、打包产物、显式
     `off`、复合拖拽和既有拖动落位仍走 B8 原路径；不新增常规用户手势或图历史按钮。
@@ -100,11 +108,22 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     丢弃原图回执；reader 或第二幅图推进版本不使原图坐标失效。逆向选顶快照异常走
     现有方向错误反馈并收尾失败，准备失败不分配请求号。两域使用同一课题权威顺序；
     先提交的正向单元可迟到交付。迟到旧撤销命中新顶时零写、不移栈，后续从实际顶
-    继续撤销或重做。
+    继续撤销或重做。W8 全局命令沿用本条所属图规则：命令入口在第一次 await 前
+    同步占域无关在途槽（同向共享执行、反向安全拒绝、不复制冻结请求），读顶后以
+    界面当前显示图身份核对栈顶单元 `scopeId[0]`，不符零请求号零写、不自动切图、
+    不扫描越过栈顶；已派发未决意图同向领取在途执行或按原号核账，仅无同向候选且
+    存在反向未决时整键拒绝；被定稿覆盖的迟到回执只结算原会话，不派发定位。
 
 12. W4 只在既有 W1/W2/W3 隔离组合中接线批注 comment 的保存与失焦因果；总评、
-    脉络悬浮笔记、全局快捷键与 W3 已交付图链动作不在本条范围，常规构建保持 B8
-    行为。comment 的全部自动保存路径（1.5 秒空闲、blur/flush/closeout、history
+    脉络悬浮笔记不在本条范围，全局快捷键与图链动作的接线由 W8 兑现（本条原
+    排除句就此废止），常规构建保持 B8 行为。W8 隔离档下输入框外 Ctrl+Z 与
+    重做双键（Ctrl+Shift+Z/Ctrl+Y）经 App 级唯一 keymap 注册派发至课题唯一业务
+    历史，输入框内保留本地撤销重做；所有业务视图非编辑区均可发起，reader 顶
+    成功结算后可跨页定位（沿 INV-20 单入口 locateAnchor），图顶仅限当前可见
+    本图（无可见图界面对图顶零写拒绝、栈不动）；成功且实际有业务写（决策 10
+    W8 增补的零写标记判读）才触发一次定位，图侧为本图幂等选中＋越界时滚动
+    可见（两件可独立关闭），阅读器记录按既有篇与锚点定位；取消、零写、失败
+    与迟到回执均不定位。comment 的全部自动保存路径（1.5 秒空闲、blur/flush/closeout、history
     命令预 flush）在隔离档走新的 `annotation-comment-save` 正向命令：请求号在
     边界 prepare 段分配（入篇链前），重试键=请求号+冻结载荷；载荷携带完整
     before/after 标注行，after 行=before 行仅替换 comment。main 侧写体在协调器
