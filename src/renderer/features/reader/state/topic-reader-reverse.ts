@@ -1,0 +1,240 @@
+/**
+ * W8/S3：reader 逆向共享执行体（自 topic-isolation-commands 迁出 runDirection、
+ * ReverseEntry 及随附注释——行为逐位一致，另按计划「装配与竞态」补已派发/未
+ * 派发分界）。pending 是共用 owner 的单源：W2 受控对象（topic-isolation-commands
+ * 薄包装）与键盘全局命令（app/topic-history/global-history-command 注入端口）
+ * 是同一执行体的两个调用者，键同为 [workspaceId,paperId,instanceId,direction]；
+ * 相同在途返回同一执行，领取已有 entry（含其原冻结请求）再占新号。S4 的成功
+ * 通知只能由本执行体（底层实际执行体）发一次——等待者不得各自 .then(locate)。
+ * [W8/S4] 提交走 detailed 判读出口（真实 status/定位资格）；合法回显完成后按
+ * R11 资格（committed 且 reason 无零写标记）经 topic-history-locate 一次定位，
+ * 结构代推进/apply none/零写 committed 只结算不导航。
+ * [W8 返工 F1] 同上下文（同 workspace）已派发未获终态的 entry（dispatched 且回
+ * 执未知）由 reconcileUnresolvedReaderDispatches 原号原载荷核账：全局命令在读顶
+ * 前先经本口，不以 fresh top 发起新业务（计划「未知窗专门验」——重试不是对新
+ * 顶的第二次操作；新请求与原号核账分别计数，重复终态不重复定位——核账送达即
+ * 该请求首次终态交付，回显/定位恰一次）。
+ * [W8 返工 r2 R2-1/R2-2] 分派口升级三态＋方向门（running 同向领取共享执行 /
+ * unknown 原号核账 / 反向安全拒绝；裁定=复审 r1-focus 回执＋主控 r2），详见函数
+ * 头注。
+ * [W8 返工 F2] 定位派发前按回执代次/提交版本核对定稿封口边界（commitCoveredBy
+ * FinalizeBoundary——W5 peekTopicFinalizeBoundary 判读口径）：已被定稿覆盖的迟
+ * 到回执只结算不导航；W5 合法回显（含边界判读的权威行回显）保留。
+ */
+import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import {
+  cancelTopicHistoryRequest,
+  prepareTopicHistoryReverse,
+  prepareTopicHistoryReverseFromTop,
+  submitPreparedTopicHistoryReverseDetailed,
+  type PreparedTopicHistoryReverse,
+  type TopicHistoryReverseDetailedResult
+} from '../../../shared/history/topic-history-client'
+import { commitCoveredByFinalizeBoundary } from '../../../shared/history/topic-finalize-boundary'
+import type { FrozenReverseTop } from '../../../shared/history/topic-reverse-top'
+import { enqueueTabTask } from '../../../shared/tab-write-lane'
+import { dispatchReaderHistoryLocate, readerHistoryLocateTarget } from '../anchors/topic-history-locate'
+import { useReaderStore } from './reader.store'
+
+interface ReverseEntry {
+  prepared?: PreparedTopicHistoryReverse
+  running?: Promise<boolean>
+  /**
+   * [F-UNDOHIST-02 W7b/R6] 意图冻结时的结构代（reader 权威 epoch）。真实派发
+   * 紧前复核：结构代已推进（如快照导入）而本意图未派发→按原冻结载荷取消原号
+   * （零逆写、栈不移、确认水位不缺口）；已提交的回执在结构代推进后只跳过旧
+   * UI 上下文应用（observe/ack 照常、不重发 SQL、不构造 W1 快照代次）。
+   */
+  epochAtFreeze?: number
+  /**
+   * [W8/S3 计划「装配与竞态」] 原冻结请求是否已真实派发。已派发未知（响应丢
+   * 失）只能原号原载荷重提交核账，不按新 epoch 中途 cancel 后当已撤；首次尚未
+   * 派发的失效意图才走既有原号 cancel/确认逻辑。
+   */
+  dispatched?: boolean
+}
+
+const pending = new Map<string, ReverseEntry>()
+
+/** 入口占位与执行挂接（W2 形态：异步准备前占住入口；未知结果只保留冻结请求）。 */
+function startEntryRun(key: string, entry: ReverseEntry, frozenTop?: FrozenReverseTop): Promise<boolean> {
+  if (entry.running !== undefined) return entry.running
+  pending.set(key, entry)
+  entry.running = executeEntry(key, entry, frozenTop).finally(() => {
+    entry.running = undefined
+    if (entry.prepared === undefined && pending.get(key) === entry) pending.delete(key)
+  })
+  return entry.running
+}
+
+function runDirection(
+  pending: Map<string, ReverseEntry>, paperId: string, direction: 'undo' | 'redo',
+  frozenTop?: FrozenReverseTop
+): Promise<boolean> {
+  const tabInstance = useReaderStore.getState().tabs[paperId]
+  if (tabInstance === undefined || tabInstance.instanceId === undefined) return Promise.resolve(false)
+  const instanceId: string = tabInstance.instanceId
+  const workspaceId = currentReaderHistoryWorkspaceId()
+  const key = JSON.stringify([workspaceId, paperId, instanceId, direction])
+  const entry = pending.get(key) ?? {}
+  return startEntryRun(key, entry, frozenTop)
+}
+
+async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: FrozenReverseTop): Promise<boolean> {
+  // 键=入口同步段冻结的 [workspaceId,paperId,instanceId,direction]——prepare 与
+  // 回显段的上下文取值都来自本次解析（W7d/R3-补编：不随现时 store/workspace
+  // 重读；同键重试/核账复用同一冻结上下文）。
+  const [workspaceId, paperId, instanceId, direction] = JSON.parse(key) as [string, string, string, 'undo' | 'redo']
+  let frozen = entry.prepared
+  if (frozen === undefined) {
+    // W7d/R3-补编：originInstance=入口同步段读取的 tab 实例（第一次异步等待
+    // 前绑定）；同号重试复用冻结信封（同号同载荷）。W8/S3：键盘变体携冻结
+    // 顶描述符——prepare 只构造不重读顶；顶内 scope 即 paperId。
+    const prepared = frozenTop !== undefined
+      ? await prepareTopicHistoryReverseFromTop({ workspaceId, top: frozenTop, originInstance: instanceId })
+      : await prepareTopicHistoryReverse({ workspaceId, paperId, direction, originInstance: instanceId })
+    if (!prepared.done) return false
+    frozen = prepared.prepared
+    entry.prepared = frozen
+    entry.epochAtFreeze = currentReaderAuthorityEpoch()
+    entry.dispatched = false
+  }
+  const request = frozen
+  const epochAtFreeze = entry.epochAtFreeze
+  const outcome: TopicHistoryReverseDetailedResult = await enqueueTabTask(paperId, () => {
+    // W8/S3：已派发未知不得按新 epoch 中途 cancel 后当已撤——原号原载荷重
+    // 提交核账；从未派发的失效意图走既有原号 cancel/确认逻辑（W7b/R6）。
+    // W8/S4：执行体经 detailed 出口提交（真实 status/定位资格）——通知由本执
+    // 行体发一次，等待者不各自 locate。
+    if (entry.dispatched === true) return submitPreparedTopicHistoryReverseDetailed(request)
+    if (epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze) {
+      return cancelTopicHistoryRequest(request).then(
+        (): TopicHistoryReverseDetailedResult => ({ done: false as const, reason: 'stale' as const, detail: 'structure-epoch-stale' })
+      )
+    }
+    entry.dispatched = true
+    return submitPreparedTopicHistoryReverseDetailed(request)
+  })
+  entry.prepared = undefined
+  entry.epochAtFreeze = undefined
+  entry.dispatched = undefined
+  // 成功与失败都不把旧标签页回执写入重开的同篇 tab。
+  if (useReaderStore.getState().tabs[paperId]?.instanceId !== instanceId) return false
+  if (!outcome.done) return false
+  // W7b/R6：提交后照常 observe/ack（submitPrepared 内完成）；结构代已推进=
+  // 旧回执只跳过旧 UI 上下文应用（权威值已随结构和解重读；不重发 SQL、不
+  // 构造 W1 快照代次）——只结算不导航。命令本体已提交，返回 true。
+  if (epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze) return true
+  const tab = useReaderStore.getState().tabs[paperId]
+  if (tab === undefined) return true
+  const apply = outcome.apply
+  if (apply.type === 'none') return true
+  const next =
+    apply.type === 'remove'
+      ? tab.annotations.filter((item) => item.id !== apply.id)
+      : tab.annotations.some((item) => item.id === apply.annotation.id)
+        ? tab.annotations.map((item) => item.id === apply.annotation.id ? apply.annotation : item)
+        : [...tab.annotations, apply.annotation]
+  useReaderStore.setState({
+    tabs: {
+      ...useReaderStore.getState().tabs,
+      [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
+    }
+  })
+  // [W8/S4] 合法回显完成后的提交后定位：资格=committed 且 reason 无零写标记
+  // （outcome.locateEligible——R11 判读单源）；载荷按 Q4 双向表提取。本执行体
+  // 一次执行至多派发一次；定位失败/降级不反改业务终态（只读 UI 效果）。
+  // [W8 返工 F2] 已被定稿封口覆盖的迟到回执（同代提交版本≤封口版本）只结算
+  // 不导航——W5 合法回显保留，仅抑制定位派发（含 open-paper 闩锁）。
+  if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
+    const target = readerHistoryLocateTarget(apply, frozen.selected)
+    if (target !== null) dispatchReaderHistoryLocate(target)
+  }
+  return true
+}
+
+/** W2 受控入口的执行体（指名 paperId；原签名与布尔返回不变）。 */
+export function runReaderReverse(paperId: string, direction: 'undo' | 'redo'): Promise<boolean> {
+  return runDirection(pending, paperId, direction)
+}
+
+/**
+ * W8/S3 键盘形入口：冻结顶变体——顶内 scope[0] 即 paperId、顶内方向即请求
+ * 方向，pending 与 W2 同 owner 同键。只允许 reader、单元素 scope（与 FromTop
+ * prepare 同一口径；不符零占号零逆写）。
+ */
+export function runReaderReverseFromTop(top: FrozenReverseTop): Promise<boolean> {
+  const selected = top.selected
+  const paperId = selected.scopeId[0]
+  if (selected.domain !== 'reader' || selected.scopeId.length !== 1 || paperId === undefined) {
+    return Promise.resolve(false)
+  }
+  return runDirection(pending, paperId, top.direction, top)
+}
+
+/**
+ * [W8 返工 F1→r2 R2-1/R2-2] 同上下文（同 workspace）未决 reader 意图的三态分派
+ * 口（供全局命令在读顶前调用；裁定来源=复审 r1-focus 回执两阻断项＋主控 r2 裁
+ * 定），携带本次按键 direction。按 entry 状态三态闭环：
+ * ① running（IPC 在途）→ 领取同一执行作等待者——不占新号、不读 fresh top，响
+ *   应到达由原执行处理终态（回显/ack/定位恰一次）；
+ * ② unknown（running 已结束、无终态——dispatched 且冻结请求仍在）→ 原号核账
+ *   （r1 口径保持：原号原载荷重提交查终态）；
+ * ③ 无未决 → 返回 null（调用方继续正常读顶流程）。
+ * [R2-2] 候选按本次按键 direction 分两支：同向＝领取或原号核账；反向＝安全拒
+ * 绝（返回 false——本次按键零写、栈不动、不重发旧动作、不读 fresh top）。
+ * 理由：renderer 隔离桥无只读 request query，「原号核账」实为幂等重发、会执行
+ * 未抵 main 的动作，反向不能靠重发核账；用户解卡路径=再按同向键领取/核账，终
+ * 态落账后反向键恢复正常。entry 方向取冻结键第 4 位（键即入口同步段冻结的上
+ * 下文）。running 与 unknown 并存时先领取 running（unknown 保留待下次同向按
+ * 键）。核账提交仍可能传输异常——异常原样上抛（与既有丢响应语义一致，entry
+ * 保留待下次重试）。
+ * [W8 返工 r3 同向优先] 反向拒绝收窄为「无同向候选且存在反向」才整键拒绝（裁
+ * 定=复审 r2-focus 回执 F1b＋主控 r3：r2 的「任一反向未决即拒绝」把互为反向的
+ * 双 unknown 全部锁死、无解卡路径）：混合未决集合存在同向→领取/核账同向；双
+ * unknown 互反向按同向逐键解卡——先落账一条，另一条重发时由 W1 expectedUnitId
+ * /version 栈守卫裁决，栈不匹配自然拒绝，无误写面。
+ */
+export function reconcileUnresolvedReaderDispatches(direction: 'undo' | 'redo'): Promise<boolean | null> {
+  const workspaceId = currentReaderHistoryWorkspaceId()
+  let runningClaim: Promise<boolean> | null = null
+  const orphans: Array<[string, ReverseEntry]> = []
+  let oppositePending = false
+  for (const [key, entry] of pending) {
+    const parsed = JSON.parse(key) as [string, string, string, 'undo' | 'redo']
+    if (parsed[0] !== workspaceId) continue
+    if (parsed[3] !== direction) {
+      // [W8 返工 r3 同向优先] 反向未决（含 running 在途）只登记不即刻拒绝：混合
+      // 未决集合存在同向时先领取/核账同向（双 unknown 互反向逐键解卡——先落账
+      // 一条，另一条重发由 W1 expectedUnitId/version 栈守卫裁决，栈不匹配自然拒
+      // 绝，无误写面）；仅当无同向候选且存在反向才整键拒绝（r2 R2-2 口径收窄
+      // ——原「任一反向未决即拒绝」把两个方向都锁死，复审 F1b）。
+      if (entry.running !== undefined || (entry.dispatched === true && entry.prepared !== undefined)) oppositePending = true
+      continue
+    }
+    if (entry.running !== undefined) {
+      // [R2-1] running（IPC 在途）＝领取同一执行作等待者：不占新号、不读 fresh top。
+      runningClaim ??= entry.running
+      continue
+    }
+    if (entry.dispatched === true && entry.prepared !== undefined) orphans.push([key, entry]) // ② unknown：原号核账
+  }
+  if (runningClaim !== null) return runningClaim
+  if (orphans.length > 0) {
+    return (async () => {
+      let settled = true
+      for (const [key, entry] of orphans) {
+        if (await startEntryRun(key, entry) !== true) settled = false
+      }
+      return settled
+    })()
+  }
+  // [R2-2] 仅当无同向候选且存在反向＝安全拒绝：本键零写、栈不动、不重发旧动作、不读 fresh top。
+  if (oppositePending) return Promise.resolve(false)
+  return Promise.resolve(null)
+}
+
+/** 测试隔离锚：清空共用 pending（生产不调用——装配单次安装）。 */
+export function resetReaderReverseForTests(): void {
+  pending.clear()
+}

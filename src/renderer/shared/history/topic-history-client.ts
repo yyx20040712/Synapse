@@ -5,8 +5,7 @@
 import { HISTORY_ISOLATION_BUILD } from '../../../shared/history/isolation-build'
 import {
   readerAnnotationCreateChangeSchema,
-  readerAnnotationDeleteChangeSchema,
-  readerAnnotationCommentSaveChangeSchema
+  readerAnnotationDeleteChangeSchema
 } from '../../../shared/history/reader-topic-contract'
 import type { Annotation } from '../../../shared/models/annotation'
 import {
@@ -34,6 +33,7 @@ import { peekTopicFinalizeBoundary } from './topic-finalize-boundary'
 export {
   prepareTopicAnnotationCreate,
   prepareTopicHistoryReverse,
+  prepareTopicHistoryReverseFromTop,
   prepareTopicNodeMove,
   prepareTopicHistoryUnitReverse
 } from './topic-reader-request'
@@ -45,12 +45,25 @@ export type {
   PreparedTopicHistoryUnitReverse,
   PreparedTopicHistoryUnitResult
 } from './topic-reader-request'
+// W8/S4：reader 逆写 detailed 判读出口再导出（执行体经本件取真实 status/定位
+// 资格——整体 mock 本件的测试按出口面替换，判读本体不旁路）。isLocateEligible
+// Commit 单源在 topic-locate-eligibility（W8 返工 r1：reader/lineage 两域共用
+// 的无状态纯谓词模块——本件再导出保持既有 import 面零改动）。
+export { submitPreparedTopicHistoryReverseDetailed } from './topic-reader-reverse-result'
+export { isLocateEligibleCommit } from './topic-locate-eligibility'
+export type { TopicHistoryReverseDetailedResult, TopicHistoryReverseApply } from './topic-reader-reverse-result'
 import type {
   PreparedTopicAnnotationCreate,
   PreparedTopicHistoryReverse,
   FrozenTopicNodeMove,
   PreparedTopicHistoryUnitReverse
 } from './topic-reader-request'
+
+// W8/S4：reader 逆写判读件（submitPreparedTopicHistoryReverseDetailed 及随附
+// 注释迁 topic-reader-reverse-result——原导出薄适配，既有 W2 返回形态零改动；
+// 函数级引用，运行期无初始化环）。仅新调用（reader 共享执行体）经 detailed 出口
+// 取定位资格与 settledUnit/validated apply。
+import { submitPreparedTopicHistoryReverseDetailed } from './topic-reader-reverse-result'
 
 export type TopicHistoryFailureReason = 'unavailable' | 'empty' | 'busy' | 'rejected' | 'failed' | 'stale'
 export type TopicAnnotationCreateOutcome =
@@ -215,7 +228,7 @@ export async function acknowledgeReady(session: ClientState): Promise<boolean> {
  * 行不存在（判空/none 不复活）。旧回执仅用于定位 annotationId 与触发回显；
  * 回显内容必须取验证后的当前权威行（正文、锚等全部字段均为当前值）。
  */
-async function readAuthorityRow(
+export async function readAuthorityRow(
   paperId: string,
   annotationId: string | null
 ): Promise<Annotation | null> {
@@ -233,7 +246,7 @@ async function readAuthorityRow(
 }
 
 /** create 单元的批注 id（回显行核对键；comment-save 单元无此语义返回 null）。 */
-function annotationIdOfCreateUnit(unit: TopicHistoryUnit | undefined): string | null {
+export function annotationIdOfCreateUnit(unit: TopicHistoryUnit | undefined): string | null {
   if (unit === undefined) return null
   const change = readerAnnotationCreateChangeSchema.safeParse(unit.forward)
   if (change.success && change.data.annotation !== null) return change.data.annotation.id
@@ -241,13 +254,15 @@ function annotationIdOfCreateUnit(unit: TopicHistoryUnit | undefined): string | 
   return undo.success ? undo.data.annotationId : null
 }
 
-function createFromUnit(unit: TopicHistoryUnit | undefined): Annotation | null {
+export function createFromUnit(unit: TopicHistoryUnit | undefined): Annotation | null {
   if (unit === undefined) return null
   const parsed = readerAnnotationCreateChangeSchema.safeParse(unit.forward)
   return parsed.success && parsed.data.annotation !== null ? parsed.data.annotation : null
 }
 
-function removeIdFromUnit(unit: TopicHistoryUnit | undefined): string | null {
+/** undo 删除改动的批注 id（W2 撤销 remove 判读取锚面；本件保留导出供判读件
+ *  topic-reader-reverse-result 函数级引用）。 */
+export function removeIdFromUnit(unit: TopicHistoryUnit | undefined): string | null {
   if (unit === undefined) return null
   const parsed = readerAnnotationDeleteChangeSchema.safeParse(unit.inverse.undo)
   return parsed.success ? parsed.data.annotationId : null
@@ -328,73 +343,10 @@ export async function submitPreparedTopicAnnotationCreate(
 }
 
 export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicHistoryReverse): Promise<TopicHistoryOpOutcome> {
-  const response = await unwrap(api().submit(prepared.request))
-  await observeAndRefresh(prepared.session, response).catch(() => undefined)
-  if (response.currentGeneration !== prepared.session.generation) return failure('stale')
-  const confirmationOk = await acknowledgeReady(prepared.session).catch(() => false)
-  if (response.status !== 'committed') {
-    const reason: TopicHistoryFailureReason =
-      response.status === 'stale' || response.status === 'cancelled' ? 'stale' :
-      response.status === 'rejected' || response.status === 'no_change' ? 'rejected' : 'failed'
-    return failure(reason, response.reason)
-  }
-  const snapshot = prepared.session.projection.snapshot
-  const request = prepared.request.request
-  if (!('direction' in request)) return failure('stale')
-  const direction = request.direction
-  const settled = response.settledUnit ?? (
-    direction === 'undo'
-      ? snapshot?.future.find((candidate) => candidate.unitId === prepared.selected.unitId)
-      : snapshot?.past.find((candidate) => candidate.unitId === prepared.selected.unitId))
-  // W4：comment 保存单元的逆向按结算载荷更新原 tab（撤销回前值行、重做写后值
-  // 行；重建重映射后的最新载荷优先），入口成功返回并可从实际顶继续推进。
-  const commentUnit = settled !== undefined && settled.command === 'annotation-comment-save'
-    ? settled
-    : (direction === 'undo'
-        ? snapshot?.future.find((candidate) => candidate.unitId === prepared.selected.unitId && candidate.command === 'annotation-comment-save')
-        : snapshot?.past.find((candidate) => candidate.unitId === prepared.selected.unitId && candidate.command === 'annotation-comment-save'))
-  if (commentUnit !== undefined) {
-    const change = readerAnnotationCommentSaveChangeSchema.safeParse(commentUnit.forward)
-    if (!change.success) return failure('stale')
-    void confirmationOk
-    return {
-      done: true,
-      apply: { type: 'upsert', annotation: direction === 'undo' ? change.data.before : change.data.after }
-    }
-  }
-  if (direction === 'undo') {
-    const id = removeIdFromUnit(prepared.selected)
-    if (id === null) return failure('stale')
-    void confirmationOk
-    return { done: true, apply: { type: 'remove', id } }
-  }
-  const newer = snapshot !== null && snapshot.version > (response.committedVersion ?? response.currentVersion)
-  const current = newer ? snapshot.past.find((candidate) => candidate.unitId === prepared.selected.unitId) : settled
-  if (newer && current === undefined) {
-    // W5r1（审核 #2）+W5r3（R3-P1 对照面）：redo 提交在定稿边界前——按**当前
-    // 权威业务行**判读（撤销后重做的行仍在库必须回显）：行存在=settledUnit
-    // 回显；行不存在=后续已撤销（判 none 不复活）；无边界=已撤销实体判 none。
-    const boundary = peekTopicFinalizeBoundary(prepared.session.generation)
-    if (
-      boundary !== null &&
-      (response.committedVersion ?? 0) <= boundary.sealedVersion &&
-      settled !== undefined
-    ) {
-      // W5r4：upsert 内容取验证后的当前权威行（正文/锚等全部字段=当前值）——
-      // 旧回执载荷仅用于定位 annotationId 与触发回显；实例或投影已更新时不得
-      // 用旧载荷覆盖
-      const authorityRow = await readAuthorityRow(
-        settled.scopeId[0] ?? '',
-        annotationIdOfCreateUnit(settled)
-      )
-      if (authorityRow !== null) return { done: true, apply: { type: 'upsert', annotation: authorityRow } }
-    }
-    return { done: true, apply: { type: 'none' } }
-  }
-  const annotation = createFromUnit(current)
-  if (annotation === null) return failure('stale')
-  void confirmationOk
-  return { done: true, apply: { type: 'upsert', annotation } }
+  // W8/S4：判读本体迁 topic-reader-reverse-result（本导出薄适配）——既有 W2
+  // 精确返回形态逐位保留（done:false 折叠与 apply 三型不变）。
+  const outcome = await submitPreparedTopicHistoryReverseDetailed(prepared)
+  return outcome.done ? { done: true, apply: outcome.apply } : outcome
 }
 
 export async function submitPreparedTopicNodeMove(

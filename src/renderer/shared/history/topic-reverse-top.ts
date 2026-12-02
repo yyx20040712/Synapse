@@ -1,0 +1,54 @@
+/**
+ * W8/S3：renderer 私有共享读顶（计划「S3 reader 历史通道与共享读顶」）。
+ * readTopicReverseTop(direction) 冻结同一份 {session,generation,version,
+ * selected,direction} 描述符：syncSnapshot() 一次，从 projection.nextUndo()
+ * 或同份 snapshot.future.at(0) 读一项——不反查全栈、不按焦点 tab 猜领域。
+ * 空顶、离代、未开放命令直接返回失败：不分配请求号、不发业务写，本件没有
+ * 第二份可写历史。reader/lineage 开放命令集随波次扩展（S2 增 node-move；
+ * 独立 annotation-delete 是 W9，不入集——顶保留，不跳过）。
+ */
+import type { TopicHistoryUnit } from '../../../shared/history/topic-contract'
+import {
+  failure,
+  syncSnapshot,
+  topicHistoryIsolationActive,
+  type TopicHistoryClientState,
+  type TopicHistoryFailureReason
+} from './topic-history-client'
+
+/** W8 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4；
+ *  lineage：node-move=W3——S2 图域键盘入口开放）。独立 annotation-delete 是 W9，不入集。 */
+const OPEN_REVERSE_COMMANDS = new Set(['annotation-create', 'annotation-comment-save', 'node-move'])
+
+export interface FrozenReverseTop {
+  session: TopicHistoryClientState
+  generation: string
+  version: number
+  selected: TopicHistoryUnit
+  direction: 'undo' | 'redo'
+}
+
+export type FrozenReverseTopResult =
+  | { done: true; top: FrozenReverseTop }
+  | { done: false; reason: TopicHistoryFailureReason; detail?: string }
+
+export async function readTopicReverseTop(direction: 'undo' | 'redo'): Promise<FrozenReverseTopResult> {
+  if (!topicHistoryIsolationActive()) return failure('unavailable')
+  let session: TopicHistoryClientState
+  try {
+    session = await syncSnapshot()
+  } catch (error) {
+    // 离代（syncSnapshot 对响应代际漂移抛错）与传输失败同为「顶不可信」——直接
+    // 返回，不在本交互内重读重试；下一次意图重新读顶。
+    return failure('stale', error instanceof Error ? error.message : undefined)
+  }
+  const snapshot = session.projection.snapshot
+  if (snapshot === null) return failure('stale')
+  const selected = direction === 'undo' ? session.projection.nextUndo() : snapshot.future.at(0)
+  if (selected === null || selected === undefined) return failure('empty')
+  if (!OPEN_REVERSE_COMMANDS.has(selected.command)) return failure('empty')
+  return {
+    done: true,
+    top: { session, generation: session.generation, version: snapshot.version, selected, direction }
+  }
+}

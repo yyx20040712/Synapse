@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+/**
+ * W8/S3 共享读顶 readTopicReverseTop（计划 S3「先红后绿」读顶子段）：冻结同一份
+ * {session,generation,version,selected,direction} 描述符——一次 syncSnapshot、顶
+ * 单元单读、不反查全栈、不按焦点 tab 猜领域；空顶/离代/未开放命令直接返回且零
+ * 占号；冻结后栈推进描述符不变；W2 指名 paperId 与顶不符仍 empty。真实 SQLite
+ * + 真实 W1 协调器经隔离桥桩，夹具单源=tests/utils/w4-isolation-fixture.ts。
+ */
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  paperId,
+  generation,
+  coordinator,
+  db
+} from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
+import {
+  prepareTopicAnnotationCreate,
+  prepareTopicHistoryReverse,
+  submitPreparedTopicAnnotationCreate,
+  submitPreparedTopicHistoryReverse
+} from '../../../src/renderer/shared/history/topic-history-client'
+import {
+  topicHistorySnapshotSchema,
+  type TopicHistoryIsolationApi
+} from '../../../src/shared/history/topic-isolation-surface'
+
+const topPaper = 'q-top'
+let snapshotCalls = 0
+let rawSnapshot: TopicHistoryIsolationApi['snapshot']
+let snapshotHook: TopicHistoryIsolationApi['snapshot'] | null = null
+
+beforeEach(() => {
+  snapshotCalls = 0
+  snapshotHook = null
+  setupW4IsolationFixture({
+    workspaceRef: { current: 'default' },
+    submitCalls: () => [],
+    submitCommands: () => [],
+    submitGate: () => null,
+    failRequestIds: () => new Set()
+  })
+  seedPaper(db, topPaper)
+  const originalSnapshot = window.apiHistoryIsolation!.snapshot
+  rawSnapshot = (req) => originalSnapshot(req)
+  window.apiHistoryIsolation!.snapshot = async (req) => {
+    snapshotCalls += 1
+    if (snapshotHook !== null) return snapshotHook(req)
+    return rawSnapshot(req)
+  }
+})
+
+afterEach(() => teardownW4IsolationFixture())
+
+function createInput(quote: string) {
+  return { page: 0, kind: 'highlight' as const, color: 'yellow' as const, quoteText: quote, prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' }
+}
+
+async function createOn(target: string, quote: string): Promise<string> {
+  const prepared = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: target, originInstance: 'tab-top', annotation: createInput(quote) })
+  if (!prepared.done) throw new Error('create 准备失败')
+  const created = await submitPreparedTopicAnnotationCreate(prepared.prepared)
+  if (!created.done) throw new Error('create 提交失败')
+  return prepared.prepared.unitId
+}
+
+/** 以合成顶替换单读视图的指定槽位（不动真实栈——后续零提交可证零写）。 */
+function injectSyntheticTop(unit: { unitId: string; domain: 'reader' | 'lineage'; scopeId: string[]; command: string }, slot: 'past-tail' | 'future-head'): void {
+  snapshotHook = async (req) => {
+    const base = await rawSnapshot(req)
+    if (!base.ok) throw new Error('snapshot 桩失败')
+    const data = JSON.parse(JSON.stringify(base.data)) as { past: unknown[]; future: unknown[] }
+    const synthetic = { ...unit, forward: {}, inverse: { undo: {}, redo: {} } }
+    if (slot === 'past-tail') {
+      if (data.past.length === 0) data.past = [synthetic]
+      else data.past[data.past.length - 1] = synthetic
+    } else {
+      if (data.future.length === 0) data.future = [synthetic]
+      else data.future[0] = synthetic
+    }
+    return { ok: true as const, data: topicHistorySnapshotSchema.parse(data) }
+  }
+}
+
+it('undo 冻结 past 尾、redo 冻结 future 首，描述符完整且只读一次', async () => {
+  await createOn(paperId, 'top-a')
+  const second = await createOn(paperId, 'top-b')
+  snapshotCalls = 0
+  const undoTop = await readTopicReverseTop('undo')
+  expect(undoTop.done).toBe(true)
+  if (!undoTop.done) return
+  expect(undoTop.top.selected.unitId).toBe(second)
+  expect(undoTop.top.direction).toBe('undo')
+  expect(undoTop.top.generation).toBe(generation)
+  expect(undoTop.top.session.generation).toBe(generation)
+  expect(undoTop.top.version).toBe(2)
+  expect(snapshotCalls).toBe(1)
+  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
+  if (!undo.done) throw new Error('undo 准备失败')
+  await submitPreparedTopicHistoryReverse(undo.prepared)
+  snapshotCalls = 0
+  const redoTop = await readTopicReverseTop('redo')
+  expect(redoTop.done).toBe(true)
+  if (!redoTop.done) return
+  expect(redoTop.top.selected.unitId).toBe(second)
+  expect(redoTop.top.version).toBe(3)
+  expect(snapshotCalls).toBe(1)
+})
+
+it('空顶与离代直接返回，失败读零占号', async () => {
+  expect(await readTopicReverseTop('undo')).toEqual({ done: false, reason: 'empty' })
+  const prepared = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId, originInstance: 'tab-top', annotation: createInput('top-a') })
+  if (!prepared.done) throw new Error('准备失败')
+  expect(prepared.prepared.request.request.requestId).toBe(1)
+  const newGen = coordinator.newSession('default').sessionGeneration
+  snapshotHook = async () => ({ ok: true as const, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(newGen)) })
+  expect(await readTopicReverseTop('undo')).toEqual({ done: false, reason: 'stale', detail: '课题历史代际已变化' })
+  const next = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId, originInstance: 'tab-top', annotation: createInput('top-b') })
+  if (!next.done) throw new Error('准备失败')
+  expect(next.prepared.request.request.requestId).toBe(2)
+})
+
+it('未开放命令（独立删除/W9）直接返回空', async () => {
+  await createOn(paperId, 'top-a')
+  await createOn(paperId, 'top-b')
+  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
+  if (!undo.done) throw new Error('undo 准备失败')
+  await submitPreparedTopicHistoryReverse(undo.prepared)
+  injectSyntheticTop({ unitId: 'syn-del', domain: 'reader', scopeId: [paperId], command: 'annotation-delete' }, 'past-tail')
+  expect(await readTopicReverseTop('undo')).toEqual({ done: false, reason: 'empty' })
+  // [W8/S2 主控裁决 A] 图域 node-move 自 S2 起入开放集——原「图域 empty」两行断言删除；
+  // 开放后的保护面（读顶描述符、错图拒绝/归属前置门）由 w8-lineage-history-scope.test.ts 承载。
+})
+
+it('冻结后栈推进，描述符仍为旧 id/版本', async () => {
+  const first = await createOn(paperId, 'top-a')
+  const top = await readTopicReverseTop('undo')
+  if (!top.done) throw new Error('读顶失败')
+  expect(top.top.selected.unitId).toBe(first)
+  await createOn(paperId, 'top-b')
+  expect(top.top.selected.unitId).toBe(first)
+  expect(top.top.version).toBe(1)
+})
+
+it('W2 指名 paperId 与顶不符仍 empty（原入口语义不变）', async () => {
+  await createOn(topPaper, 'q-unit')
+  const named = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
+  expect(named).toEqual({ done: false, reason: 'empty' })
+})
