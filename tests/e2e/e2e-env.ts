@@ -79,6 +79,12 @@ export async function launch(userData: string, extraEnv: Record<string, string> 
     try {
       app = await withLaunchBound(launchPromise, 'electron.launch')
       await withLaunchBound(app.firstWindow(), 'firstWindow')
+      // [w8-e2e-show] 主进程侧显式 show 兜底（w3/w8 隔离 launch 同型先例）：
+      // 本地 xvfb 下 Electron 的 ready-to-show 可因首帧合成不产出而不触发
+      // （2026-12-02 实证：窗口 visible:false、DOM/事件循环均活、click 的
+      // stable 判定与 screenshot 无帧可等——常规全量 92/95 超时皆此因）。
+      // CI Windows 的 ready-to-show 本就正常，本行对齐隔离家族、无行为差异。
+      await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.show() })
       // [ciatimeout-a2] _electron.launch 自建 BrowserContext 不吃 playwright.config
       // 的 use.actionTimeout（run 37101764841 实证：config 已设 60s 仍报 120 处
       // 30s 默认超时）——context 级显式设默认超时才对 electron 窗口生效
