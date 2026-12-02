@@ -292,7 +292,6 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
         ? { outcome: 'unconfirmed', message: '定稿已提交，权威回显待确认；请再次执行定稿完成核对' }
         : { outcome: 'unknown', message: '定稿结果未知：请再次执行定稿核对' }
     }
-    console.log('PROBE-R2-RETRY-RESP', response.status, response.reason, response.committedVersion)
     unknownFlight = null
     if (response.status === 'committed' && response.committedVersion !== undefined) {
       return await settleCommittedFinalize(session, frozen.request, response.committedVersion, frozen.frozenCapture)
