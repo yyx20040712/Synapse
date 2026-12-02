@@ -1,0 +1,245 @@
+/**
+ * [W8/S1 测试夹具] w8-history-key-routing.test.tsx 的装配单源（拆件申报：测试
+ * 文件行数预算 ≤270，真库/真协调器/隔离桥桩与多 hook 挂载探针外移本件；断言全部
+ * 留在测试文件，无弱化）。装配沿 w8-lineage-scope-fixture 先例（真 SQLite+真
+ * W1 协调器+桥桩计数），差异件：
+ * - HISTORY_ISOLATION_BUILD 用 getter mock（isolationOn 切换）——常规构建、显式
+ *   off、缺桥三态与隔离态在同一文件内验证键面档位分界；
+ * - finalize-coordinator 与 lineage-note-draft 只计数 mock（importOriginal 展开，
+ *   其余导出原样）——lineage Ctrl+S 两档分流的可观察面；
+ * - mountHooks 按传入次序挂载 App/reader/lineage 三个真实 hook 探针（挂载次序
+ *   敏感性验收）；键面本身零 mock——计数只落在隔离桥与 store/actions 边界。
+ * 顺序契约：测试文件必须先 import 本件、后 import 被测模块（api-client-mock 同款）。
+ */
+import { vi } from 'vitest'
+import type * as finalizeModule from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import type * as noteDraftModule from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { act, createElement, type ReactElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const isolationFlag = vi.hoisted(() => ({ build: true }))
+vi.mock('../../../src/shared/history/isolation-build', () => ({
+  get HISTORY_ISOLATION_BUILD() { return isolationFlag.build }
+}))
+/** 切换隔离构建标志（getter mock 动态读取——生产该值由构建注入，会话内恒定）。 */
+export function isolationOn(on: boolean): void {
+  isolationFlag.build = on
+}
+
+const finalizeCounter = vi.hoisted(() => ({ count: 0 }))
+vi.mock('../../../src/renderer/app/topic-finalize/finalize-coordinator', async (importOriginal) => {
+  const actual = await importOriginal<typeof finalizeModule>()
+  return { ...actual, runTopicGlobalFinalize: () => { finalizeCounter.count += 1 } }
+})
+export const finalizeCount = (): number => finalizeCounter.count
+
+const noteCounter = vi.hoisted(() => ({ commit: 0 }))
+vi.mock('../../../src/renderer/features/lineage/lineage-note-draft', async (importOriginal) => {
+  const actual = await importOriginal<typeof noteDraftModule>()
+  return { ...actual, fireLineageNoteCommit: () => { noteCounter.commit += 1 } }
+})
+export const noteCommitCount = (): number => noteCounter.commit
+
+import { makeApiStub } from '../../utils/api-client-mock'
+makeApiStub({
+  lineage: { graph: vi.fn(), patchNode: vi.fn(async () => ({ ok: true as const, data: { id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: 'folder-a', x: 0, y: 0, createdAt: '', updatedAt: '' } })) }
+})
+import { openDatabase, type SqliteDb } from '../../../src/main/db/connection'
+import { migrate } from '../../../src/main/db/migrate'
+import { createRepos } from '../../../src/main/db/repos'
+import { seedFolder, seedPaper } from '../../utils/lineage-history-db'
+import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
+import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
+import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
+import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
+import { prepareTopicAnnotationCreate, resetTopicHistoryClientForTests, submitPreparedTopicAnnotationCreate } from '../../../src/renderer/shared/history/topic-history-client'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { makeTab } from '../../utils/factories'
+import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { unregisterKeymap } from '../../../src/renderer/shared/keymap'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { useGlobalHistoryShortcuts } from '../../../src/renderer/app/topic-history/global-history-shortcuts'
+import { useReaderShortcuts } from '../../../src/renderer/features/reader/view/ReaderShortcuts'
+import { useLineageHistoryShortcuts } from '../../../src/renderer/features/lineage/use-lineage-history-shortcuts'
+import type { LineageNode } from '../../../src/shared/models/lineage'
+
+export const FOLDER_A = 'folder-a'
+;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true // mountHooks act 语义（既有先例同款）
+const ANNOTATION = { page: 0, kind: 'highlight' as const, color: 'yellow' as const, quoteText: 'W8 键面路由用例引文', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' }
+export type SubmitRecord = { requestId: number; direction?: 'undo' | 'redo'; originInstance?: string }
+
+let root = ''
+let db!: SqliteDb
+let repos!: ReturnType<typeof createRepos>
+let coordinator!: ReturnType<typeof createTopicHistoryCoordinator>
+let generation = ''
+let snapshotCalls = 0
+let startCalls = 0
+const submitCalls: SubmitRecord[] = []
+
+export const submitCount = (): number => submitCalls.length
+export const submitDelta = (before: number): number => submitCalls.length - before
+export const reverseSubmits = (): SubmitRecord[] => submitCalls.filter((c) => c.direction !== undefined)
+export const snapshotCount = (): number => snapshotCalls
+export const snapshotDelta = (before: number): number => snapshotCalls - before
+export const startCount = (): number => startCalls
+export const startDelta = (before: number): number => startCalls - before
+
+export const readerActions = {
+  prevPage: vi.fn(), nextPage: vi.fn(), spaceScroll: vi.fn(), zoomStep: vi.fn(),
+  undo: vi.fn(), redo: vi.fn(), save: vi.fn()
+}
+
+export async function setupW8Keys(): Promise<void> {
+  isolationOn(true)
+  finalizeCounter.count = 0
+  noteCounter.commit = 0
+  resetLineageSessionsForTests()
+  root = mkdtempSync(join(tmpdir(), 'w8-key-'))
+  db = openDatabase(join(root, 'test.db')); migrate(db)
+  seedFolder(db, FOLDER_A, '图 A'); seedPaper(db, 'pa', FOLDER_A); seedPaper(db, 'q')
+  repos = createRepos(db)
+  repos.lineage.upsertNode({ id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: FOLDER_A, x: 1, y: 2 })
+  snapshotCalls = 0; startCalls = 0; submitCalls.length = 0
+  coordinator = createTopicHistoryCoordinator({
+    domainAdapters: new Map([
+      ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })],
+      ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]
+    ]),
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+  })
+  generation = coordinator.newSession('default').sessionGeneration
+  window.apiHistoryIsolation = {
+    start: async () => {
+      startCalls += 1
+      return { ok: true as const, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }
+    },
+    submit: async (req) => {
+      submitCalls.push('direction' in req.request
+        ? { requestId: req.request.requestId, direction: req.request.direction, originInstance: req.request.originInstance }
+        : { requestId: req.request.requestId })
+      return { ok: true as const, data: topicHistoryResponseSchema.parse(await coordinator.submit(req.generation, req.request)) }
+    },
+    snapshot: async (req) => {
+      snapshotCalls += 1
+      return { ok: true as const, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }
+    },
+    acknowledge: async (req) => ({ ok: true as const, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } }),
+    cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } })
+  }
+  configureReaderHistoryBackend('reader')
+  resetTopicHistoryClientForTests()
+  resetTabLanes()
+  setReaderHistoryWorkspaceId('default')
+  await window.apiHistoryIsolation.start()
+  lineagePageMounted()
+}
+
+export function teardownW8Keys(): void {
+  unregisterKeymap('topic-history-global')
+  unregisterKeymap('reader-shortcuts')
+  resetLineageSessionsForTests()
+  lineagePageUnmounted()
+  db.close()
+  delete window.apiHistoryIsolation
+  configureReaderHistoryBackend('off')
+  resetTopicHistoryClientForTests()
+  resetReaderHistoryBackendForTests()
+  resetReaderReverseForTests()
+  resetGlobalHistoryCommandForTests()
+  resetTabLanes()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  Object.values(readerActions).forEach((fn) => fn.mockClear())
+  rmSync(root, { recursive: true, force: true })
+}
+
+/** 库/设置页模拟：图页边界卸载（R12——无可见本图的界面对图顶零写拒绝）。 */
+export function leaveLineagePage(): void {
+  lineagePageUnmounted()
+}
+
+/** 缺桥模拟（隔离构建但 preload 桥缺失——路由档位与常规构建同面）。 */
+export function dropBridge(): void {
+  delete window.apiHistoryIsolation
+}
+
+const dbNode = (id: string): LineageNode =>
+  repos.lineage.listGraph().nodes.find((n) => n.id === id)!
+
+/** 激活 folder 并把该图当前库态植入为 ready 活动会话（w8-lineage-scope 同型）。 */
+export function show(folderId: string): void {
+  lineageRegistry.activate(folderId)
+  useLineageStore.setState({
+    nodes: [structuredClone(dbNode('n-a'))], folderId, status: 'ready',
+    queue: [], undoStack: [], redoStack: [], saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null,
+    flushing: false, inflight: null, unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false
+  })
+}
+
+/** 正向隔离位移建图顶（写链串行——save 等隔离位移 submit 落定后再返回）。 */
+export async function forwardMove(folderId: string, x: number, y: number): Promise<void> {
+  show(folderId)
+  useLineageStore.getState().moveNode('n-a', x, y)
+  await useLineageStore.getState().save()
+}
+
+/** 隔离档 reader 页操练前置：seed reader tab 并正向建一篇注（课题顶=annotation-create）。 */
+export async function publishedReaderTop(): Promise<void> {
+  seedReaderTab('q', 'inst-q')
+  const prepared = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'q', originInstance: 'inst-q', annotation: ANNOTATION })
+  if (!prepared.done) throw new Error('create 准备失败')
+  await submitPreparedTopicAnnotationCreate(prepared.prepared)
+}
+
+export function seedReaderTab(paperId: string, instanceId: string): void {
+  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId }) }, order: [paperId], activeId: paperId })
+}
+
+export type ProbeHook = 'app' | 'reader' | 'lineage'
+function AppProbe(): null { useGlobalHistoryShortcuts(); return null }
+function ReaderProbe(): null { useReaderShortcuts(readerActions); return null }
+function LineageProbe(): null { useLineageHistoryShortcuts(); return null }
+
+/** 按传入次序挂载真实 hook 探针（挂载次序敏感性验收）；返回成对卸载句柄。 */
+export function mountHooks(order: ProbeHook[]): () => void {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const reactRoot = createRoot(host)
+  const probeFor = (name: ProbeHook): ReactElement =>
+    name === 'app' ? createElement(AppProbe) : name === 'reader' ? createElement(ReaderProbe) : createElement(LineageProbe)
+  act(() => { reactRoot.render(createElement('div', null, ...order.map(probeFor))) })
+  return () => {
+    act(() => { reactRoot.unmount() })
+    host.remove()
+  }
+}
+
+/** 真实 keydown（bubbles 到 document——keymap 与域监听的真实消费路径）。 */
+export function pressKey(target: EventTarget, init: KeyboardEventInit): KeyboardEvent {
+  const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+  target.dispatchEvent(ev)
+  return ev
+}
+
+/** 落定键盘触发的 fire-and-forget 异步链（桥桩全为立即 resolve 的微任务）。 */
+export const settle = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+
+/** lineage B8 入口计数桩（store 方法边界——键面与监听本体零 mock）。 */
+export function spyLineageHistory(): {
+  undo: ReturnType<typeof vi.spyOn>; redo: ReturnType<typeof vi.spyOn>; save: ReturnType<typeof vi.spyOn>; restore(): void
+} {
+  const state = useLineageStore.getState() as unknown as Record<string, (...args: unknown[]) => unknown>
+  const undo = vi.spyOn(state, 'undo').mockImplementation(() => undefined)
+  const redo = vi.spyOn(state, 'redo').mockImplementation(() => undefined)
+  const save = vi.spyOn(state, 'saveActiveFolder').mockImplementation(() => undefined)
+  return { undo, redo, save, restore: () => { undo.mockRestore(); redo.mockRestore(); save.mockRestore() } }
+}

@@ -29,6 +29,7 @@ import { bindStructureEvents } from './structure-events'
 import { topicSwitchGateVerdict } from './topic-finalize/switch-gate'
 import { RecoveryBarHost } from './RecoveryBarHost'
 import { useWsGuideImportBridge } from './useWsGuideImportBridge'
+import { useGlobalHistoryShortcuts } from './topic-history/global-history-shortcuts'
 import { ViewHost } from './ViewHost'
 
 /** [T3-U1] dataset.theme 合法档校验（非法/缺省=undefined 走 ?? light 兜底；枚举同源 schema——B1 后两档） */
@@ -122,6 +123,10 @@ export function App(): JSX.Element {
   // [F-WS-02] 导入升格桥（D2——[F-VISFB-65] 拆件 useWsGuideImportBridge：
   // 纯移动零语义改，App 行数红线；语义面见该件头注）
   useWsGuideImportBridge(wsGuide)
+  // [F-UNDOHIST-02 W8/S1] 隔离档全局课题历史键面（topic-history-global 唯一
+  // keymap id——三键独占、全业务视图非编辑区 R12；常规档零注册，B8 键面原样。
+  // 装配与互斥语义见 global-history-shortcuts 头注）
+  useGlobalHistoryShortcuts()
 
   // T3-P2 gsearch：全局 Ctrl+K 聚焦（keymap 单例注册——app-C3
   // 归并〔D3=A 裁决〕：editable 避让（输入框内不抢焦点）+修饰精确匹配

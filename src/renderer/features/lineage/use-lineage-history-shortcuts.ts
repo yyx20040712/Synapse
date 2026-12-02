@@ -14,6 +14,10 @@
  *   暂存队列）再 finalize 当前 folder（saveActiveFolder）；并阻止浏览器默认
  *   「另存为」。
  * - 命令可用性判据在 store 入口与按钮（#12 no-op/冻结/busy）——快捷键不另立口径。
+ * - [W8/S1] 隔离档（课题历史键面启用）z/y 唯一拥有者=App keymap
+ *   topic-history-global：本监听在任何 preventDefault 之前返回，不回落 B8 域
+ *   历史（B8 操作层由工具栏按钮直达）；Ctrl+S 两档分流与框内定稿原样。三处
+ *   （本件/reader/App）同进同退。
  * - 组词期（isComposing）与 Alt/Meta 组合不接管（AltGr=Ctrl+Alt 组合键不入本面）。
  *
  * ── 接口层 ──
@@ -49,6 +53,9 @@ export function useLineageHistoryShortcuts(): void {
         void useLineageStore.getState().saveActiveFolder()
         return
       }
+      // [W8/S1] 隔离档 z/y 让位 App 唯一 keymap topic-history-global——在任何
+      // preventDefault 之前返回（下方 editable 判定与消费整段不达）。
+      if (topicHistoryIsolationActive()) return
       if (isEditableTarget(e.target)) return // 输入焦点内=原生文本撤销（mockup §2.2 撤销域=图态）
       e.preventDefault()
       const store = useLineageStore.getState()
