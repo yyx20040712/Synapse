@@ -50,6 +50,8 @@ import type { NoteOps } from './lineage-note-ops'
 import type { LineageStaleHistory } from './lineage-history-stale'
 // [B5 §6.1] 写失败来源类型单源=lineage-write-failure（本件只消费——type-only import，零运行时环）
 import type { LineageWriteErrorSource } from './lineage-write-failure'
+// [W8/S2] 逆向前置 prepared 类型（type-only，零运行时环）
+import type { PreparedTopicHistoryUnitReverse } from '../../shared/history/topic-history-client'
 
 // [回炉 W-D2a·T-B05] 命令状态纯投影驻 lineage-command-state-model（本件 re-export 保活既有导入面，类型不双写）
 export { isLineageBusy, lineageCommandState, lineageIoPhase } from './lineage-command-state-model'
@@ -112,6 +114,9 @@ export function makeHistoryEntry(
 }
 
 export type LineageStatus = 'loading' | 'ready' | 'error'
+
+/** [W8/S2] 键盘全局命令冻结的图会话身份（图页挂载∧活动会话 ready 时自活动 registry 投影捕获）。 */
+export interface LineageGraphIdentity { folderId: string; sessionGeneration: number; invalidationEpoch: number }
 
 /** 活动会话状态形状+公开动作签名（实现=lineage.store；L2 registry 化后=单会话形状） */
 export interface LineageStore extends EditCommands, NoteOps {
@@ -188,6 +193,9 @@ export interface LineageStore extends EditCommands, NoteOps {
   redo(): Promise<boolean>
   /** W3 隔离构建受控课题历史入口；不接常规图历史按钮。 */
   isolationHistory(direction: 'undo' | 'redo'): Promise<boolean>
+  /** [W8/S2] 键盘形隔离逆向：prepared 与冻结图会话身份同批过错图前置门后入同一 entry 的图
+   *  lane（实现按 identity.folderId 解析同一会话 entry——不得 await 后另找 activeEntry 代执行）。 */
+  isolationHistoryFromTop(prepared: PreparedTopicHistoryUnitReverse, identity: LineageGraphIdentity): Promise<boolean>
   /** [B4 L2 §6.1 O2] 已恢复会话放弃副本的目标会话清理（queue/IO/历史/U/needsReload
    *  清——不落库）；缺省=活动会话 */
   discardSession(folderId?: string): void

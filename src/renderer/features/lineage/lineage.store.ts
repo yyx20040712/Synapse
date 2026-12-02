@@ -152,6 +152,12 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
     undo: () => activeEntry().lane.historyCommand('undo'),
     redo: () => activeEntry().lane.historyCommand('redo'),
     isolationHistory: (direction) => activeEntry().lane.isolationHistory(direction),
+    /** [W8/S2] 按冻结身份 folderId 解析同一 entry 入图 lane（不另找 activeEntry 代执行）。 */
+    isolationHistoryFromTop(prepared, identity) {
+      const entry = registry.entry(identity.folderId)
+      if (entry === undefined || !registry.isAlive(entry)) return Promise.resolve(false)
+      return entry.lane.isolationHistoryFromTop(prepared, identity)
+    },
 
     discardSession(folderId = registry.activeFolder()) {
       const old = registry.ensure(folderId)
@@ -279,3 +285,6 @@ bindLineageStoreApi(useLineageStore)
 // [回炉 W-B2·D-3] 草稿变更沿→活动会话 idle timer 重排（草稿属活动图；绑定位同上——注册族不静态
 // import store/registry/lane）
 setNoteDraftChangeSink(() => activeEntry().lane.draftChanged())
+// [W8/S2] 全局命令图端口生产适配自本件迁出 lineage-global-history-port（W8 返工
+// r1 拆件申报：F1 核账口在端口件加可见图凭据门——本件 300 行预算不再扩；消费
+// 点 import 路径随迁移更新，端口行为不变）。

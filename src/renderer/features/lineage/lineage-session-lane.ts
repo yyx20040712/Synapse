@@ -72,10 +72,10 @@ import { createNoteOps, type NoteOps } from './lineage-note-ops'
 import { createHistoryUnit } from './lineage-history-unit'
 import { reconcileAtTail } from './lineage-reconcile-tail'
 import { createIdleScheduler } from './lineage-idle-scheduler'
-import { topicHistoryIsolationActive } from '../../shared/history/topic-history-client'
+import { topicHistoryIsolationActive, type PreparedTopicHistoryUnitReverse } from '../../shared/history/topic-history-client'
 import { createLineageTopicIsolationLane } from './lineage-topic-isolation-lane'
 import { reanchorHistory, type EntityEcho } from './lineage-history-commands'
-import { isLineageBusy } from './lineage-session-model'
+import { isLineageBusy, type LineageGraphIdentity } from './lineage-session-model'
 import { writeFailure, type LineageWriteErrorSource } from './lineage-write-failure'
 import type { LineageSession, SessionEntry, SessionPatch } from './lineage-session-registry'
 import type { RemapSurvivor } from './lineage-session-remap'
@@ -123,6 +123,10 @@ export interface SessionLane {
   historyCommand(direction: LineageHistoryDirection): Promise<boolean>
   /** W3 受控入口：走课题历史权威顶；不接入常规图历史按钮。 */
   isolationHistory(direction: LineageHistoryDirection): Promise<boolean>
+  /** [W8/S2] 键盘形隔离逆向：错图前置门先于草稿提交/idle 取消（见实现处头注）。 */
+  isolationHistoryFromTop(prepared: PreparedTopicHistoryUnitReverse, identity: LineageGraphIdentity): Promise<boolean>
+  /** [W8 返工 F1→r2] 本图已派发未决逆向意图三态分派＋方向门（null=无未决；实现处头注）。 */
+  isolationReconcileUnresolved(direction: LineageHistoryDirection): Promise<boolean | null>
   /** 显式保存（#20-#23）：true=已定稿 */
   finalize(): Promise<boolean>
   /** [W5a-2] 全局收口的只收口不清账体（drain+必要和解+冲突判据——见 lineage-closeout-port） */
@@ -309,6 +313,26 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       if (deps.isActive()) fireLineageNoteCommit()
       idle.cancel()
       return topicIsolation.history(direction)
+    },
+    /**
+     * [W8/S2] 键盘形隔离逆向——错图前置门，不是提交后补救：唯一所属图判断
+     * （domain+单项 scope+scopeId===本会话 folderId）与冻结身份复核（同名新代/
+     * 读顶中切图/离页）全部先于 fireLineageNoteCommit/cancel idle——错图连草稿
+     * 提交、drain 和 UI 保存态都不碰。prepared 已在 prepare 过归属判断（同一
+     * 口径的会话侧复核）；epoch 交给 topicIsolation（只拦从未派发者，W7b/R6）。
+     */
+    async isolationHistoryFromTop(prepared, identity) {
+      const s = get()
+      if (s.status !== 'ready' || !deps.alive() || prepared.domain !== 'lineage' ||
+          prepared.scopeId !== s.folderId || s.sessionGeneration !== identity.sessionGeneration ||
+          !deps.isActive() || !deps.pageVisible() || frozen() || deps.dragPending()) return false
+      fireLineageNoteCommit() // 活动会话已确认——先提交悬浮笔记草稿（§9.2 同 isolationHistory）
+      idle.cancel()
+      return topicIsolation.historyFromTop(prepared, identity.invalidationEpoch)
+    },
+    /** [W8 返工 F1→r2] 原号核账薄转发＋方向门（核账=原意图结算提取，受理副作用随原意图已执行；同图同代/未派发分界与方向裁定见 topicIsolation 及端口件）。 */
+    async isolationReconcileUnresolved(direction: LineageHistoryDirection) {
+      return topicIsolation.reconcileUnresolved(direction)
     },
     async finalize() {
       const s = get()
