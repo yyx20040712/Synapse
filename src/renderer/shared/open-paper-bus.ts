@@ -28,12 +28,16 @@ export interface OpenPaperAnchor {
   anchorPage?: number
   /** [F-LOCATE-01] 片段跳转视觉停驻恢复（消费侧 openFromBus 透传至 locateAnchor target 顶层） */
   annotationId?: string
+  /** [W8/S4] 页内文本偏移提示（verifyQuote 重定位起点——Q4 载荷原样透传 locateAnchor） */
+  startOffset?: number
 }
 
-/** 打开请求（闩锁/事件 detail 单一形状；anchor 缺省=仅开篇） */
+/** 打开请求（闩锁/事件 detail 单一形状；anchor 缺省=仅开篇、null=篇级定位〔W8/S4：
+ *  openFromBus 显式 null 时仅调 locateAnchor({paperId,anchor:null})——区别于缺省
+ *  openPaper 只开篇原义〕） */
 export interface OpenPaperRequest {
   paperId: string
-  anchor?: OpenPaperAnchor
+  anchor?: OpenPaperAnchor | null
 }
 
 /** 最近一次未消费的打开请求（闩锁）；挂载即取走，取走后置空 */
@@ -54,4 +58,13 @@ export function takePendingOpenPaper(): OpenPaperRequest | null {
   const req = lastRequest
   lastRequest = null
   return req
+}
+
+/**
+ * [W8/S4] 实时事件消费后按同一请求对象领取闩锁（仅当闩锁仍持该请求时清）——
+ * 已同步消费的事件不得在 ReaderPage 重挂时按陈旧闩锁再次跳转；不持该请求
+ * （已被挂载闩锁取走/已被更新的请求替换）则不动。
+ */
+export function consumePendingOpenPaper(req: OpenPaperRequest): void {
+  if (lastRequest === req) lastRequest = null
 }

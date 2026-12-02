@@ -13,6 +13,7 @@ import {
   type TextLocalReconcileJudge
 } from '../../../shared/history/topic-contract'
 import type { TopicHistoryStack } from './topic-history-stack'
+import { zeroWriteFactOf } from './topic-history-write-fact'
 import { isReconcileRequest, type TopicRequestRecord, type TopicSessionState } from './topic-history-state'
 
 export interface PreparedTopicSettlement {
@@ -20,6 +21,13 @@ export interface PreparedTopicSettlement {
   settlementUnit: TopicHistoryUnit
   /** 事务内已校验唯一目标的完整替换单元，提交后按 ID 无失败安装。 */
   dependencyById: ReadonlyMap<string, TopicHistoryUnit>
+  /**
+   * [W8/R11] 零写移栈事实（仅 W4 逆向达端态分支携带；零 SQL 写、仅移栈记账）。
+   * 事务成功返回后由 runner 据此以共享常量登记 committed reason；真写=缺席
+   * （reason 维持缺省）。通用协调器不检查 comment/业务正文——标记来自领域
+   * 结果的 main 内部附加字段（topic-history-write-fact 单源判读）。
+   */
+  zeroWrite?: true
 }
 
 export class TopicTransactionAbort extends Error {
@@ -76,6 +84,7 @@ export function prepareSettlement(
   return {
     direction,
     settlementUnit: freezeTopicHistoryUnit(settlementUnit),
+    ...(zeroWriteFactOf(domainResult) ? { zeroWrite: true as const } : {}),
     dependencyById: new Map(
       dependencies.map((unit) => [unit.unitId, freezeTopicHistoryUnit(unit)])
     )

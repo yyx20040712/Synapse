@@ -11,6 +11,7 @@
  * currentVersion 语义保持原值——可能是另一代）。
  */
 import {
+  TOPIC_HISTORY_COMMITTED_ZERO_WRITE,
   type TopicHistoryDomainAdapter,
   type TopicHistoryDomainInput,
   type TopicHistoryRequestStatus,
@@ -156,7 +157,14 @@ export function runTopicDomain(deps: {
     else session.stack.settleRedo(settlement.settlementUnit)
     session.version += 1
     record.settledUnit = settlement.settlementUnit
-    finishRecord(deps.getActive(), session, record, 'committed', undefined, session.version)
+    // [W8/R11] 零写移栈 committed 携带共享常量 reason 标记（TOPIC_HISTORY_COMMITTED_
+    // ZERO_WRITE，topic-contract 单源）；真写维持缺省。标记读自事务成功返回的
+    // settlement——通过最外层事务才登记（回滚零登记）。移栈/版本/载荷不变。
+    finishRecord(
+      deps.getActive(), session, record, 'committed',
+      settlement.zeroWrite === true ? TOPIC_HISTORY_COMMITTED_ZERO_WRITE : undefined,
+      session.version
+    )
     if (!publishSession(session)) session.publishFault = true
   })
   session.domainQueues.set(

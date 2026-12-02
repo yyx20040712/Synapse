@@ -24,7 +24,10 @@ vi.mock('../../../src/renderer/shared/history/topic-history-client', () => ({
   prepareTopicAnnotationCreate: clientMocks.prepareCreate,
   submitPreparedTopicAnnotationCreate: clientMocks.submitCreate,
   prepareTopicHistoryReverse: clientMocks.prepareReverse,
-  submitPreparedTopicHistoryReverse: clientMocks.submitReverse
+  submitPreparedTopicHistoryReverse: clientMocks.submitReverse,
+  // [W8/S4] 执行体改经 detailed 判读出口（同桩别名——本件不涉定位断言，
+  // locateEligible 缺省 falsy 即零定位；断言零改动）
+  submitPreparedTopicHistoryReverseDetailed: clientMocks.submitReverse
 }))
 
 import { SelectionLayer } from '../../../src/renderer/features/reader/interact/SelectionLayer'

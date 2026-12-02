@@ -32,9 +32,10 @@
  *   （侧板跳转三回调与星标回调=LineagePage 组合根的编排体，经 props 透传——跳转接缝三方
  *   头注锚定〔LineagePage+LineageSidePanel+open-paper-bus〕仍指 LineagePage，不随本件迁移）
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { RetryButton } from '../../shared/ui/RetryButton'
 import { useLineageStore } from './lineage.store'
+import { setLineageHistorySelectSink } from './lineage-history-locate'
 import { LineageAsideHost, type LineageAsideHostProps } from './LineageAsideHost'
 import { LineageBoard } from './LineageBoard'
 import { LineageNavPane } from './LineageNavPane'
@@ -73,6 +74,13 @@ export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
   // [B5 §3.4] 左右侧栏控制（页面组合层——无第二 collapsed 态；右栏 useSidebarPane 实例在此持有）
   const panes = useLineagePaneControls()
   const graphName = folders?.find((f) => f.id === folderId)?.name ?? DEFAULT_GRAPH_NAME
+
+  // [W8/S4/R13] 历史定位选中落点注册：selectHistoryNode 双置位之一的 selectedNodeId
+  // 更新沿既有 setter（本件 state 单源，显示卡片/详情）；卸载清注册。
+  useEffect(() => {
+    setLineageHistorySelectSink(setSelectedNodeId)
+    return () => setLineageHistorySelectSink(null)
+  }, [])
 
   return (
     // min-w-0：外层页面不设最小宽度——工具栏横滚只发生在 .lg-toolbar-scroll（§3.2），不撑宽 body/画布/侧栏

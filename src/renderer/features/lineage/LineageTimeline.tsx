@@ -18,10 +18,11 @@
  *   扫描改由独立 focusMode 信号驱动（EdgeOverlay prop）。
  *   （原「工具条 sticky 驻渲染树」为 B5 前形态记录）
  */
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { nodePubNoMap, type LineageEdge, type LineageNode } from '@shared/models/lineage'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
 import { groupTimeline } from './lineage-timeline'
+import { setLineageTimelineHost } from './lineage-history-locate'
 import { EdgeOverlay } from './EdgeOverlay'
 import { TimelineYears } from './TimelineYears'
 import { LineageFloatingNotes } from './LineageFloatingNotes'
@@ -92,6 +93,14 @@ export function LineageTimeline(props: {
   // 滚动容器 ref 两面：content=.tl-content（W 量测）/timeline=根（导航+平移）
   const contentRef = useRef<HTMLDivElement | null>(null)
   const timelineRef = useRef<HTMLDivElement | null>(null)
+
+  // [W8/S4] 时间线宿主注册：课题历史图定位经本宿主查卡（.tl-card[data-node-id]
+  // 本宿主查，不全局搜）并最小滚动 .timeline（INV-34）；卸载注销=定位 rAF 点
+  // 查宿主缺席即跳过。
+  useEffect(() => {
+    setLineageTimelineHost(() => timelineRef.current)
+    return () => setLineageTimelineHost(null)
+  }, [])
 
   // [②U3] 画线子态机（armed=工具态；容器 pointer 流——拖拽互斥闸）
   const draw = useDrawLine({ contentRef })

@@ -108,6 +108,18 @@ export type TopicHistoryRequestStatus =
   | 'cancelled'
   | 'stale'
 
+/**
+ * [W8/R11 主控裁决] 零写移栈 committed 的 reason 标记（共享常量单源）。committed
+ * 响应的 reason 取值域：main 真写（事务内有实际 UPDATE/INSERT/DELETE）维持缺省
+ * 不携带；零写移栈（W4 逆向目标端态已达，零 SQL 写、仅移栈记账）恒携带本标记；
+ * noop 走 'empty'/'unchanged'（domain result 既有取值）；rejected/failed 携带各自
+ * 原因词。renderer 定位判读＝「committed 且 reason 无本标记」——有实际业务写才
+ * 定位（wave-plan:37「取消、零写或失败都不触发定位」；判读与标记消费见
+ * renderer topic-reader-reverse-result.isLocateEligibleCommit）。W4 零写移栈的
+ * 移栈/版本/载荷行为不变（ADR-0034 决策 10 增补段申报此协议语义扩展）。
+ */
+export const TOPIC_HISTORY_COMMITTED_ZERO_WRITE = 'zero-write-settled'
+
 export type TopicHistoryResponseStatus = Extract<
   TopicHistoryRequestStatus,
   'committed' | 'no_change' | 'rejected' | 'failed' | 'cancelled' | 'stale'
@@ -117,6 +129,7 @@ export interface TopicHistoryResponse {
   generation: TopicHistorySessionGeneration
   requestId: number
   status: TopicHistoryResponseStatus
+  /** 取值域见 TOPIC_HISTORY_COMMITTED_ZERO_WRITE 注释（committed 两分支的区分标记）。 */
   reason?: string
   /** 已提交且移栈成功后的权威版本；提交时发布异常也保留该版本。 */
   settledUnit?: TopicHistoryUnit

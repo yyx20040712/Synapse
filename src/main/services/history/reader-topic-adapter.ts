@@ -25,6 +25,7 @@ import {
 } from '../../../shared/history/topic-entity-deps'
 import type { Annotation } from '../../../shared/models/annotation'
 import type { Repos } from '../../db/repos'
+import { type ZeroWriteCommittedResult } from './topic-history-write-fact'
 import {
   ReaderExpectationError,
   classifyAnnotationRestoreInTransaction,
@@ -280,7 +281,10 @@ function executeCommentSave(
       change.annotationId
     )
     if (classified.kind === 'settle') {
-      return {
+      // [W8/R11 主控裁决] 已达端态零写移栈：带 zeroWrite 标记返回（main 内部事实——
+      // runner 据此以共享常量登记 reason；真写分支维持缺省）。移栈/版本/载荷行为
+      // 不变（w4-comment-isolation-rework 既有合约不动）。
+      const settled: ZeroWriteCommittedResult = {
         kind: 'committed',
         committedWrite: {
           actualWrite: {
@@ -289,8 +293,10 @@ function executeCommentSave(
             change: { annotationId: change.annotationId, comment: classified.current.comment }
           },
           settlementUnit: selected
-        }
+        },
+        zeroWrite: true
       }
+      return settled
     }
     const result = annotationCommentRestoreInTransaction(
       deps,

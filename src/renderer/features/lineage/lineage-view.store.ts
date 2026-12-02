@@ -147,6 +147,9 @@ export interface LineageViewStore {
   setMode(mode: LineageViewMode): void
   /** focus 模式内 toggle：加入/移出（非 focus 态 no-op） */
   toggleFocus(nodeId: string): void
+  /** [W8/S4/R13] 历史定位聚焦置位：幂等 add（不 toggle 掉、不清其他用户聚焦——
+   *  双置位之一；数据三模式均写，仅 accent 显示受 focus 模式门控） */
+  addHistoryFocus(nodeId: string): void
   /** 显式清空当前图的聚焦集（模式保持；只清活动图——其他图驻留） */
   clearFocus(): void
   setNavCollapsed(collapsed: boolean): void
@@ -247,6 +250,11 @@ export const useLineageViewStore = create<LineageViewStore>()((set, get) => ({
     if (get().mode !== 'focus') return // 模式级语义（非 focus 态不收）
     const cur = get().focusSet
     set({ focusSet: cur.includes(nodeId) ? cur.filter((id) => id !== nodeId) : [...cur, nodeId] })
+  },
+
+  addHistoryFocus(nodeId) {
+    if (get().focusSet.includes(nodeId)) return // 幂等：重复定位不反选/不去重他人
+    set({ focusSet: [...get().focusSet, nodeId] })
   },
 
   clearFocus() {

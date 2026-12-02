@@ -28,9 +28,17 @@ import { useReaderStore } from '../state/reader.store'
 import { showToast } from '../../../shared/ui/toast-store'
 import type { OpenPaperRequest } from '../../../shared/open-paper-bus'
 
+/** [W8/S4] anchor=null=篇级定位：仅调 locateAnchor({paperId,anchor:null})——INV-20
+ *  单入口照常三层降级（开篇/停篇），不重复 toast；带锚透传 startOffset
+ *  （W8/S4 OpenPaperAnchor 新字段）与 annotationId（既有 F-LOCATE-01 口径）。
+ *  缺省（undefined）仍走 openPaper 原义——既有调用方零改动。 */
 export function openFromBus(req: OpenPaperRequest): void {
   if (req.anchor !== undefined) {
-    void locateAnchor({ paperId: req.paperId, anchor: req.anchor, annotationId: req.anchor.annotationId })
+    void locateAnchor({
+      paperId: req.paperId,
+      anchor: req.anchor,
+      ...(req.anchor === null ? {} : { annotationId: req.anchor.annotationId })
+    })
     return
   }
   useReaderStore

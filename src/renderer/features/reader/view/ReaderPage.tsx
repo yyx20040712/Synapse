@@ -46,8 +46,9 @@
  * - e2e：tests/e2e/reader-text.spec.ts 断言渲染文本+多页可见（最终裁判）
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { OPEN_PAPER_EVENT, takePendingOpenPaper, type OpenPaperRequest } from '../../../shared/open-paper-bus'
+import { OPEN_PAPER_EVENT, consumePendingOpenPaper, takePendingOpenPaper, type OpenPaperRequest } from '../../../shared/open-paper-bus'
 import { openFromBus } from '../anchors/open-paper-anchor'
+import { readerPageMounted, readerPageUnmounted } from './reader-page-presence'
 import type { PageScrollRequest } from './PageColumn'
 import { useReaderSearch } from './useReaderSearch'
 import { useReaderStore } from '../state/reader.store'
@@ -103,9 +104,18 @@ export function ReaderPage(): JSX.Element {
   // store 态自隐，fileUrl 变化时经 reset 收口）
   const searchBox = useReaderSearch(pdfDoc, fileUrl ?? '')
 
-  // 打开请求两路（sr2-lg-08：注册必须先于闩锁消费——链见头注）：挂载时闩锁补读+实时监听；定路由/失败 toast 归 openFromBus
+  // [W8/S4] 阅读器挂载边界登记（reader-page-presence——课题历史定位的「已挂直
+  // 达/总线落地」分流读口；卸载即减计）
   useEffect(() => {
-    const open = (req: OpenPaperRequest): void => openFromBus(req)
+    readerPageMounted()
+    return () => readerPageUnmounted()
+  }, [])
+
+  // 打开请求两路（sr2-lg-08：注册必须先于闩锁消费——链见头注）：挂载时闩锁补读+实时监听；定路由/失败 toast 归 openFromBus。
+  // [W8/S4] 实时消费按同一请求对象领取闩锁（consumePendingOpenPaper）——事件已
+  // 同步消费不得在重挂时按陈旧 lastRequest 再次跳转；先清后消费（领取即认）。
+  useEffect(() => {
+    const open = (req: OpenPaperRequest): void => { consumePendingOpenPaper(req); openFromBus(req) }
     const handler = (e: Event): void => { const d = (e as CustomEvent<OpenPaperRequest>).detail; if (typeof d?.paperId === 'string') open(d) }
     window.addEventListener(OPEN_PAPER_EVENT, handler)
     const pending = takePendingOpenPaper()

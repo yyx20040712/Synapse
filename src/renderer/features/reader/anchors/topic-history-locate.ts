@@ -1,0 +1,76 @@
+/**
+ * W8/S4：课题历史成功结算后的 reader 定位（提交以后只读 UI 效果——失败、目标
+ * 消失、DOM 未挂或三层降级不回滚状态、不重做 SQL、不延迟连续确认、不再变更
+ * 版本；导航异常不得冒充写失败）。触发单点=reader 共享执行体的提交后成功通知
+ * （等待者不各自 locate）；载荷按计划 Q4 双向表从验证过的 apply/冻结 selected
+ * 提取：paperId=unit.scopeId[0]（单项并核 row.paperId 一致），anchor(row)=quote
+ * 三元组+0 基页（不加一）+startOffset。跨页呈现：reader 视图已挂直接 locateAnchor
+ * 一次；未挂沿 requestOpenPaperAnchored 落地消费——仍只 locate 一次，不一边发
+ * 总线一边自行调用。W2 撤新增取删前锚、不传 annotationId（不闪已删 rect）；
+ * 重做重建传新行 id；无锚但篇可信传 anchor:null（篇级定位）。
+ */
+import { locateAnchor } from './anchor-locate'
+import { isReaderPageMounted } from '../view/reader-page-presence'
+import { requestOpenPaperAnchored, type OpenPaperAnchor } from '../../../shared/open-paper-bus'
+import { readerAnnotationDeleteChangeSchema } from '@shared/history/reader-topic-contract'
+import type { Annotation } from '@shared/models/annotation'
+import type { TopicHistoryUnit } from '@shared/history/topic-contract'
+import type { TopicHistoryReverseApply } from '../../../shared/history/topic-reader-reverse-result'
+
+/** 定位目标（anchor 形状=总线 OpenPaperAnchor——含 annotationId/startOffset）。 */
+export interface TopicHistoryLocateTarget {
+  paperId: string
+  anchor: OpenPaperAnchor | null
+}
+
+/** Q4 锚行提取（0 基页码不加一；startOffset 原样保留）。 */
+function anchorOf(row: Annotation): OpenPaperAnchor {
+  return {
+    quoteText: row.quoteText,
+    prefixText: row.prefixText,
+    suffixText: row.suffixText,
+    anchorPage: row.page,
+    startOffset: row.startOffset
+  }
+}
+
+/**
+ * Q4 双向表→定位目标（不导航；返回 null=零定位：scope 非单项、行与篇不一致、
+ * 上下文不允许显示）。upsert 行=既有判读验证过的权威行（重做重建=新 UUID 行、
+ * W4 撤/重=before/after 行）——传其现 id；remove=撤销删除实际批注，锚取冻结
+ * selected.inverse.undo（删前行），annotationId 不传。
+ */
+export function readerHistoryLocateTarget(
+  apply: TopicHistoryReverseApply,
+  selected: TopicHistoryUnit
+): TopicHistoryLocateTarget | null {
+  const paperId = selected.scopeId[0]
+  if (selected.scopeId.length !== 1 || typeof paperId !== 'string' || paperId === '') return null
+  if (apply.type === 'none') return null
+  if (apply.type === 'upsert') {
+    const row = apply.annotation
+    if (row.paperId !== paperId) return null
+    return { paperId, anchor: { ...anchorOf(row), annotationId: row.id } }
+  }
+  const deleted = readerAnnotationDeleteChangeSchema.safeParse(selected.inverse.undo)
+  if (!deleted.success || deleted.data.paperId !== paperId) return { paperId, anchor: null }
+  return { paperId, anchor: anchorOf(deleted.data.annotation) }
+}
+
+/**
+ * 提交后定位的唯一派发口（执行体成功通知调用；一次执行至多一次）。reader 已挂
+ * =locateAnchor 直接一次；未挂=总线请求（App 切视图→ReaderPage 落地消费→仍只
+ * locate 一次）。定位是 void 的只读 UI 效果：结果层（exact/page/paper）不反改
+ * 业务，也不向调用方冒充写失败。
+ */
+export function dispatchReaderHistoryLocate(target: TopicHistoryLocateTarget): void {
+  if (isReaderPageMounted()) {
+    void locateAnchor({
+      paperId: target.paperId,
+      anchor: target.anchor,
+      ...(target.anchor === null ? {} : { annotationId: target.anchor.annotationId })
+    })
+    return
+  }
+  requestOpenPaperAnchored({ paperId: target.paperId, anchor: target.anchor })
+}
