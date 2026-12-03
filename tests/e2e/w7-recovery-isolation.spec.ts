@@ -160,6 +160,10 @@ test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→�
     // 旁项仍可撤：reader 顶真实逆写（域限定保留面）
     expect(await undoReader(win)).toBe(true)
     expect((await liveDbScript(userData, 'all', 'SELECT id FROM annotations WHERE paper_id = ?', [PAPER_A]))).toHaveLength(0)
+    // 撤销定位到阅读器；从侧栏返回脉络图后才可操作图工具栏。
+    await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 10_000 })
+    await expect(win.getByTestId('lineage-mode-edit')).toHaveCount(0)
+    await gotoLineage(win)
     // 真实队列可保存：副本队列（patch-node）经真实写链落库→槽 release→确认条收口
     await win.getByTestId('lineage-mode-edit').click()
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })

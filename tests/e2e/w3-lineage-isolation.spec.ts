@@ -2,7 +2,7 @@
  * W3 隔离验收：显式隔离构建 + 临时课题目录。真实阅读器批注后，经受控入口调用
  * 现有图 store.moveNode；断言真实图卡文本、SQLite 坐标、批注留存和课题栈。
  */
-import { test, expect, _electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
+import { launchSynapse } from '../utils/e2e-launch'
 
 const PAPER_ID = 'w3-isolation-paper'
 const NODE_TITLE = 'W3 隔离图卡'
@@ -23,22 +24,16 @@ interface IsolationTestWindow {
 }
 
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
-  const app = await _electron.launch({
-    cwd: join(process.cwd(), 'test-results', 'w3-isolation-build'),
-    args: ['.'],
-    env: {
-      ...process.env,
-      SYNAPSE_USER_DATA: userData,
-      SYNAPSE_UNDO_ROLLOUT: 'reader',
-      SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1'
-    } as Record<string, string>
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
+  // 隔离档口径保留：cwd=w3-isolation-build＋args:['.']、rollout=reader、退出确认
+  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: 'w3-isolation',
+    buildDir: join(process.cwd(), 'test-results', 'w3-isolation-build'),
+    rollout: 'reader',
+    waitDomContentLoaded: true
   })
-  const win = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.show()
-  })
-  await win.waitForLoadState('domcontentloaded')
-  return app
 }
 
 async function graphRows(userData: string): Promise<Array<{ id: string; title: string; x: number | null; y: number | null }>> {

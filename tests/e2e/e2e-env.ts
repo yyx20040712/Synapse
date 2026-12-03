@@ -9,10 +9,11 @@
  * better-sqlite3 INSERT——lineage.spec T4 种子链改 launch 前直写库，
  * 替代退役的 08 传感器导入链）。
  */
-import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { launchSynapse } from '../utils/e2e-launch'
 
 /** 拉起子进程跑指定种子脚本；退出码非 0 即拒绝 */
 function runSeed(script: string, env: NodeJS.ProcessEnv): Promise<void> {
@@ -32,79 +33,20 @@ function runSeed(script: string, env: NodeJS.ProcessEnv): Promise<void> {
   })
 }
 
-/** [e2e-hang-mitigation / 用户裁决 2026-11-24①] 启动挂起型失败的有界等待上界。健康启动
- *  本机 3–8s 出窗（hang-probe 实证）；30s＝4–10 倍余量，且留足「一次重试＋用例体」在
- *  90s 用例超时内的预算（30+杀+重启~10s+用例体）。CI 慢机由 config 的 retries:1 另行兜底 */
-const LAUNCH_BOUND_MS = 30_000
-
-/** 启动挂起签名的可识别错误（[复审 review4 警告1] 重试只认它——其他启动异常清理后直抛，
- *  不给确定性失败借道重试转绿的机会） */
-class LaunchHangError extends Error {}
-
-/** 上界竞速：p 先到即透传；到点未决=reject（启动挂起签名——进程在、调试通道在、90s 无窗口） */
-function withLaunchBound<T>(p: Promise<T>, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new LaunchHangError(`[e2e-env] 启动挂起签名：${what} 超过 ${LAUNCH_BOUND_MS}ms`)), LAUNCH_BOUND_MS)
-    p.then(
-      (v) => { clearTimeout(timer); resolve(v) },
-      (e) => { clearTimeout(timer); reject(e) }
-    )
-  })
-}
-
 export async function launch(userData: string, extraEnv: Record<string, string> = {}): Promise<ElectronApplication> {
-  // [e2e-hang-mitigation / 用户裁决 2026-11-24①：立案排查＋夹具缓解] 启动挂起型非确定失败
-  // （约 0.5% 单次率、一轮全量约六成概率≥1 例，直接卡提交前门；根因未定、HEAD 可复现——
-  // b4b-accept3/controller-log.md §8）。缓解＝launch→firstWindow 各加 30s 有界等待，到界杀
-  // 挂起实例（SIGKILL——userData 为一次性测试目录，无优雅保存诉求）后原样重试恰一次；重试
-  // 仍挂=抛错走红（不削弱门——确定性失败与重试后仍挂的失败照常红）。重试发生时打
-  // LAUNCH-HANG-RETRY 标记（可 grep 计数，入 flake 台账年度对账）。只针对启动签名：用例体
-  // 内的失败不重试、不吞。firstWindow 纳入 launch：所有 spec 启动后必取首窗（零例外，grep
-  // 实证），提前到夹具层使挂起在进用例体前被截获。
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    let app: ElectronApplication | null = null
-    const launchPromise = electron.launch({
-      args: ['out/main/index.js'],
-      env: {
-        ...process.env,
-        SYNAPSE_USER_DATA: userData,
-        // [64-e2e-hang] e2e 无人值守 seam 默认开：脏态 close 的 C 确认框在 worker
-        // teardown（Playwright 自身 app.close()，无测试代码可挂桩）无人点击即挂
-        // （CI run 39141915828 实证）——测 cancel/confirm 真路径的用例单点覆盖退出：
-        // launch(userData, { SYNAPSE_E2E_QUIT_AUTOCONFIRM: '0' })（lineage T3 先例）。
-        SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1',
-        ...extraEnv
-      } as Record<string, string>
-    })
-    try {
-      app = await withLaunchBound(launchPromise, 'electron.launch')
-      await withLaunchBound(app.firstWindow(), 'firstWindow')
-      // [w8-e2e-show] 主进程侧显式 show 兜底（w3/w8 隔离 launch 同型先例）：
-      // 本地 xvfb 下 Electron 的 ready-to-show 可因首帧合成不产出而不触发
-      // （2026-12-02 实证：窗口 visible:false、DOM/事件循环均活、click 的
-      // stable 判定与 screenshot 无帧可等——常规全量 92/95 超时皆此因）。
-      // CI Windows 的 ready-to-show 本就正常，本行对齐隔离家族、无行为差异。
-      await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.show() })
-      // [ciatimeout-a2] _electron.launch 自建 BrowserContext 不吃 playwright.config
-      // 的 use.actionTimeout（run 37101764841 实证：config 已设 60s 仍报 120 处
-      // 30s 默认超时）——context 级显式设默认超时才对 electron 窗口生效
-      app.context().setDefaultTimeout(60_000)
-      return app
-    } catch (e) {
-      const proc = app?.process()
-      if (proc !== undefined && !proc.killed) proc.kill('SIGKILL')
-      // launch 段超时（app===null）时无句柄可杀：该形态本批未观测（观测签名在
-      // firstWindow 段），到界即抛错保底不静默；迟到解析的实例在此补杀，防其滞留
-      // 持同一 userData 的单实例锁
-      if (proc === undefined) void launchPromise.then((late) => { late.process().kill('SIGKILL') }).catch(() => {})
-      // [复审 review4 警告1] 重试只认有界等待的挂起签名超时；其他启动异常（确定性失败）
-      // 清理后直抛——不给第二次「环境已变而碰巧成功」转绿的机会
-      if (attempt === 2 || !(e instanceof LaunchHangError)) throw e
-      console.log(`[e2e-env] LAUNCH-HANG-RETRY attempt=1 → 重试一次：${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-  /* unreachable：循环两轮必 return 或 throw */
-  throw new Error('[e2e-env] launch 不可达分支')
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts：30s
+  // 有界等待、firstWindow 挂起杀后确认退出恰重试一次＋LAUNCH-HANG-RETRY 标记、
+  // 无句柄段直抛＋迟到补杀不重试〔§6-4b 按建议裁决——原实现此分支会重试，为本次
+  // 修正点〕、launch_attempt 事件先于 launch 调用写失败不启动）。原 [e2e-hang-
+  // mitigation / 用户裁决 2026-11-24①] 挂起缓解注释随迁该件头注。本壳保留既有
+  // 导出签名——几十个常规 spec 的调用零改动。常规档口径保留：out/main/index.js、
+  // context 级默认超时 60s（[ciatimeout-a2]）、无 DOMContentLoaded 等待。
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: 'regular',
+    extraEnv,
+    contextDefaultTimeoutMs: 60_000
+  })
 }
 
 /**

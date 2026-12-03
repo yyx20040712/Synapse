@@ -5,7 +5,7 @@
  * 冻结＋活库查态。常规档 launch 独立产物目录（w7-regular-build）由各常规 spec
  * 自持——两阶段互斥标志见 scripts/run-w7-isolation-e2e.mjs。
  */
-import { _electron, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -13,27 +13,22 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
 import { liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { launchSynapse } from '../utils/e2e-launch'
 
 export const W7_ISOLATION_BUILD_DIR = join(process.cwd(), 'test-results', 'w7-isolation-build')
 export const W7_REGULAR_BUILD_DIR = join(process.cwd(), 'test-results', 'w7-regular-build')
 
 export async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
-  const app = await _electron.launch({
-    cwd: W7_ISOLATION_BUILD_DIR,
-    args: ['.'],
-    env: {
-      ...process.env,
-      SYNAPSE_USER_DATA: userData,
-      SYNAPSE_UNDO_ROLLOUT: rollout,
-      SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1'
-    } as Record<string, string>
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
+  // 隔离档口径保留：cwd=w7-isolation-build＋args:['.']、rollout 透传（缺省
+  // reader）、退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: 'w7-isolation',
+    buildDir: W7_ISOLATION_BUILD_DIR,
+    rollout,
+    waitDomContentLoaded: true
   })
-  const win = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.show()
-  })
-  await win.waitForLoadState('domcontentloaded')
-  return app
 }
 
 /** F5：每阶段各自新建 SYNAPSE_USER_DATA＋独立 app 实例；首启迁移→close→seed→launch */

@@ -5,7 +5,7 @@
  * 字样（零 finalize 按钮沿 W5 负向）、原切换行为照常（夹切换列表刷新、图切换、
  * 课题切换 reload）。断言一律真实文本。
  */
-import { test, expect, _electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph } from './e2e-env'
+import { launchSynapse } from '../utils/e2e-launch'
 
 const PAPER_ID = 'w6-regular-paper'
 const TITLE = 'W6 门文献'
@@ -23,22 +24,16 @@ const FOLDER_NAME = 'W6 门夹'
 const FOLDER_B_NAME = 'W6 乙夹'
 
 async function launchRegular(userData: string, rollout: string): Promise<ElectronApplication> {
-  const app = await _electron.launch({
-    cwd: join(process.cwd(), 'test-results', 'w6-regular-build'),
-    args: ['.'],
-    env: {
-      ...process.env,
-      SYNAPSE_USER_DATA: userData,
-      SYNAPSE_UNDO_ROLLOUT: rollout,
-      SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1'
-    } as Record<string, string>
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
+  // 常规负向档口径保留：cwd=w6-regular-build＋args:['.']、rollout 两档透传、
+  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: 'w6-regular',
+    buildDir: join(process.cwd(), 'test-results', 'w6-regular-build'),
+    rollout,
+    waitDomContentLoaded: true
   })
-  const win = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.show()
-  })
-  await win.waitForLoadState('domcontentloaded')
-  return app
 }
 
 async function setupRegular(
