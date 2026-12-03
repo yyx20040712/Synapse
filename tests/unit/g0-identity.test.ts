@@ -264,7 +264,9 @@ describe('G0 子路径复核（合成注入）', () => {
     const d = { ...s.deps, env: goodEnv() }
     const att1 = `${P.attempts}/att1`
     expect(verifyG0Child(g.value, 'profile', att1, sigOf(s.vfs[att1] as VObj, att1), d)).toMatchObject({ ok: false, reason: 'path-rejected' })
-    expect(verifyG0Child(g.value, 'attempt', `${P.attempts}/att10`, sigOf(s.vfs[att1] as VObj, att1), d)).toMatchObject({ ok: false, reason: 'identity-mismatch' })
+    // created 漂移子例：win 下模板 `/` 拼接的合成路径先落 path-rejected（CI 47117817616/47126960531 实测），
+    // linux 到达签名比对得 identity-mismatch（本地实测）；两平台都必须拒＝共同不变量，拒因如实分记。
+    expect(verifyG0Child(g.value, 'attempt', `${P.attempts}/att10`, sigOf(s.vfs[att1] as VObj, att1), d)).toMatchObject({ ok: false, reason: process.platform === 'win32' ? 'path-rejected' : 'identity-mismatch' })
     expect(verifyG0Child(g.value, 'attempt', `${BASE}/r08/tmp/x`, sigOf(s.vfs[`${BASE}/r08/tmp/x`] as VObj, `${BASE}/r08/tmp/x`), d)).toMatchObject({ ok: false, reason: 'path-rejected' })
     expect(verifyG0Child(g.value, 'profile', `${P.tmp}/${'长'.repeat(40)}`, { path: `${P.tmp}/x`, real: `${P.tmp}/x`, dev: 2050, ino: 1, uid: UID, mode: 0o700 }, d)).toMatchObject({ ok: false, reason: 'path-rejected' })
     expect(verifyG0Child(g.value, 'profile', SLOT, g.value.root, d)).toMatchObject({ ok: false, reason: 'path-rejected' })
