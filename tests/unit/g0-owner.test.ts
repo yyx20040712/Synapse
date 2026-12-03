@@ -8,7 +8,7 @@
  * t3-g0-g2/g3 覆盖。win32 早退（proc/chmod 不可移植），跨平台入口分支用注入
  * platform 验证。注入只走 deps 参数，不给运行时留环境变量放宽分支。
  */
-import { existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -119,6 +119,9 @@ describe('G0 占槽（mkdir 排他语义）', () => {
     const base = fixtureBase('bad')
     const foreign = join(base, 'b1')
     mkdirSync(foreign, { mode: 0o777 })
+    // T3 基线修复（umask 无关）：mkdirSync 的 mode 受进程 umask 相交，验收环境
+    // umask 077 会把 0o777 夹成 0o700、负控前提失效；显式 chmod 复位宽权限。
+    chmodSync(foreign, 0o777)
     const r1 = issueG0Owner({ baseDir: foreign, statfs: ext4 })
     expect(r1.ok).toBe(false)
     if (!r1.ok) expect(r1.reason).toBe('foreign-credential')
@@ -127,6 +130,18 @@ describe('G0 占槽（mkdir 排他语义）', () => {
     const r2 = issueG0Owner({ baseDir: link, statfs: ext4 })
     expect(r2.ok).toBe(false)
     if (!r2.ok) expect(r2.reason).toBe('foreign-credential')
+  })
+  itLinux('主控裁决 a（T3 停点）：Singleton 三固定名 symlink 零费用不跟随；其它名 symlink 仍拒', () => {
+    const base = fixtureBase('singleton')
+    const slot = join(base, 'r00')
+    mkdirSync(slot, { mode: 0o700 })
+    mkdirSync(join(slot, 'tmp'), { recursive: true, mode: 0o700 })
+    symlinkSync('/elsewhere/lock', join(slot, 'tmp', 'SingletonLock'))
+    const okScan = totalG0SlotsCost(base)
+    expect(okScan.ok).toBe(true)
+    const foreign = join(slot, 'tmp', 'OtherLink')
+    symlinkSync('/elsewhere/x', foreign)
+    expect(totalG0SlotsCost(base)).toMatchObject({ ok: false, reason: 'measurement-unknown' })
   })
   itLinux('签发中断留空壳：空壳在场时新签发取下一槽且空壳计 1', () => {
     const base = fixtureBase('shell')

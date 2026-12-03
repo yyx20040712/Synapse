@@ -52,6 +52,15 @@ interface ScanState {
   maxDepth: number
 }
 
+/**
+ * Chromium 单实例锁三件套（主控裁决 2026-12-03 T3 停点 a）：受控 Electron 运行时
+ * 必然在 userData 内创建固定名 symlink（指向 hostname-pid，受控 main 持真实锁
+ * 的必然产物——t3-g0-slice.md §3「不跟链接＝不计目标费用」语义即如此消费）。
+ * 仅这三个固定名的 symlink 按**零费用、不跟随**计数；其余任何 symlink 维持
+ * fail-closed（异物即拒）；已验签名对象的漂移拒绝路径（g0-identity 域）零改动。
+ */
+const RUNTIME_SYMLINK_PRODUCTS = /^Singleton(?:Lock|Socket|Cookie)$/
+
 /** 有界费用扫描：Σst_blocks×512，不跟链接、不跨挂载、超深/超量/替换/异物即拒 */
 function scanDirCost(dirPath: string, deps: G0BudgetDeps, baseDev: number, state: ScanState, depth: number): G0Result<number> {
   if (depth > G0_SCAN_DEPTH_MAX) return { ok: false, reason: 'measurement-unknown', detail: `扫描深度超 ${G0_SCAN_DEPTH_MAX}：${dirPath}` }
@@ -73,9 +82,10 @@ function scanDirCost(dirPath: string, deps: G0BudgetDeps, baseDev: number, state
     } catch {
       return { ok: false, reason: 'measurement-unknown', detail: `条目不可读：${p}` }
     }
-    if (st.isSymbolicLink()) return { ok: false, reason: 'measurement-unknown', detail: `命名空间出现符号链接（异物）：${p}` }
-    if (st.dev !== baseDev) return { ok: false, reason: 'measurement-unknown', detail: `跨挂载条目：${p}` }
-    bytes += (st.blocks ?? 0) * 512
+    const runtimeProduct = st.isSymbolicLink() && RUNTIME_SYMLINK_PRODUCTS.test(name)
+    if (st.isSymbolicLink() && !runtimeProduct) return { ok: false, reason: 'measurement-unknown', detail: `命名空间出现符号链接（异物）：${p}` }
+    if (!runtimeProduct && st.dev !== baseDev) return { ok: false, reason: 'measurement-unknown', detail: `跨挂载条目：${p}` }
+    bytes += runtimeProduct ? 0 : (st.blocks ?? 0) * 512
     if (st.isDirectory()) {
       const sub = scanDirCost(p, deps, baseDev, state, depth + 1)
       if (!sub.ok) return sub

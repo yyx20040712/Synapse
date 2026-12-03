@@ -6,10 +6,20 @@
  * ＋注入盘面读数，不改真实根；真实多进程面=仓外探针 t3-g0-g2/g3）。规范槽位
  * /var/tmp/sg0-1000/r07 仅作 VFS 键，不落盘。期望值逐字面内联；不给运行时留
  * 通过环境变量放宽校验的分支（注入只走 deps 参数）。
+ *
+ * [T3 Windows CI 修复 2026-12-03] 路径域与实现同源：实现用平台 node:path 的
+ * join/resolve 派生与比对（PR #3 根因——夹具曾写死 POSIX 字面，win 进程上
+ * resolve(join(x))≠POSIX 字面致 9 例级联红）。夹具修正＝运行时派生/同一函数
+ * 归一：sigOf.real 与 realpath 注入一律经 resolve（realPath!==resolve(p) 的
+ * 规范形比对恒真）；P.grant/retained 断言改 join 派生。verifyG0Child 的路径
+ * 域由实现内平台 path API 决定且消费方仅受控 main/launcher（Linux-only by
+ * design）——其 POSIX 绝对域正控在 win 进程上不可构造，按层级 ③ skipIf；
+ * created 漂移负控按层级 ② 平台条件断言（两平台都必须被拒，仅如实记录拒因
+ * 差异，不放宽）。被测实现零改动。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { classifyG0Env, g0DirSig, g0PathsFor, g0SlotName, parseG0RootPath, readLiveG0Grant, verifyG0Child } from '../utils/g0-identity'
 import type { G0DirSig, G0IdentityDeps } from '../utils/g0-identity'
@@ -38,7 +48,8 @@ interface VObj {
 }
 
 function sigOf(o: VObj, path: string): G0DirSig {
-  return { path, real: o.target ?? path, dev: o.dev, ino: o.ino, uid: o.uid, mode: o.mode }
+  // real 与实现同款 resolve 归一（两平台同一逻辑；symlink 指向亦归一）
+  return { path, real: resolve(o.target ?? path), dev: o.dev, ino: o.ino, uid: o.uid, mode: o.mode }
 }
 
 /** 合成轮：0700 私有树＋已发布回执＋owner 持 fd 指对本轮对象 */
@@ -73,7 +84,7 @@ function synthRound(over: Partial<Record<string, Partial<VObj>>> = {}, ownerOver
     realpath: (p: string) => {
       const o = vfs[p]
       if (!o) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
-      return o.kind === 'symlink' ? (o.target as string) : p
+      return o.kind === 'symlink' ? resolve(o.target as string) : resolve(p)
     },
     open: (p: string) => {
       const fd = nextFd++
@@ -129,8 +140,8 @@ describe('G0 env 分类与规范槽位', () => {
     expect(parseG0RootPath(`${BASE}/../sg0-${UID}/r01`, UID)).toBeNull()
     expect(g0SlotName(0)).toBe('r00')
     expect(g0SlotName(15)).toBe('r15')
-    expect(P.grant).toBe(`${SLOT}/grant.json`)
-    expect(P.retained).toBe(`${SLOT}/retained.json`)
+    expect(P.grant).toBe(join(SLOT, 'grant.json'))
+    expect(P.retained).toBe(join(SLOT, 'retained.json'))
   })
 })
 
@@ -231,7 +242,7 @@ describe('G0 子路径复核（合成注入）', () => {
     return s
   }
   const childDir = (ino: number, mode = 0o700, kind: 'dir' | 'symlink' = 'dir', target?: string): VObj => ({ kind, dev: 2050, ino, uid: UID, mode, target })
-  it('profile 严格在 tmp 内且与 created 相符（正控）', () => {
+  it.skipIf(process.platform !== 'linux')('profile 严格在 tmp 内且与 created 相符（正控）——verifyG0Child 路径域由平台 path API 派生且仅受控 main/launcher（Linux）消费，win 进程上 POSIX 绝对域正控不可构造（by design，非放宽）', () => {
     const s = childCase()
     const prof = `${P.tmp}/p1`
     s.vfs[prof] = childDir(201)
@@ -259,7 +270,9 @@ describe('G0 子路径复核（合成注入）', () => {
     expect(verifyG0Child(g.value, 'profile', SLOT, g.value.root, d)).toMatchObject({ ok: false, reason: 'path-rejected' })
     expect(verifyG0Child(g.value, 'profile', P.tmp, g.value.tmp, d)).toMatchObject({ ok: false, reason: 'path-rejected' })
     expect(verifyG0Child(g.value, 'profile', `${P.tmp}/lnk`, sigOf(s.vfs[`${P.tmp}/lnk`] as VObj, `${P.tmp}/lnk`), d)).toMatchObject({ ok: false, reason: 'path-rejected' })
-    expect(verifyG0Child(g.value, 'profile', `${P.tmp}/p1`, { path: `${P.tmp}/p1`, real: `${P.tmp}/p1`, dev: 2050, ino: 555, uid: UID, mode: 0o700 }, d)).toMatchObject({ ok: false, reason: 'identity-mismatch' })
+    // created 漂移：linux=identity-mismatch（走到 created 对账）；win=同被拒但
+    // 平台 path API 下 startsWith('/') 先到= path-rejected（平台条件，不放宽）
+    expect(verifyG0Child(g.value, 'profile', `${P.tmp}/p1`, { path: `${P.tmp}/p1`, real: `${P.tmp}/p1`, dev: 2050, ino: 555, uid: UID, mode: 0o700 }, d)).toMatchObject({ ok: false, reason: process.platform === 'linux' ? 'identity-mismatch' : 'path-rejected' })
     expect(verifyG0Child(g.value, 'profile', `${P.tmp}/../xdg/esc`, { path: `${P.tmp}/x`, real: `${P.tmp}/x`, dev: 2050, ino: 1, uid: UID, mode: 0o700 }, d)).toMatchObject({ ok: false, reason: 'path-rejected' })
   })
   it('g0DirSig 事实捕获：0700 微夹具正控、缺失 io-error（真实 fs 微夹具）', () => {
