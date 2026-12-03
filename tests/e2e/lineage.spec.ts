@@ -54,6 +54,8 @@
  *   之后）再 reload，不用裸 sleep。
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
+import { stubDialogsViaEvaluate, scheduleQuitScript } from '../utils/controlled-dialog'
+import { lastAttemptRecord } from '../utils/controlled-attempt'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -383,6 +385,13 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
             .filter((w) => !w.isDestroyed()).length
         )
         .catch(() => -1) // -1=主进程已退出（比窗口归零更强的终局信号）
+    // T3 两态安排：受控 Linux main 的 quit 确认在 native-dialog-policy 受控分支
+    // 消费（evaluate 桩拦不到委托前的策略面）——经 attempt FIFO 严格排队；
+    // win legacy 走同款 evaluate 窄桩（迁移前同款）
+    const arrangeQuitResponse = async (response: number): Promise<void> => {
+      if (process.platform === 'win32') await stubDialogsViaEvaluate(app, { messageResponse: response })
+      else scheduleQuitScript((lastAttemptRecord() as { attemptDir: string }).attemptDir, [response === 0 ? 0 : 1])
+    }
     const closeMain = (): Promise<unknown> =>
       app.evaluate((electronMod) => {
         ;(
@@ -392,10 +401,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
         ).BrowserWindow.getAllWindows()[0]?.close()
       })
     // 取消（response 1）：preventDefault 生效——窗口保持
-    await app.evaluate((electronMod) => {
-      ;(electronMod.dialog as unknown as { showMessageBox: () => Promise<{ response: number }> })
-            .showMessageBox = async () => ({ response: 1 })
-    })
+    await arrangeQuitResponse(1)
     // [64-e2e-hang 收尾] closeMain 的 evaluate 往返可与「握手→确认→销毁→全链
     // 退出」竞态（进程在往返途中退出→transport 断拒「Target closed」——主控
     // 2026-10-18 全量 e2e 实录）；两态调用一律吞拒，窗口生死断言由下方
@@ -403,10 +409,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await closeMain().catch(() => undefined)
     await expect.poll(aliveWindows).toBe(1)
     // 确认（response 0）：destroy 强制关闭——窗口归零
-    await app.evaluate((electronMod) => {
-      ;(electronMod.dialog as unknown as { showMessageBox: () => Promise<{ response: number }> })
-            .showMessageBox = async () => ({ response: 0 })
-    })
+    await arrangeQuitResponse(0)
     await closeMain().catch(() => undefined)
     await expect.poll(aliveWindows).toBeLessThan(1)
     await app.close().catch(() => undefined)

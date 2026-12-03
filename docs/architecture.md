@@ -99,6 +99,25 @@ shared/ = 两进程共同 import 的唯一契约（类型 + zod 同源，冻结�
 
 - 窗口 bounds 持久化+屏幕夹取（`window-state.ts`）；单实例锁
   （requestSingleInstanceLock）。
+- 受控 main 选择（F-TESTSYS-01 T3，仅 Linux 测试链路）：入口在**首次锁前**组装
+  资格判定（`controlled-fatal.ts` prepareControlledMain——先平台/打包/显式请求
+  判定再读文件；normal=普通用户零行为变化）：requested 且有效才绑定 userData
+  （setPath+核对实际路径）、装 fatal 出口（uncaughtException 同步终态
+  terminal.json＋fd2＋非零退出；armed.json 三字段身份发布）与对话框策略出口
+  （`native-dialog-policy.ts`——受控零原生下探：open/save/非 quit message 消费
+  attempt 有界 FIFO 安排（dialog-script.jsonl，未安排/错 kind/重复消费/非法
+  脚本/写证失败=violation 独立落盘并抛错），quit 两档 auto/FIFO，errorBox 记
+  violation 禁下探；到达边界计数落盘，委托原生出口次数恒 0）；两类前置失败
+  分态：资格硬拒（凭据/登记/绑定不符）＝不注册、不申请锁、不触框，仅同步
+  stderr＋非零退出；armed 出版失败＝**已注册** uncaughtException 之后发生，
+  不再继续申请锁、不触框，落独立 precondition/armed-unpublished 前置终态
+  （terminal.json）＋同步 stderr＋非零退出。
+  bootstrap 经 `ControlledMainBinding` 取已绑定目录（不再从 env 覆盖、不做旧
+  目录迁移），同一出口实例贯穿 dialogs 打桩与 quit 确认；受控 bootstrap 失败
+  走 `bootstrap-failed` 终态不弹原生框。只读验证器单源=`controlled-identity.ts`
+  （迁自 tests/utils/g0-identity.ts——旧路径仅 re-export）。Windows/打包/裸启
+  不装任何受控接缝（平台分流=入口契约，见 tests/utils/e2e-launch.ts 与
+  playwright.config.ts 的 Linux-only tsconfig 映射）。
 - 启动主题注入链（两主题 light/sepia——B1 暗色退役）：main 同步读 settings
   （读侧迁移退役档 dark/system→light）附 theme query →
   `src/renderer/public/theme-boot.js` 首帧写 dataset.theme（仅合法两值；FOUC

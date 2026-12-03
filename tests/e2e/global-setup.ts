@@ -32,6 +32,8 @@ import {
   scanLedgerLaunches,
   summarizeRound
 } from '../utils/e2e-launch-log.mjs'
+import { issueG0Owner } from '../utils/g0-owner'
+import { totalG0SlotsCost, measureG0DirBytes, checkG0DiskGates } from '../utils/g0-budget'
 
 export default async function globalSetup(): Promise<void> {
   try {
@@ -39,6 +41,40 @@ export default async function globalSetup(): Promise<void> {
     await pruneRunDirs('test-results', PRUNE_KEEP)
   } catch (err) {
     console.warn('[F-EVCTX-01] test-results run-* 修剪失败（不阻塞 e2e 运行）', err)
+  }
+  // [F-TESTSYS-01 T3] 轮所有权（Linux）：在既有 T2 外层轮 early return **之前**
+  // 取得活 grant——重入（完整字段）只验证/复用，无字段才签发，部分/错误字段硬拒
+  //（--list 收集模式不执行本函数=不发凭据）。失败不被 T2 warn 吞掉：Linux 禁止
+  // 回落到 legacy，直接抛（globalSetup 红）；win32/非 Linux 不读 G0、不签发。
+  if (process.platform === 'linux') {
+    const issued = issueG0Owner()
+    if (!issued.ok) {
+      throw new Error(`[G0] 凭据签发/复用失败（Linux 不降级）：${issued.reason} ${issued.detail ?? ''}`)
+    }
+    Object.assign(process.env, issued.value.envPatch)
+    if (issued.value.issued) {
+    process.once('exit', () => {
+      try {
+        const retained = issued.value.retain('T3 轮收口留置（owner-retained）')
+        const cost = measureG0DirBytes(issued.value.grant.root.path)
+        const baseDir = issued.value.grant.root.path.slice(0, issued.value.grant.root.path.lastIndexOf('/'))
+        const slots = totalG0SlotsCost(baseDir)
+        const gates = checkG0DiskGates()
+        console.log(`T3_PILOT_RETAIN ${JSON.stringify({
+          runId: issued.value.grant.runId,
+          stage: 'owner-retained',
+          retained: retained.ok,
+          occupiedSlots: slots.ok ? slots.value.present.length : 0,
+          slotBytes: cost.ok ? cost.value.bytes : 0,
+          totalBytes: slots.ok ? slots.value.totalBytes : 0,
+          diskFree: gates.ok ? gates.value.freeDedicatedBytes : 0,
+          tmpFree: gates.ok ? gates.value.freeTmpBytes : 0
+        })}`)
+      } catch (err) {
+        console.warn('[G0] retain 收口失败（凭据照常留置）', err)
+      }
+    })
+    }
   }
   // 轮所有权（r3 阻断 5）：已有父层轮 env（W5/W8 runner 经 spawnSync 下发，或
   // 未来 T4 的 T1 轮）时本 CLI 是其子进程——不另成轮、不覆写 env，worker 事件

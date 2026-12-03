@@ -1,4 +1,6 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
+import { arrangeDialogs } from '../utils/controlled-dialog'
+import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -83,17 +85,6 @@ async function seedRealPaper(
   await seedPaperRow(userData, fileRef, sha, title, id, { year })
 }
 
-/** main 侧对话框桩（corpus-export.spec:73 同族——路径只出自 main 对话框） */
-async function stubOpenDialog(app: ElectronApplication, paths: string[]): Promise<void> {
-  await app.evaluate((electronMod, fixed) => {
-    ;(
-      electronMod.dialog as unknown as {
-        showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>
-      }
-    ).showOpenDialog = async () => ({ canceled: false, filePaths: fixed })
-  }, paths)
-}
-
 test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 lineage.json 零跨图边（INV-77 兜底）', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ff02-g4-'))
   const exportDir = await mkdtemp(join(tmpdir(), 'synapse-ff02-g4-out-'))
@@ -118,6 +109,7 @@ test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 li
   // 单 launch：缺省主图视角——GP2（主图节点）在场；GP1（夹内图）子图过滤
   // 不可见（[F-LGRAPH-01①] 并集读面退役，graph() 恒显式 folderId 过滤）
   const app = await launch(userData)
+  const attemptDir = currentAttemptDirIfLinux()
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -133,7 +125,7 @@ test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 li
   await expect(win.locator('svg.tl-edges path.tl-edge')).toHaveCount(0)
 
   // 导出面兜底（C2 ②）：语料导出→lineage.json 零跨图边（edges 空数组）
-  await stubOpenDialog(app, [exportDir])
+  await arrangeDialogs(app, attemptDir, { open: [exportDir] })
   await win.getByRole('button', { name: '设置' }).click()
   // [前端四期 B2] 语料导出节驻「AI 助手」分类——先点分类导航
   await win.getByRole('button', { name: 'AI 助手' }).click()

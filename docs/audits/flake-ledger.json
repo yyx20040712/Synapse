@@ -167,12 +167,12 @@
     {
       "spec": "tests/e2e/smoke.spec.ts",
       "case": "frameless 标题栏：自绘三键可见可交互 + drag/no-drag 区域正确（R2-SH3）（:116）",
-      "count": 18,
+      "count": 20,
       "fingerprint": "同值型稳定（:148 expect.poll BrowserWindow.isMaximized 5s 轮询恒收 false——Expected true/Received false，X11 WM 最大化面）；五数据点同指纹=U6 批 executor 全量红+定向复跑红+基线 worktree 红（自述未留档）+probe 主树全量红+基线树 worktree@57b442ea 无 U6 diff 复现红（档内四数据点——U6 diff 致病排除，21 件 diff 零窗口/标题栏/main 接触面）",
       "status": "filed",
       "first_seen": "2026-10-14",
       "resolution": "2026-10-14 排查场定谳（runId=20261014-flk3，票 F-E2EFLK-03 环境登记翻 done）：深夜 automation 窗环境级稳定红、白天窗绿——白天定向+全量双跑两票用例绿+CI windows-latest 4 run 本用例绿；guest 环境假设全排除（同 FLK-02 条）；翻转窗实测 03:21 绿→06:00 红；判读口径同 FLK-02 条",
-      "note": "；[F-VISFB-67 批追记 2026-10-19] 本地 xvfb 再 8 现同指纹（isMaximized poll Expected true/Received false@:148——时间戳批档 20261019-fvisfb67-impl §6-R4），改前对照同红+CI 历绿=本地环境面（xvfb maximize 语义）；历史 5+本批 8=13 已过立案线，并入 F-E2EFLK-01 待根治承接（勘误：本批 gate2 probe 曾误跑 :13 侧栏例，「标题栏本跑未复现」作废——批档勘误在录）；〔B5-B 批追记 2026-11-25〕主控本地全量 e2e（xvfb-run -a 私有 XDG_CONFIG_HOME）1 现同指纹（:148 同值 Expected true/Received false），余 189 例全绿；本批 diff（35 改＋7 新）零窗口/标题栏/main 接触面（App.tsx 纯注释已核）——沿 F-E2EFLK-01 环境面口径，不另立案；〔B5-C 批追记 2026-11-25〕executor 全量 run 2 现＋单例复跑 1 现同指纹（:148 同值 isMaximized Expected true/Received false），共 3 现（14→17）；主控收尾全量复跑再 1 现同指纹（→18，余 203 例全绿）；本批 diff＝渲染层 UI（零窗口/标题栏/main 接触面）——沿 F-E2EFLK-01 环境面口径，不另立案；档＝synapse-archive 20261125-b5/wave-c/"
+      "note": "；[F-VISFB-67 批追记 2026-10-19] 本地 xvfb 再 8 现同指纹（isMaximized poll Expected true/Received false@:148——时间戳批档 20261019-fvisfb67-impl §6-R4），改前对照同红+CI 历绿=本地环境面（xvfb maximize 语义）；历史 5+本批 8=13 已过立案线，并入 F-E2EFLK-01 待根治承接（勘误：本批 gate2 probe 曾误跑 :13 侧栏例，「标题栏本跑未复现」作废——批档勘误在录）；〔B5-B 批追记 2026-11-25〕主控本地全量 e2e（xvfb-run -a 私有 XDG_CONFIG_HOME）1 现同指纹（:148 同值 Expected true/Received false），余 189 例全绿；本批 diff（35 改＋7 新）零窗口/标题栏/main 接触面（App.tsx 纯注释已核）——沿 F-E2EFLK-01 环境面口径，不另立案；〔B5-C 批追记 2026-11-25〕executor 全量 run 2 现＋单例复跑 1 现同指纹（:148 同值 isMaximized Expected true/Received false），共 3 现（14→17）；主控收尾全量复跑再 1 现同指纹（→18，余 203 例全绿）；本批 diff＝渲染层 UI（零窗口/标题栏/main 接触面）——沿 F-E2EFLK-01 环境面口径，不另立案；档＝synapse-archive 20261125-b5/wave-c/〔2026-12-03 T3 返工全量再现＋定向复跑两连红（A/t3-rw2-full-*/app-full.json；定向日志 t3-rw2-smoke-frameless-try1/try2r）——指纹同（isMaximized poll 恒收 false）；主控裁决容忍类，立案维持不销项。〕〔2026-12-03 rw4 全量再现（runId lr-20261203T182508-51a5f8，报告 A/t3-rw4-full-*/app-full.json、日志 t3-rw4-app-full-20261203T182504116374036Z-742074.log——该轮唯一红）＋终裁定向复跑两连红（A/t3-rw4-full-*/frameless-try1/try2.json、日志 t3-rw5-frameless-try*——同指纹 isMaximized 恒收 false）；按终裁如实留置不销项，立案维持。〕"
     },
     {
       "spec": "tests/e2e/lineage.spec.ts",
@@ -325,6 +325,14 @@
       "cause": "CI 单测非确定首现（run 46325654192 attempt1：expected undefined to be 1＝b.stats?.skippedSuperseded 缺省≠1；--failed rerun 全绿放行——单次复跑定绿记台账不销项）。机制定位（读码定性非定论）：序列 1(b) 断言依赖两套时间 API 读同一系统钟的单调序——tombstone deleted_at=SQLite 时钟（028 触发器 strftime('%Y-%m-%dT%H:%M:%fZ','now')）、恢复行 updated_at=Node 时钟（lineage-history-unit.service.ts:95 toISOString），导入段 import-snapshot.service.ts:241 以字符串 >= 判代际；操作间隔亚毫秒时读数偏斜可翻胜负（tombstone 胜出→skippedSuperseded 键缺省=undefined≠1，与失败签名逐字吻合）。实测：本地 Linux 120 轮全绿＋双钟偏斜探针 20000 轮 SQLite 读数恒不超前 Node（偏斜 −4..0ms、零反序）——反序仅 Windows 时间 API 读数形态下偶发成立，历史 CI 全绿。复现凭据=CI run 46325654192 attempt1 日志；探针=仓外 scripts-audits/20261130-ci-unit-flake/probe-clock-skew.mjs。二现（2026-12-01 run 46564997673，W6 推送 a4eb872a——同签名 expected undefined to be 1、同文件同行号，W6 diff 零触及 src/main 与 src/shared＝与波次无关的既有不确定面）：达「2 次立案」线，按台账预记候选处置呈裁（夹具注入受控时钟或预置 tombstone 确定性写法——属修改既有测试断言，须用户裁决后动）；复跑 CI 失败步按通则放行不销项",
       "status": "已修（2026-12-01 用户裁决「预置 tombstone」：夹具改守卫抑制直删活行＋presetTombstone 预置固定旧时间戳，确定性序；断言与生产代码零动；变异 U1→远未来 T 转红锁机制、还原复绿、本地 5 轮全绿）",
       "first_seen": "2026-11-30"
+    },
+    {
+      "date": "2026-12-03（原始三现同日三次全量＋T3 返工期全量三现＝全量口径七现；另定向复跑十现〔返工五＋主控空闲二＋rw6 三连〕、定向复跑两次绿）",
+      "spec": "tests/e2e/lineage.spec.ts『T3 重复加边拒绝 toast+保存失败→脏态退出拦截两态』confirm 态（T3 波次全量口径 x1024+openbox）",
+      "count": 7,
+      "cause": "两次全量非确定失败→立案排查（AGENTS 线）。实物排查（A/t3-final-gW47Jcwt 侧 slot r10 attempt 58b1336fe5529098deb1e5b9750a88d7）：受控 quit 链零缺陷——policy 两态消费正确（dialog-consumed.jsonl：response 1 @14:31:48.233 → response 0 @14:31:53.160）、零 violation、FIFO 清空、terminal 无；红因=（历史假设——已被 2026-12-03 根因测量取代，见本条后段与票面「根因测量」段：实为 close#2 vs receipt#1 亚 10ms 竞速，输则 close#2 被 WD 态忽略且用例无第三次 close）confirm 态 renderer quit-flush 回执曾推定在全量负载下超 5000ms 脏态握手超时、销毁落在用例 poll 5s 窗口之外（既有 quit-close 握手时序余量与用例窗口同量级——非 T3 接缝引入：policy 消费仅毫秒级文件读写；定向单跑与复跑均绿＝负载放大面——该解释仅描述现象面，竞速与忽略语义才是机制）。处置（主控 2026-12-03）：复跑放行记台账不销项；时序余量修复触旧断言且属产品时序域——不扩入 T3，台账立案即闭环，战役收口由主控汇总呈用户决定是否立专项票。凭据=app-full/app-full2 两份 PLAYWRIGHT_JSON（A/t3-final-gW47Jcwt、t3-r2-accept-zx4jymff）＋slot r10 attempt 实物＋t3-lineage4 定向绿；三现（同日第三次全量 runId lr-20261203T144250-f1183e、slot r11 attempt 71cdeada7e381e2f49f1003dc58e7e4b——consumed 两态 response 1→0 相差 4.9s 与第二次全量同模式、零 violation、FIFO 清空——受控链三次确认无缺陷；3/3 全量红 vs 定向绿＝全量负载下确定性时序触发而非偶发，按主控裁决停手另裁）〔2026-12-03 返工续派更新：T3 返工期全量三现同指纹 confirm 态 Received 1（报告 A/t3-rw-full2-mDunhUAv/app-full.json、t3-rw-full3-KWpOemoQ/app-full2.json、t3-rw2-full-fjclzrzf/app-full.json）＋定向复跑七现（A/t3-t3-rw-lineage*、t3-rw2-lineage-idle*）＝亚 10ms 竞速非确定（插桩根因测量见票面 F-QUITHAND-01「2026-12-03 根因测量」段：close#2 vs receipt#1 次序 −2ms 输/+39ms 赢；输则 close#2 被 WD 态忽略且用例无第三次 close＝结构性必超窗，13.2s 长尾=poll 5s+封账等待 8s+teardown 投影、产品零超时参与；F1 消费点 128–505µs 排除）。按方案 1 口径定向复跑放行：rw2 全量后定向 try1 即绿（A/t3-rw2-full-*/lineage-try1.json，1/1 过、审计 sealed=true 零违规、双 attempt exit code 0）。〕〔2026-12-03 rw6（S1–S5 修复轮）全量再现（报告 A/t3-rw6-full-*/app-full.json——该轮唯一红，213+42+1）＋定向复跑三连红（A/t3-rw6-full-*/lineage-try1/2/3.json，18.6–19.0s 均匀分布——竞速偏置未回摆，三连输非小概率尾巴；前批 rw5-lock7 期定向 once 绿＝t3-rw5 期；两批绿样对照在案）。全量口径计数 6→7。〕",
+      "status": "已立案→专项票 F-QUITHAND-01（tickets/registry.ts，主控 2026-12-03 裁定立票、T3 按 214+42+6 交付、可翻案）；时序余量修复触旧断言不扩入 T3，票面任务=余量测量/方案裁决/双口径回归",
+      "first_seen": "2026-12-03"
     }
   ]
 }

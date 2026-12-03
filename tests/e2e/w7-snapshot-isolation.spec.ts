@@ -11,6 +11,8 @@
  * handler（回执扣留），不伪造提交。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -23,24 +25,16 @@ const TITLE = 'W7B 快照文献'
 const ANNO_D = 'w7b-anno-d'
 const ANNO_KEEP = 'w7b-anno-keep'
 
-/** 打开框记录桩：返回卷路径并记录调用（零打开框=记录器 false）。 */
-async function stubOpenDialogRecorder(app: ElectronApplication, path: string): Promise<void> {
-  await app.evaluate((electronMod, fixed) => {
-    ;(electronMod.dialog as unknown as {
-      showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>
-    }).showOpenDialog = async () => {
-      const probe = (globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened
-      if (probe !== undefined) (globalThis as unknown as { __w7bDialogOpened: boolean }).__w7bDialogOpened = true
-      return { canceled: false, filePaths: [fixed] }
-    }
-    ;(globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened = false
-  }, path)
+/** 打开框记录安排（T3 迁移·返工 r1 F1：受控 main 零原生下探——worker 投递
+ * 有界 FIFO、main 调用时消费；win32 legacy=同款窄桩。dialogOpened=main 侧
+ * native-calls.json 真实计数直读——旧 false/true 断言保留，计数为 main 侧强
+ * 证单源，不拿默认值判 0）。 */
+async function stubOpenDialogRecorder(app: ElectronApplication, attemptDir: string | null, path: string, times = 1): Promise<void> {
+  await arrangeDialogs(app, attemptDir, { open: [path], openTimes: times })
 }
 
-async function dialogOpened(app: ElectronApplication): Promise<boolean> {
-  return await app.evaluate(() => {
-    return (globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened === true
-  })
+async function dialogOpened(app: ElectronApplication, attemptDir: string | null): Promise<boolean> {
+  return (await readMainDialogCountsVia(app, attemptDir)).open > 0
 }
 
 /** 真实签名卷：独立源库实例经真实导出 UI 落盘（reader-history-snapshot 同法）。
@@ -81,15 +75,13 @@ async function makeSnapshotFile(
   })
   await liveDbScript(sourceData, 'run', 'UPDATE annotations SET updated_at = ? WHERE id = ?', [updatedAt, annoId])
   const sourceApp = await launchIsolation(sourceData)
+  const sourceDir = currentAttemptDirIfLinux()
   const sourceWin = await sourceApp.firstWindow()
   await sourceWin.getByRole('button', { name: '文献库', exact: true }).waitFor({ timeout: 20_000 })
   await sourceWin.getByRole('button', { name: '设置', exact: true }).click()
   await sourceWin.getByRole('button', { name: '数据与网络' }).click()
   const file = join(sourceData, 'w7b-source.synsnap')
-  await sourceApp.evaluate((electronMod, fixed) => {
-    ;(electronMod.dialog as unknown as { showSaveDialog: () => Promise<{ canceled: boolean; filePath: string }> })
-      .showSaveDialog = async () => ({ canceled: false, filePath: fixed })
-  }, file)
+  await arrangeDialogs(sourceApp, sourceDir, { save: file })
   await sourceWin.getByRole('button', { name: '导出快照到文件' }).click()
   await expect(sourceWin.getByText(/快照已导出/)).toBeVisible({ timeout: 20_000 })
   const keyRow = await liveDbScript(sourceData, 'get', "SELECT value FROM app_meta WHERE key = 'sync_key'") as { value: string }
@@ -207,17 +199,19 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
     await seedPeerKey(userData, volume.owner, volume.syncKey)
   })
   const { app, win, userData } = seeded
+  const attemptDir = currentAttemptDirIfLinux()
   await win.getByText(TITLE).first().dblclick()
   await expect(win.getByText('W7B-MARK').first()).toBeVisible({ timeout: 20_000 })
   // W1 真实正向：comment 保存 A→B（隔离档经 annotation-comment-isolation）
   await editComment(win, 0, '本地已落库正文')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('本地已落库正文')
   // 未定稿点导入：W7b 前门（B8 旧条件＋W6 verdict 复合）拦——提示一次、零打开框
-  await stubOpenDialogRecorder(app, volume.file)
+  // 原门拦（0 消费）→重点导入（1）→同卷 noop 二次导入（1）=openTimes:2
+  await stubOpenDialogRecorder(app, attemptDir, volume.file, 2)
   await gotoImportButton(win)
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText('请先定稿保存，再导入快照')).toBeVisible()
-  expect(await dialogOpened(app)).toBe(false)
+  expect(await dialogOpened(app, attemptDir)).toBe(false)
   expect(await dbComment(userData, ANNO_D)).toBe('本地已落库正文')
   // 显式定稿（W5 全局定稿入口=脉络页「定稿课题」；隔离档 reader 保存钮=本篇
   // flush 不建凭证）→ W6 门 verdict 转 pass
@@ -244,7 +238,7 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
   await gotoImportButton(win)
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText(/已导入第 1 卷/)).toBeVisible({ timeout: 20_000 })
-  expect(await dialogOpened(app)).toBe(true)
+  expect(await dialogOpened(app, attemptDir)).toBe(true)
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('快照导入正文')
   // 同卷二次 noop（零重复应用）
   await win.getByRole('button', { name: '从文件导入快照' }).click()
@@ -270,6 +264,7 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
     await seedPeerKey(userData, volume.owner, volume.syncKey)
   })
   const { app, win, userData } = seeded
+  const attemptDir = currentAttemptDirIfLinux()
   await win.getByText(TITLE).first().dblclick()
   // PDF 文本层渲染批注锚文本（rect 序位=D=0/K=1——种子序）
   await expect(win.getByText('W7B-MARK').first()).toBeVisible({ timeout: 20_000 })
@@ -284,7 +279,7 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
   const versionAtHold = await bridgeVersion(win)
   // 受控端口注入真实晚卷（快照服务 IPC 直调——不是 UI 可绕门），双播→按篇重读；
   // 注入面=真实 main 对话框桩回卷路径（schema/事务/双播全真）
-  await stubOpenDialogRecorder(app, volume.file)
+  await stubOpenDialogRecorder(app, attemptDir, volume.file)
   expect((await importViaService(app)).outcome).toBe('applied')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('导入值')
   // F7 前置证：结构权威推进已可见（DOM 批注编辑器实字=导入值）先于旧回执交付

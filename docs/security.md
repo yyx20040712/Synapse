@@ -22,6 +22,7 @@
 - renderer 永不接触文件路径；`app-file://` 只接受 paperId（字符白名单）→ 查库 → `path.resolve` + 受管根前缀校验（攻击向量集在 tests/unit/protocol）；响应 ACAO 头仅对 Origin='null' 或 localhost/127.0.0.1 回显（未命中静默不加头）
 - 例外（登记）：`export` 响应里的 `filePath` 是用户刚在系统保存对话框里选的路径，main→renderer 方向回显用于 UI 反馈，不构成注入向量（schemas.ts `exportResSchema`；受信边界清单见 INV-07）
 - 写盘路径仅两来源：main 侧系统对话框（dialogs.ts）+ 拖拽 File 经 preload webUtils 解析（`apiDrag` 单口；路径串不出 preload 堆，fromPaths 通道对 renderer 隐藏）
+- 受控测试接缝（F-TESTSYS-01 T3，仅 Linux＋未打包＋显式 G0 凭据在场才装配）：受控 main 消费的测试输入只有三类——G0 已验凭据（`SYNAPSE_G0_*`，三方对账=controlled-identity 单源）、attempt 登记文档（`<root>/attempts/<id>.json`，0600 单链、创建签名对账）、对话框 FIFO（`dialog-script.jsonl`，固定结构/有界 16 行/固定名）。三者都是 main 进程读的私有普通文件，**不是 renderer 的第三种输入**：renderer 的输入面不变（IPC 通道清单零新增、schema 零放宽），「私有路径只交给 main 侧对话框出口」不变。受控模式下 native-dialog-policy 零原生下探——open/save/非 quit message 只消费 attempt FIFO 安排（未安排/错 kind/重复消费/非法脚本/余量未用/写证失败=violation 独立落盘，不默认取消不默认成功）、quit 确认只走 auto 档或 FIFO、errorBox 记 violation 不下探；普通用户/打包/Windows legacy 不装任何受控接缝（prepareControlledMain 判 normal=零盘读零注册，原错误框与锁时序保留）。资格硬拒（凭据/attempt/绑定不符）出口=仅同步 stderr＋非零退出，不触锁、不触框、不注册
 - 出网重定向一律不跟随（`redirect: 'error'`）：白名单外 3xx 目标零请求，防 SSRF/开放重定向
 
 ## 4. 外链与网络

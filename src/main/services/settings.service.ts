@@ -107,6 +107,24 @@ export function readThemeSync(userDataDir: string): AppSettings['theme'] {
   return DEFAULTS.theme
 }
 
+/**
+ * [F-TESTSYS-01 T3 迁移] 出网联系人邮箱读取（原 bootstrap.ts 尾部私有 helper
+ * 原样迁入——bootstrap 为受控接线腾行数预算，职责=设置文件读取归本件；实现
+ * 与行为零变化：合法 email 字段或缺席/损坏回退 DEFAULT_CONTACT_EMAIL）。
+ */
+export async function readContactEmail(userDataDir: string): Promise<string> {
+  try {
+    const raw = await readFile(join(userDataDir, SETTINGS_FILE_NAME), 'utf-8')
+    const parsed = JSON.parse(raw) as { contactEmail?: unknown }
+    if (typeof parsed.contactEmail === 'string' && parsed.contactEmail.includes('@')) {
+      return parsed.contactEmail
+    }
+  } catch {
+    // 无设置文件：用默认值
+  }
+  return DEFAULT_CONTACT_EMAIL
+}
+
 export function createSettingsService(deps: {
   userDataDir: string
   ping: PingFn

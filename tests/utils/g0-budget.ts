@@ -13,7 +13,8 @@
  */
 import { lstatSync, readdirSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
-import { G0_SLOT_COUNT, g0SlotName, type G0DirSig, type G0Result, type G0VerifiedGrant } from './g0-identity'
+// @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+import { G0_SLOT_COUNT, g0SlotName, type G0DirSig, type G0Result, type G0VerifiedGrant } from './g0-identity.ts'
 
 /** 每槽准入预留（pilot-unmeasured）：512MiB；累计预留上限 8GiB */
 export const G0_PER_SLOT_RESERVED_BYTES = 512 * 1024 * 1024

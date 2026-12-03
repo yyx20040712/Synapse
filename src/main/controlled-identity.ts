@@ -26,8 +26,7 @@ import { platform } from 'node:os'
 import { join, resolve } from 'node:path'
 
 export type G0Reason =
-  | 'unsupported' | 'incomplete-env' | 'foreign-credential' | 'owner-dead' | 'owner-not-ancestor' | 'owner-fd-mismatch'
-  | 'identity-mismatch' | 'path-rejected' | 'spent' | 'disk-low' | 'budget-exhausted' | 'measurement-unknown' | 'io-error'
+  | 'unsupported' | 'incomplete-env' | 'foreign-credential' | 'owner-dead' | 'owner-not-ancestor' | 'owner-fd-mismatch' | 'identity-mismatch' | 'path-rejected' | 'spent' | 'disk-low' | 'budget-exhausted' | 'measurement-unknown' | 'io-error'
 
 export type G0Result<T> = { ok: true; value: T } | { ok: false; reason: G0Reason; detail?: string }
 
@@ -49,8 +48,7 @@ export interface G0VerifiedGrant {
 export interface G0GrantDoc {
   schema: typeof G0_GRANT_SCHEMA
   runId: string; nonce: string; owner: G0OwnerIdentity; issuedAt: string
-  sigs: { root: G0DirSig; tmp: G0DirSig; xdg: G0DirSig; attempts: G0DirSig }
-  budget: G0GrantBudget
+  sigs: { root: G0DirSig; tmp: G0DirSig; xdg: G0DirSig; attempts: G0DirSig }; budget: G0GrantBudget
 }
 
 /** 签发时预算快照（pilot-unmeasured=首批建议值，非 Electron 实跑峰值） */
@@ -99,8 +97,7 @@ export function classifyG0Env(env: Readonly<Record<string, string | undefined>>)
 }
 
 /** 注入缝读数形状（结构化最小面；单测合成 /proc、伪对象、无特权 uid 注入用） */
-type LstatLike = { isDirectory(): boolean; isSymbolicLink(): boolean; isFile(): boolean; dev: number; ino: number; uid: number; mode: number; nlink: number; size: number; blocks?: number }
-type FstatLike = { isDirectory(): boolean; isFile(): boolean; dev: number; ino: number; uid: number; mode: number; nlink: number; size: number }
+type LstatLike = { isDirectory(): boolean; isSymbolicLink(): boolean; isFile(): boolean; dev: number; ino: number; uid: number; mode: number; nlink: number; size: number; blocks?: number }; type FstatLike = { isDirectory(): boolean; isFile(): boolean; dev: number; ino: number; uid: number; mode: number; nlink: number; size: number }
 type ProcLike = { state: string; ppid: number; starttime: number }; type FdTarget = { dev: number; ino: number } | 'missing' | 'unknown'
 
 /** 验证器注入缝（默认=真实读数；不提供放宽校验的运行时分支） */
@@ -147,8 +144,7 @@ const sigEquals = (a: G0DirSig, b: G0DirSig): boolean => a.path === b.path && a.
 
 /** 目录级验证（0700+本 UID+realpath 规范+open/fstat 绑定）→精确拒因 */
 function verifyDir(p: string, dd: Deps, uidSelf: number, devExpect?: number): G0Result<G0DirSig> {
-  let st: ReturnType<Deps['lstat']>
-  let realPath: string
+  let st: ReturnType<Deps['lstat']>, realPath: string
   try {
     st = dd.lstat(p)
     realPath = dd.realpath(p)
