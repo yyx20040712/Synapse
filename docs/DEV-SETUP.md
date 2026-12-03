@@ -108,6 +108,16 @@ npm run build && npm run test:e2e   # 预期全量用例以实际输出为准（
   不扫描共享目录。默认测试入口（`npm run verify` / `test:e2e`）**未接入**轮次回收，
   Vitest/W7/普通 Electron 轮仍为 mkdtemp 一次性目录。删除绑定存在 stdlib 无 `*at()`
   的残余窗口（快照＋逐操作对账，不称彻底消除），见工具件头注。
+- **G0 轮所有权供给（F-TESTSYS-01 T3 前置，2026-12-03 交付）**：`tests/utils/g0-{identity,owner,budget}.ts`
+  提供 Linux 测试 CLI 的显式签发/校验/失效/记名保留与准入预算：固定
+  `/var/tmp/sg0-<uid>/r00…r15` 共 16 槽（mkdir 排他结果占槽）、每槽准入预留
+  512 MiB／合计 8 GiB、低盘门专用 ext4 ≥12 GiB＋实际 /tmp ≥3 GiB（均为
+  pilot-unmeasured 首批建议值，非 Electron 实跑峰值）。消费侧三方对账
+  （env↔回执↔实物↔owner 活 fd）每次关键使用重新验证；`retain` 写
+  retained.json 使凭据失效。**准入预留不是内核 quota**——已启动进程可在两次
+  检查之间越界；所有真实轮一律记名留置，处置须按名人工核对＋另获授权，G0
+  无批量清空/自动过期/孤儿接管接口。G0 **尚未接入任何默认入口**（`scripts/run-test-round.mjs`
+  语义不变）；T3 后续接线并把验证器迁往 `src/main/controlled-identity.ts` 单一实现。
 - **锁边界探针（F-TESTSYS-01 T1-lock）**：Linux 后台运行 `node scripts/run-profile-lock-probe.mjs`。
   专项使用 `tests/diagnostics/playwright.profile-lock.config.ts`；常规 e2e 不收集该用例。
   - 外层入口清除继承的显示、总线和临时目录变量，创建本轮私有短目录、虚拟显示和
