@@ -6,7 +6,7 @@
  * 查态。R10：本件无 suite 级钩子——一切 mkdtemp/launch 只在 spec test 体内启
  * 用守卫之后经本件执行；普通构建下 spec 在首条守卫即 skip，不会到达启动语句。
  */
-import { _electron, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -14,22 +14,19 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../../utils/pdf-factory'
 import { liveDbScript, seedLineageGraph, seedPaperRow } from '../e2e-env'
+import { launchSynapse } from '../../utils/e2e-launch'
 
 export async function launchIsolation(userData: string): Promise<ElectronApplication> {
-  const app = await _electron.launch({
-    cwd: join(process.cwd(), 'test-results', 'w8-isolation-build'),
-    args: ['.'],
-    env: {
-      ...process.env,
-      SYNAPSE_USER_DATA: userData,
-      SYNAPSE_UNDO_ROLLOUT: 'reader',
-      SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1'
-    } as Record<string, string>
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
+  // 隔离档口径保留：cwd=w8-isolation-build＋args:['.']、rollout=reader、退出确认
+  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: 'w8-isolation',
+    buildDir: join(process.cwd(), 'test-results', 'w8-isolation-build'),
+    rollout: 'reader',
+    waitDomContentLoaded: true
   })
-  const win = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.show() })
-  await win.waitForLoadState('domcontentloaded')
-  return app
 }
 
 /** 每例独立 SYNAPSE_USER_DATA＋独立 app 实例；首启迁移→close→seed→再启动（W6 同型）。 */

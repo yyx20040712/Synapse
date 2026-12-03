@@ -1,16 +1,37 @@
 /**
- * e2e globalSetup——两件清理薄壳：
- * 1. [F-EVCTX-01] test-results/run-* 分 run 产物修剪（纯逻辑=tests/utils/
- *    e2e-output-prune.ts——背景与保留 10 依据见该件头注）。
- * 2. [2026-11-30 EDQUOT 事故] /tmp synapse-* 一次性 userData 陈旧回收（纯逻辑=
- *    tests/utils/e2e-userdata-sweep.ts——泄漏机制与 24h 阈值依据见该件头注；
- *    B5 快照 openItem⑥ 挂账缺陷在此闭合）。
- * 纪律：清理故障禁阻塞 e2e——全程 try/catch+console.warn 不抛出。
+ * e2e globalSetup——[F-EVCTX-01] test-results/run-* 分 run 产物修剪薄壳（纯逻辑=
+ * tests/utils/e2e-output-prune.ts——背景与保留 10 依据见该件头注）。
+ *
+ * [F-TESTSYS-01 T1a 2026-12-02] 跨轮清扫退役：be57caef 原在此调用的
+ * sweepStaleUserData(tmpdir())（/tmp synapse-* 24h 全局清扫，见
+ * tests/utils/e2e-userdata-sweep.ts 头注）不再自动执行——本轮撤下的 r1 轮次
+ * 机制未交付，当前没有新的默认跨轮回收机制；该纯函数与其 24h/前缀合约测试
+ * 原样保留（本仓尚无调用方）。e2e userData 仍为各 spec mkdtemp(tmpdir())
+ * 的一次性目录，用例级不回收；/tmp 历史遗留不自动清理。
+ *
+ * [F-TESTSYS-01 T2·返工 r3] 执行轮父层（plan-v3 §4 T2「轮次的开始和结束记录由
+ * 不依赖起窗的父层写入」——r3 阻断 5 收口）：本函数即 Playwright CLI 进程的
+ * 父层，在 worker 尚未 spawn 时 beginLaunchRound（mode=execute），runId/账本
+ * 路径经 SYNAPSE_LAUNCH_* env 贯穿 worker（worker 进程继承 CLI 进程 env）——
+ * 单次执行=一份贯穿 CLI/worker 的关联轮，不再出现「CLI 收集进程 0 次轮＋
+ * worker 轮」的分裂记录（修复前实测见审计 A/t2-r3-red-smoke.log）。轮结束挂
+ * CLI 进程 exit 钩子同步写：status=cli-exit、extra 带 CLI exitCode 与
+ * scanLedgerLaunches 的 launchEvidence（worker 被 SIGKILL 等缺证场景在此显式
+ * 在案）；end 缺席=记录不完整，由 summarizeRound 如实呈现（摘要打 stdout）。
+ * 收集模式（playwright --list）不执行本函数→零轮记录；零启动证明只能来自
+ * 真实执行轮（start/end/mode=execute 齐全、attempts=0）。
+ * 纪律：清理与轮记录故障禁阻塞 e2e——全程 try/catch+console.warn 不抛出。
  * 本件非 .test/.spec 后缀——vitest include 与 playwright testDir 双不拾。
  */
-import { tmpdir } from 'node:os'
 import { pruneRunDirs, PRUNE_KEEP } from '../utils/e2e-output-prune'
-import { sweepStaleUserData } from '../utils/e2e-userdata-sweep'
+import {
+  beginLaunchRound,
+  LAUNCH_LOG_DIR_ENV,
+  LAUNCH_RUN_ID_ENV,
+  resolveExternalRound,
+  scanLedgerLaunches,
+  summarizeRound
+} from '../utils/e2e-launch-log.mjs'
 
 export default async function globalSetup(): Promise<void> {
   try {
@@ -19,13 +40,34 @@ export default async function globalSetup(): Promise<void> {
   } catch (err) {
     console.warn('[F-EVCTX-01] test-results run-* 修剪失败（不阻塞 e2e 运行）', err)
   }
+  // 轮所有权（r3 阻断 5）：已有父层轮 env（W5/W8 runner 经 spawnSync 下发，或
+  // 未来 T4 的 T1 轮）时本 CLI 是其子进程——不另成轮、不覆写 env，worker 事件
+  // 沿继承 env 落父层账本；轮开始/结束记录归那个父层（runner 收尾已扫描+end）。
+  // 仅无父层 env 的裸 CLI（npm run test:e2e）才自任父层成轮。
+  if (resolveExternalRound() !== null) {
+    return
+  }
   try {
-    const r = await sweepStaleUserData(tmpdir())
-    console.log(
-      `[e2e-userdata-sweep] /tmp synapse-* 过期清扫：swept=${r.swept.length} failed=${r.failed.length}` +
-        (r.failed.length > 0 ? `（未删：${r.failed.join(',')}）` : '')
-    )
+    const round = beginLaunchRound({ label: 'playwright-cli' })
+    process.env[LAUNCH_LOG_DIR_ENV] = round.dir
+    process.env[LAUNCH_RUN_ID_ENV] = round.runId()
+    process.once('exit', (exitCode) => {
+      try {
+        round.endRound('cli-exit', {
+          exitCode: typeof exitCode === 'number' ? exitCode : null,
+          // 父层判缺证（r3 阻断 6）：worker 被强杀等缺证场景不冒充已交付
+          launchEvidence: scanLedgerLaunches(round.attemptsPath, round.runId())
+        })
+      } catch (err) {
+        console.warn('[e2e-launch] 轮结束记录写盘失败（记录不完整，不改测试结论）', err)
+      }
+      try {
+        console.log(`[e2e-launch 轮（执行模式）] ${JSON.stringify(summarizeRound(round.dir))}`)
+      } catch (err) {
+        console.warn('[e2e-launch] 轮对账摘要输出失败（不影响测试结论）', err)
+      }
+    })
   } catch (err) {
-    console.warn('[e2e-userdata-sweep] 过期清扫失败（不阻塞 e2e 运行）', err)
+    console.warn('[e2e-launch] 执行轮创建失败（本轮无父层轮记录——缺证如实，不阻塞 e2e）', err)
   }
 }

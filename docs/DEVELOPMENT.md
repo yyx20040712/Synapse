@@ -53,11 +53,84 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
 
 - vitest 报 window 未定义：renderer store 测试须先 `vi.stubGlobal('window', { api: 桩 })` 再动态 import。
 - e2e 起不来：确认先 `npm run build`；e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
-- e2e 的 `SYNAPSE_USER_DATA` 是一次性 mkdtemp 目录（`/tmp synapse-*`），用例级不回收；每轮 e2e 启动时自动删掉 mtime 超 24h 的陈旧目录（tests/utils/e2e-userdata-sweep.ts——2026-11-30 EDQUOT 事故的根治，泄漏机制与阈值依据见该件头注）。
-- 手动调试主进程（不进 dev、直接跑产物）：
-  `SYNAPSE_USER_DATA=<临时目录> node_modules/electron/dist/electron out/main/index.js`
-  （Linux 可执行文件无扩展名；Windows=`node_modules\electron\dist\electron.exe`。
-  bootstrap 失败会 console.error + 原生错误框）。
+- e2e 的 `SYNAPSE_USER_DATA` 是一次性 mkdtemp 目录，用例级不回收；跨轮自动清扫
+  已退役（INV-199）：be57caef 时期「每轮 e2e 启动删 /tmp synapse-* 陈旧目录」的
+  调用不再执行。24h/前缀纯函数与其合约测试原样保留于 tests/utils/e2e-userdata-sweep.ts
+  （现无调用方）；`/tmp` 历史遗留需人工核对后手动清理。
+- 已交付的轮次回收仅限显式入口：`node scripts/run-test-round.mjs` 跑固定的无
+  Electron 专项并在全部使用者退出后回收本轮目录（缺校准记录则退出 4 并保留，
+  见 DEV-SETUP「一次性测试轮入口」）；默认 `npm run test`/`test:e2e` 与普通
+  Electron、Vitest、W7 轮次均未接入回收，仍为一次性目录。
+- e2e 启动统一走启动器 `tests/utils/e2e-launch.ts`（[F-TESTSYS-01 T2]）：常规档
+  与隔离/常规负向各私有档共用同一生命周期策略——launch 无句柄段 30s 到界直抛
+  （迟到实例恰补杀一次，不重试；平台默认 180s 握手后备在位，其迟到拒绝写
+  `late-fail` 行留证；kill 返回值=信号是否发出而非退出确认：SIGKILL 返回 true
+  写 `late-kill` 行=已发出 SIGKILL、未确认进程退出，SIGKILL 返回 false 写
+  `late-kill-unconfirmed` 行=信号未发出、保留已知 PID，句柄已失效（退出后
+  process() 抛 TypeError）同写 `late-kill-unconfirmed`）；firstWindow 有句柄段
+  30s 到界杀自己的实例，确认退出后同 userData
+  恰重试一次（stdout 打 `LAUNCH-HANG-RETRY`，可 grep 计数入 flake 台账），再次
+  超时走红；确定性启动失败不重试。应用退出后不再查询框架句柄（Playwright 的
+  dispatcher 随进程退出销毁——退出观察只用兑现瞬间缓存的一次性句柄/PID）。
+  各档产物口径不变：常规=`out/main/index.js`＋context 60s 默认超时；私有档=各自
+  `test-results/<组>-build` cwd＋`args:['.']`＋rollout＋DOMContentLoaded 等待。
+  e2e 代码不得再直接调 `_electron.launch`（新启动面一律走 `launchSynapse`）。
+- 启动事件与轮记录（T4 守卫验收与 T5 汇总的取证面）：每次尝试在实际调
+  `_electron.launch` 之前写 `launch_attempt` 行、结束时写 `launch_outcome` 行
+  （单调耗时/已知 PID/退出状态）；每次逻辑启动带跨进程唯一的 `launchId`
+  （会话前缀＋进程内序号——两个独立进程绑同一父轮不再同号），尝试与结果经
+  （runId, launchId, attempt）唯一关联，同一逻辑启动的策略重试共用同一
+  launchId。应用进程退出（显式 close、worker teardown 关闭、崩溃）由启动器
+  兑现即武装的退出观察写 `app-exit` 结果行：带退出阶段 `phase`
+  （killed=信号终止，信号优先于一切 close 起源／close=测试体显式关闭——close
+  已调用且栈可归因测试帧／worker-teardown=平台收尾关闭——仅当 close 已调用且
+  栈可归因 Playwright 内核帧，只作栈归属标签／unknown=优雅退出但不可归因：无
+  close() 调用观测，或 close 已调用但无可归因帧——探针实测 worker teardown
+  （服务端关闭）与显式关闭/应用自退共用同一客户端事件面，且 stackTraceLimit=0
+  等栈缺失场景首帧不可得，来源不可归因即如实记未知；close 起源=首次 close()
+  调用栈帧归属，之后不再取栈，证据标注非控制流）与 `sinceOkMs`
+  （ok 落盘到退出的单调毫秒）。worker 被强杀导致退出未确认时，
+  轮收口补写 `app-exit-unconfirmed` 行；SIGKILL 下钩子不执行——由仍存活的父层
+  扫描账本判缺证（`scanLedgerLaunches` 的 missingOutcome/missingExitEvidence 进
+  `round-end.json` 的 extra）——不静默、不冒充已交付。
+  轮所有权与执行/收集区分（执行轮零启动的口径）：执行轮一律由父层显式创建
+  （`round-start.json` 恒带 `mode:'execute'`——账本在=执行轮）。裸 CLI
+  （`npm run test:e2e`）由 globalSetup 在 worker spawn 前后成轮，runId/账本路径
+  经 `SYNAPSE_LAUNCH_LOG_DIR/RUN_ID` env 贯穿 worker——单次执行=一份贯穿
+  CLI/worker 的关联轮；W5/W8 runner 包裹各相（CLI 已有父层 env 时不另成轮）。
+  收集模式（`playwright --list`）不产生任何轮记录；零启动证明只能来自真实执行
+  轮（start/end/mode=execute 齐全、attempts=0）。落盘
+  `test-results/run-launchlog-<runId>/`；runId 来源：父层 env
+  （`SYNAPSE_LAUNCH_RUN_ID`）→ worker 自铸（T1 observed 槽写入路径已禁用——
+  仅凭 env 无回执/身份核验不得写 T1 槽，`SYNAPSE_T1_*` env 现设不生效，
+  归属校验与归档回收契约属 T4）。判读口径（`summarizeRound`）：start/end/锚三者
+  轮号一致、账本在场可读、行尾完整、逐行事件身份合法（缺 launchId/attempt、
+  孤立 outcome、重复键一律拒绝；追加走 O_APPEND 无 O_CREAT——账本不存在即
+  报错，不静默重建），才可判读；不完整永不报 attempts 数（null——缺证不能当
+  0）。目录名带 `run-` 前缀，随既有 test-results 修剪保号。
+- 手动调试主进程（裸启产物，绕过统一启动器）：启用条件=手动诊断产品主进程自身
+  （dev 模式之外复现启动链问题）；e2e 一律不经此路径。安全启动条件必须全部满足：
+  后台虚拟显示（不占用户桌面）、独立 D-Bus 会话、**私有的早期 profile**——
+  `src/main/index.ts:10` 在 `bootstrap.ts` 应用 `SYNAPSE_USER_DATA` 之前就请求
+  单实例锁，只设 `SYNAPSE_USER_DATA` 隔离不了早期锁，必须同时隔离
+  `XDG_CONFIG_HOME`（早期锁与默认 profile 落点）。可复制示例（Linux；先赋值带
+  引号的变量、再执行——尖括号占位路径会被 shell 当重定向；整条放后台任务运行，
+  不占用户前台）：
+
+  ```bash
+  SYNAPSE_DBG_XDG="$(mktemp -d)"    # 私有早期 profile（XDG_CONFIG_HOME）
+  SYNAPSE_DBG_DATA="$(mktemp -d)"   # 业务 userData（SYNAPSE_USER_DATA）
+  env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 xvfb-run -a -s "-screen 0 1024x768x24" \
+    dbus-run-session -- env XDG_CONFIG_HOME="$SYNAPSE_DBG_XDG" \
+    SYNAPSE_USER_DATA="$SYNAPSE_DBG_DATA" \
+    node_modules/electron/dist/electron out/main/index.js
+  ```
+
+  （Windows=`node_modules\electron\dist\electron.exe`，早期 profile 另按 T1 的
+  `--user-data-dir` 候选机制处理，未证不放行）。异常信号：bootstrap 失败会
+  console.error + 原生错误框（受控测试的 stderr 标记与非零退出属 T3 范围，尚未
+  交付）；裸启不经启动器，因此没有 launch_attempt/launch_outcome 事件——这类
+  启动不出现在轮记录里，属如实无账而非零启动。
 - better-sqlite3 原生绑定报错：v13（N-API 版）单绑定跨 Node/Electron ABI 通用，
   无切换机制；绑定文件=prebuilds/\<platform\>-x64.node（linux-x64/win32-x64 等随 npm 包直发），
   若手动动过 `node_modules`，重跑 `npm ci` 即可。

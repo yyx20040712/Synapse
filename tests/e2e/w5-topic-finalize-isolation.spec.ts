@@ -5,7 +5,7 @@
  * 存不清全局 future、失败注入呈现「课题未定稿」且可显式重试成功、定稿后文章
  * 与图的真实渲染文本不丢（旧数据不清）。
  */
-import { test, expect, _electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
+import { launchSynapse } from '../utils/e2e-launch'
 
 const PAPER_ID = 'w5-isolation-paper'
 
@@ -22,23 +23,18 @@ interface W5TestHooks {
 }
 
 async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
+  // 两相口径保留：隔离相=w5-isolation-build、常规负向相=w5-regular-build（互斥
+  // 标志判定原样），各 cwd＋args:['.']、rollout 透传、退出确认 seam 默认开、首窗
+  // 显式 show 兜底＋DOMContentLoaded 等待。组相标识 w5-isolation/w5-regular。
   const regular = process.env.SYNAPSE_W5_REGULAR_E2E === '1' && process.env.SYNAPSE_W5_ISOLATION_E2E !== '1'
-  const app = await _electron.launch({
-    cwd: join(process.cwd(), 'test-results', regular ? 'w5-regular-build' : 'w5-isolation-build'),
-    args: ['.'],
-    env: {
-      ...process.env,
-      SYNAPSE_USER_DATA: userData,
-      SYNAPSE_UNDO_ROLLOUT: rollout,
-      SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1'
-    } as Record<string, string>
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: regular ? 'w5-regular' : 'w5-isolation',
+    buildDir: join(process.cwd(), 'test-results', regular ? 'w5-regular-build' : 'w5-isolation-build'),
+    rollout,
+    waitDomContentLoaded: true
   })
-  const win = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.show()
-  })
-  await win.waitForLoadState('domcontentloaded')
-  return app
 }
 
 async function annotationRows(userData: string): Promise<Array<{ id: string; comment: string; quote_text: string }>> {

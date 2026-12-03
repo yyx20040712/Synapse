@@ -94,6 +94,36 @@ npm run build && npm run test:e2e   # 预期全量用例以实际输出为准（
 - 受保护面纪律：`tests/**`、`src/shared/**`、migrations、CI/lint/构建/测试
   配置的变更须在提交说明中显式申报理由（原 sha256 锁机制已退役，凭申报与
   diff 审查承载——AGENTS.md 测试纪律）。
+- **测试临时数据（F-TESTSYS-01 T1a 退役备案）**：e2e 的 `SYNAPSE_USER_DATA` 仍是
+  各 spec mkdtemp(tmpdir()) 的一次性目录，用例级不回收；be57caef 的「/tmp synapse-*
+  24h 启动清扫」自 2026-12-02 起不再自动执行（跨轮清扫退役，见 INV-199）。历史遗留
+  `/tmp/synapse-*` 不自动清理；手动清理前先核对无活动轮次/他人目录。
+- **一次性测试轮入口（F-TESTSYS-01 T1 首片，2026-12-03 交付）**：`node scripts/run-test-round.mjs`
+  是唯一的轮次回收入口（Linux；Windows 显式拒绝）。它创建本轮私有根（磁盘候选、
+  非 tmpfs、UTF-8 字节 67 上界内短路径、余量门），跑固定的无 Electron Playwright 专项
+  （单 worker＋单 Node 叶子），逐层绑定实际子进程句柄验证全部受控使用者正常退出、
+  归档证据后才回收本轮目录；`--list` 只读、零轮次副作用。缺有效校准记录（磁盘峰值
+  实测，`~/.cache/synapse-test-rounds/calibration/`）时不回收、退出码 4 并保留目录。
+  缺证、中断、身份不明一律记名保留（`/var/tmp/t1run-*`，不自动清理）；跨轮不接管、
+  不扫描共享目录。默认测试入口（`npm run verify` / `test:e2e`）**未接入**轮次回收，
+  Vitest/W7/普通 Electron 轮仍为 mkdtemp 一次性目录。删除绑定存在 stdlib 无 `*at()`
+  的残余窗口（快照＋逐操作对账，不称彻底消除），见工具件头注。
+- **锁边界探针（F-TESTSYS-01 T1-lock）**：Linux 后台运行 `node scripts/run-profile-lock-probe.mjs`。
+  专项使用 `tests/diagnostics/playwright.profile-lock.config.ts`；常规 e2e 不收集该用例。
+  - 外层入口清除继承的显示、总线和临时目录变量，创建本轮私有短目录、虚拟显示和
+    D-Bus 会话。内层进程验证它是本轮外层进程的后代、消费一次性交接后才签发凭据。
+    用例在 Electron 启动前核对实际会话、私有路径和凭据；陈旧或错配的会话不能启动。
+    判定单源是 `tests/diagnostics/profile-lock-credential.ts`。
+  - 固定夹具 `tests/fixtures/electron/profile-lock-probe/entry.cjs` 在真实产品入口调用
+    原生单实例锁前核对私有 profile 的物理身份。Linux 裸脚本入口已实跑：不同 profile
+    的 A/B 均返回 `true`；路径错配时零调用；同 profile 的 A′ 返回 `false`，不开新窗，
+    正常退出且只唤起 A。包 `.`（构建根）入口尚未实跑。
+  - 探针原件保存在 `~/.cache/synapse-lock-probe/` 下的本轮目录，不自动删除。测试输出
+    含按 runId 命名的逐份回执和 `joint-manifest-<runId>.json`，可核对实例 PID、唤起
+    参数、退出证据和每份回执的复制结果。未确认退出或必需证据写入失败时，专项判负，
+    保留原件。
+  - Windows 未实跑，暂不提供真窗专项入口。常规用例照原有入口运行；本专项新增的
+    Linux 专属串接与凭据测试不在 Windows 执行。
 - 真实库位置（单源=代码 app.getPath，见 DEVELOPMENT §6）：Linux=
   `~/.config/Synapse/`（Electron userData 默认）；Windows=
   `%APPDATA%\Synapse\`（改名迁移走 `src/main/migrate-user-data.ts` 兜底回落）。

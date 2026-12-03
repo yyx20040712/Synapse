@@ -6,7 +6,7 @@
  * lineage-switch-gate.test.tsx 承接，已决④）。断言一律真实文本（1024×768 滚动
  * 锚定）。常规 reader/off 负向在 w6-switch-gate-regular.spec.ts（同一轮常规产物）。
  */
-import { test, expect, _electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
+import { launchSynapse } from '../utils/e2e-launch'
 
 const PAPER_ID = 'w6-gate-paper'
 const TITLE = 'W6 门文献'
@@ -27,22 +28,16 @@ const REQUIRED_GRAPH_TEXT = '请先定稿课题，再切换'
 const BUSY_TEXT = '定稿进行中，请稍候'
 
 async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
-  const app = await _electron.launch({
-    cwd: join(process.cwd(), 'test-results', 'w6-isolation-build'),
-    args: ['.'],
-    env: {
-      ...process.env,
-      SYNAPSE_USER_DATA: userData,
-      SYNAPSE_UNDO_ROLLOUT: rollout,
-      SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1'
-    } as Record<string, string>
+  // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
+  // 隔离档口径保留：cwd=w6-isolation-build＋args:['.']、rollout 透传（缺省
+  // reader）、退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  return launchSynapse<ElectronApplication>({
+    userData,
+    groupPhase: 'w6-isolation',
+    buildDir: join(process.cwd(), 'test-results', 'w6-isolation-build'),
+    rollout,
+    waitDomContentLoaded: true
   })
-  const win = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.show()
-  })
-  await win.waitForLoadState('domcontentloaded')
-  return app
 }
 
 /** C5：每阶段各自新建 SYNAPSE_USER_DATA+独立 app 实例；首启迁移→close→seed→launch */
