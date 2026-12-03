@@ -116,8 +116,18 @@ npm run build && npm run test:e2e   # 预期全量用例以实际输出为准（
   （env↔回执↔实物↔owner 活 fd）每次关键使用重新验证；`retain` 写
   retained.json 使凭据失效。**准入预留不是内核 quota**——已启动进程可在两次
   检查之间越界；所有真实轮一律记名留置，处置须按名人工核对＋另获授权，G0
-  无批量清空/自动过期/孤儿接管接口。G0 **尚未接入任何默认入口**（`scripts/run-test-round.mjs`
-  语义不变）；T3 后续接线并把验证器迁往 `src/main/controlled-identity.ts` 单一实现。
+  无批量清空/自动过期/孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
+  `src/main/controlled-identity.ts` 单一实现（旧 `tests/utils/g0-identity.ts`
+  仅显式 re-export，值身份 `===` 断言与独立 Node 24 宿主导入验收在档）；默认
+  入口语义不变（`scripts/run-test-round.mjs` 照旧），受控接线只在 Linux e2e
+  链路生效：执行 CLI 的 globalSetup 在 T2 外层轮 early return 之前签发/复用
+  （无字段才签、完整字段只验/复用、部分或错误字段硬拒且不 spawn；`--list`
+  不发凭据），`SYNAPSE_G0_*`＋TMP/XDG 经 env 贯穿 worker 与受控 Electron；
+  每次真实 launch 经 `tests/utils/controlled-attempt.ts` 创建 attempt＋profile
+  并 spawn 前二次核验；受控 main（Linux＋未打包＋显式凭据）在首次锁前绑定
+  userData 并发布 armed/terminal 协议文件。Windows/打包/裸启不读 G0、不签发、
+  不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。所有真实轮
+  （含健康轮）照常记名留置，处置须按名人工核对＋另获授权。
 - **锁边界探针（F-TESTSYS-01 T1-lock）**：Linux 后台运行 `node scripts/run-profile-lock-probe.mjs`。
   专项使用 `tests/diagnostics/playwright.profile-lock.config.ts`；常规 e2e 不收集该用例。
   - 外层入口清除继承的显示、总线和临时目录变量，创建本轮私有短目录、虚拟显示和

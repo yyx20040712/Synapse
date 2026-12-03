@@ -6,6 +6,8 @@
  * F10 同源口径：不依赖默认 out/）。
  */
 import { test, expect } from '@playwright/test'
+import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,15 +42,13 @@ async function makeRegularVolume(): Promise<{ file: string; owner: string; syncK
   // 卷内 LWW 判据：源行 updated_at 严格晚于本地种子行（同值=skippedStale 不更新）
   await liveDbScript(sourceData, 'run', 'UPDATE papers SET updated_at = ? WHERE id = ?', ['2027-01-01T00:00:00.000Z', PAPER_A])
   const sourceApp = await launchRegular(sourceData, 'reader')
+  const sourceDir = currentAttemptDirIfLinux()
   const sourceWin = await sourceApp.firstWindow()
   await expect(sourceWin.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
   await sourceWin.getByRole('button', { name: '设置', exact: true }).click()
   await sourceWin.getByRole('button', { name: '数据与网络' }).click()
   const volumeFile = join(sourceData, 'w7b-regular.synsnap')
-  await sourceApp.evaluate((electronMod, fixed) => {
-    ;(electronMod.dialog as unknown as { showSaveDialog: () => Promise<{ canceled: boolean; filePath: string }> })
-      .showSaveDialog = async () => ({ canceled: false, filePath: fixed })
-  }, volumeFile)
+  await arrangeDialogs(sourceApp, sourceDir, { save: volumeFile })
   await sourceWin.getByRole('button', { name: '导出快照到文件' }).click()
   await expect(sourceWin.getByText(/快照已导出/)).toBeVisible({ timeout: 20_000 })
   const keyRow = await liveDbScript(sourceData, 'get', "SELECT value FROM app_meta WHERE key = 'sync_key'") as { value: string }
@@ -60,6 +60,7 @@ async function makeRegularVolume(): Promise<{ file: string; owner: string; syncK
 async function regularSnapshotJourney(rollout: string): Promise<void> {
   const volume = await makeRegularVolume()
   const { app, win, userData } = await setupRegular(rollout)
+  const attemptDir = currentAttemptDirIfLinux()
   try {
     // 接收端配对密钥
     await liveDbScript(userData, 'run',
@@ -78,19 +79,15 @@ async function regularSnapshotJourney(rollout: string): Promise<void> {
     await win.evaluate(() => {
       ;(globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened = false
     })
-    await app.evaluate((electronMod, fixed) => {
-      ;(electronMod.dialog as unknown as { showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }> })
-        .showOpenDialog = async () => {
-        ;(globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened = true
-        return { canceled: false, filePaths: [fixed] }
-      }
-      ;(globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened = false
-    }, volume.file)
+    // T3 迁移：main 侧改 helper 窄桩＋真实计数（main 直读强证；renderer false 保留）
+    // 原门拦（0 消费）→重点导入（1）→同卷 noop 二次导入（1）=openTimes:2
+    await arrangeDialogs(app, attemptDir, { open: [volume.file], openTimes: 2 })
     await win.getByRole('button', { name: '设置', exact: true }).click()
     await win.getByRole('button', { name: '数据与网络' }).click()
     await win.getByRole('button', { name: '从文件导入快照' }).click()
     await expect(win.getByText('请先定稿保存，再导入快照')).toBeVisible()
     expect(await win.evaluate(() => (globalThis as unknown as { __w7bDialogOpened?: boolean }).__w7bDialogOpened)).toBe(false)
+    expect((await readMainDialogCountsVia(app, attemptDir)).open).toBe(0)
     const titleBefore = await liveDbScript(userData, 'get', 'SELECT title FROM papers WHERE id = ?', [PAPER_A]) as { title: string }
     expect(titleBefore.title).toBe(TITLE_A)
     // 显式保存（B8 原保存链）→重点导入实字

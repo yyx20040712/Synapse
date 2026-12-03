@@ -1,4 +1,6 @@
-import { test, expect, type ElectronApplication } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { arrangeDialogs } from '../utils/controlled-dialog'
+import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,17 +18,6 @@ import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
  * fixture=tests/utils/pdf-factory createRasterFigurePdf（400×300px 绘制于
  * 300×225pt——三阈值全过；纯核快验=evidence/43-adjud-p1-fixture.raw.txt）。
  */
-
-/** main 侧对话框桩（INV-07 路径只出自 main 对话框——import-to-folder 同族先例） */
-async function stubOpenDialog(app: ElectronApplication, paths: string[]): Promise<void> {
-  await app.evaluate((electronMod, fixed) => {
-    ;(
-      electronMod.dialog as unknown as {
-        showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>
-      }
-    ).showOpenDialog = async () => ({ canceled: false, filePaths: fixed })
-  }, paths)
-}
 
 /** window.api 最小面（evaluate 内消费——figures/library 两域只读） */
 interface ApiProbe {
@@ -48,6 +39,7 @@ test('导入 raster PDF→提取桥驱动→信息区真图 naturalWidth>0（§7
   await writeFile(src, createRasterFigurePdf())
 
   const app = await launch(userData)
+  const attemptDir = currentAttemptDirIfLinux()
   const win = await app.firstWindow()
   // 诊断沿：renderer console（提取桥 warn 面）转测跑日志——失败归因可见
   win.on('console', (msg) => {
@@ -56,8 +48,9 @@ test('导入 raster PDF→提取桥驱动→信息区真图 naturalWidth>0（§7
   })
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
-  // 真实导入（dialog 桩→fromDialog 全链：file-store 拷贝→入库→建单→进度事件）
-  await stubOpenDialog(app, [src])
+  // 真实导入（受控 FIFO 安排→fromDialog 全链：file-store 拷贝→入库→建单→进度
+  // 事件；win32 legacy=同形 evaluate 窄桩）
+  await arrangeDialogs(app, attemptDir, { open: [src] })
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
   const row = win.locator('.lib-row', { hasText: PDF_RASTER_TITLE })
   await expect(row).toBeVisible({ timeout: 20_000 })

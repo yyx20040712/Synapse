@@ -18,7 +18,7 @@
  *   ——AI-10；注入点=服务构造参数 zcodeBaseDir，本层只做 env→参数映射）
  * - SYNAPSE_DEV_SERVER：electron-vite dev 的 HMR 地址（存在即视为开发模式）
  */
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
@@ -33,19 +33,13 @@ import {
   shell,
   type App
 } from 'electron'
-import {
-  DEFAULT_CONTACT_EMAIL,
-  MANAGED_FILES_DIR,
-  DB_FILE_NAME,
-  SETTINGS_FILE_NAME
-} from '../shared/constants'
+import { MANAGED_FILES_DIR, DB_FILE_NAME } from '../shared/constants'
 import { openDatabase } from './db/connection'
 import { migrate } from './db/migrate'
 import { createRepos } from './db/repos'
 import { createHistoryDeleteFootprintRepo } from './db/repos/history-delete-footprint.repo'
 import { createFileStore } from './services/import_/file-store'
 import { createServices } from './services'
-import { readThemeSync } from './services/settings.service'
 import {
   createHistoryDeletePort,
   type HistoryDeleteEvictBinding
@@ -73,6 +67,8 @@ import { registerIpc } from './ipc/register'
 import { registerAppFileProtocol } from './protocol/app-file.protocol'
 import { applyCsp } from './security/csp'
 import { createElectronDialogs } from './dialogs'
+import { readThemeSync, readContactEmail } from './services/settings.service'
+import type { ControlledMainBinding } from './controlled-fatal'
 import {
   bindWindowStateEvents,
   controlWindow,
@@ -111,12 +107,17 @@ export type IpcAssemblyProbe = ReturnType<typeof createIpcHandlers> & {
   workspaces: ReturnType<typeof createWorkspaceService>
 }
 
-export async function bootstrap(app: App): Promise<BootstrapContext> {
+export async function bootstrap(app: App, controlled?: ControlledMainBinding): Promise<BootstrapContext> {
   const override = process.env.SYNAPSE_USER_DATA
-  if (override) app.setPath('userData', override)
-  // R2-SH1：改名迁移（旧派生目录 → 新目录 Synapse；override 时跳过——e2e/取证
-  // 零影响），必须在课题布局消费 userData 根之前
-  else migrateLegacyUserData(app)
+  // [F-TESTSYS-01 T3] 受控 main：userData 已由入口经 G0 验证绑定（首次锁前
+  // setPath+核对），不再从未验证 env 重新覆盖、不做旧目录迁移；隔离判定仍读
+  // override 布尔（四条件门保留）。普通路径原样：override 覆盖 / 旧目录迁移。
+  if (controlled === undefined) {
+    if (override) app.setPath('userData', override)
+    // R2-SH1：改名迁移（旧派生目录 → 新目录 Synapse；override 时跳过——e2e/取证
+    // 零影响），必须在课题布局消费 userData 根之前
+    else migrateLegacyUserData(app)
+  }
   const userDataDir = app.getPath('userData')
 
   // ── 课题布局（最早段：遗留迁移→指针解析→当前课题数据目录——R1-WS1）──
@@ -289,6 +290,9 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
   })
 
   // ── 协议 / CSP / IPC ──
+  // [F-TESTSYS-01 T3] 同一原生对话框出口实例：普通=原生 dialog（零行为变化）；
+  // 受控=index 传入的策略出口（打桩计数与 quit 确认同一实例——plan §3）。
+  const dialogOutlet = controlled?.outlet ?? dialog
   registerAppFileProtocol(
     protocol,
     // 经容器间接取（switch 后活指向当前课题库——bootstrap 内一处接线）
@@ -308,7 +312,8 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
       // 对话框绑主窗口（模态）：装配在窗口创建之前，惰性 getter 在实际弹出时取
       // 窗口（取首个存活窗口；销毁/未就绪时对话框无父退化，可用性优先）
       dialogs: createElectronDialogs(
-        () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) ?? null
+        () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) ?? null,
+        dialogOutlet
       ),
       shell,
       userDataDir,
@@ -415,25 +420,31 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
     sendAbortFrame: (payload) => {
       window.webContents.send(EVENT_CHANNELS.quitFlushAbort, payload)
     },
-    confirmQuit: (message) =>
+    confirmQuit: (message) => {
       // [64-e2e-hang·CI teardown] e2e 无人值守 seam：SYNAPSE_E2E_QUIT_AUTOCONFIRM=1
       // 时自动确认——脏态 C 确认框在无人语境（worker teardown 的 app.close()）无
       // 人点击即挂（CI run 39141915828 teardown 90s 超时实证）；生产不设此 env=
       // 零行为变化（覆盖退出=e2e-env launch 传 '0'——lineage T3 cancel/confirm
       // 两态自带 dialog 桩需真路径）。
-      process.env.SYNAPSE_E2E_QUIT_AUTOCONFIRM === '1'
-        ? Promise.resolve(true)
-        : dialog
-            .showMessageBox(window, {
-              type: 'warning',
-              message,
-              buttons: ['确认退出', '取消'],
-              // 默认焦点=取消：防误触回车/空格直接确认退出丢未落库数据）
-              defaultId: 1,
-              cancelId: 1,
-              noLink: true
-            })
-            .then((r) => r.response === 0)
+      // [T3·返工 r2 R2②] 受控 main（有策略面）确认统一走受控出口——auto 档在
+      // native-dialog-policy 内计数与 consumed 记录（原 env 直捷 return true 绕过
+      // 策略计数/消费记录——复审 r2 阻断）；env 快捷仅保留给无策略面的普通/
+      // Windows legacy 分支。
+      if (controlled === undefined && process.env.SYNAPSE_E2E_QUIT_AUTOCONFIRM === '1') {
+        return Promise.resolve(true)
+      }
+      return dialogOutlet
+        .showMessageBox(window, {
+          type: 'warning',
+          message,
+          buttons: ['确认退出', '取消'],
+          // 默认焦点=取消：防误触回车/空格直接确认退出丢未落库数据）
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true
+        })
+        .then((r) => r.response === 0)
+    }
   })
 
   // F-SESS-01：renderer 重载/崩溃（main 存活）→中止在途语料导出会话——否则
@@ -467,17 +478,4 @@ export async function bootstrap(app: App): Promise<BootstrapContext> {
       container.closeCurrent()
     }
   }
-}
-
-async function readContactEmail(userDataDir: string): Promise<string> {
-  try {
-    const raw = await readFile(join(userDataDir, SETTINGS_FILE_NAME), 'utf-8')
-    const parsed = JSON.parse(raw) as { contactEmail?: unknown }
-    if (typeof parsed.contactEmail === 'string' && parsed.contactEmail.includes('@')) {
-      return parsed.contactEmail
-    }
-  } catch {
-    // 无设置文件：用默认值
-  }
-  return DEFAULT_CONTACT_EMAIL
 }

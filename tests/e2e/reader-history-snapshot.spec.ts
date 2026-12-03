@@ -1,4 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { arrangeDialogs } from '../utils/controlled-dialog'
+import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -10,20 +12,16 @@ import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript
 const PAPER = 'e2e-reader-snapshot-paper'
 const ANNOTATION = 'e2e-reader-snapshot-annotation'
 
-async function stubOpenDialog(app: ElectronApplication, path: string): Promise<void> {
-  await app.evaluate((electronMod, fixed) => {
-    ;(electronMod.dialog as unknown as {
-      showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>
-    }).showOpenDialog = async () => ({ canceled: false, filePaths: [fixed] })
-  }, path)
+/** main 侧对话框安排（T3 迁移·返工 r1 F1：受控 main 零原生下探——worker 投递
+ * 有界 FIFO、main 调用时消费；win32 legacy=迁移前同款 app.evaluate 窄桩。
+ * attemptDir=所属 app 的受控 attempt 目录——launch 后经 currentAttemptDir 捕获，
+ * 多实例（源库+接收端）各持各的目录） */
+async function stubOpenDialog(app: ElectronApplication, attemptDir: string | null, path: string): Promise<void> {
+  await arrangeDialogs(app, attemptDir, { open: [path] })
 }
 
-async function stubSaveDialog(app: ElectronApplication, path: string): Promise<void> {
-  await app.evaluate((electronMod, fixed) => {
-    ;(electronMod.dialog as unknown as {
-      showSaveDialog: () => Promise<{ canceled: boolean; filePath: string }>
-    }).showSaveDialog = async () => ({ canceled: false, filePath: fixed })
-  }, path)
+async function stubSaveDialog(app: ElectronApplication, attemptDir: string | null, path: string): Promise<void> {
+  await arrangeDialogs(app, attemptDir, { save: path })
 }
 
 async function installUpdateProbe(app: ElectronApplication): Promise<void> {
@@ -87,12 +85,13 @@ async function makeSnapshotFile(): Promise<{ file: string; owner: string; syncKe
   })
   await liveDbScript(sourceData, 'run', 'UPDATE annotations SET updated_at = ? WHERE id = ?', ['2027-01-01T00:00:00.000Z', ANNOTATION])
   const sourceApp = await launch(sourceData)
+  const sourceDir = currentAttemptDirIfLinux()
   const sourceWin = await sourceApp.firstWindow()
   await expect(sourceWin.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await sourceWin.getByRole('button', { name: '设置', exact: true }).click()
   await sourceWin.getByRole('button', { name: '数据与网络' }).click()
   const snapshotFile = join(sourceData, 'reader-history-source.synsnap')
-  await stubSaveDialog(sourceApp, snapshotFile)
+  await stubSaveDialog(sourceApp, sourceDir, snapshotFile)
   await sourceWin.getByRole('button', { name: '导出快照到文件' }).click()
   await expect(sourceWin.getByText(/快照已导出/)).toBeVisible({ timeout: 20_000 })
   const keyRow = await liveDbScript(sourceData, 'get', "SELECT value FROM app_meta WHERE key = 'sync_key'") as { value: string }
@@ -145,6 +144,7 @@ async function seedImportedPaper(): Promise<{ app: ElectronApplication; win: Pag
   )
 
   const app = await launch(userData)
+  const attemptDir = currentAttemptDirIfLinux()
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByText('reader 快照历史文献').first().dblclick()
@@ -169,7 +169,7 @@ async function seedImportedPaper(): Promise<{ app: ElectronApplication; win: Pag
 
   await win.getByRole('button', { name: '设置', exact: true }).click()
   await win.getByRole('button', { name: '数据与网络' }).click()
-  await stubOpenDialog(app, snapshot.file)
+  await stubOpenDialog(app, attemptDir, snapshot.file)
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText('请先定稿保存，再导入快照')).toBeVisible()
   expect(await dbComment(userData)).toBe('本地已落库正文')

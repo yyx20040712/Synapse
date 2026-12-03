@@ -83,32 +83,38 @@ import {
 } from './e2e-launch-log.mjs'
 import type { CloseOrigin, LaunchEventSink } from './e2e-launch-log.mjs'
 export type { LaunchEventSink }
+import {
+  createAttemptRegistration,
+  verifyAttempt,
+  sampleG0Cost,
+  recordAttempt,
+  updateAttemptRecord,
+  type AttemptRegistration
+  // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+} from './controlled-attempt.ts'
+// @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+import { G0_ENV_NONCE, G0_ENV_ROOT, G0_ENV_RUN_ID, classifyG0Env } from './g0-identity.ts'
+// @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+import { T3_ENV_ATTEMPT_ID, T3_ENV_USER_DATA } from '../../src/main/controlled-fatal.ts'
+// 平台裸面与挂起签名（返工 r1 F6 迁出——单源 tests/utils/e2e-launch-platform.ts，
+// 注释随迁；既有调用方导入路径经再导出保持不变。显式 .ts 指定位：本件被冻结
+// T2 单测以 Node 24 type-strip 真实导入（e2e-launch-policy r4 阻断 4 回归），
+// Node 运行时要求显式指定位；tsc 侧 TS5097 由紧邻行 @ts-expect-error 压制）
+import {
+  EXIT_CONFIRM_BOUND_MS,
+  LAUNCH_BOUND_MS,
+  LaunchHangError,
+  asLaunchHang,
+  platformFirstWindow,
+  platformLaunch,
+  procExitOnce,
+  waitForExitVia,
+  withLaunchHangBound
+  // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+} from './e2e-launch-platform.ts'
+export { EXIT_CONFIRM_BOUND_MS, LAUNCH_BOUND_MS, LaunchHangError, asLaunchHang }
 // 退出未确认标记出口保持本件名（迁移壳——单源在 e2e-launch-log.mjs 证据词表域）
 export { markPendingAppExitsUnconfirmed }
-
-/** 启动挂起型失败的有界等待上界（30s——口径与出处见件头注） */
-export const LAUNCH_BOUND_MS = 30_000
-
-/** 杀后退出确认上界（SIGKILL 常态毫秒级退出；10s=数十倍余量）。同 userData 重试
- *  的前提是确认旧实例已退出——确认到界未果即直抛，不带锁不确定性重试 */
-export const EXIT_CONFIRM_BOUND_MS = 10_000
-
-/** 启动挂起签名的可识别错误（[复审 review4 警告1] 重试只认它——其他启动异常
- *  清理后直抛，不给确定性失败借道重试转绿的机会） */
-export class LaunchHangError extends Error {}
-
-/** 平台等待器到界的错误形状判定（Playwright 统一 name='TimeoutError'） */
-function isPlatformTimeout(e: unknown): boolean {
-  return typeof e === 'object' && e !== null && (e as { name?: string }).name === 'TimeoutError'
-}
-
-/** 平台超时 → 挂起签名（唯一转换口；确定性错误原样透传——错误对象身份保持） */
-export function asLaunchHang(e: unknown, what: string, boundMs: number): unknown {
-  if (isPlatformTimeout(e)) {
-    return new LaunchHangError(`[e2e-launch] 启动挂起签名：${what} 超过 ${boundMs}ms（平台等待器到界）`)
-  }
-  return e
-}
 
 /** 真实 ElectronApplication/ChildProcess 的最小消费面（结构视图——迁移壳把返回值
  *  还原成各档既有 Playwright 类型，对象本体未变，只是类型收窄） */
@@ -148,41 +154,13 @@ export interface LaunchSynapseOptions {
   contextDefaultTimeoutMs?: number
 }
 
-/** 平台启动（裸）：不传 timeout——平台默认 180s 握手计时器在位（r3 阻断 2 回退；
- *  T2 30s 策略计时器仍是先到的控制方，平台后备只在其迟到终局时经清理路径衔接） */
-async function platformLaunch(opts: { cwd?: string; args: string[]; env: Record<string, string> }): Promise<LaunchAppLike> {
-  const { _electron } = await import('@playwright/test')
-  return (await _electron.launch(opts)) as unknown as LaunchAppLike
-}
-
-/** 平台首窗等待（裸）：{timeout:0} 显式禁用平台默认计时器——唯一 30s 控制方=策略计时器 */
-async function platformFirstWindow(app: LaunchAppLike): Promise<LaunchWindowLike> {
-  return app.firstWindow({ timeout: 0 })
-}
-
-/** 上界竞速（唯一 30s 控制方）：p 先到即透传；到点未决=reject 挂起签名。透传路
- *  径经 asLaunchHang 兜底转换（只防注入桩/未来平台行为漂移的漏网） */
-function withLaunchHangBound<T>(deps: LaunchDeps, p: Promise<T>, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = deps.startTimer(LAUNCH_BOUND_MS, () =>
-      reject(new LaunchHangError(`[e2e-launch] 启动挂起签名：${what} 超过 ${LAUNCH_BOUND_MS}ms`))
-    )
-    p.then(
-      (v) => {
-        deps.cancelTimer(timer)
-        resolve(v)
-      },
-      (e) => {
-        deps.cancelTimer(timer)
-        reject(asLaunchHang(e, what, LAUNCH_BOUND_MS))
-      }
-    )
-  })
-}
+/** 平台启动/首窗/挂起签名（裸面）已迁 e2e-launch-platform.ts（本件导入） */
 
 export interface LaunchDeps {
   /** 平台启动（裸——不带 timeout，控制方在策略层与平台后备，见件头注矩阵） */
   launch(opts: { cwd?: string; args: string[]; env: Record<string, string> }): Promise<LaunchAppLike>
+  /** 受控分流平台面（[T3] P7 注入缝——默认 process.platform，单测不真改平台） */
+  platform?: () => string
   /** 平台首窗等待（裸——平台默认计时器已由 {timeout:0} 禁用，控制方在策略层） */
   firstWindow(app: LaunchAppLike): Promise<LaunchWindowLike>
   /** 单调毫秒（performance.now 同族；不读墙钟） */
@@ -197,6 +175,7 @@ export interface LaunchDeps {
 function resolveDeps(partial?: Partial<LaunchDeps>): LaunchDeps {
   return {
     launch: partial?.launch ?? (async (o) => platformLaunch(o)),
+    platform: partial?.platform ?? (() => process.platform),
     firstWindow: partial?.firstWindow ?? (async (app) => platformFirstWindow(app)),
     nowMonoMs: partial?.nowMonoMs ?? (() => performance.now()),
     startTimer: partial?.startTimer ?? ((ms, fn) => setTimeout(fn, ms)),
@@ -208,41 +187,7 @@ function resolveDeps(partial?: Partial<LaunchDeps>): LaunchDeps {
   }
 }
 
-/** 等子进程真实退出（exit 事件）或到确认上界（timedOut=true） */
-function waitForExitVia(
-  deps: LaunchDeps,
-  proc: LaunchProcLike,
-  boundMs: number
-): Promise<{ code: number | null; signal: string | null; timedOut: boolean }> {
-  return new Promise((resolve) => {
-    let settled = false
-    const timer = deps.startTimer(boundMs, () => {
-      if (settled) return
-      settled = true
-      resolve({ code: null, signal: null, timedOut: true })
-    })
-    proc.once('exit', (...args: unknown[]) => {
-      if (settled) return
-      settled = true
-      deps.cancelTimer(timer)
-      const code = typeof args[0] === 'number' ? args[0] : null
-      const signal = typeof args[1] === 'string' ? args[1] : null
-      resolve({ code, signal, timedOut: false })
-    })
-  })
-}
-
-/** 应用退出观察（无上界——应用寿命由用例/teardown 决定，观察不构成控制方）。
- *  传入的是兑现瞬间缓存的一次性 proc（句柄失效模型） */
-function procExitOnce(proc: LaunchProcLike): Promise<{ code: number | null; signal: string | null }> {
-  return new Promise((resolve) => {
-    proc.once('exit', (...args: unknown[]) => {
-      const code = typeof args[0] === 'number' ? args[0] : null
-      const signal = typeof args[1] === 'string' ? args[1] : null
-      resolve({ code, signal })
-    })
-  })
-}
+/** 等子进程真实退出/应用退出观察裸面已迁 e2e-launch-platform.ts（本件导入） */
 
 /** 结果事件尽力写：写失败不掩盖启动结果本身——记录不完整由 summarizeRound 呈现 */
 function writeOutcomeSafe(deps: LaunchDeps, event: Parameters<LaunchEventSink['writeOutcomeEvent']>[0]): void {
@@ -280,6 +225,30 @@ function patchCloseOrigin(app: LaunchAppLike): { by: CloseOrigin | null } {
  */
 export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOptions, depsIn?: Partial<LaunchDeps>): Promise<T> {
   const deps = resolveDeps(depsIn)
+  // [F-TESTSYS-01 T3·返工 r1 F4] Linux 生产入口凭据门槛（spawn 前拒绝、零
+  // spawn、逐原因记 precondition）：deps.launch 注入=单测 harness（保持无文件
+  // 副作用的旧路径——不把生产入口凭据缺失用作旁路的另一面=不让单测旁路改生
+  // 产行为）；未注入=生产入口，Linux 下字段缺失/不全一律在循环前硬拒——绝不
+  // 落入旧 launch 路径（globalSetup 的初次签发检查不能替代 worker 启动边界的
+  // 独立检查）。complete 才进入受控校验（partial/none 不降级 legacy）。
+  const isProductionEntry = depsIn?.launch === undefined
+  const platform = deps.platform?.() ?? process.platform
+  if (platform === 'linux' && isProductionEntry) {
+    const g0 = classifyG0Env(process.env)
+    if (g0.kind === 'partial' || g0.kind === 'none') {
+      const reason = g0.kind === 'partial' ? `incomplete-env（在场：${g0.present.join(',')}）` : 'g0-fields-missing'
+      const detail = `[T3-launch] Linux 真 launch 凭据前置失败（spawn 前拒绝、零 spawn、不降级 legacy）：${reason}`
+      deps.note(`T3-LAUNCH-PRECONDITION reason=${reason} groupPhase=${options.groupPhase}`)
+      throw new Error(detail)
+    }
+  }
+  // [F-TESTSYS-01 T3] Linux：循环前预检活动轮（缺/错根在 spawn 前拒绝、不降级
+  // legacy）；attempt 目录在发记账事件前签发（T2 retry=新 attempt、同 userData）。
+  // 受控前置=Linux **且** env 携带完整 G0 字段（显式请求）——完整字段只验/复用。
+  const isControlledLinux = platform === 'linux' && classifyG0Env(process.env).kind === 'complete'
+  if (isControlledLinux) {
+    sampleG0Cost(process.env, 'before-profile', { once: true })
+  }
   const env: Record<string, string> = {
     ...process.env,
     SYNAPSE_USER_DATA: options.userData,
@@ -301,6 +270,27 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     let app: LaunchAppLike | null = null
+    // [T3] 本 attempt 的受控身份：先于记账事件创建（末次校验拒绝时=1 事件 0 spawn）
+    let registration: AttemptRegistration | null = null
+    if (isControlledLinux) {
+      registration = createAttemptRegistration({ env: process.env, caseLabel: options.groupPhase, userDataDir: options.userData })
+      recordAttempt({ channel: 't2', runId: registration.grant.runId, attemptId: registration.attemptId, attemptDir: registration.attemptDir, userDataDir: registration.userDataDir, ledgerRunId: runId, launchId, attempt })
+      // 受控保留字段最后盖回（G0/TMP/XDG/T3）——extraEnv 不得篡改
+      const overrides: Record<string, string> = {}
+      for (const k of [G0_ENV_ROOT, G0_ENV_RUN_ID, G0_ENV_NONCE, T3_ENV_ATTEMPT_ID, T3_ENV_USER_DATA, 'TMPDIR', 'TEMP', 'TMP', 'XDG_CONFIG_HOME']) {
+        const want = registration.env[k]
+        if (want === undefined) throw new Error(`[T3-launch] 受控字段 ${k} 缺失（登记 env 不完整）`)
+        const got = env[k]
+        if (got !== undefined && got !== want && !(k in (options.extraEnv ?? {}))) {
+          if (got !== (process.env as Record<string, string | undefined>)[k]) throw new Error(`[T3-launch] 受控字段 ${k} 与 worker env 不一致（拒绝篡改）`)
+        }
+        overrides[k] = want
+      }
+      Object.assign(env, overrides)
+      // 使用前二次核验（spawn 前复核；拒绝=不启动）
+      verifyAttempt(registration, process.env)
+      sampleG0Cost(process.env, 'before-spawn', { once: true })
+    }
     // 句柄失效模型（r3 阻断 1）：launch 兑现瞬间一次性缓存，此后只用缓存
     let proc: LaunchProcLike | undefined = undefined
     let cachedPid: number | null = null
@@ -331,6 +321,10 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
       void procExitOnce(proc)
         .then((exit) => {
           disarmAppExitWatch(launchId)
+          // [T3·返工 r1 F2] 真实退出观察事实回填当例审计（封账依据=已缓存退出
+          // 事实；collectCaseAttempts 置空后补录自然丢弃=晚写/worker teardown
+          // 缺证留置，不伪造封账）
+          if (registration !== null) updateAttemptRecord(registration.attemptId, { exit: { code: exit.code, signal: exit.signal } })
           writeOutcomeSafe(deps, {
             runId,
             groupPhase: options.groupPhase,
@@ -352,6 +346,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
       await app.evaluate(({ BrowserWindow }) => {
         BrowserWindow.getAllWindows()[0]?.show()
       })
+      if (isControlledLinux) sampleG0Cost(process.env, 'first-window', { once: true })
       const showDone = deps.nowMonoMs()
       let domContentLoadedDone: number | null = null
       if (options.waitDomContentLoaded === true) {

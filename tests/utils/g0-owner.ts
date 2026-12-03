@@ -24,9 +24,11 @@ import { platform } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { assertShortRoundPaths, readProcessIdentity } from './test-run-root.mjs'
-import { checkG0DiskGates, measureG0DirBytes, totalG0SlotsCost, G0_GRANT_BYTES_MAX, G0_PER_SLOT_RESERVED_BYTES, G0_RETAINED_BYTES_MAX, G0_TOTAL_RESERVED_BYTES } from './g0-budget'
-import { G0_ENV_NONCE, G0_ENV_ROOT, G0_ENV_RUN_ID, G0_GRANT_FILE, G0_GRANT_SCHEMA, G0_RETAINED_FILE, G0_RETAINED_SCHEMA, classifyG0Env, g0BaseFor, g0DirSig, g0PathsFor, g0SlotName, readLiveG0Grant } from './g0-identity'
-import type { G0DirSig, G0GrantBudget, G0GrantDoc, G0Result, G0VerifiedGrant } from './g0-identity'
+// @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+import { checkG0DiskGates, measureG0DirBytes, totalG0SlotsCost, G0_GRANT_BYTES_MAX, G0_PER_SLOT_RESERVED_BYTES, G0_RETAINED_BYTES_MAX, G0_TOTAL_RESERVED_BYTES } from './g0-budget.ts'
+// @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+import { G0_ENV_NONCE, G0_ENV_ROOT, G0_ENV_RUN_ID, G0_GRANT_FILE, G0_GRANT_SCHEMA, G0_RETAINED_FILE, G0_RETAINED_SCHEMA, classifyG0Env, g0BaseFor, g0DirSig, g0PathsFor, g0SlotName, readLiveG0Grant } from './g0-identity.ts'
+import type { G0DirSig, G0GrantBudget, G0GrantDoc, G0Result, G0VerifiedGrant } from './g0-identity.js'
 
 /** 下发字段（CLI 在 worker 创建前仅给本轮应用；HOME/桌面显示/总线/Xauthority 不在内） */
 export type G0EnvPatch = Record<string, string>

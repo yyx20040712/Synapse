@@ -54,10 +54,37 @@ const issued = consumeHandoffForIssue({ root, runId, nonce: process.env.SYNAPSE_
 if (!issued.ok) fail(6, `凭据签发失败（交接校验/消费未通过，不 spawn pw）：${issued.reason}`)
 console.error(`[lock-probe-runner] runId=${runId} 交接已排他消费，凭据已签发 nonce=${issued.nonce}（${issued.credentialPath}）`)
 
+// ── G0 绑定面（T3·返工 r3 S1 终裁：签发上移外层入口——本件被冻结链测试的
+//    隔离副本覆盖（无 tests/utils），不得导入 tests/utils）。外层入口在 G0 接
+//    线成功时以 SYNAPSE_G0_*（launchSynapse 验活面）＋SYNAPSE_G0_SLOT_TMPDIR/
+//    SLOT_XDG（槽绑定路径）＋SYNAPSE_LOCK_PROBE_BOUND_*（锁凭据绑定路径）下
+//    发：本件仅在 G0 在场时把子进程 pw env 的 TMP/XDG 绑定到槽路径（launch
+//    验活必需），缺席=旧绑定（离线/隔离场景零变化）；BOUND_* 原样透传（锁凭
+//    据校验重建 env 用）。──
+const g0Active = process.env.SYNAPSE_G0_ROOT !== undefined &&
+  process.env.SYNAPSE_G0_SLOT_TMPDIR !== undefined &&
+  process.env.SYNAPSE_G0_SLOT_XDG !== undefined
+if (g0Active) console.error(`[lock-probe-runner] G0 活轮在场 runId=${process.env.SYNAPSE_G0_RUN_ID}（子进程 TMP/XDG 绑定槽路径——常规入口腿经受控 launch）`)
+
 // ── 专项 playwright（独立配置：testDir=tests/diagnostics、testMatch=*.probe.ts、
 //    无原全局 setup、无真实默认项目）──
 const pw = join(repo, 'node_modules', '.bin', 'playwright')
-const result = spawnSync(pw, ['test', `--config=${specConfig}`], { cwd: repo, env: process.env, stdio: 'inherit' })
+const boundTmp = process.env.TMPDIR
+const boundXdg = process.env.XDG_CONFIG_HOME
+const childEnv = {
+  ...process.env,
+  SYNAPSE_LOCK_PROBE_BOUND_TMPDIR: boundTmp,
+  SYNAPSE_LOCK_PROBE_BOUND_XDG_CONFIG_HOME: boundXdg
+}
+if (g0Active) {
+  // S1 终裁：G0 在场→子进程 TMP/XDG 绑定槽路径（launchSynapse 验活必需）；
+  // BOUND_* 保持 runner 私有 run 目录（锁凭据校验重建面）
+  childEnv.TMPDIR = process.env.SYNAPSE_G0_SLOT_TMPDIR
+  childEnv.TEMP = process.env.SYNAPSE_G0_SLOT_TMPDIR
+  childEnv.TMP = process.env.SYNAPSE_G0_SLOT_TMPDIR
+  childEnv.XDG_CONFIG_HOME = process.env.SYNAPSE_G0_SLOT_XDG
+}
+const result = spawnSync(pw, ['test', `--config=${specConfig}`], { cwd: repo, env: childEnv, stdio: 'inherit' })
 
 // ── 受控退出：凭据失效（unlink＋spent 印记），透传退出码 ──
 const spent = spendCredential({ root, runId, exitCode: result.status, signal: result.signal })

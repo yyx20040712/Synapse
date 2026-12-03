@@ -15,6 +15,11 @@ export default defineConfig({
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
+  // [F-TESTSYS-01 T3] 公共 tsconfig 精确映射仅 Linux 执行时生效：@playwright/test
+  // → tests/utils/controlled-case.ts（auto fixture——当例审计/守卫空账/费用样本）。
+  // win32 不设此映射（平台分流是入口契约：spec 直接解析原包，auto fixture 无副
+  // 作用）；不改全仓 TS 解析、不代理 node_modules、Vitest/诊断配置不吃此映射。
+  tsconfig: process.platform === 'linux' ? 'tests/e2e/tsconfig.playwright.json' : undefined,
   // .only 溜进 CI 即红；失败重试时抓 trace（配合 CI 的 artifact 上传）
   forbidOnly: !!process.env.CI,
   // [F-EVCTX-01] 失败指纹保号多轮保留（非确定失败立案线「同用例 2 次记失败

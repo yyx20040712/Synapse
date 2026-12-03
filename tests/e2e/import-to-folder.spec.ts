@@ -1,4 +1,6 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
+import { arrangeDialogs } from '../utils/controlled-dialog'
+import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -27,18 +29,6 @@ function writePdf(userData: string, title: string): string {
   return abs
 }
 
-/** main 侧对话框桩：showOpenDialog 恒返 paths（INV-07 路径只出自 main 对话框，
- *  e2e 以桩替真实系统对话框——corpus-export.spec:73 同族先例） */
-async function stubOpenDialog(app: ElectronApplication, paths: string[]): Promise<void> {
-  await app.evaluate((electronMod, fixed) => {
-    ;(
-      electronMod.dialog as unknown as {
-        showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>
-      }
-    ).showOpenDialog = async () => ({ canceled: false, filePaths: fixed })
-  }, paths)
-}
-
 const nodeCard = (win: Page, title: string) => win.locator('.tl-card[data-node-id]').filter({ hasText: title })
 
 test('导入到当前文件夹：真实 PDF 导入→[F-ALIGN-01 D3] main 侧单跳落夹建节点（夹计数 0→1 直达）', async () => {
@@ -47,6 +37,7 @@ test('导入到当前文件夹：真实 PDF 导入→[F-ALIGN-01 D3] main 侧单
   // [RR1-14/e2e F3] 预播种破引导态（INV-87：fresh 库 0 篇=新建入口/未归档行隐藏）
   await seedPaperRow(userData, 'a.pdf', 'sha-rr14-a', 'RR1 破引导态文献', 'e2e-rr14-a')
   const app = await launch(userData)
+  const attemptDir = currentAttemptDirIfLinux()
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
@@ -68,7 +59,7 @@ test('导入到当前文件夹：真实 PDF 导入→[F-ALIGN-01 D3] main 侧单
 
   // 真实导入（dialog 桩→fromDialog({targetFolderId})→importFiles 单跳全链+进度
   // 事件；按钮=「导入 PDF」R4）
-  await stubOpenDialog(app, [writePdf(userData, '自动入图论文')])
+  await arrangeDialogs(app, attemptDir, { open: [writePdf(userData, '自动入图论文')] })
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
   await expect(win.getByText('自动入图论文')).toBeVisible({ timeout: 30_000 })
 
@@ -91,6 +82,7 @@ test('无筛选态：导入→主图落点（[F-ALIGN-01 D3] 目标恒定=主图
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ff02-imp2-'))
   await bootstrapMigrations(userData)
   const app = await launch(userData)
+  const attemptDir = currentAttemptDirIfLinux()
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
@@ -102,7 +94,7 @@ test('无筛选态：导入→主图落点（[F-ALIGN-01 D3] 目标恒定=主图
   // 旧选择器退役负锚（ImportTargetSelect 删除）
   await expect(win.locator('select[aria-label="导入到"]')).toHaveCount(0)
 
-  await stubOpenDialog(app, [writePdf(userData, '主图挂接论文')])
+  await arrangeDialogs(app, attemptDir, { open: [writePdf(userData, '主图挂接论文')] })
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
   await expect(win.getByText('主图挂接论文')).toBeVisible({ timeout: 30_000 })
 
@@ -124,6 +116,7 @@ test('S2：导入进行中禁切导航行与图（busy 全局信号→导航行/
   // [RR1-14/e2e F4] 预播种破引导态（同 F3——建夹路径依赖新建入口可达）
   await seedPaperRow(userData, 'a.pdf', 'sha-rr14-b', 'RR1 破引导态文献乙', 'e2e-rr14-b')
   const app = await launch(userData)
+  const attemptDir = currentAttemptDirIfLinux()
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
@@ -136,7 +129,7 @@ test('S2：导入进行中禁切导航行与图（busy 全局信号→导航行/
   await expect(row).toBeVisible({ timeout: 10_000 })
 
   const paths = Array.from({ length: 80 }, (_, i) => writePdf(userData, `批量导入文献 ${i + 1}`))
-  await stubOpenDialog(app, paths)
+  await arrangeDialogs(app, attemptDir, { open: paths })
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
 
   // busy 窗口内：导航行禁切（导入中切换会被拒——S2）。跨页消费面

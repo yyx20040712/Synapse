@@ -6,42 +6,12 @@
  * （`===` 加严断言在 tests/unit/g0-identity.test.ts 与 g0-owner.test.ts 在档）。
  *
  * 指定位形式（W 树 tsc 门与 Node 24 原生 TS 运行时实测，探针
- * A/t3-review-r2-node-GsWjzsee 同款）：值导出走显式 `.ts` 指定位——Node 24
- * type-strip 要求显式指定位；tsc 侧 TS5097 报在 from 子句行，由紧邻行
- * @ts-expect-error 压制（不得为消除它修改表外 tsconfig——R2 审查约束）。
- * 类型导出走 `.js` 指定位（bundler 解析映射到同源 .ts，运行时被擦除不参与
- * 模块解析）。两门与独立 Node 宿主导入验收同绿（A/t3-node-host-import）。
+ * A/t3-review-r2-node-GsWjzsee 同款）：`export *` 走显式 `.ts` 指定位——Node 24
+ * type-strip 要求显式指定位；tsc 侧 TS5097 报在本行，由紧邻行 @ts-expect-error
+ * 压制（不得为消除它修改表外 tsconfig——R2 审查约束）。`export *` 在类型面同时
+ * 转出全部值与类型导出（原值/类型身份 `===` 不变），运行时只承载值、类型被擦
+ * 除。两门与独立 Node 宿主导入验收同绿（A/t3-node-host-import）。
+ * 返工 r1 F6：逐名再导出清单收敛为通配转出（有效行预算目标 ≤12）。
  */
-export {
-  G0_GRANT_SCHEMA,
-  G0_RETAINED_SCHEMA,
-  G0_ENV_ROOT,
-  G0_ENV_RUN_ID,
-  G0_ENV_NONCE,
-  G0_GRANT_FILE,
-  G0_RETAINED_FILE,
-  G0_SLOT_COUNT,
-  G0_BASE_PARENT,
-  G0_BASE_PREFIX,
-  G0_PATH_BYTES_MAX,
-  g0BaseFor,
-  g0SlotName,
-  parseG0RootPath,
-  g0PathsFor,
-  classifyG0Env,
-  g0DirSig,
-  readLiveG0Grant,
-  verifyG0Child
-  // @ts-expect-error Node 24 native TypeScript runtime requires the explicit .ts specifier (TS5097; do not amend out-of-scope tsconfig)
-} from '../../src/main/controlled-identity.ts'
-export type {
-  G0Reason,
-  G0Result,
-  G0DirSig,
-  G0OwnerIdentity,
-  G0VerifiedGrant,
-  G0GrantDoc,
-  G0GrantBudget,
-  G0EnvClassification,
-  G0IdentityDeps
-} from '../../src/main/controlled-identity.js'
+// @ts-expect-error Node 24 native TypeScript runtime requires the explicit .ts specifier (TS5097; do not amend out-of-scope tsconfig)
+export * from '../../src/main/controlled-identity.ts'

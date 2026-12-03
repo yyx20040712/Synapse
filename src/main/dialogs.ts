@@ -6,10 +6,16 @@
  * （模态：对话框打开期间主窗口不可交互、不会沉到主窗口后面）；窗口未就绪或
  * 已销毁时退化为无父对话框（可用性优先——装配点在窗口创建之前，靠惰性
  * getter 在对话框实际弹出时才取窗口）。
+ *
+ * [F-TESTSYS-01 T3] 原生出口实例化：createElectronDialogs 接收与 electron.dialog
+ * 同一形状的出口实例（缺省=原生 dialog——普通用户/打包/Windows legacy 零行为
+ * 变化）；受控 Linux main 由 index.ts 传入 native-dialog-policy 的受控出口（同一
+ * 实例贯穿 dialogs 打桩与 quit 确认，计数/下探禁令在策略内统一）。
  */
 import { dialog } from 'electron'
 import { dirname } from 'node:path'
 import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from 'electron'
+import type { DialogOutlet } from './native-dialog-policy'
 
 /**
  * 三 pick 共享的上次选择目录（F-ELE-03）：Electron 43 起 showOpenDialog 未传
@@ -30,15 +36,15 @@ export interface Dialogs {
   openFile(extFilters: Array<{ name: string; extensions: string[] }>): Promise<string | null>
 }
 
-export function createElectronDialogs(getParent: () => BrowserWindow | null): Dialogs {
+export function createElectronDialogs(getParent: () => BrowserWindow | null, outlet: DialogOutlet = dialog): Dialogs {
   // 绑父（模态）打开文件对话框；无父时退化为普通对话框
   const openWithParent = (options: OpenDialogOptions) => {
     const parent = getParent()
-    return parent !== null ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
+    return parent !== null ? outlet.showOpenDialog(parent, options) : outlet.showOpenDialog(options)
   }
   const saveWithParent = (options: SaveDialogOptions) => {
     const parent = getParent()
-    return parent !== null ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options)
+    return parent !== null ? outlet.showSaveDialog(parent, options) : outlet.showSaveDialog(options)
   }
   return {
     pickPdfFiles: async () => {

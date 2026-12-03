@@ -61,6 +61,22 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
   Electron 专项并在全部使用者退出后回收本轮目录（缺校准记录则退出 4 并保留，
   见 DEV-SETUP「一次性测试轮入口」）；默认 `npm run test`/`test:e2e` 与普通
   Electron、Vitest、W7 轮次均未接入回收，仍为一次性目录。
+- 受控 Linux 启动链（F-TESTSYS-01 T3，2026-12-03 交付）：Linux 执行时 CLI
+  globalSetup 在 T2 外层轮 early return 之前经 `tests/utils/g0-owner.ts`
+  签发/复用 G0 轮（部分/错误字段硬拒；`--list` 收集模式不签发；签发失败=直接
+  红，不回落 legacy），envPatch（SYNAPSE_G0_*＋TMPDIR/TEMP/TMP/XDG）贯穿
+  worker；每次真实 launch 经 `tests/utils/controlled-attempt.ts` 排他创建
+  attempt 目录＋profile（userData），spawn 前二次核验，受控字段最后盖回
+  （extraEnv 不得篡改 G0/T3/TMP/XDG）。受控 main（`src/main/controlled-fatal.ts`
+  ＋`native-dialog-policy.ts`，仅 Linux＋未打包＋显式凭据）消费 G0 三方对账、
+  发布 armed/terminal 协议文件、对话框按安排消费或记 violation。所有用例经
+  `tests/utils/controlled-case.ts` auto fixture（`@playwright/test` 的
+  tsconfig 精确映射，仅 Linux 生效）在 finally 附 `t3-case-audit`（当例审计：
+  attempts/违规/封账；封账依据=已缓存真实退出事实＋证据可读，违规非空或未封账即当例真实失败——业务首败保留）。Windows/打包/裸启零行为变化
+  （不签发、不读 G0、不装接缝）。pilot 费用门：`SYNAPSE_T3_COST_PROBE=1` 时
+  五阶段采样（before-profile/before-spawn/first-window/after-close/
+  owner-retained），CLI 收口输出 `T3_PILOT_RETAIN` 行；单槽 512MiB/合计
+  8GiB/专用盘 12GiB/系统 tmp 3GiB 任一触界即停。
 - e2e 启动统一走启动器 `tests/utils/e2e-launch.ts`（[F-TESTSYS-01 T2]）：常规档
   与隔离/常规负向各私有档共用同一生命周期策略——launch 无句柄段 30s 到界直抛
   （迟到实例恰补杀一次，不重试；平台默认 180s 握手后备在位，其迟到拒绝写
@@ -128,9 +144,10 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
 
   （Windows=`node_modules\electron\dist\electron.exe`，早期 profile 另按 T1 的
   `--user-data-dir` 候选机制处理，未证不放行）。异常信号：bootstrap 失败会
-  console.error + 原生错误框（受控测试的 stderr 标记与非零退出属 T3 范围，尚未
-  交付）；裸启不经启动器，因此没有 launch_attempt/launch_outcome 事件——这类
-  启动不出现在轮记录里，属如实无账而非零启动。
+  console.error + 原生错误框（普通路径原样；受控 Linux main 不弹原生框——
+  bootstrap-failed 终态文件＋同步 stderr＋非零退出，见 T3 接缝）；裸启不经
+  启动器，因此没有 launch_attempt/launch_outcome 事件——这类启动不出现在轮
+  记录里，属如实无账而非零启动。
 - better-sqlite3 原生绑定报错：v13（N-API 版）单绑定跨 Node/Electron ABI 通用，
   无切换机制；绑定文件=prebuilds/\<platform\>-x64.node（linux-x64/win32-x64 等随 npm 包直发），
   若手动动过 `node_modules`，重跑 `npm ci` 即可。

@@ -61,6 +61,43 @@ if (!existsSync(join(repo, 'out', 'main', 'index.js'))) {
 const runnerPath = join(repo, 'tests', 'diagnostics', 'profile-lock-runner.mjs')
 if (!existsSync(runnerPath)) fail(`内层受控 runner 缺失（${runnerPath}）——隔离改造件不齐，拒绝`)
 
+// ── G0 接线（T3·返工 r3 S1 终裁：签发上移至外层入口——内层 runner 被冻结链
+// 测试的隔离副本覆盖（无 tests/utils），其离线链必须零变化；签发先于交接登记
+// 与凭据签发，G0 拒绝即无孤儿活凭据）。模块不可解析＝隔离/离线场景跳过接线
+// （零变化）；其余签发失败照常硬拒。retain 于入口退出收口。──
+let g0Patch = null
+try {
+  // U1 负控注入缝（仅测试；生产 unset——只能提前失败，永不旁路）：复现复审
+  // registerHooks 观测形态（ERR_MODULE_NOT_FOUND、无 url、消息含导入者
+  // g0-owner.ts）——U1 永续负控经它断言判别在交接登记前硬拒。
+  if (process.env.SYNAPSE_LOCK_PROBE_G0_MOCK === 'transitive-no-url') {
+    const synthetic = new Error("Cannot find package 'test-run-root.mjs' imported from '" + new URL('../tests/utils/g0-owner.ts', import.meta.url).href + "'")
+    synthetic.code = 'ERR_MODULE_NOT_FOUND'
+    throw synthetic
+  }
+  const { issueG0Owner } = await import('../tests/utils/g0-owner.ts')
+  const g0 = issueG0Owner()
+  if (!g0.ok) fail(`[G0] 凭据签发/复用失败（Linux 不降级）：${g0.reason} ${g0.detail ?? ''}`)
+  g0Patch = g0.value.envPatch
+  process.once('exit', () => { try { g0.value.retain('lock 探针轮收口留置（owner-retained）') } catch { /* 留置失败如实 */ } })
+} catch (e) {
+  // 返工 r3 S1 终裁＋复审 r4 T1 收紧：仅「直接入口模块 g0-owner 自身缺失」（经
+  // 批准的离线夹具形态）允许跳过；传递依赖缺失（g0-owner 解析到但其依赖断裂）
+  // 与其他导入/签发异常一律在交接登记与内层启动之前硬拒（ERR_MODULE_NOT_FOUND
+  // 的缺失目标必须正是 g0-owner.ts）。
+  // U1 终裁（复审 r5）：仅 code==='ERR_MODULE_NOT_FOUND' 且 e.url 恰等于直接
+  // 入口完整 URL 时容忍（离线夹具形态）；移除消息/后缀回退（registerHooks
+  // 实测：传递缺失无 url 且消息含导入者——回退必误放行）。无 url/传递缺失/
+  // 其他异常一律在交接登记与内层启动之前硬拒。本件 .mjs——纯 JS 属性访问。
+  const expectedHref = new URL('../tests/utils/g0-owner.ts', import.meta.url).href
+  const code = e && typeof e === 'object' ? e.code : undefined
+  const url = e && typeof e === 'object' ? e.url : undefined
+  if (!(code === 'ERR_MODULE_NOT_FOUND' && url === expectedHref)) {
+    fail(`[G0] 接线失败（非离线夹具形态——交接登记与内层启动前硬拒）：${String(e)}`)
+  }
+  console.error('[lock-probe-entry] G0 接线跳过（离线夹具：直接入口模块 g0-owner.ts 缺失——零变化）')
+}
+
 const base = join(homedir(), '.cache', 'synapse-lock-probe')
 if (!existsSync(base)) mkdirSync(base, { mode: 0o700 })
 const st = statSync(base)
@@ -109,6 +146,19 @@ childEnv.XAUTHORITY = authFile
 childEnv.SYNAPSE_LOCK_PROBE_RUN_ID = runId
 childEnv.SYNAPSE_LOCK_PROBE_PRIVATE_ROOT = runDir
 childEnv.SYNAPSE_LOCK_PROBE_HANDOFF_NONCE = handoff.nonce
+if (g0Patch !== null) {
+  // G0 键透传（launchSynapse 验活面）＋槽 TMP/XDG 以独立键下发（runner 内层
+  // pw 绑定用）。注意：runner 自身 env 的 TMPDIR/XDG 必须保持本轮私有 run
+  // 目录（一次性交接核对合约——env auth/XDG/TMP 与登记逐一相符），不得被 G0
+  // 槽路径覆盖；G0 槽路径由 runner 在 g0Active 分支绑定到 pw 子进程 env。
+  childEnv.SYNAPSE_G0_ROOT = g0Patch.SYNAPSE_G0_ROOT
+  childEnv.SYNAPSE_G0_RUN_ID = g0Patch.SYNAPSE_G0_RUN_ID
+  childEnv.SYNAPSE_G0_NONCE = g0Patch.SYNAPSE_G0_NONCE
+  childEnv.SYNAPSE_G0_SLOT_TMPDIR = g0Patch.TMPDIR
+  childEnv.SYNAPSE_G0_SLOT_XDG = g0Patch.XDG_CONFIG_HOME
+  childEnv.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR = tmpDir
+  childEnv.SYNAPSE_LOCK_PROBE_BOUND_XDG_CONFIG_HOME = xdg
+}
 
 console.error(`[lock-probe-entry] runId=${runId} runDir=${runDir}（交接已登记；独占 Xvfb+DBus→内层 runner 排他消费后签发→专项 playwright）`)
 

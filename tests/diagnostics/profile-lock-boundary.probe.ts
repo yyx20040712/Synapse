@@ -64,7 +64,7 @@
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, readdir } from 'node:fs/promises'
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -87,35 +87,51 @@ import {
 } from './profile-lock-exit-evidence'
 import { pollReport, readReport, type ProbeReport } from './profile-lock-probe-lib'
 
+/** G0 接线下的凭据校验 env 重建（返工 r2 终裁接线——两合约零改动解法）：
+ * runner 以 SYNAPSE_LOCK_PROBE_BOUND_* 下发其私有 run 目录绑定（G0 patch 已将
+ * process.env 的 TMP/XDG 重定向到槽派生路径——launchSynapse 验活必需）；凭据
+ * 校验需要绑定对象路径——用重建 env 调 validateLiveCredential（校验语义/对象/
+ * 活身份零改动，见 profile-lock-runner.mjs 结构性碰撞声明）。 */
+function lockCredentialEnv(): NodeJS.ProcessEnv {
+  const boundTmp = process.env.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR
+  const boundXdg = process.env.SYNAPSE_LOCK_PROBE_BOUND_XDG_CONFIG_HOME
+  if (boundTmp === undefined || boundXdg === undefined) return process.env
+  return { ...process.env, TMPDIR: boundTmp, TEMP: boundTmp, TMP: boundTmp, XDG_CONFIG_HOME: boundXdg }
+}
+
 test('锁边界：委托观测的真实产品锁——A/B 真 true、负控零委托、A′ 真 false（联合签名）', async ({ }, testInfo) => {
   // Windows：无安全凭据入口（posix /proc 凭据不可移植）——一律不起窗（not_run）
   test.skip(process.platform === 'win32', 'Windows 锁路径未实证（not_run）——当前无 Windows 安全凭据入口，opt-in 不再起窗（见本件头注与 docs/DEV-SETUP.md §5）')
   // [T1-lock r3] 合法专项条件=本轮活凭据（判定先于任何 spawn；默认/外层环境两例
   // skip、零 launch）。判定单源=profile-lock-credential.ts；r2 缺口（旧标记＋自洽
   // env 放行）已闭合——见头注与仓外红证据。
-  const dedicated = validateLiveCredential(process.env)
+  const dedicated = validateLiveCredential(lockCredentialEnv())
   test.skip(!dedicated.ok, `仅限 scripts/run-profile-lock-probe.mjs 专项入口：${dedicated.ok ? '' : dedicated.reason}`)
   test.setTimeout(300_000)
   const isWin = process.platform === 'win32'
   const runId = dedicated.ok ? dedicated.runId : ''
   // 回执=本轮独占 mkdtemp 私有真实磁盘路径（0600 由夹具写入侧保证；不与其他测试共享；
   // 专项入口下 tmpdir()=本轮私有 runDir/tmp——整轮记名保留）
-  const receipts = await mkdtemp(join(tmpdir(), 'lock-probe-receipts-'))
+  // [T3·返工 r2 终裁接线·裸腿不动] raw 腿私有目录基准=runner 绑定可信根 tmp
+  //（G0 patch 已将 os.tmpdir() 重定向到槽内——raw 腿派生 profile 必须在锁专项
+  // 可信私有根内，夹具 boot 起点核对语义）
+  const rawTmp = process.env.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR ?? tmpdir()
+  const receipts = await mkdtemp(join(rawTmp, 'lock-probe-receipts-'))
   const reportA = join(receipts, 'probe-a.json')
   const reportB = join(receipts, 'probe-b.json')
   const reportNeg = join(receipts, 'probe-neg.json')
   const reportAprime = join(receipts, 'probe-aprime.json')
 
   // 私有 profile 父目录与预期物理路径——两处**预建**（真实存在的私有目录）且互不等价
-  const xdgA = await mkdtemp(join(tmpdir(), 'lock-xdg-a-'))
-  const xdgB = await mkdtemp(join(tmpdir(), 'lock-xdg-b-'))
+  const xdgA = await mkdtemp(join(rawTmp, 'lock-xdg-a-'))
+  const xdgB = await mkdtemp(join(rawTmp, 'lock-xdg-b-'))
   const expectedA = join(xdgA, BARE_APP_NAME)
   const expectedB = join(xdgB, BARE_APP_NAME)
   await mkdir(expectedA, { recursive: true, mode: 0o700 })
   await mkdir(expectedB, { recursive: true, mode: 0o700 })
-  const udA = await mkdtemp(join(tmpdir(), 'lock-ud-a-'))
-  const udB = await mkdtemp(join(tmpdir(), 'lock-ud-b-'))
-  const udAprime = await mkdtemp(join(tmpdir(), 'lock-ud-ap-'))
+  const udA = await mkdtemp(join(rawTmp, 'lock-ud-a-'))
+  const udB = await mkdtemp(join(rawTmp, 'lock-ud-b-'))
+  const udAprime = await mkdtemp(join(rawTmp, 'lock-ud-ap-'))
   const attempt = (tag: string): string => `${tag}-${randomBytes(4).toString('hex')}`
   const attemptA = attempt('a')
   const attemptB = attempt('b')
@@ -126,8 +142,24 @@ test('锁边界：委托观测的真实产品锁——A/B 真 true、负控零�
    *  候选 --user-data-dir=实际目录＋子进程内 APPDATA/LOCALAPPDATA。负控=实际 a、
    *  预期 b（不同对象）。 */
   const instanceEnv = (xdg: string, expected: string, report: string, attemptId: string, ud: string): Record<string, string> => {
+    // [T3·返工 r2 终裁接线·裸腿不动] 本格 raw spawn 不经生产 launch（launchSynapse
+    // 独占 F4 门）——G0/T3 键从裸 spawn env 剥离（恢复 T1 时代无 G0 env 形态）：
+    // G0 env 在场时真实产品 main 为受控 main，无 attempt 登记即前置 exit 2（反
+    // 旁路合约），锁观测机制依赖非受控 main。
     const base: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...Object.fromEntries(
+        Object.entries(process.env as Record<string, string>).filter(
+          ([k]) => !/^SYNAPSE_G0_/.test(k) && !/^SYNAPSE_T3_/.test(k)
+        )
+      ),
+      // G0 patch 同时重定向了 TMP/XDG——恢复到 runner 绑定的可信根内路径
+      //（夹具 boot 起点核对：派生 profile 必须在锁专项可信私有根内）
+      ...(process.env.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR !== undefined
+        ? { TMPDIR: process.env.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR, TEMP: process.env.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR, TMP: process.env.SYNAPSE_LOCK_PROBE_BOUND_TMPDIR }
+        : {}),
+      ...(process.env.SYNAPSE_LOCK_PROBE_BOUND_XDG_CONFIG_HOME !== undefined
+        ? { XDG_CONFIG_HOME: process.env.SYNAPSE_LOCK_PROBE_BOUND_XDG_CONFIG_HOME }
+        : {}),
       SYNAPSE_LOCK_PROBE_RUN_ID: runId,
       SYNAPSE_LOCK_PROBE_PRIVATE_ROOT: dedicated.ok ? dedicated.root : '',
       SYNAPSE_LOCK_PROBE_ATTEMPT_ID: attemptId,
@@ -412,7 +444,7 @@ test('退出证据纪律回归：受控子进程非零退出与超时杀可区�
 test('常规入口：e2e-env.launch 显式私有 XDG——真实 profile 物理落位（锁前私有路径实证）', async () => {
   test.skip(process.platform === 'win32', 'Windows 无 XDG 机制——候选参数设计见本件头注（Windows 无安全凭据入口，not_run）')
   // [T1-lock r3] 两例均默认零 launch：合法专项条件缺失即 skip（任何 Electron spawn 前）
-  const dedicated = validateLiveCredential(process.env)
+  const dedicated = validateLiveCredential(lockCredentialEnv())
   test.skip(!dedicated.ok, `仅限 scripts/run-profile-lock-probe.mjs 专项入口：${dedicated.ok ? '' : dedicated.reason}`)
   const { launch } = await import('../e2e/e2e-env')
   const xdg = await mkdtemp(join(tmpdir(), 'lock-reg-xdg-'))
@@ -422,18 +454,29 @@ test('常规入口：e2e-env.launch 显式私有 XDG——真实 profile 物理�
   let bodyError: unknown
   try {
     // 常规入口真实启动链（baseline e2e-env.launch——bootstrapMigrations 为单参签名，
-    // 本例直接以其显式 XDG 启动并观测锁前 profile 物理落位）
+    // 本例直接以其显式 XDG 启动并观测锁前 profile 物理落位）。
+    // [T3·返工 r2 终裁] Linux 生产入口现已合约化为 G0 受控 launch（F4 门：无凭据
+    // spawn 前拒绝——红证 rw4-lock g0-fields-missing）：runner 侧签发 G0 活轮注入
+    // env，本腿随受控合约迁移——受控 main 首次锁前 setPath 绑定到登记 attempt 的
+    // 私有 userDataDir（G0 槽 tmp 下＝轮私有路径，语义承继原「真实 profile 物理落
+    // 位在本轮私有路径」）；XDG 重定向被 G0 保留字段覆盖（extraEnv 不篡改合约）。
     app0 = await launch(userData, { XDG_CONFIG_HOME: xdg })
     await (await app0.firstWindow()).waitForTimeout(500)
+    // [T3·返工 r2 终裁接线] 受控 main 首次锁前 setPath 绑定到本次 launch 的
+    // userData（受控绑定面=传入目录，诊断链无当例登记——读测试自持目录）：
+    // profile 物理落位断言随绑定面迁移（原 XDG 落位为普通入口语义）
+    const bound0 = userData
+    expect(bound0.startsWith(process.env.SYNAPSE_G0_ROOT ?? ''), '受控绑定应在 G0 槽内登记私有路径').toBe(true)
+    expect((await readdir(bound0)).length, '真实 profile 应物理落在受控登记私有目录').toBeGreaterThan(0)
+    expect(existsSync(join(bound0, 'DevToolsActivePort')), 'Chromium 产物在档=物理落位实证').toBe(true)
     await app0.close() // 释放单实例锁——同 userData 二次启动前必须
     app0 = undefined
-    const profiles = await readdir(xdg)
-    expect(profiles, '真实 profile 应物理落在本轮私有 XDG 下').toContain(BARE_APP_NAME)
     app = await launch(userData, { XDG_CONFIG_HOME: xdg })
     const win = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]?.show()
     })
+    // 二次启动同 userData：受控合约下同目录 attempt 复用登记（既定合约）
     const wm = win.locator('.wordmark')
     await expect(wm).toBeVisible({ timeout: 20_000 })
     expect(await wm.textContent(), '常规入口应显示原应用实字').toBe('Synapse')
