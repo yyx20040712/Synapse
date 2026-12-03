@@ -275,7 +275,7 @@ describe('G0 子路径复核（合成注入）', () => {
     expect(verifyG0Child(g.value, 'profile', `${P.tmp}/p1`, { path: `${P.tmp}/p1`, real: `${P.tmp}/p1`, dev: 2050, ino: 555, uid: UID, mode: 0o700 }, d)).toMatchObject({ ok: false, reason: process.platform === 'linux' ? 'identity-mismatch' : 'path-rejected' })
     expect(verifyG0Child(g.value, 'profile', `${P.tmp}/../xdg/esc`, { path: `${P.tmp}/x`, real: `${P.tmp}/x`, dev: 2050, ino: 1, uid: UID, mode: 0o700 }, d)).toMatchObject({ ok: false, reason: 'path-rejected' })
   })
-  it('g0DirSig 事实捕获：0700 微夹具正控、缺失 io-error（真实 fs 微夹具）', () => {
+  it.skipIf(process.platform !== 'linux')('g0DirSig 事实捕获：0700 微夹具正控（G0 轮 Linux-only by design——Windows fs 无 POSIX 模式位，正控不可构造，非放宽）', () => {
     const d = mkdtempSync(join(tmpdir(), 'g0sig-'))
     try {
       const ok = g0DirSig(d)
@@ -283,6 +283,8 @@ describe('G0 子路径复核（合成注入）', () => {
     } finally {
       rmSync(d, { recursive: true, force: true })
     }
+  })
+  it('g0DirSig 缺失 io-error 负控（两平台同拒）', () => {
     expect(g0DirSig('/definitely/not/here/x')).toMatchObject({ ok: false, reason: 'io-error' })
   })
 })
