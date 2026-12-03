@@ -9,6 +9,7 @@
  * 克隆上逐字段变异）；期望值逐字面内联。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CLI_OBSERVED_SCHEMA,
@@ -25,6 +26,10 @@ afterEach(() => {
 })
 
 // ── 合格回执工件全套（唯一基准；负控在克隆上逐字段变异）──
+// [20261203 Windows CI 修复] 路径一律用运行时 join 构造：实现以 path.sep 判定
+// 证明路径归属（startsWith(root+sep)、split(sep)），POSIX 字面 / 路径在 win32
+// 与 sep 失配会整轮误判保留——夹具仍是纯对象，两平台喂同一逻辑。
+const ROUND_ROOT = join('/rounds', 't1run-20261202T120000-aaaaaa')
 const RECEIPT = {
   schema: ROUND_SCHEMA,
   runId: 't1run-20261202T120000-aaaaaa',
@@ -33,9 +38,9 @@ const RECEIPT = {
   createdAt: '2026-12-02T12:00:00.000Z',
   home: '/home/ut',
   host: { pid: 100, starttime: 111, bootId: 'boot' },
-  root: { path: '/rounds/t1run-20261202T120000-aaaaaa', dev: 1, ino: 2, real: '/rounds/t1run-20261202T120000-aaaaaa' },
-  tmp: { path: '/rounds/t1run-20261202T120000-aaaaaa/tmp', dev: 1, ino: 3, real: '/rounds/t1run-20261202T120000-aaaaaa/tmp' },
-  xdg: { path: '/rounds/t1run-20261202T120000-aaaaaa/xdg', dev: 1, ino: 4, real: '/rounds/t1run-20261202T120000-aaaaaa/xdg' },
+  root: { path: ROUND_ROOT, dev: 1, ino: 2, real: ROUND_ROOT },
+  tmp: { path: join(ROUND_ROOT, 'tmp'), dev: 1, ino: 3, real: join(ROUND_ROOT, 'tmp') },
+  xdg: { path: join(ROUND_ROOT, 'xdg'), dev: 1, ino: 4, real: join(ROUND_ROOT, 'xdg') },
   budget: { freeBytes: 8_000_000_000, floorBytes: 1024 * 1024 * 1024, fsType: 0xef53, calibrated: false, checkedAt: '2026-12-02T12:00:00.000Z', parent: '/rounds' },
   toolchain: { node: 'v24.20.0', playwright: '1.62.1' },
   slots: {
@@ -66,7 +71,7 @@ const WORKER_REPORT = {
   identity: { pid: 300, starttime: 311, bootId: 'boot' },
   tmp: { env: RECEIPT.tmp.path, real: RECEIPT.tmp.real },
   home: '/home/ut',
-  leaf: { pid: 400, exit: { code: 0, signal: null }, close: { code: 0, signal: null }, reportPath: '/rounds/t1run-20261202T120000-aaaaaa/observed/leaf-report.json' },
+  leaf: { pid: 400, exit: { code: 0, signal: null }, close: { code: 0, signal: null }, reportPath: join(ROUND_ROOT, 'observed', 'leaf-report.json') },
   observedCount: 1
 }
 const LEAF_REPORT = {
@@ -77,7 +82,7 @@ const LEAF_REPORT = {
   identity: { pid: 400, starttime: 411, bootId: 'boot' },
   tmp: { env: RECEIPT.tmp.path, real: RECEIPT.tmp.real },
   home: '/home/ut',
-  proofPath: '/rounds/t1run-20261202T120000-aaaaaa/proof/leaf-proof.txt',
+  proofPath: join(ROUND_ROOT, 'proof', 'leaf-proof.txt'),
   proofBytes: 64
 }
 const HAPPY = { receipt: RECEIPT, cliObserved: CLI_OBSERVED, workerObserved: WORKER_OBSERVED, workerReport: WORKER_REPORT, leafReport: LEAF_REPORT }
@@ -149,8 +154,8 @@ describe('删除准入（evaluateReclaimEligibility——不能证明全部受�
       ['leaf tmp 归属不符', (h) => { h.leafReport.tmp.real = '/elsewhere' }, 'TMP'],
       ['leaf HOME 被改', (h) => { h.leafReport.home = '/other-home' }, 'HOME'],
       ['leaf 证明文件空', (h) => { h.leafReport.proofBytes = 0 }, '证明'],
-      ['leaf 证明路径越出轮根', (h) => { h.leafReport.proofPath = '/elsewhere/proof.txt' }, '证明'],
-      ['leaf 证明路径进 synapse- 前缀命名空间', (h) => { h.leafReport.proofPath = RECEIPT.root.path + '/proof/synapse-x.txt' }, 'synapse-']
+      ['leaf 证明路径越出轮根', (h) => { h.leafReport.proofPath = join('/elsewhere', 'proof.txt') }, '证明'],
+      ['leaf 证明路径进 synapse- 前缀命名空间', (h) => { h.leafReport.proofPath = join(RECEIPT.root.path, 'proof', 'synapse-x.txt') }, 'synapse-']
     ]
     for (const [name, mutate, keyword] of cases) {
       const h = clone(HAPPY)

@@ -10,7 +10,9 @@
  * POSIX_TMPDIR_BYTES_MAX——sun_path 108 预算）、初始回执先于任何 spawn、
  * 未校准预算不宣称已校准。statfs/回执写入器为注入缝（单测零真实候选依赖）；
  * 期望值逐字面内联（e2e-userdata-sweep.test.ts 同型）。涉及真实 fs/proc 的用例
- * 在 win32 早退（chmod/proc 不可移植）。
+ * 在 win32 早退（chmod/proc 不可移植）。[20261203 Windows CI 修复] 候选选择组
+ * 一律用 hermetic mkdtemp 真目录作候选（字面 /var/tmp 在 win32 不存在，会提前
+ * 走「缺失/非目录」分支而到不了注入的 statfs 缝）——两平台跑同一选择逻辑。
  */
 import { closeSync, existsSync, fstatSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -69,10 +71,11 @@ function freshParent(): string {
 
 describe('轮根候选选择（selectRoundParent——仅物理磁盘，tmpfs/未知文件系统拒绝）', () => {
   it('ext4 磁盘候选通过，budget 如实记录（bavail×bsize、calibrated:false）', () => {
-    const r = selectRoundParent(['/var/tmp'], { statfs: fakeStatfs(EXT4, 8_000_000_000) })
+    const parent = freshParent() // hermetic 候选（真目录；win32 同一逻辑）
+    const r = selectRoundParent([parent], { statfs: fakeStatfs(EXT4, 8_000_000_000) })
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.parent).toBe('/var/tmp')
+    expect(r.parent).toBe(parent)
     expect(r.budget.freeBytes).toBe(8_000_000_000)
     expect(r.budget.floorBytes).toBe(UNCALIBRATED_FLOOR_BYTES)
     expect(r.budget.calibrated).toBe(false)
@@ -80,12 +83,13 @@ describe('轮根候选选择（selectRoundParent——仅物理磁盘，tmpfs/�
   })
 
   it('tmpfs 拒绝、未知魔数拒绝、statfs 抛错拒绝（fail-closed，无一放行）', () => {
-    const tmpfs = selectRoundParent(['/var/tmp'], { statfs: fakeStatfs(TMPFS_MAGIC, 8_000_000_000) })
+    const parent = freshParent() // hermetic 候选（真目录；win32 同一逻辑）
+    const tmpfs = selectRoundParent([parent], { statfs: fakeStatfs(TMPFS_MAGIC, 8_000_000_000) })
     expect(tmpfs.ok).toBe(false)
     if (!tmpfs.ok) expect(tmpfs.reason).toContain('tmpfs')
-    const unknown = selectRoundParent(['/var/tmp'], { statfs: fakeStatfs(0xdeadbeef, 8_000_000_000) })
+    const unknown = selectRoundParent([parent], { statfs: fakeStatfs(0xdeadbeef, 8_000_000_000) })
     expect(unknown.ok).toBe(false)
-    const boom = selectRoundParent(['/var/tmp'], {
+    const boom = selectRoundParent([parent], {
       statfs: () => {
         throw new Error('EIO')
       }
@@ -108,11 +112,12 @@ describe('轮根候选选择（selectRoundParent——仅物理磁盘，tmpfs/�
   })
 
   it('磁盘可用量边界：低于下限拒绝、恰等下限放行、远超放行（预算边界不放宽）', () => {
-    const below = selectRoundParent(['/var/tmp'], { statfs: fakeStatfs(EXT4, UNCALIBRATED_FLOOR_BYTES - 1) })
+    const parent = freshParent() // hermetic 候选（真目录；win32 同一逻辑）
+    const below = selectRoundParent([parent], { statfs: fakeStatfs(EXT4, UNCALIBRATED_FLOOR_BYTES - 1) })
     expect(below.ok).toBe(false)
-    const exact = selectRoundParent(['/var/tmp'], { statfs: fakeStatfs(EXT4, UNCALIBRATED_FLOOR_BYTES) })
+    const exact = selectRoundParent([parent], { statfs: fakeStatfs(EXT4, UNCALIBRATED_FLOOR_BYTES) })
     expect(exact.ok).toBe(true)
-    const plenty = selectRoundParent(['/var/tmp'], { statfs: fakeStatfs(EXT4, 64 * 1024 * 1024 * 1024) })
+    const plenty = selectRoundParent([parent], { statfs: fakeStatfs(EXT4, 64 * 1024 * 1024 * 1024) })
     expect(plenty.ok).toBe(true)
   })
 

@@ -443,7 +443,17 @@ describe('外部轮所有权与退出证据（r3 阻断 6＋r4 阻断 2——只
       env: { ...process.env, [LAUNCH_LOG_DIR_ENV]: round.dir, [LAUNCH_RUN_ID_ENV]: round.runId() },
       encoding: 'utf-8'
     })
-    expect(r.signal).toBe('SIGKILL')
+    // [20261203 Windows CI 修复] Node 语义：POSIX 下 SIGKILL 杀死子进程，
+    // spawnSync 报 signal='SIGKILL'、status=null；Windows 无 POSIX 信号，
+    // process.kill(.., 'SIGKILL') 走 TerminateProcess 无条件终止（libuv 映射），
+    // 报 status=1、signal=null。「被强杀后无任何退出钩子可跑」这一被测行为
+    // 两平台一致——退出字段按平台各自如实断言（本地探针证 POSIX 形态）。
+    if (process.platform === 'win32') {
+      expect(r.status).toBe(1)
+      expect(r.signal).toBeNull()
+    } else {
+      expect(r.signal).toBe('SIGKILL')
+    }
     const killedLaunchId = probeLaunchId(r.stdout)
     // 真实子进程强杀：无任何退出钩子执行（attempt+ok 在账、退出证据缺失）——
     // 父层（本测试进程）扫描判缺证，不冒充已交付
