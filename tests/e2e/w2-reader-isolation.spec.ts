@@ -4,7 +4,7 @@
  * 隔离代际栈和无重复本地业务 push。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { guardHistoryCase } from '../utils/history-e2e-case'
+import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -24,14 +24,16 @@ interface IsolationTestWindow {
 }
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 主控实证：cwd=隔离根 + "." 让 Electron 读隔离 package.json 的 main。
-  // 隔离档口径保留：rollout=reader、退出确认 seam 默认开、首窗显式 show 兜底
-  // （Xvfb 夹具专用：首窗系统隐藏态时真实 dblclick/PDF 文本不可交互）＋
-  // DOMContentLoaded 等待。组相标识 w2-isolation 入 launch_attempt 事件。
+  // 主控实证：cwd=私有包根 + "." 让 Electron 读该 package.json 的 main。
+  // ③-B：包目录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才
+  // 到达；找不到本次包即报错，不回落 out/）。隔离档口径保留：rollout=reader、
+  // 退出确认 seam 默认开、首窗显式 show 兜底（Xvfb 夹具专用：首窗系统隐藏态时
+  // 真实 dblclick/PDF 文本不可交互）＋DOMContentLoaded 等待。组相标识=activeCell。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: 'w2-isolation',
-    buildDir: join(process.cwd(), 'test-results', 'w2-isolation-build'),
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout: 'reader',
     waitDomContentLoaded: true
   })

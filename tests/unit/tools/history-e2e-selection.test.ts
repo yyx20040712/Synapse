@@ -98,32 +98,58 @@ describe('historyDecision 纯函数选择', () => {
   })
 })
 
-describe('historyActiveCell 环境开关生成', () => {
-  it('无启用位 → null（默认全 skip）；非字面 1 不启用', () => {
+// ③-B 协议切换（主控授权）：旧 10 个 SYNAPSE_Wn_{ISOLATION,REGULAR}_E2E 开关
+// 由「SYNAPSE_HISTORY_E2E_CELL 单值＋SYNAPSE_HISTORY_E2E_RUN_ID（入口自生成
+// UUID）」代替——historyDecision 纯函数与其用例不动，仅本 describe 改写。
+describe('historyActiveCell 选择协议（③-B：CELL＋RUN_ID）', () => {
+  const UUID_A = '3f2504e0-4f89-11d3-9a0c-0305e82c3301'
+  const UUID_UPPER = '3F2504E0-4F89-11D3-9A0C-0305E82C3301'
+
+  it('两全无 → null（默认全 skip）；旧位非字面 1、新位空串均不启用', () => {
     expect(historyActiveCell({})).toBeNull()
     expect(historyActiveCell({ SYNAPSE_W2_ISOLATION_E2E: '0', SYNAPSE_W5_REGULAR_E2E: '' })).toBeNull()
-    expect(historyActiveCell({ SYNAPSE_W2_ISOLATION_E2E: 'true' })).toBeNull()
+    expect(historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: '', SYNAPSE_HISTORY_E2E_RUN_ID: '' })).toBeNull()
   })
 
-  it('恰一启用位 → 对应组档', () => {
-    expect(historyActiveCell({ SYNAPSE_W2_ISOLATION_E2E: '1' })).toBe('w2:isolation')
-    expect(historyActiveCell({ SYNAPSE_W5_REGULAR_E2E: '1' })).toBe('w5:regular')
-    expect(historyActiveCell({ SYNAPSE_W7_ISOLATION_E2E: '1' })).toBe('w7:isolation')
+  it('全套合法 → 对应组档（UUID 大小写均可）', () => {
+    expect(historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w2:isolation', SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A })).toBe('w2:isolation')
+    expect(historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w5:regular', SYNAPSE_HISTORY_E2E_RUN_ID: UUID_UPPER })).toBe('w5:regular')
+    expect(historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w7:isolation', SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A })).toBe('w7:isolation')
   })
 
-  it('同组两启用位同置 → 生成 activeCell 即抛错', () => {
+  it('半套（只有其一）→ 抛错零启动', () => {
+    expect(() => historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w5:regular' })).toThrow(/半套/)
+    expect(() => historyActiveCell({ SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A })).toThrow(/半套/)
+    expect(() => historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w5:regular', SYNAPSE_HISTORY_E2E_RUN_ID: '' })).toThrow(/半套/)
+    expect(() => historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: '', SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A })).toThrow(/半套/)
+  })
+
+  it('CELL 非清单登记组档 → 抛错（不默认回落任何档）', () => {
+    for (const cell of ['w4:regular', 'w9:isolation', 'w5:foo', 'W5:REGULAR', 'w5']) {
+      expect(() =>
+        historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: cell, SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A })
+      ).toThrow(/非清单/)
+    }
+  })
+
+  it('RUN_ID 非格式正确 UUID → 抛错', () => {
+    for (const runId of ['not-a-uuid', '3f2504e04f8911d39a0c0305e82c3301', '3f2504e0-4f89-11d3-9a0c-0305e82c330Z']) {
+      expect(() =>
+        historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w5:regular', SYNAPSE_HISTORY_E2E_RUN_ID: runId })
+      ).toThrow(/UUID/)
+    }
+  })
+
+  it('旧位单独启用（CELL/RUN_ID 缺）→ 抛错：旧协议已退役', () => {
+    expect(() => historyActiveCell({ SYNAPSE_W2_ISOLATION_E2E: '1' })).toThrow(/退役/)
+    expect(() => historyActiveCell({ SYNAPSE_W5_REGULAR_E2E: '1' })).toThrow(/退役/)
+    expect(() => historyActiveCell({ SYNAPSE_W4_REGULAR_E2E: '1' })).toThrow(/退役/)
+  })
+
+  it('旧位置 1 与全套同置 → 同样抛错（只有一套选择协议）', () => {
     expect(() =>
-      historyActiveCell({ SYNAPSE_W5_ISOLATION_E2E: '1', SYNAPSE_W5_REGULAR_E2E: '1' })
-    ).toThrow(/恰置一/)
-  })
-
-  it('跨组两启用位同置 → 抛错', () => {
-    expect(() =>
-      historyActiveCell({ SYNAPSE_W2_ISOLATION_E2E: '1', SYNAPSE_W3_ISOLATION_E2E: '1' })
-    ).toThrow(/恰置一/)
-  })
-
-  it('未声明的启用位（无 regular 档的组）置 1 → 抛错', () => {
-    expect(() => historyActiveCell({ SYNAPSE_W4_REGULAR_E2E: '1' })).toThrow(/未声明/)
+      historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w5:regular', SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A, SYNAPSE_W5_ISOLATION_E2E: '1' })
+    ).toThrow(/退役/)
+    expect(historyActiveCell({ SYNAPSE_HISTORY_E2E_CELL: 'w5:regular', SYNAPSE_HISTORY_E2E_RUN_ID: UUID_A, SYNAPSE_W2_ISOLATION_E2E: '0', SYNAPSE_W3_ISOLATION_E2E: '0' })).toBe('w5:regular')
   })
 })

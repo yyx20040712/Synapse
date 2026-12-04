@@ -464,8 +464,8 @@ startOffset 并经 openFromBus 透传，闩锁按同一请求单次消费）；�
 经 `topic-finalize-boundary` 判读只结算不导航。W4 零写移栈与真写的 reason
 分断语义见 ADR-0034 决策 10 W8 增补；协议总锚见 INV-198。e2e=
 `tests/e2e/w8-global-history-isolation.spec.ts`＋`w8-graph-scope-isolation.spec.ts`，
-runner=`scripts/run-w8-isolation-e2e.mjs`（独立构建目录，test 体首条启用
-守卫，常规构建 skipped 零启动）。
+runner=`scripts/run-history-e2e.mjs --group w8`（历史 e2e 单一串行入口：排他
+建包根按固定布局构建隔离档，test 体首条启用守卫，常规构建 skipped 零启动）。
 
 ### 3.5 域结构速览
 

@@ -9,7 +9,7 @@
 | 定向测试：改纯逻辑、IPC 契约、安全策略、repo/service、组件交互 | `npm test -- <实际测试文件路径...>`；类型另跑 `npm run typecheck` | 核对文件、用例名与执行数（路径拼错会零执行假绿）。契约=`tests/contracts/`；安全=`tests/security/`；真实 SQLite 事务=`tests/unit/services/folders-delete-domain.test.ts`；组件交互在 jsdom 测用户可读状态（如 `tests/unit/renderer/split-pane.test.tsx`） |
 | 提交前 | `npm run verify` | quality → tickets → lint → typecheck → Vitest → build 六段，看最后退出码；verify 不含真窗、覆盖率、依赖审计 |
 | 常规真窗：改跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | Linux 后台私有 1024×768 会话（每轮新建 Xvfb＋独立 D-Bus＋私有 XDG/TMP；正常退出路径结束即清理，SIGKILL 等强杀可能留置 `/tmp/run-e2e-1024.*`，按 INV-199 记名人工处置），不占用户桌面；`test:e2e` 自带 build，只跑 `app` project；跑后查 `test-results/round-summary-latest.json`（轮小摘要）与 `test-results/first-failure-latest/`（首败档——下一有首败轮替换，见 §5「查首败与重试」） |
-| 专项：显式历史回归 | `node scripts/run-w2-isolation-e2e.mjs` … `node scripts/run-w8-isolation-e2e.mjs`（七旧入口）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计 |
+| 专项：显式历史回归 | `node scripts/run-history-e2e.mjs --group w2`（w3…w8 单选同式）或 `--group all`（W2–W8 单一串行入口，Linux 内部逐 PW 调用自套 `run-e2e-1024` 包装）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计；入口排他建包根 `.e2e-history-builds/`（已存在即使为空即停、退出码 3，失败/中断留置按名人工处置），每格证据在 `test-results/history-e2e/<runId>/<组档>/`（判据见 §5「历史 e2e 串行入口」） |
 | 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
 
 开发模式（HMR）：`npm run dev`。
@@ -88,6 +88,23 @@
   五阶段采样（before-profile/before-spawn/first-window/after-close/
   owner-retained），CLI 收口输出 `T3_PILOT_RETAIN` 行；单槽 512MiB/合计
   8GiB/专用盘 12GiB/系统 tmp 3GiB 任一触界即停。
+- 历史 e2e 串行入口（F-TESTSYS-01 T4 ③-B）：`node scripts/run-history-e2e.mjs
+  --group wN|all` 是 W2–W8 的唯一显式入口（旧七个 run-wN-isolation-e2e.mjs 已
+  撤）。选择协议单值=`SYNAPSE_HISTORY_E2E_CELL`（清单 10 组档之一）＋
+  `SYNAPSE_HISTORY_E2E_RUN_ID`（入口自生成 UUID）；半套、旧 `SYNAPSE_Wn_*_E2E=1`
+  启用位、非法 CELL/RUN_ID 一律报错零启动。排他建包根
+  `<仓根>/.e2e-history-builds/` 非递归 mkdir，已存在（即使为空）首次 build 前
+  即停（退出码 3）；成功只写 `<根>/<runId>/{isolation,regular}`，入口
+  （main/preload/renderer）齐备后才写私有包再启动；runner 对建包根无递归删除
+  权、不认领上轮——失败/中断留置并报非零，下一轮前由创建者核对证据后按名
+  释放（INV-199 的 T1/G0 回收权限不变，历史入口不接入任何跨轮回收）。每格
+  证据（pw.json、子码、T2 执行轮）在 `test-results/history-e2e/<runId>/<组档>/`，
+  PW 输出叶=`test-results/run-<runId>-<组档>`。判据不写第二本账：所选文件均出
+  现、本档按原业务断言 passed、反档守卫 skipped、T2 账本有真实 `outcome=ok`
+  行、Linux 逐题 `t3-case-audit` 有自有 ok 行且尝试键与本轮账本双向一致；
+  缺报告/启用题全跳/缺证非零，首败保留组/档/标题/子码/证据路径。构建与 PW
+  子环境白名单重组（PATH/HOME＋Windows Path/SystemRoot），不回并父环境，只给
+  隔离 build 加 `SYNAPSE_BUILD_HISTORY_ISOLATION=1`。
 - e2e 启动统一走启动器 `tests/utils/e2e-launch.ts`（[F-TESTSYS-01 T2]）：常规档
   与隔离/常规负向各私有档共用同一生命周期策略——launch 无句柄段 30s 到界直抛
   （迟到实例恰补杀一次，不重试；平台默认 180s 握手后备在位，其迟到拒绝写
@@ -99,9 +116,10 @@
   恰重试一次（stdout 打 `LAUNCH-HANG-RETRY`，可 grep 计数入 flake 台账），再次
   超时走红；确定性启动失败不重试。应用退出后不再查询框架句柄（Playwright 的
   dispatcher 随进程退出销毁——退出观察只用兑现瞬间缓存的一次性句柄/PID）。
-  各档产物口径不变：常规=`out/main/index.js`＋context 60s 默认超时；私有档=各自
-  `test-results/<组>-build` cwd＋`args:['.']`＋rollout＋DOMContentLoaded 等待。
-  e2e 代码不得再直接调 `_electron.launch`（新启动面一律走 `launchSynapse`）。
+  各档产物口径不变：常规=`out/main/index.js`＋context 60s 默认超时；私有档=历史
+  入口（`scripts/run-history-e2e.mjs`）按固定布局构建的
+  `.e2e-history-builds/<runId>/<档>` cwd＋`args:['.']`＋rollout＋DOMContentLoaded
+  等待。e2e 代码不得再直接调 `_electron.launch`（新启动面一律走 `launchSynapse`）。
 - 启动事件与轮记录（T4 守卫验收与 T5 汇总的取证面）：每次尝试在实际调
   `_electron.launch` 之前写 `launch_attempt` 行、结束时写 `launch_outcome` 行
   （单调耗时/已知 PID/退出状态）；每次逻辑启动带跨进程唯一的 `launchId`
@@ -124,7 +142,10 @@
   （`round-start.json` 恒带 `mode:'execute'`——账本在=执行轮）。裸 CLI
   （`npm run test:e2e`）由 globalSetup 在 worker spawn 前后成轮，runId/账本路径
   经 `SYNAPSE_LAUNCH_LOG_DIR/RUN_ID` env 贯穿 worker——单次执行=一份贯穿
-  CLI/worker 的关联轮；W5/W8 runner 包裹各相（CLI 已有父层 env 时不另成轮）。
+  CLI/worker 的关联轮；历史 e2e 串行入口 `scripts/run-history-e2e.mjs` 逐格
+  创建执行轮（每格一个 PW 调用一个轮，round 目录在该格证据目录内），spawn 前
+  经 env 下发轮身份，CLI 收尾后由 runner 扫描账本并写 end——子 CLI 经 env 绑
+  定父层轮，不另成轮。
   收集模式（`playwright --list`）不产生任何轮记录；零启动证明只能来自真实执行
   轮（start/end/mode=execute 齐全、attempts=0）。落盘
   `test-results/run-launchlog-<runId>/`；runId 来源：父层 env
@@ -157,8 +178,8 @@
      （(runId,launchId,attempt) 去重；firstWindowRetries 只数结构化
      `firstwindow-timeout-retry`，与 PW 的 `framework.retryAttempts` 独立、
      永不相加）。`launch.complete=false` 或值为 `null` 是缺证不是 0；外部父轮
-     （W5/W8 runner 包裹）的子 CLI 摘要因 end 归父层而为 null，父层原摘要仍是
-     T2 依据。
+     （历史 e2e 串行入口逐格包裹）的子 CLI 摘要因 end 归父层而为 null，父层原
+     摘要仍是 T2 依据。
   5. latest 语义：无首败的轮保留旧档（摘要首败指针为 null，旧档不被引用为本
      轮证据）；下一有首败轮整体替换 latest——重要验收必须在替换前把
      `first-failure-latest/` 与当轮摘要复制到仓外档案；工作树不建逐轮副本库。

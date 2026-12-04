@@ -182,11 +182,11 @@ async function bridgeVersion(win: Page): Promise<number> {
   })
 }
 
-// 守卫说明：CI 直跑 npx playwright test 时不建隔离产物目录（test-results/
-// w7-isolation-build 由 scripts/run-w7-isolation-e2e.mjs 构建）——无显式启用
-// 标志即跳过，与 w7-delete/close/recovery-isolation 三件同款（本件漏加曾致
-// CI 两例必挂：electron.launch 以不存在目录为 cwd 报 spawn ENOENT，见
-// w7-acceptance.md CI 节）。
+// 守卫说明：CI 直跑 npx playwright test 时不建私有包目录（.e2e-history-builds/
+// <runId>/isolation 由 scripts/run-history-e2e.mjs 构建与写私有包）——无选择
+// 环境（CELL/RUN_ID 两全无）即跳过，与 w7-delete/close/recovery-isolation 三件
+// 同款（本件漏加曾致 CI 两例必挂：electron.launch 以不存在目录为 cwd 报
+// spawn ENOENT，见 w7-acceptance.md CI 节）。
 test('未定稿点导入→提示零打开框；显式定稿→重点导入实字；同卷二次 noop', async () => {
   guardHistoryCase()
   const volume = await makeSnapshotFile(ANNO_D, '快照导入正文', '2027-01-01T00:00:00.000Z')

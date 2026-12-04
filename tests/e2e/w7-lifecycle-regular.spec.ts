@@ -1,9 +1,9 @@
 /**
- * [F-UNDOHIST-02 W7] 常规负向旅程（run-w7-isolation-e2e.mjs 第二阶段——常规
- * 产物 test-results/w7-regular-build＋rollout reader/off 两档；旅程与环境单源
- * =w7-regular-env，W7 返工 F8/F9 拆件）。锁面：常规构建与显式 off=零隔离接线
- * 负证——真删/关页/恢复（含 F9 先取消段）旅程 reader/off 六例。断言一律真实
- * 文本＋真实库回读。
+ * [F-UNDOHIST-02 W7] 常规负向旅程（scripts/run-history-e2e.mjs 的 w7:regular
+ * 格——常规包 `.e2e-history-builds/<runId>/regular`＋rollout reader/off 两档；
+ * 旅程与环境单源=w7-regular-env，W7 返工 F8/F9 拆件）。锁面：常规构建与显式
+ * off=零隔离接线负证——真删/关页/恢复（含 F9 先取消段）旅程 reader/off 六例。
+ * 断言一律真实文本＋真实库回读。
  */
 import { test, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'

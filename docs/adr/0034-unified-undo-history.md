@@ -377,15 +377,15 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 - `tests/unit/main/reader-topic-adapter.test.ts` 用真实 SQLite 锁定 W2 批注新增、严格撤销/重做、新 UUID、同号单写、并发端态零写和依赖单元精确替换。
 - `tests/unit/renderer/topic-history-client.test.ts` 锁定投影乱序回执、`unrecorded` 不入确认候选和最大连续确认水位。
 - `tests/unit/main/topic-isolation-ipc.test.ts` 锁定 start 只读组合根 binding；renderer 迟到回显合约锁定旧 tab 成功/失败不写重开同篇。
-- `node scripts/run-w2-isolation-e2e.mjs` 是显式 opt-in 入口；默认 CI 只保留常规 `out`，不依赖隔离目录。
+- `node scripts/run-history-e2e.mjs --group w2` 是显式 opt-in 入口；默认 CI 只保留常规 `out`，不依赖隔离目录。
 - `tests/unit/main/lineage-topic-adapter.test.ts` 用真实 SQLite 锁定 W3 null 坐标、提交/撤销/重做、非坐标和其他节点保留、前置冲突与实际结算回显。
 - `tests/unit/main/reader-comment-save.test.ts` 用真实 SQLite 锁定 W4 comment 保存 A→B→C 粒度、补写结算取事务内实读行、no_change 零单元、行缺席拒绝、逆写严格整行与非 reader 域拒绝。
 - `tests/unit/main/w7-topic-snapshot-characterization.test.ts`（F-UNDOTEST-01① 增量现状锁：真实双签名库＋生产 adapter——卷业务差异/applied 非 noop/updated·deleted 计数、导入对 W1 代际/版本/两侧/原请求终态零接触、同卷二次 noop）、`tests/unit/renderer/w7-topic-snapshot-interleavings.test.ts`（四时点格 A–D＋noop/拒收/双播对照格，R6 红转绿）、`tests/unit/main/w7-topic-snapshot-crosscut.test.ts`（C main admit 排队变体＋F4 跨切片格）、`tests/unit/renderer/w7-snapshot-gate-isolation.test.tsx`＋`w7-snapshot-gate-regular.test.tsx`（App 组合根前门复合谓词两档矩阵）；e2e=`tests/e2e/w7-snapshot-isolation.spec.ts`（b 旅程＋四格核心路径受控注入）与 `w7-lifecycle-regular.spec.ts` 常规快照旅程。
 - `tests/unit/main/topic-history-reconcile.test.ts` 用真实 SQLite 锁定局部和解完全抵消移栈（可执行顶后移+重挂锚）、端态等于后值零变化、部分抵消改指（全局重做写实际端态）、future 侧拒绝、原位重挂（邻接锚+future 保留+同号重试只插一次）、版本门与两域联验。
 - `tests/unit/renderer/w4-comment-isolation.test.ts`、`w4-comment-isolation-rework.test.ts`、`w4-comment-isolation-selection.test.ts`（共享夹具 `tests/utils/w4-isolation-fixture.ts`）锁定隔离档 comment 全部自动保存路径恰一条单元、意图排在在途写后补写、旧写失败冻结值落库、丢回执同号核账、快照换代判废、收口句柄复用、篇级等待表、局部撤销移栈与重挂、取消/放弃与业务失败凭据分流、终态后放弃资格复核与同号重试不重发取消、派发后回显按 tab 实例、常规档 blur 不接新面与总评零 W1 单元。
-- `node scripts/run-w4-isolation-e2e.mjs` 是 W4 显式 opt-in 入口；真实编辑器失焦后真实画高亮，断言真实文本、写入顺序和无重复业务 push。
+- `node scripts/run-history-e2e.mjs --group w4` 是 W4 显式 opt-in 入口；真实编辑器失焦后真实画高亮，断言真实文本、写入顺序和无重复业务 push。
 - `tests/unit/renderer/w3-history-client.test.ts`、`w3-node-isolation.test.ts`、`w3-node-reverse-guard.test.ts`、`w3-rework-races.test.ts`、`w3-page-admission.test.tsx` 和 `w3-two-domain-order.test.ts` 锁定提交前请求号分配、图链冻结、同图未知意图重试与互斥、页面准入、原会话迟到回显、方向错误反馈和两域权威顺序。
-- `node scripts/run-w3-isolation-e2e.mjs` 用真实批注、真实图卡 `data-node-id` 和现有 `moveNode` 验证持久化坐标、撤销/重做、批注留存和课题栈。
+- `node scripts/run-history-e2e.mjs --group w3` 用真实批注、真实图卡 `data-node-id` 和现有 `moveNode` 验证持久化坐标、撤销/重做、批注留存和课题栈。
 - `tests/unit/renderer/history-characterization.test.ts` 锁定预写时序、
   FIFO、重基、失败后新输入、非空 redo 保存、实际导入快照保留未触及撤销、
   触及项条件写拒绝和恢复目标隔离。

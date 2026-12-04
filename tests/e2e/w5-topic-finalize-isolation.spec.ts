@@ -6,7 +6,7 @@
  * 与图的真实渲染文本不丢（旧数据不清）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { guardHistoryCase } from '../utils/history-e2e-case'
+import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -25,14 +25,15 @@ interface W5TestHooks {
 
 async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 两相口径保留：隔离相=w5-isolation-build、常规负向相=w5-regular-build（互斥
-  // 标志判定原样），各 cwd＋args:['.']、rollout 透传、退出确认 seam 默认开、首窗
-  // 显式 show 兜底＋DOMContentLoaded 等待。组相标识 w5-isolation/w5-regular。
-  const regular = process.env.SYNAPSE_W5_REGULAR_E2E === '1' && process.env.SYNAPSE_W5_ISOLATION_E2E !== '1'
+  // 两相口径保留：本文件横跨 isolation/regular 两档（每例 @history tag＋守卫），
+  // 包目录按 activeCell 固定布局派生（③-B historyActiveRuntime——旧互斥标志
+  // 判定随协议切换退役），各 cwd＋args:['.']、rollout 透传、退出确认 seam 默认
+  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。组相标识=w5-isolation/regular。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: regular ? 'w5-regular' : 'w5-isolation',
-    buildDir: join(process.cwd(), 'test-results', regular ? 'w5-regular-build' : 'w5-isolation-build'),
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout,
     waitDomContentLoaded: true
   })

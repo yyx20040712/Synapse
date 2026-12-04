@@ -13,7 +13,8 @@ import { dirname, join } from 'node:path'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
-import { W7_REGULAR_BUILD_DIR, seedGraph, seedPaperPdf } from './w7-lifecycle-env'
+import { historyActiveRuntime } from '../utils/history-e2e-case'
+import { seedGraph, seedPaperPdf } from './w7-lifecycle-env'
 
 export const PAPER_A = 'w7r-paper-a'
 export const TITLE_A = 'W7R 甲文献'
@@ -24,12 +25,14 @@ const FOLDER_A_NAME = 'W7R 甲夹'
 
 export async function launchRegular(userData: string, rollout: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 常规负向档口径保留：cwd=w7-regular-build＋args:['.']、rollout 两档透传、
-  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // 常规负向档口径保留：cwd＋args:['.']、rollout 两档透传、退出确认 seam 默认
+  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选择协议固定
+  // 布局派生（historyActiveRuntime——守卫通过后才到达）。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: 'w7-regular',
-    buildDir: W7_REGULAR_BUILD_DIR,
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout,
     waitDomContentLoaded: true
   })

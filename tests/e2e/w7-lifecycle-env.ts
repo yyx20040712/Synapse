@@ -1,9 +1,9 @@
 /**
  * W7 生命周期 e2e 公共环境基建（F-UNDOHIST-02 W7；F5 纪律单源）：隔离构建
- * launch（cwd=test-results/w7-isolation-build）＋每例独立 SYNAPSE_USER_DATA 的
- * 首启迁移→close→seed→launch 三步＋PDF 种子＋结构双播顺序探针＋隔离桥快照
- * 冻结＋活库查态。常规档 launch 独立产物目录（w7-regular-build）由各常规 spec
- * 自持——两阶段互斥标志见 scripts/run-w7-isolation-e2e.mjs。
+ * launch＋每例独立 SYNAPSE_USER_DATA 的首启迁移→close→seed→launch 三步＋PDF
+ * 种子＋结构双播顺序探针＋隔离桥快照冻结＋活库查态。常规档 launch 由各常规
+ * spec 自持（w7-regular-env 单源）——③-B 起两档包目录均由选择协议固定布局
+ * 派生（historyActiveRuntime），串行入口=scripts/run-history-e2e.mjs。
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
@@ -14,18 +14,18 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
 import { liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
-
-export const W7_ISOLATION_BUILD_DIR = join(process.cwd(), 'test-results', 'w7-isolation-build')
-export const W7_REGULAR_BUILD_DIR = join(process.cwd(), 'test-results', 'w7-regular-build')
+import { historyActiveRuntime } from '../utils/history-e2e-case'
 
 export async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd=w7-isolation-build＋args:['.']、rollout 透传（缺省
-  // reader）、退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // 隔离档口径保留：cwd＋args:['.']、rollout 透传（缺省 reader）、退出确认
+  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选
+  // 择协议固定布局派生（守卫通过后才到达）。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: 'w7-isolation',
-    buildDir: W7_ISOLATION_BUILD_DIR,
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout,
     waitDomContentLoaded: true
   })

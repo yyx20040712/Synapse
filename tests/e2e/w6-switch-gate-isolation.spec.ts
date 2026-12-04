@@ -7,7 +7,7 @@
  * 锚定）。常规 reader/off 负向在 w6-switch-gate-regular.spec.ts（同一轮常规产物）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { guardHistoryCase } from '../utils/history-e2e-case'
+import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -30,12 +30,14 @@ const BUSY_TEXT = '定稿进行中，请稍候'
 
 async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd=w6-isolation-build＋args:['.']、rollout 透传（缺省
-  // reader）、退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // 隔离档口径保留：cwd＋args:['.']、rollout 透传（缺省 reader）、退出确认
+  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选
+  // 择协议固定布局派生（historyActiveRuntime——守卫通过后才到达）。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: 'w6-isolation',
-    buildDir: join(process.cwd(), 'test-results', 'w6-isolation-build'),
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout,
     waitDomContentLoaded: true
   })

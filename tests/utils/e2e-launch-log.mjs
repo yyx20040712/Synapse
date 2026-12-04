@@ -1,11 +1,11 @@
 /**
  * [F-TESTSYS-01 T2·返工 r3] e2e 启动事件轮记录单源（plain ESM，无第三方依赖；
  * 类型垫片=同名 .d.mts）。消费方：tests/utils/e2e-launch.ts（启动器默认 sink）、
- * scripts/run-w5-isolation-e2e.mjs / run-w8-isolation-e2e.mjs（父层轮包裹）、
+ * scripts/run-history-e2e.mjs（③-B 历史入口父层轮包裹）、
  * tests/e2e/global-setup.ts（Playwright CLI 父层轮）、
  * tests/unit/e2e-launch-log-round.test.ts（定向自测）。职责六条：
  *
- * 1. 轮所有权（r3 阻断 5）：执行轮一律由父层显式创建——W5/W8 runner 在 spawn
+ * 1. 轮所有权（r3 阻断 5）：执行轮一律由父层显式创建——run-history-e2e.mjs 在 spawn
  *    playwright 前后、global-setup 在 Playwright CLI 进程成轮（runId/账本路径经
  *    SYNAPSE_LAUNCH_* env 贯穿 worker）；beginLaunchRound 恒写 mode:'execute'
  *    （账本在=执行轮）。收集模式（playwright --list）不产生任何轮记录——CLI

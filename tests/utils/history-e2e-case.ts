@@ -1,29 +1,37 @@
 /**
- * 历史 e2e（W2–W8，42 例）的统一启用守卫与选择判定（t4a-replan §A / ③-A）。
+ * 历史 e2e（W2–W8，42 例）的统一启用守卫与选择判定（t4a-replan §A / ③-A；§B
+ * / ③-B 协议切换）。
  *
  * 每个历史 test 体首条调用 guardHistoryCase()（早于建 userData、选包、launch）：
- * - 无启用位 → skip（平时跑测试不意外启动历史用例）；
- * - 恰一合法组档 → 本档 run、反档/异组 skip；
- * - 启用位组合非法（多置/未声明）→ throw：明确失败、零启动，不回落任何默认档
- *   （不用 test.fail()——它不中止回调，且会把其后的抛错判为预期失败呈绿，
- *   见 Playwright 1.62.1 TestInfo._modifier）；
+ * - 选择环境两全无 → skip（平时跑测试不意外启动历史用例）；
+ * - 全套（CELL＋RUN_ID 齐且合法）→ 本档 run、反档/异组 skip；
+ * - 半套（只有其一）、旧启用位（SYNAPSE_Wn_*_E2E=1，无论是否与全套同置——只有
+ *   一套选择协议）、CELL 非清单组档、RUN_ID 非 UUID → throw：明确失败、零启动，
+ *   不回落任何默认档（不用 test.fail()——它不中止回调，且会把其后的抛错判为
+ *   预期失败呈绿，见 Playwright 1.62.1 TestInfo._modifier）；
  * - tag/清单误用（W5 缺/双 tag、单档文件带 tag、未登记 spec）→ throw。
  *
  * 仅 W5 一个文件横跨两档，用 Playwright 原生 tag 区分（test 第二参数
  * { tag: '@history-isolation' 或 '@history-regular' }）；单档文件按清单判、
- * 不带 tag。环境开关沿用原命名：SYNAPSE_W{2..8}_ISOLATION_E2E 与
- * SYNAPSE_W{5,6,7}_REGULAR_E2E。
+ * 不带 tag。
+ *
+ * 选择协议（③-B 起唯一）：SYNAPSE_HISTORY_E2E_CELL=`组:档`（清单登记的 10 个
+ * 组档之一）＋SYNAPSE_HISTORY_E2E_RUN_ID=入口（scripts/run-history-e2e.mjs）自
+ * 生成的 UUID。私有包按固定布局
+ * `<cwd>/.e2e-history-builds/<RUN_ID>/<档>/` 派生（historyActiveRuntime），不
+ * 接受任意 BUILD_DIR；找不到本次包报错、不回落 out/。旧 10 位开关已退役。
  */
 import { test } from '@playwright/test'
-import { relative } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import {
   HISTORY_E2E_SPECS,
   historyGroupForSpec,
   historyPhasesForSpec,
   type HistoryCell,
-  type HistoryGroup,
   type HistoryPhase
-} from './history-e2e-manifest'
+  // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+} from './history-e2e-manifest.ts'
 
 const HISTORY_TAG_PREFIX = '@history-'
 
@@ -74,42 +82,88 @@ export function historyDecision(
   return activeCell === `${group}:${casePhase}` ? 'run' : 'skip'
 }
 
-/** 历史组档的环境开关名（沿用既有命名）。 */
-export function historyEnvName(group: HistoryGroup, phase: HistoryPhase): string {
-  return `SYNAPSE_${group.toUpperCase()}_${phase.toUpperCase()}_E2E`
-}
+/** 历史 e2e 选择协议的两个环境变量名（③-B 起唯一协议；入口与 worker 共用）。 */
+export const SYNAPSE_HISTORY_E2E_CELL = 'SYNAPSE_HISTORY_E2E_CELL'
+export const SYNAPSE_HISTORY_E2E_RUN_ID = 'SYNAPSE_HISTORY_E2E_RUN_ID'
 
-// 历史 e2e 环境开关的外形（用于识别「未声明启用位」误配）。
+// 旧协议 10 位开关的外形（只用于识别并拒绝退役用法，不再承载选择）。
 const HISTORY_ENV_PATTERN = /^SYNAPSE_W\d_(ISOLATION|REGULAR)_E2E$/
 
-// 清单登记的去重组档开关：开关名 → 组档（w7 等一格多文件按格去重）。
-const CELL_BY_ENV_NAME = new Map<string, HistoryCell>()
-for (const entry of HISTORY_E2E_SPECS) {
-  CELL_BY_ENV_NAME.set(historyEnvName(entry.group, entry.phase), `${entry.group}:${entry.phase}`)
+// 格式正确的 UUID（入口 randomUUID 的输出形态；大小写均可）。
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// 清单登记的全部组档（10 格；CELL 合法性的唯一来源）。
+const MANIFEST_CELLS = new Set<string>(HISTORY_E2E_SPECS.map((entry) => `${entry.group}:${entry.phase}`))
+
+function envSet(value: string | undefined): boolean {
+  return value !== undefined && value !== ''
 }
 
 /**
- * 由环境变量生成本次 activeCell：无启用位→null（默认全 skip）；恰一启用位→
- * 其组档；同组/跨组多置或未声明组合→抛错（生成期即报错，不默认任何档）。
+ * 由环境变量生成本次 activeCell：两全无→null（默认全 skip）；全套（CELL＋
+ * RUN_ID 齐且合法）→其组档；半套、旧位（无论单独或与全套同置）、CELL 非清单
+ * 组档、RUN_ID 非 UUID→抛错（生成期即报错，零启动、不默认任何档）。
  */
 export function historyActiveCell(env: Record<string, string | undefined>): HistoryCell | null {
-  const stray = Object.keys(env).filter(
-    (name) => env[name] === '1' && HISTORY_ENV_PATTERN.test(name) && !CELL_BY_ENV_NAME.has(name)
-  )
-  if (stray.length > 0) {
-    throw new Error(`未声明的历史 e2e 启用位：${stray.join('、')}（合法位=清单登记的 10 个组档开关）`)
+  const legacy = Object.keys(env).filter((name) => env[name] === '1' && HISTORY_ENV_PATTERN.test(name))
+  if (legacy.length > 0) {
+    throw new Error(
+      `旧历史 e2e 启用位已退役（只有一套选择协议：SYNAPSE_HISTORY_E2E_CELL＋SYNAPSE_HISTORY_E2E_RUN_ID，入口=scripts/run-history-e2e.mjs）：${legacy.join('、')}`
+    )
   }
-  const enabled = [...CELL_BY_ENV_NAME.entries()].filter(([name]) => env[name] === '1')
-  if (enabled.length === 0) return null
-  if (enabled.length > 1) {
-    throw new Error(`历史 e2e 启用位必须恰置一个，当前置 1 的有：${enabled.map(([name]) => name).join('、')}`)
+  const cellRaw = env[SYNAPSE_HISTORY_E2E_CELL]
+  const runIdRaw = env[SYNAPSE_HISTORY_E2E_RUN_ID]
+  const cellSet = envSet(cellRaw)
+  const runIdSet = envSet(runIdRaw)
+  if (!cellSet && !runIdSet) return null
+  if (cellSet !== runIdSet) {
+    throw new Error(
+      `历史 e2e 选择环境半套（CELL 与 RUN_ID 必须同时在场或同时缺席，拒绝零启动）：CELL=${cellSet ? '在' : '缺'}、RUN_ID=${runIdSet ? '在' : '缺'}`
+    )
   }
-  const [only] = enabled
-  if (only === undefined) {
-    // 上一行已拦空数组；此处为 noUncheckedIndexedAccess 的穷尽性守卫
-    throw new Error('内部错误：恰一启用位但取值为空')
+  if (!MANIFEST_CELLS.has(cellRaw as string)) {
+    throw new Error(
+      `${SYNAPSE_HISTORY_E2E_CELL} 非清单登记组档：${String(cellRaw)}（合法=清单登记的 10 个组档，见 tests/utils/history-e2e-manifest.ts）`
+    )
   }
-  return only[1]
+  if (!UUID_PATTERN.test(runIdRaw ?? '')) {
+    throw new Error(`${SYNAPSE_HISTORY_E2E_RUN_ID} 非格式正确的 UUID：${String(runIdRaw)}（入口 randomUUID 自生成，不收手填值）`)
+  }
+  return cellRaw as HistoryCell
+}
+
+/** 启动点运行时（私有包目录＋组相标识——按固定布局派生，不收任意 BUILD_DIR）。 */
+export interface HistoryActiveRuntime {
+  /** 本次组档（`组:档`） */
+  cell: HistoryCell
+  /** 启动账本 groupPhase 标识（`组-档`） */
+  groupPhase: string
+  /** 本次运行 UUID（=RUN_ID 环境值） */
+  runId: string
+  /** 私有包目录：`<cwd>/.e2e-history-builds/<RUN_ID>/<档>/` */
+  buildDir: string
+}
+
+/**
+ * 由选择环境派生本档私有包运行时（仅启动点在 guardHistoryCase 通过后调用）：
+ * CELL+RUN_ID 全缺=守卫早已 skip、不得到达；半套/非法组合抛错。找不到本次包
+ * （package.json 缺失）即报错、不回落 out/。
+ */
+export function historyActiveRuntime(
+  env: Record<string, string | undefined> = process.env,
+  cwd: string = process.cwd()
+): HistoryActiveRuntime {
+  const cell = historyActiveCell(env)
+  if (cell === null) {
+    throw new Error('历史 e2e 启动点在无选择环境（CELL/RUN_ID 全缺）时到达——守卫失效，拒绝启动')
+  }
+  const runId = env[SYNAPSE_HISTORY_E2E_RUN_ID] ?? ''
+  const phase = cell.split(':')[1] as HistoryPhase
+  const buildDir = join(cwd, '.e2e-history-builds', runId, phase)
+  if (!existsSync(join(buildDir, 'package.json'))) {
+    throw new Error(`历史 e2e 私有包缺失（固定布局 ${buildDir}，找不到本次包，不回落 out/）：package.json 不存在`)
+  }
+  return { cell, groupPhase: `${cell.split(':')[0]}-${phase}`, runId, buildDir }
 }
 
 /** test.info().file（绝对路径）→ 清单使用的仓内相对路径（POSIX 分隔）。 */
@@ -134,7 +188,7 @@ export function guardHistoryCase(): void {
   test.skip(
     true,
     activeCell === null
-      ? `历史 e2e 默认不启用（无启用位），本例合法组档 ${group}:${phases}`
+      ? `历史 e2e 默认不启用（选择环境两全无），本例合法组档 ${group}:${phases}`
       : `历史 e2e 反档跳过（active=${activeCell}），本例合法组档 ${group}:${phases}`
   )
 }
