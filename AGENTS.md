@@ -121,8 +121,12 @@ Electron + 纯 TypeScript。项目处于半成品阶段：功能逐步完善；�
 
 ## 环境事实（Linux 现役；Windows 时代细节归 git 历史）
 
-- VMware Ubuntu 24.04（X11）+ Electron 44；e2e 开箱即用（electron dist
-  经 npmmirror 随 npm ci 落位 + playwright）
+- VMware Ubuntu 24.04（宿主 Wayland 会话：`XDG_SESSION_TYPE=wayland`、
+  `WAYLAND_DISPLAY=wayland-0`，`DISPLAY=:0` 为 XWayland；2026-12-04 实测，
+  原 X11 表述已过期）＋ Electron 44；e2e 开箱即用（electron dist 经
+  npmmirror 随 npm ci 落位 + playwright）；常规真窗走
+  `bash scripts/run-e2e-1024.sh npm run test:e2e`（私有 Xvfb，与宿主会话
+  类型无关；裸跑会在宿主显示起窗，勿用）
 - Node 24=`~/tools/node24`（每会话先
   `export PATH=~/tools/node24/bin:$PATH`；`~/.bashrc` 已持久化）；
   engines >=22 勿改回；`package.json` 的 `volta` 字段保留勿删
@@ -136,7 +140,7 @@ Electron + 纯 TypeScript。项目处于半成品阶段：功能逐步完善；�
   拖拽/点击须先滚动锚定；CI 合成输入无原生文本选区扩展，选区类 e2e
   用程序化写（selectText / setBaseAndExtent）
 - 全部命令收敛：`npm run verify` / `npm run dev` / `npm run test:e2e`
-  （需先 build）
+  （自带 build）
 - 仓库根 `.gitattributes` 强制 LF，勿删
 - 显式路径过滤跑测试后核对执行数——拼错路径会静默零执行呈假绿
 - 探针代码写成文件后 `node 文件` 运行；`node -e` 仅限纯 ASCII 单行
