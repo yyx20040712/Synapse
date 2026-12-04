@@ -2,17 +2,23 @@
 
 面向两类读者：人类作者 与 领工单的 AI。AI 请先读 `AGENTS.md`。
 
-## 1. 日常命令
+## 1. 日常命令（按场景选入口）
 
-```bash
-npm run verify        # 提交前必跑：quality + tickets + lint + typecheck + test + build（与 CI 同口径）
-npm run dev           # 开发模式（HMR）
-npm run test          # vitest（单测/契约/安全）
-npm run build         # electron-vite build（产物 out/）
-npm run test:e2e      # Playwright（先 build）
-npm run dist          # 打包 NSIS 安装包（镜像 env→build→electron-builder，产物 dist/）
-npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断言→静默卸载（先 dist）
-```
+| 场景 | 入口 | 判据与边界 |
+| --- | --- | --- |
+| 定向测试：改纯逻辑、IPC 契约、安全策略、repo/service、组件交互 | `npm test -- <实际测试文件路径...>`；类型另跑 `npm run typecheck` | 核对文件、用例名与执行数（路径拼错会零执行假绿）。契约=`tests/contracts/`；安全=`tests/security/`；真实 SQLite 事务=`tests/unit/services/folders-delete-domain.test.ts`；组件交互在 jsdom 测用户可读状态（如 `tests/unit/renderer/split-pane.test.tsx`） |
+| 提交前 | `npm run verify` | quality → tickets → lint → typecheck → Vitest → build 六段，看最后退出码；verify 不含真窗、覆盖率、依赖审计 |
+| 常规真窗：改跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | Linux 后台私有 1024×768 会话（每轮新建 Xvfb＋独立 D-Bus＋私有 XDG/TMP；正常退出路径结束即清理，SIGKILL 等强杀可能留置 `/tmp/run-e2e-1024.*`，按 INV-199 记名人工处置），不占用户桌面；`test:e2e` 自带 build，只跑 `app` project |
+| 专项：显式历史回归 | `node scripts/run-w2-isolation-e2e.mjs` … `node scripts/run-w8-isolation-e2e.mjs`（七旧入口）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计 |
+| 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
+
+开发模式（HMR）：`npm run dev`。
+
+真窗包装的边界：缺系统工具（xvfb-run/Xvfb/dbus-run-session/xauth）或私有目录
+创建失败=环境阻断，非零退出并写明缺什么，不回落宿主桌面；内层命令真实退出码
+与外层会话状态一起报告，两者都成功才算成功。`npm run verify`、Vitest、Windows
+不套此壳——verify 内含的 T1 专项对私有根路径有 67 字节 UTF-8 预算，外层再加一
+层 TMP 重定向会撞预算。
 
 ## 2. 领工单流程（弱模型）
 
@@ -52,7 +58,12 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
 ## 5. 排错
 
 - vitest 报 window 未定义：renderer store 测试须先 `vi.stubGlobal('window', { api: 桩 })` 再动态 import。
-- e2e 起不来：确认先 `npm run build`；e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
+- e2e 起不来：常规真窗入口=`bash scripts/run-e2e-1024.sh npm run test:e2e`
+  （`test:e2e` 自带 build，勿再手拼 `npm run build` 双构建；包装每轮新建私有
+  显示/总线/临时目录，正常退出路径结束即清理，SIGKILL 等强杀可能留置
+  `/tmp/run-e2e-1024.*`，按 INV-199 记名人工核对处置）。缺
+  xvfb-run/Xvfb/dbus-run-session/xauth 或私有目录创建失败=环境阻断，非零退出
+  并写明缺什么，不回落宿主桌面。e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
 - e2e 的 `SYNAPSE_USER_DATA` 是一次性 mkdtemp 目录，用例级不回收；跨轮自动清扫
   已退役（INV-199）：be57caef 时期「每轮 e2e 启动删 /tmp synapse-* 陈旧目录」的
   调用不再执行。24h/前缀纯函数与其合约测试原样保留于 tests/utils/e2e-userdata-sweep.ts

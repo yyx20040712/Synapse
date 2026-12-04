@@ -86,11 +86,21 @@ node scripts/local-state.mjs import synapse-local-state-*.tar.gz   # 应用进�
 ## 5. 基线核对（达到预期口径才算环境就绪）
 
 ```bash
-npm run verify               # 预期 exit 0（用例数随批次浮动，以实际输出为准）
-npm run build && npm run test:e2e   # 预期全量用例以实际输出为准（e2e 不含在 verify 里，须单独跑）
+npm run verify               # 预期 exit 0（用例数随批次浮动，以实际输出为准；e2e 不含在 verify 里，须单独跑）
+bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口：后台私有 1024×768 会话（Xvfb＋独立 D-Bus＋私有 XDG/TMP），不占用户桌面；预期全量用例以实际输出为准
 ```
 
 - verify 红：先看是否 Node 版本≠24（版本守卫在 quality 段）。
+- Linux 基线真窗只走上面的包装入口。不带包装的 `npm run test:e2e`（自带
+  build，只跑 `app`）会在宿主显示起窗、占用用户桌面，不作为本机顺序步骤。
+  无 Bash/Xvfb 的 Windows 本机可直接跑 `npm run test:e2e`；已有普通 `out/`
+  的 Windows CI 按工作流先 `npm run build` 再直接 `npx playwright test`
+  （产物已就绪不重复构建）。
+- 真窗包装前提：xvfb-run、Xvfb、dbus-run-session、xauth 在 PATH（Ubuntu 24.04
+  桌面机随系统包装于 /usr/bin）。缺失或私有目录创建失败时包装非零退出并写明
+  缺什么——环境阻断，不回落宿主桌面。`test:e2e` 已先 build，勿再手拼
+  `npm run build &&` 双构建；本机日常构建产物来自当前树，不借其他树的陈旧
+  `out/`。
 - 受保护面纪律：`tests/**`、`src/shared/**`、migrations、CI/lint/构建/测试
   配置的变更须在提交说明中显式申报理由（原 sha256 锁机制已退役，凭申报与
   diff 审查承载——AGENTS.md 测试纪律）。
