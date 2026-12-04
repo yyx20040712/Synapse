@@ -8,6 +8,7 @@
  * 主题节点与存活邻图。断言一律真实文本＋真实库回读。
  */
 import { test, expect, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import {
@@ -71,7 +72,7 @@ async function gotoLibrary(win: Page): Promise<void> {
 }
 
 test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 拒绝零复活、B 可撤', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_A, TITLE_A, `${PDF_KNOWN_TEXT} A`)
     await seedPaperPdf(u, PAPER_B, TITLE_B, `${PDF_KNOWN_TEXT} B`)
@@ -144,7 +145,7 @@ test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 
 })
 
 test('W7a 夹删旅程：主题节点随域灭＋存活邻图原样＋双播序＋新号旧 redo 拒绝', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_X, TITLE_X, `${PDF_KNOWN_TEXT} X`)
     await seedPaperPdf(u, PAPER_Y, TITLE_Y, `${PDF_KNOWN_TEXT} Y`)

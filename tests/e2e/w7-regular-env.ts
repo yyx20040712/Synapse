@@ -4,7 +4,7 @@
  * 一律真实文本＋真实库回读；零隔离桥负证（window.apiHistoryIsolation 恒缺席
  * ——无桥=零 evicted/scope-boundary 通道）。
  */
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -215,9 +215,4 @@ export async function regularRecoveryJourney(win: Page, userData: string): Promi
   }
   expect(existsSync(slotPath)).toBe(false)
   await expectNoIsolationBridge(win)
-}
-
-/** 常规 spec 统一启用守卫（显式 runner 标志——零标志=skip 非通过）。 */
-export function skipUnlessRegularE2E(): void {
-  test.skip(process.env.SYNAPSE_W7_REGULAR_E2E !== '1', 'W7 常规负向由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
 }

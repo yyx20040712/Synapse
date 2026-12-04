@@ -4,6 +4,7 @@
  * 隔离代际栈和无重复本地业务 push。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -65,7 +66,7 @@ async function topicStack(win: Page): Promise<{ version: number; past: number; f
 }
 
 test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', async () => {
-  test.skip(process.env.SYNAPSE_W2_ISOLATION_E2E !== '1', 'W2 隔离 e2e 由 node scripts/run-w2-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w2-isolation-'))
   // 首跳也走隔离根：避免常规 out 启动，同时让真实应用完成建库迁移。
   const migrationApp = await launchIsolation(userData)

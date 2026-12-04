@@ -7,6 +7,7 @@
  * 锚定）。常规 reader/off 负向在 w6-switch-gate-regular.spec.ts（同一轮常规产物）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -148,7 +149,7 @@ async function injectReaderFlushFailure(win: Page, paperId: string): Promise<voi
 }
 
 test('W6a 隔离档库页点异夹被拦：选中态未变+列表旧文本仍在+toast=W6a 文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 node scripts/run-w6-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -169,7 +170,7 @@ test('W6a 隔离档库页点异夹被拦：选中态未变+列表旧文本仍在
 })
 
 test('W6a 隔离档定稿后重点夹放行：结果行 success+列表真实刷新（F2——旧文本消失新文本出现）', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedTwoFolderPapers(u))
   try {
     await highlightOnce(win, TITLE)
@@ -193,7 +194,7 @@ test('W6a 隔离档定稿后重点夹放行：结果行 success+列表真实刷�
 })
 
 test('W6c 隔离档新建课题即切被拦：新课题卡仍在清单（不删）+toast 文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -211,7 +212,7 @@ test('W6c 隔离档新建课题即切被拦：新课题卡仍在清单（不删�
 })
 
 test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题（页面实字）', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -231,7 +232,7 @@ test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题
 })
 
 test('W6 busy 隔离档 flight 在途点夹：toast=「定稿进行中，请稍候」', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -261,7 +262,7 @@ test('W6 busy 隔离档 flight 在途点夹：toast=「定稿进行中，请稍�
 })
 
 test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案）', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -281,7 +282,7 @@ test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案）', async (
 })
 
 test('W6a 隔离档右键「在脉络图中打开」被拦：视图未切+列表未刷新+toast', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -301,7 +302,7 @@ test('W6a 隔离档右键「在脉络图中打开」被拦：视图未切+列表
 })
 
 test('W6a 隔离档「去文献库」被拦（图≠库 scope）：视图未切+回库页断言 scope/列表未变', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const OTHER_FOLDER = { id: 'w6-folder-b', name: 'W6 乙夹' }
   const { app, win } = await setupStage((u) =>
     seedPaperAndGraph(u, { nodeFolderId: '__main__', folders: [OTHER_FOLDER] })
@@ -347,7 +348,7 @@ test('W6a 隔离档「去文献库」被拦（图≠库 scope）：视图未切+
 })
 
 test('W6b 隔离档图页 picker 选异图被拦：当前图名不变+toast=W6b 文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
@@ -368,7 +369,7 @@ test('W6b 隔离档图页 picker 选异图被拦：当前图名不变+toast=W6b 
 })
 
 test('W6 隔离档恢复载入同图例：图显示+零拦截 toast（Q4——恢复段只做同图例）', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w6-iso-rec-'))
   const migrationApp = await launchIsolation(userData)
   const migrationWindow = await migrationApp.firstWindow()
@@ -415,7 +416,7 @@ test('W6 隔离档恢复载入同图例：图显示+零拦截 toast（Q4——�
 })
 
 test('W6c 裁决 13 隔离档全新空课题新建→切换直接放行（豁免路径，无 toast）', async () => {
-  test.skip(process.env.SYNAPSE_W6_ISOLATION_E2E !== '1', 'W6 隔离 e2e 由 runner 显式启用')
+  guardHistoryCase()
   // 全新 userData、零种子（空课题=W5 参与面五类全空 ∧ W1 两侧零单元）
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w6-iso-empty-'))
   const migrationApp = await launchIsolation(userData)

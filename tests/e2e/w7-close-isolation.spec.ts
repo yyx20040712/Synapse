@@ -7,6 +7,7 @@
  * 文本＋真实库回读＋隔离桥权威快照。
  */
 import { test, expect, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { annotationRowsOf, launchIsolation, seedPaperPdf, setupStage } from './w7-lifecycle-env'
 
@@ -64,7 +65,7 @@ async function undoPaper(win: Page, paperId: string): Promise<boolean> {
 }
 
 test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重开 A 旧撤不可用/新建可撤', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_A, TITLE_A, `${PDF_KNOWN_TEXT} A`)
     await seedPaperPdf(u, PAPER_B, TITLE_B, `${PDF_KNOWN_TEXT} B`)
@@ -117,7 +118,7 @@ test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重
 })
 
 test('W7d 独立重启例：同库新进程业务行在、history 空、旧代命令 stale', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_A, TITLE_A, `${PDF_KNOWN_TEXT} A`)
     await seedPaperPdf(u, PAPER_B, TITLE_B, `${PDF_KNOWN_TEXT} B`)

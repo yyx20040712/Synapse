@@ -6,6 +6,7 @@
  * 课题切换 reload）。断言一律真实文本。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -119,7 +120,7 @@ async function assertRegularNegativeFullChain(win: Page): Promise<void> {
 }
 
 test('W6 常规 reader 档真实窗口：三入口零门+原切换行为照常+零定稿文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_REGULAR_E2E !== '1', '常规窗口由 runner 第二阶段显式启用')
+  guardHistoryCase()
   const { app, win } = await setupRegular('reader')
   try {
     await assertRegularNegativeFullChain(win)
@@ -132,7 +133,7 @@ test('W6 常规 reader 档真实窗口：三入口零门+原切换行为照常+�
 })
 
 test('W6 常规 off 档真实窗口：三入口零门+原切换行为照常+零定稿文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_REGULAR_E2E !== '1', '常规窗口由 runner 第二阶段显式启用')
+  guardHistoryCase()
   const { app, win } = await setupRegular('off')
   try {
     await assertRegularNegativeFullChain(win)

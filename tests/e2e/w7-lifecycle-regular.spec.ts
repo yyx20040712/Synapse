@@ -6,12 +6,12 @@
  * 文本＋真实库回读。
  */
 import { test, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import {
   regularCloseJourney,
   regularDeleteJourney,
   regularRecoveryJourney,
-  setupRegular,
-  skipUnlessRegularE2E
+  setupRegular
 } from './w7-regular-env'
 
 async function runJourney(rollout: string, journey: (win: Page, userData: string) => Promise<void>): Promise<void> {
@@ -24,31 +24,31 @@ async function runJourney(rollout: string, journey: (win: Page, userData: string
 }
 
 test('W7a 常规 reader 档真删旅程：零隔离桥＋永久删除＋双播序＋幸存实字', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await runJourney('reader', regularDeleteJourney)
 })
 
 test('W7a 常规显式 off 档真删旅程：零隔离桥＋永久删除＋双播序＋幸存实字', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await runJourney('off', regularDeleteJourney)
 })
 
 test('W7d 常规 reader 档真关页旅程：取消/确认二选＋重开保留行＋零隔离桥', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await runJourney('reader', regularCloseJourney)
 })
 
 test('W7d 常规显式 off 档真关页旅程：取消/确认二选＋重开保留行＋零隔离桥', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await runJourney('off', regularCloseJourney)
 })
 
 test('W7c 常规 reader 档恢复旅程：先取消（F9）＋替换确认＋副本落库＋槽 release＋零隔离桥', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await runJourney('reader', regularRecoveryJourney)
 })
 
 test('W7c 常规显式 off 档恢复旅程：先取消（F9）＋替换确认＋副本落库＋槽 release＋零隔离桥', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await runJourney('off', regularRecoveryJourney)
 })

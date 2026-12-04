@@ -9,6 +9,7 @@
  * suite 级钩子，一切 mkdtemp/launch 只在守卫后经夹具执行。
  */
 import { test, expect, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { switchLineageGraph } from './e2e-env'
 import {
@@ -65,7 +66,7 @@ async function pickGraph(win: Page, name: string): Promise<void> {
 }
 
 test('W8 场景3 B→A 定稿切换链：W6b 拦→定稿清双侧→放行→A 实字→A 新项可撤', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, false) })
   try {
     await gotoLineage(win)
@@ -129,7 +130,7 @@ test('W8 场景3 B→A 定稿切换链：W6b 拦→定稿清双侧→放行→A 
 })
 
 test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker 仍拦', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, false) })
   try {
     await gotoLineage(win)
@@ -178,7 +179,7 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
 })
 
 test('W8 场景4 错图注入（undo 侧）：A 可见 B 顶，一次键判定拒绝零写零切图', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, true) })
   try {
     // 保持 A 可见（主图缺省），不调用 setFolder、不绕过 W6 正常导航
@@ -226,7 +227,7 @@ test('W8 场景4 错图注入（undo 侧）：A 可见 B 顶，一次键判定�
 })
 
 test('W8 场景4 对称 redo 侧：测试桥先撤 B 至 future 首，真实键拒绝零写零切图', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, true) })
   try {
     const nodeA = await gotoGraphCard(win, TITLE_A)
