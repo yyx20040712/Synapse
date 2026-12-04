@@ -38,7 +38,12 @@ import { totalG0SlotsCost, measureG0DirBytes, checkG0DiskGates } from '../utils/
 export default async function globalSetup(): Promise<void> {
   try {
     // playwright 运行 cwd=repo 根（npm run test:e2e 脚本链）——相对路径基准成立
-    await pruneRunDirs('test-results', PRUNE_KEEP)
+    // [F-EVCTX-02②/F-TESTSYS-01②批] cwd 入口契约：Playwright/npm 一律从仓根
+    // 执行——「相对 test-results」是本修剪、首败档（first-failure-reporter 的
+    // first-failure-latest）与轮摘要（round-summary-latest.json）的统一落点
+    // 契约；非仓根 cwd 的裸调不在承诺面。枚举非目录类降级经 console.warn 上报
+    //（ENOENT 静默=首跑常态），零删零抛语义不变。
+    await pruneRunDirs('test-results', PRUNE_KEEP, console.warn)
   } catch (err) {
     console.warn('[F-EVCTX-01] test-results run-* 修剪失败（不阻塞 e2e 运行）', err)
   }

@@ -20,16 +20,23 @@ import { join } from 'node:path'
 /** 保留 run 数（10——头注手算依据） */
 export const PRUNE_KEEP = 10
 
+/** 目录枚举降级警告出口（F-EVCTX-02②：ENOENT 静默=首跑前常态；其余枚举异常
+ *  零删零抛但必须上报——静默降级曾让「 pruning 面失效」不可观测，N5②/N6 在案） */
+export type PruneEnumWarn = (message: string, err: unknown) => void
+
 /** dir 下 run-* 目录按 mtime 降序保留前 keep 个、余者递归删除；非 run- 前缀
- *  条目/文件不动；目录不存在/空目录/不足 keep=零删零抛。stat 竞态失败条目
- *  跳过不删（宁留勿误删）；单条目 rm 失败上抛=调用方承接（globalSetup
- *  try/catch——清理故障禁阻塞 e2e） */
-export async function pruneRunDirs(dir: string, keep: number): Promise<void> {
+ *  条目/文件不动；目录不存在（ENOENT）静默、空目录/不足 keep=零删零抛；其余
+ *  枚举异常（ENOTDIR/EACCES 等）经 onWarn 上报后零删零抛（未传 onWarn 时退
+ *  console.warn）。stat 竞态失败条目跳过不删（宁留勿误删）；单条目 rm 失败
+ *  上抛=调用方承接（globalSetup try/catch——清理故障禁阻塞 e2e） */
+export async function pruneRunDirs(dir: string, keep: number, onWarn?: PruneEnumWarn): Promise<void> {
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
-  } catch {
-    return // 目录不存在等=零删零抛
+  } catch (err) {
+    if (isErrnoCode(err, 'ENOENT')) return // 目录不存在=首跑常态，静默零删零抛
+    reportEnumDegradation(dir, err, onWarn)
+    return
   }
   const withMtime: Array<{ name: string; mtimeMs: number }> = []
   for (const e of entries) {
@@ -46,4 +53,14 @@ export async function pruneRunDirs(dir: string, keep: number): Promise<void> {
   for (const victim of withMtime.slice(keep)) {
     await rm(join(dir, victim.name), { recursive: true, force: true })
   }
+}
+
+function isErrnoCode(err: unknown, code: string): boolean {
+  return typeof err === 'object' && err !== null && (err as NodeJS.ErrnoException).code === code
+}
+
+function reportEnumDegradation(dir: string, err: unknown, onWarn?: PruneEnumWarn): void {
+  const message = `[F-EVCTX-02] 目录枚举降级（零删零抛，不阻塞 e2e）：${dir}`
+  if (onWarn !== undefined) onWarn(message, err)
+  else console.warn(message, err)
 }
