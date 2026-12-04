@@ -154,12 +154,16 @@ export function judgeHistoryCell({
   roundSummary,
   scan,
   expectedLeafAbs,
-  caseAudit
+  caseAudit,
+  extraReasons
 }) {
   const reasons = []
   const failingTitles = []
   const runTitles = []
   const skipTitles = []
+  // 父层收口缺证（外部父轮摘要快照缺失/形状非法/轮号不符）——缺账如实追加，
+  // 不改变后续 passed/skipped 等既有判据
+  if (Array.isArray(extraReasons)) reasons.push(...extraReasons)
 
   // T2 轮判读（结构）与父层账本扫描
   if (roundSummary === null || roundSummary === undefined || roundSummary.complete !== true) {

@@ -102,9 +102,18 @@
   PW 输出叶=`test-results/run-<runId>-<组档>`。判据不写第二本账：所选文件均出
   现、本档按原业务断言 passed、反档守卫 skipped、T2 账本有真实 `outcome=ok`
   行、Linux 逐题 `t3-case-audit` 有自有 ok 行且尝试键与本轮账本双向一致；
-  缺报告/启用题全跳/缺证非零，首败保留组/档/标题/子码/证据路径。构建与 PW
-  子环境白名单重组（PATH/HOME＋Windows Path/SystemRoot），不回并父环境，只给
-  隔离 build 加 `SYNAPSE_BUILD_HISTORY_ISOLATION=1`。
+  缺报告/启用题全跳/缺证非零，首败保留组/档/标题/子码/证据路径。每格轮摘要
+  随格落盘（外部父轮完整摘要收口，成功与失败格都收口——失败格摘要缺证只追加
+  进诊断、不改子码透传）：reporter exit 摘要步把当次 RoundSummaryInput 编码后
+  原样快照到 `test-results/round-summary-input-latest.json`（Buffer 附件显式
+  标记为 base64 形态，父层读回恢复 Buffer——附件判读与子层直构同判），父层在
+  轮 end 后核对 runId、覆盖父层才知字段（子码/round-end 内码/本格轮目录）后
+  复用同一 buildRoundSummary 把完整摘要写进该格
+  `test-results/history-e2e/<runId>/<组档>/round-summary-latest.json`——快照缺
+  失/形状非法/轮号不符记 reason 不采用（不造假摘要）；PW 子环境预置
+  `PW_RUN_STAMP=<runId>-<组档>`（config:50 既有逃生门）供 stamp 对账。构建与
+  PW 子环境白名单重组（PATH/HOME＋Windows Path/SystemRoot），不回并父环境，
+  只给隔离 build 加 `SYNAPSE_BUILD_HISTORY_ISOLATION=1`。
 - e2e 启动统一走启动器 `tests/utils/e2e-launch.ts`（[F-TESTSYS-01 T2]）：常规档
   与隔离/常规负向各私有档共用同一生命周期策略——launch 无句柄段 30s 到界直抛
   （迟到实例恰补杀一次，不重试；平台默认 180s 握手后备在位，其迟到拒绝写

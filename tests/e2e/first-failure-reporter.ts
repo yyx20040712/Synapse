@@ -18,21 +18,23 @@
  * global-setup.ts prune 段注释）。
  */
 import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestResult } from '@playwright/test/reporter'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  ROUND_ATTACHMENT_CAP_BYTES, createFirstFailureSession, isUnexpectedResult,
+  ROUND_ATTACHMENT_CAP_BYTES, createFirstFailureSession, encodeForSnapshot, isUnexpectedResult,
   type FirstFailureSession, type ObservedErrorEntry, type ObservedStep, type ObservedTestEnd
 } from '../utils/e2e-first-failure'
 import {
   buildRoundSummary, caseKeyOfParts, writeRoundSummaryFileSync,
-  type RoundSummary
+  type RoundSummary, type RoundSummaryInput
 } from '../utils/e2e-round-summary'
 import { LAUNCH_LOG_DIR_ENV, LAUNCH_RUN_ID_ENV, ROUND_END_FILE } from '../utils/e2e-launch-log.mjs'
 
 /** 轮记录文件名取自单源常量（global-setup 同源）；落点=仓根相对路径 */
 const RESULTS_DIR = 'test-results'
 const ROUND_SUMMARY_FILE = 'round-summary-latest.json'
+/** ③-B 追加切片：RoundSummaryInput 原样快照（外部父轮收口的活观测输入） */
+const ROUND_SUMMARY_INPUT_FILE = 'round-summary-input-latest.json'
 
 /** project 名=TestCase 沿 parent 链上行到 project 套件取其 project().name */
 function projectNameOf(test: TestCase): string {
@@ -128,32 +130,47 @@ export class FirstFailureReporter implements Reporter {
   }
 
   /** exit 同步摘要步：owner 钩子（globalSetup 先登记）已写好 end 后才运行；
-   *  全部异常降级为 console.warn——缺摘要本身即验收失败，不造假摘要 */
+   *  全部异常降级为 console.warn——缺摘要本身即验收失败，不造假摘要。
+   *  ③-B 追加：同一输入原样落 round-summary-input-latest.json（活观测快照）——
+   *  外部父轮（历史 e2e 串行入口）在轮 end 后读它、核 runId、覆盖父层才知字段
+   *  （cliExitCode/roundEndExitCode/launchDir），复用同一 buildRoundSummary 在
+   *  格证据目录收口完整摘要；子进程此刻无内码、父层 round-end 未写——快照的
+   *  cliExitCode/roundEndExitCode 恒 null（由父层覆盖，不在此猜值）。写失败只
+   *  warn 不抛（与既有纪律一致；父层收口对缺失记 reason 不造假摘要）。 */
   private writeSummaryAtExit(exitCode: number | null): void {
-    if (!this.sawTestEnd) return // --list：无执行积累，不发布执行摘要
+    if (!this.sawTestEnd) return // --list：无执行积累，不发布执行摘要、不写快照
+    const session = this.session
+    const input: RoundSummaryInput = {
+      sawTestEnd: this.sawTestEnd,
+      runId: this.runId,
+      platform: process.platform,
+      pwRunStamp: this.pwRunStamp,
+      groups: this.group === null ? [] : [this.group],
+      cliStatus: this.cliStatus,
+      cliExitCode: exitCode,
+      roundEndExitCode: this.readRoundEndExitCode(),
+      records: this.records,
+      collectedCaseKeys: this.collectedCaseKeys,
+      launchDir: this.launchDir,
+      firstFailures: {
+        expected: session === null ? 0 : session.unexpectedCount(),
+        archived: session === null ? 0 : session.archivedCount(),
+        attachmentBytes: session === null ? 0 : session.attachmentBytes(),
+        capBytes: ROUND_ATTACHMENT_CAP_BYTES,
+        archivePath: session === null ? null : session.manifestPath(),
+        archiveErrors: session === null ? [] : [...session.archiveErrors()]
+      }
+    }
     try {
-      const session = this.session
-      const summary: RoundSummary | null = buildRoundSummary({
-        sawTestEnd: this.sawTestEnd,
-        runId: this.runId,
-        platform: process.platform,
-        pwRunStamp: this.pwRunStamp,
-        groups: this.group === null ? [] : [this.group],
-        cliStatus: this.cliStatus,
-        cliExitCode: exitCode,
-        roundEndExitCode: this.readRoundEndExitCode(),
-        records: this.records,
-        collectedCaseKeys: this.collectedCaseKeys,
-        launchDir: this.launchDir,
-        firstFailures: {
-          expected: session === null ? 0 : session.unexpectedCount(),
-          archived: session === null ? 0 : session.archivedCount(),
-          attachmentBytes: session === null ? 0 : session.attachmentBytes(),
-          capBytes: ROUND_ATTACHMENT_CAP_BYTES,
-          archivePath: session === null ? null : session.manifestPath(),
-          archiveErrors: session === null ? [] : [...session.archiveErrors()]
-        }
-      })
+      // 快照编码落盘点（与 runner-core 读回点 decodeFromSnapshot 成对）：Buffer
+      // 附件显式标记为 base64 形态——父层读回恢复 Buffer 后 recordDigest 与子
+      // 层直构同判（相同 body 幂等/不同 body 冲突）。
+      writeFileSync(join(RESULTS_DIR, ROUND_SUMMARY_INPUT_FILE), `${JSON.stringify(encodeForSnapshot(input), null, 2)}\n`)
+    } catch (err) {
+      console.warn('[first-failure] 轮摘要输入快照写盘失败（父层收口缺账如实；不改退出码）', err)
+    }
+    try {
+      const summary: RoundSummary | null = buildRoundSummary(input)
       if (summary === null) return
       writeRoundSummaryFileSync(join(RESULTS_DIR, ROUND_SUMMARY_FILE), summary)
     } catch (err) {

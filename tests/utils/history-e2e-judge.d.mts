@@ -13,6 +13,8 @@ export interface HistoryE2EJudgeInput {
   scan: unknown
   expectedLeafAbs: string
   caseAudit: boolean
+  /** 父层收口缺证追加面（外部父轮摘要快照缺失/形状非法/轮号不符——如实记 reason） */
+  extraReasons?: string[] | null
 }
 
 export interface HistoryE2EJudgeVerdict {

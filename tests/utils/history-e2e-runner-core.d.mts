@@ -58,6 +58,8 @@ export interface HistoryE2ERunnerDeps {
   makeRunId?(): string
   summarizeRound?(dir: string, expectedRunId?: string | null): unknown
   scanLedger?(attemptsPath: string, expectedRunId?: string | null): unknown
+  /** 格摘要落盘缝（默认=node fs 直写；测试注入假面） */
+  writeRoundSummaryFileSync?(path: string, summary: unknown): void
 }
 
 export function planCells(groupArg: string, specs?: unknown[]): HistoryE2ECellPlan[]

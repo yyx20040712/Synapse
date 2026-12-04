@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  ROUND_ATTACHMENT_CAP_BYTES, caseHash, createFirstFailureSession, extractErrorText,
-  firstFailureArchiveKey, isUnexpectedResult, lastStageOf,
+  ROUND_ATTACHMENT_CAP_BYTES, caseHash, createFirstFailureSession, decodeFromSnapshot,
+  encodeForSnapshot, extractErrorText, firstFailureArchiveKey, isUnexpectedResult, lastStageOf,
   type FirstFailureCaseRecord, type FirstFailureManifest, type ObservedTestEnd
 } from '../utils/e2e-first-failure'
 import {
@@ -286,6 +286,44 @@ describe('F-TESTSYS-01② 首败存档与轮小摘要（规划 §6.3 用例照�
     expect(summary?.cases.notRunOrMissingEvidence).toBe(1)
     expect(summary?.evidence.complete).toBe(false)
     expect(summary?.evidence.reasons.join('')).toContain('不同状态或正文')
+  })
+
+  // ── ③-B 快照往返（补切片复审 finding 1）：附件 body 可为 Buffer——reporter
+  // 落盘点显式编码、runner-core 读回点成对恢复（不进 e2e-round-summary 纯函数）；
+  // 往返后 recordDigest 必须与子层直构同判：相同 Buffer 幂等去重、不同 Buffer
+  // 冲突归类。两路径断言同结果（父层 end 后复用同一纯摘要函数的无损要求）。 ──
+  it('Buffer 附件经快照往返后相同 body 去重幂等——子层直构与快照往返双路径同结果', () => {
+    const buildRecords = () => [
+      rec({ testId: 'buf-dup', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('same-audit-bytes') }] }),
+      rec({ testId: 'buf-dup', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('same-audit-bytes') }] })
+    ]
+    const direct = buildRoundSummary(summaryInput({ records: buildRecords() }))
+    const roundTripped = decodeFromSnapshot(JSON.parse(JSON.stringify(encodeForSnapshot(summaryInput({ records: buildRecords() })))))
+    const viaSnapshot = buildRoundSummary(roundTripped as RoundSummaryInput)
+    for (const summary of [direct, viaSnapshot]) {
+      expect(summary?.cases.firstPass).toBe(1)
+      expect(summary?.framework.resultRecords).toBe(1)
+      expect(summary?.cases.notRunOrMissingEvidence).toBe(0)
+      // 幂等判据=零冲突原因（夹具 launchDir=null 自带轮目录缺失 reason，
+      // evidence.complete 不作为幂等面）
+      expect(summary?.evidence.reasons.join('')).not.toContain('不同状态或正文')
+    }
+    expect(JSON.stringify(viaSnapshot)).toEqual(JSON.stringify(direct))
+  })
+
+  it('Buffer 附件经快照往返后不同 body 按冲突归类——子层直构与快照往返双路径同结果', () => {
+    const buildRecords = () => [
+      rec({ testId: 'buf-cc', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('payload-A') }] }),
+      rec({ testId: 'buf-cc', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('payload-B') }] })
+    ]
+    const direct = buildRoundSummary(summaryInput({ records: buildRecords() }))
+    const roundTripped = decodeFromSnapshot(JSON.parse(JSON.stringify(encodeForSnapshot(summaryInput({ records: buildRecords() })))))
+    const viaSnapshot = buildRoundSummary(roundTripped as RoundSummaryInput)
+    for (const summary of [direct, viaSnapshot]) {
+      expect(summary?.cases.notRunOrMissingEvidence).toBe(1)
+      expect(summary?.evidence.complete).toBe(false)
+      expect(summary?.evidence.reasons.join('')).toContain('不同状态或正文')
+    }
   })
 
   it('首次通过、复跑通过、最终失败、未跑缺证分别归类，expected 和 skipped 独立计数', () => {

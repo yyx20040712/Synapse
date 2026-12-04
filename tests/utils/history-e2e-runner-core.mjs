@@ -32,6 +32,8 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beginLaunchRound, LAUNCH_LOG_DIR_ENV, LAUNCH_RUN_ID_ENV, scanLedgerLaunches, summarizeRound } from './e2e-launch-log.mjs'
+import { buildRoundSummary, writeRoundSummaryFileSync } from './e2e-round-summary.ts'
+import { decodeFromSnapshot } from './e2e-first-failure.ts'
 import { judgeHistoryCell } from './history-e2e-judge.mjs'
 import { SYNAPSE_HISTORY_E2E_CELL, SYNAPSE_HISTORY_E2E_RUN_ID } from './history-e2e-case.ts'
 import { HISTORY_E2E_SPECS } from './history-e2e-manifest.ts'
@@ -89,9 +91,76 @@ function readTextSafe(fs, path) {
   }
 }
 
+/** round-end.json 的 exitCode（父层在 endRound extra 里写入；缺/非法=null 缺证） */
+function readRoundEndExitCode(fs, roundDir) {
+  const raw = readTextSafe(fs, join(roundDir, 'round-end.json'))
+  if (raw === null) return null
+  try {
+    const end = JSON.parse(raw)
+    return typeof end?.exitCode === 'number' ? end.exitCode : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 外部父轮完整摘要收口（②工单点名交③的收口面）：reporter exit 摘要步已把该次
+ * RoundSummaryInput 原样落 `test-results/round-summary-input-latest.json`（活
+ * 观测，不经 pw.json 有损重建）；但该步在子 CLI 进程退出时执行——彼时父层尚未
+ * 写 round-end.json，子侧摘要的 T2 数恒为 null。本函数在每格 endRound＋账本
+ * 扫描之后、子码早退与 judge 之前运行（成功/失败格都收口——总规「成功和失败
+ * 各留一份小摘要」）：读快照→核 runId（不一致不采用、记 reason 不猜）→
+ * 覆盖父层才知字段（cliExitCode=子码、roundEndExitCode=round-end.json 的
+ * exitCode、launchDir=本格执行轮目录）→复用同一 buildRoundSummary 把完整摘要
+ * 经 writeRoundSummaryFileSync 写进该格证据目录。快照缺失/形状非法/轮号不符→
+ * 无摘要＋reason（缺账如实，不造假摘要；不改变 passed/skipped 等既有判据）。
+ */
+function collectParentRoundSummary({ fs, writeSummary, repoRoot, evidenceDir, round, childStatus, notes }) {
+  const snapshotPath = join(repoRoot, 'test-results', 'round-summary-input-latest.json')
+  const raw = readTextSafe(fs, snapshotPath)
+  if (raw === null) {
+    notes.push(`round-summary-input 快照缺失（reporter exit 摘要步未落盘——缺账如实）：${snapshotPath}`)
+    return
+  }
+  let snapshot
+  try {
+    // 快照解码读回点（与 reporter 落盘点 encodeForSnapshot 成对）：标记形态恢复
+    // Buffer——recordDigest 对其判读与子层直构同判（相同 body 幂等/不同 body 冲突）
+    snapshot = decodeFromSnapshot(JSON.parse(raw))
+  } catch {
+    snapshot = null
+  }
+  const shapeOk =
+    snapshot !== null && typeof snapshot === 'object' &&
+    typeof snapshot.sawTestEnd === 'boolean' &&
+    Array.isArray(snapshot.records) &&
+    Array.isArray(snapshot.collectedCaseKeys)
+  if (!shapeOk) {
+    notes.push(`round-summary-input 快照形状非法（不采用、不猜）：${snapshotPath}`)
+    return
+  }
+  if (snapshot.runId !== round.runId()) {
+    notes.push(`round-summary-input 快照 runId 与本格轮不符（不采用、不猜）：${String(snapshot.runId)} ≠ ${round.runId()}`)
+    return
+  }
+  snapshot.cliExitCode = childStatus
+  snapshot.roundEndExitCode = readRoundEndExitCode(fs, round.dir)
+  snapshot.launchDir = round.dir
+  try {
+    const summary = buildRoundSummary(snapshot)
+    if (summary === null) {
+      notes.push('buildRoundSummary 返回 null（sawTestEnd=false——快照与门不符，不造假摘要）')
+      return
+    }
+    writeSummary(join(evidenceDir, 'round-summary-latest.json'), summary)
+  } catch (err) {
+    notes.push(`round-summary 构建/落盘失败：${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 /** 逐格执行＋判读（子码非零保留原值；判据红 code=10）。 */
 async function runCell(ctx) {
-  const { cell, runId, repoRoot, env, platform, fs, spawn, roundFactory, summarize, scanLedger, specFiles } = ctx
+  const { cell, runId, repoRoot, env, platform, fs, spawn, roundFactory, summarize, scanLedger, writeSummary, specFiles } = ctx
   const [group, phase] = cell.split(':')
   const evidenceDir = join(repoRoot, 'test-results', 'history-e2e', runId, `${group}-${phase}`)
   const leafAbs = join(repoRoot, 'test-results', `run-${runId}-${group}-${phase}`)
@@ -111,6 +180,9 @@ async function runCell(ctx) {
     [SYNAPSE_HISTORY_E2E_RUN_ID]: runId,
     [LAUNCH_LOG_DIR_ENV]: round.dir,
     [LAUNCH_RUN_ID_ENV]: round.runId(),
+    // PW_RUN_STAMP 逃生门（playwright.config.ts:50 每进程求值点）预置父层已知
+    // 值——reporter 的 pwRunStamp 可与父层对账（--output 叶目录仍由 CLI 覆盖）
+    PW_RUN_STAMP: `${runId}-${group}-${phase}`,
     PLAYWRIGHT_JSON_OUTPUT_FILE: pwJsonPath
   })
   const pwArgs = ['test', ...specFiles, '--project=app', '--output', leafAbs, '--reporter', `list,${FIRST_FAILURE_REPORTER},json`]
@@ -122,6 +194,8 @@ async function runCell(ctx) {
   const childStatus = typeof r.status === 'number' ? r.status : null
   try {
     round.endRound(childStatus === 0 ? 'ok' : `exit-${childStatus ?? `signal-${String(r.signal)}`}`, {
+      // exitCode 供父层收口读 roundEndExitCode（与子码核对 roundEndExitCodeMatches）
+      exitCode: childStatus,
       launchEvidence: scanLedger(round.attemptsPath, round.runId())
     })
   } catch {
@@ -137,12 +211,20 @@ async function runCell(ctx) {
   } catch {
     // 子码落盘失败不阻塞判读（pw.json 与轮记录仍是判据主面）
   }
+  // 外部父轮完整摘要收口（judge 与子码早退之前——成功/失败格都要随格留摘要；
+  // 总规「成功和失败各留一份小摘要」）：缺账 reason 在失败路径追加进诊断、在
+  // 成功路径进 judge reasons——只追加自己的缺证面，不改子码透传与既有判据
+  const summaryNotes = []
+  collectParentRoundSummary({ fs, writeSummary, repoRoot, evidenceDir, round, childStatus, notes: summaryNotes })
   if (childStatus !== 0) {
     return {
       ok: false,
       code: childStatus ?? 1,
       childStatus,
-      reasons: [`playwright test（${cell}）子码 ${childStatus ?? `signal-${String(r.signal)}`}——子码保留原值，不盖 0`],
+      reasons: [
+        `playwright test（${cell}）子码 ${childStatus ?? `signal-${String(r.signal)}`}——子码保留原值，不盖 0`,
+        ...summaryNotes
+      ],
       attemptsPath: round.attemptsPath,
       ...failBase
     }
@@ -172,7 +254,6 @@ async function runCell(ctx) {
   })()
   const ledgerRaw = readTextSafe(fs, round.attemptsPath)
   const verdict = judgeHistoryCell({
-    cell,
     activeCell: cell,
     specFiles,
     report,
@@ -181,7 +262,8 @@ async function runCell(ctx) {
     roundSummary,
     scan,
     expectedLeafAbs: leafAbs,
-    caseAudit: platform === 'linux'
+    caseAudit: platform === 'linux',
+    extraReasons: summaryNotes
   })
   if (!verdict.ok) {
     return {
@@ -215,6 +297,7 @@ export async function runHistoryE2E({
   const makeRunId = deps.makeRunId ?? (() => randomUUID())
   const summarize = deps.summarizeRound ?? summarizeRound
   const scanLedger = deps.scanLedger ?? scanLedgerLaunches
+  const writeSummary = deps.writeRoundSummaryFileSync ?? writeRoundSummaryFileSync
   const buildRoot = join(repoRoot, '.e2e-history-builds')
   let cells
   try {
@@ -307,6 +390,7 @@ export async function runHistoryE2E({
       roundFactory,
       summarize,
       scanLedger,
+      writeSummary,
       buildRoot
     })
     results.push({ cell: outcome.cell, ok: outcome.ok, titles: outcome.titles ?? null, evidenceDir: outcome.evidenceDir ?? null })

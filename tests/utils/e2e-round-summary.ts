@@ -29,7 +29,8 @@ import {
 import {
   ROUND_ATTACHMENT_CAP_BYTES, isUnexpectedResult, pickErrorFields,
   type ObservedTestEnd
-} from './e2e-first-failure'
+  // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+} from './e2e-first-failure.ts'
 
 /** 摘要四分类＋显式补充（expected/skipped 防止把预期失败或跳过冒称首过） */
 export type CaseClassification = 'firstPass' | 'retryPass' | 'failed' | 'notRunOrMissingEvidence' | 'expected' | 'skipped'

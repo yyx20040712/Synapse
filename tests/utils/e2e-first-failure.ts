@@ -35,6 +35,50 @@ import { join } from 'node:path'
  *  头寸；样本是下界非总体估计，超限必须显式降档登记（规划 §1.2/§10.4） */
 export const ROUND_ATTACHMENT_CAP_BYTES = 262144
 
+// ── ③-B 快照往返编码恢复对（补切片复审 finding 1）──
+// 附件 body 可为 Buffer（ObservedAttachment）：RoundSummaryInput 原样
+// JSON.stringify 会把 Buffer 变成 {type:'Buffer',data:[…]} 普通对象，父层读回
+// 后 recordDigest 对其 createHash.update 抛 TypeError——违反「父层 end 后复用
+// 同一纯摘要函数」的无损要求。本对函数只在两个落点使用：reporter 落盘点
+// （encode→stringify）与 runner-core 读回点（parse→decode）；不进
+// e2e-round-summary 纯函数（其对 Buffer 直构输入的判读不变）。
+const SNAPSHOT_BUFFER_TAG = '__synapse_snapshot_buffer__'
+
+/** JSON 落盘前的深变换：Buffer/Uint8Array → 显式标记形态（base64）；数组与
+ *  普通对象递归，其余值原样。 */
+export function encodeForSnapshot(value: unknown): unknown {
+  if (Buffer.isBuffer(value)) {
+    return { [SNAPSHOT_BUFFER_TAG]: true, encoding: 'base64', data: value.toString('base64') }
+  }
+  if (Array.isArray(value)) return value.map((item) => encodeForSnapshot(item))
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = encodeForSnapshot(item)
+    }
+    return out
+  }
+  return value
+}
+
+/** JSON 读回后的深变换：标记形态（tag 恒真＋encoding=base64＋data 字符串三者
+ *  齐备才恢复，普通对象不受影响）→ Buffer；数组与普通对象递归，其余原样。 */
+export function decodeFromSnapshot(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => decodeFromSnapshot(item))
+  if (value !== null && typeof value === 'object') {
+    const rec = value as Record<string, unknown>
+    if (rec[SNAPSHOT_BUFFER_TAG] === true && rec.encoding === 'base64' && typeof rec.data === 'string') {
+      return Buffer.from(rec.data, 'base64')
+    }
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(rec)) {
+      out[key] = decodeFromSnapshot(item)
+    }
+    return out
+  }
+  return value
+}
+
 export type ErrorTextState = 'ok' | 'not-applicable-unexpected-pass' | 'missing-error-evidence'
 export type PageSnapshotState = 'present' | 'absent' | 'unknown'
 export type AttachmentDisposition = 'saved' | 'skipped-policy' | 'omitted-round-cap' | 'lost'
