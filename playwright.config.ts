@@ -33,7 +33,12 @@ export default defineConfig({
     actionTimeout: 60_000,
     trace: 'on-first-retry'
   },
-  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }], ['list']] : 'list',
+  // [F-TESTSYS-01 ②批 2026-12-04] 追加首败/轮摘要 reporter（INV-200：首败在
+  //  onTestEnd 落到 run-* 修剪面之外、摘要迟于 owner end、归档不改退出码；
+  //  --list 不发布执行摘要）。本地 list＋薄壳；CI 保留 github/html/list 追加同一薄壳
+  reporter: process.env.CI
+    ? [['github'], ['html', { open: 'never' }], ['list'], ['./tests/e2e/first-failure-reporter.ts']]
+    : [['list'], ['./tests/e2e/first-failure-reporter.ts']],
   // CI runner 无 GPU 软渲染慢（run 37095072186 实证 120 处 30s action 超时）：
   // action 30→60s、用例 60→90s 保证慢 action 后仍有断言余量；本地不受影响
   timeout: 90_000,

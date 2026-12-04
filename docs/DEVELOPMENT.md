@@ -2,17 +2,23 @@
 
 面向两类读者：人类作者 与 领工单的 AI。AI 请先读 `AGENTS.md`。
 
-## 1. 日常命令
+## 1. 日常命令（按场景选入口）
 
-```bash
-npm run verify        # 提交前必跑：quality + tickets + lint + typecheck + test + build（与 CI 同口径）
-npm run dev           # 开发模式（HMR）
-npm run test          # vitest（单测/契约/安全）
-npm run build         # electron-vite build（产物 out/）
-npm run test:e2e      # Playwright（先 build）
-npm run dist          # 打包 NSIS 安装包（镜像 env→build→electron-builder，产物 dist/）
-npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断言→静默卸载（先 dist）
-```
+| 场景 | 入口 | 判据与边界 |
+| --- | --- | --- |
+| 定向测试：改纯逻辑、IPC 契约、安全策略、repo/service、组件交互 | `npm test -- <实际测试文件路径...>`；类型另跑 `npm run typecheck` | 核对文件、用例名与执行数（路径拼错会零执行假绿）。契约=`tests/contracts/`；安全=`tests/security/`；真实 SQLite 事务=`tests/unit/services/folders-delete-domain.test.ts`；组件交互在 jsdom 测用户可读状态（如 `tests/unit/renderer/split-pane.test.tsx`） |
+| 提交前 | `npm run verify` | quality → tickets → lint → typecheck → Vitest → build 六段，看最后退出码；verify 不含真窗、覆盖率、依赖审计 |
+| 常规真窗：改跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | Linux 后台私有 1024×768 会话（每轮新建 Xvfb＋独立 D-Bus＋私有 XDG/TMP；正常退出路径结束即清理，SIGKILL 等强杀可能留置 `/tmp/run-e2e-1024.*`，按 INV-199 记名人工处置），不占用户桌面；`test:e2e` 自带 build，只跑 `app` project；跑后查 `test-results/round-summary-latest.json`（轮小摘要）与 `test-results/first-failure-latest/`（首败档——下一有首败轮替换，见 §5「查首败与重试」） |
+| 专项：显式历史回归 | `node scripts/run-w2-isolation-e2e.mjs` … `node scripts/run-w8-isolation-e2e.mjs`（七旧入口）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计 |
+| 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
+
+开发模式（HMR）：`npm run dev`。
+
+真窗包装的边界：缺系统工具（xvfb-run/Xvfb/dbus-run-session/xauth）或私有目录
+创建失败=环境阻断，非零退出并写明缺什么，不回落宿主桌面；内层命令真实退出码
+与外层会话状态一起报告，两者都成功才算成功。`npm run verify`、Vitest、Windows
+不套此壳——verify 内含的 T1 专项对私有根路径有 67 字节 UTF-8 预算，外层再加一
+层 TMP 重定向会撞预算。
 
 ## 2. 领工单流程（弱模型）
 
@@ -52,7 +58,12 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
 ## 5. 排错
 
 - vitest 报 window 未定义：renderer store 测试须先 `vi.stubGlobal('window', { api: 桩 })` 再动态 import。
-- e2e 起不来：确认先 `npm run build`；e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
+- e2e 起不来：常规真窗入口=`bash scripts/run-e2e-1024.sh npm run test:e2e`
+  （`test:e2e` 自带 build，勿再手拼 `npm run build` 双构建；包装每轮新建私有
+  显示/总线/临时目录，正常退出路径结束即清理，SIGKILL 等强杀可能留置
+  `/tmp/run-e2e-1024.*`，按 INV-199 记名人工核对处置）。缺
+  xvfb-run/Xvfb/dbus-run-session/xauth 或私有目录创建失败=环境阻断，非零退出
+  并写明缺什么，不回落宿主桌面。e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
 - e2e 的 `SYNAPSE_USER_DATA` 是一次性 mkdtemp 目录，用例级不回收；跨轮自动清扫
   已退役（INV-199）：be57caef 时期「每轮 e2e 启动删 /tmp synapse-* 陈旧目录」的
   调用不再执行。24h/前缀纯函数与其合约测试原样保留于 tests/utils/e2e-userdata-sweep.ts
@@ -124,6 +135,36 @@ npm run smoke:installer # 安装包冒烟：静默装→沙箱启动→存活断
   孤立 outcome、重复键一律拒绝；追加走 O_APPEND 无 O_CREAT——账本不存在即
   报错，不静默重建），才可判读；不完整永不报 attempts 数（null——缺证不能当
   0）。目录名带 `run-` 前缀，随既有 test-results 修剪保号。
+- 查首败与重试（F-TESTSYS-01 ②批，2026-12-04；INV-200）：真实执行轮（默认
+  入口与 wave2 专用诊断配置共用同一 reporter 薄壳）结束时落两份产物——
+  `test-results/first-failure-latest/`（首败档）与
+  `test-results/round-summary-latest.json`（轮小摘要，schema
+  `synapse-e2e-round-summary/1`）。用法：
+  1. 从 `first-failure-latest/manifest.json` 的 runId/platform/group/test/retry
+     找 case（目录名=完整存档键 SHA-256，仅路径安全；可读身份在 case.json），
+     先读 `error.txt`/`errors.json`（PW 原始 message/stack/value——无窗 thrown
+     value 无 message 时仍保留 value，不从 HTML 报告反取），再读
+     `attachments/`（白名单=error-context、`text/*`、`application/json`；
+     trace/zip、视频、PDF 等不收集）。
+  2. `case.json` 的 `lastStage` 是 Playwright 最后一个带错误的 steps 标题路径
+     （不从错误词猜阶段）；`pageSnapshot=absent` 只表示没有页面快照证据，
+     不抹掉错误正文；error-context 读取失败或超限略过时为 `unknown`。
+  3. 摘要 `cases` 四分类：firstPass=首次即过；retryPass=首败后框架重试绿
+     （首败档仍在，绝不改写为 firstPass）；failed=最终未过；
+     notRunOrMissingEvidence=收集到但无 result／同键记录冲突／身份不全——
+     缺证不得报验收通过。expected（预期失败）与 skipped 独立计数。
+  4. T2 数字：`launch.attempts`／`launch.firstWindowRetries` 来自启动轮账本
+     （(runId,launchId,attempt) 去重；firstWindowRetries 只数结构化
+     `firstwindow-timeout-retry`，与 PW 的 `framework.retryAttempts` 独立、
+     永不相加）。`launch.complete=false` 或值为 `null` 是缺证不是 0；外部父轮
+     （W5/W8 runner 包裹）的子 CLI 摘要因 end 归父层而为 null，父层原摘要仍是
+     T2 依据。
+  5. latest 语义：无首败的轮保留旧档（摘要首败指针为 null，旧档不被引用为本
+     轮证据）；下一有首败轮整体替换 latest——重要验收必须在替换前把
+     `first-failure-latest/` 与当轮摘要复制到仓外档案；工作树不建逐轮副本库。
+  6. 归档失败记入摘要 `firstFailures.archiveErrors` 与 `evidence.reasons`；
+     摘要缺失本身即验收失败。CI 上传口径未改（失败轮按既有规则上传
+     `test-results/` 时新产物随目录在列；成功轮上传/取回属总规④，未接线）。
 - 手动调试主进程（裸启产物，绕过统一启动器）：启用条件=手动诊断产品主进程自身
   （dev 模式之外复现启动链问题）；e2e 一律不经此路径。安全启动条件必须全部满足：
   后台虚拟显示（不占用户桌面）、独立 D-Bus 会话、**私有的早期 profile**——
