@@ -11,6 +11,7 @@
  * 不传 deps）。
  */
 import { describe, expect, it } from 'vitest'
+import { win32 as winPath } from 'node:path'
 import { runHistoryE2E } from '../../utils/history-e2e-runner-core.mjs'
 import { judgeHistoryCell } from '../../utils/history-e2e-judge.mjs'
 
@@ -609,6 +610,119 @@ describe('history-e2e-runner 四条负控', () => {
       roundSummary: ROUND_SUMMARY_OK,
       scan: SCAN_OK,
       expectedLeafAbs: leaf,
+      caseAudit: true
+    })
+    expect(result.ok).toBe(false)
+    expect(result.reasons.some((r) => r.includes('outputDir'))).toBe(true)
+  })
+
+  // [④C §4.1 2026-12-05] Windows 同叶分隔符别例族——③既有修复（a0088956 judge
+  // 双侧反斜杠→正斜杠归一）的后补表征测试，非自然「修前红→修后绿」；③红证引
+  // PR #6 CI 二跑实测记录（Windows 上 PW 把 config outputDir 报告为正斜杠、
+  // 本侧 win32 join 请求为反斜杠——原字符串比较把同叶误判「不符」）。红证另以
+  // 文件备份法变异 judge（比较回退为原字符串等值）复取：同叶别例红、负控保持
+  // 红，还原后同测全绿（备份即删、diff 确认为空）——留档仓外档案区。
+  it('judge Windows 同叶别例：win32 join 请求（反斜杠）↔ PW 报告（正斜杠）应判同', () => {
+    // Linux 上构造两形态：请求叶＝path.win32.join（runner-core 原生 join 产物形态），
+    // 报告 outputDir＝正斜杠（PW toPosixPath 报告形态）
+    const leafAbs = winPath.join('D:', 'repo', 'test-results', `run-${RUN_ID}-w5-isolation`)
+    const reportLeaf = `D:/repo/test-results/run-${RUN_ID}-w5-isolation`
+    expect(leafAbs.split('\\').length).toBeGreaterThan(1) // 前置：确为反斜杠形态
+    const result = judgeHistoryCell({
+      activeCell: 'w5:isolation',
+      specFiles: [W5_SPEC],
+      report: reportOf(reportLeaf, 'isolation'),
+      ledgerRaw: ledgerRawOf('isolation', true),
+      roundRunId: LEDGER_RUN,
+      roundSummary: ROUND_SUMMARY_OK,
+      scan: SCAN_OK,
+      expectedLeafAbs: leafAbs,
+      caseAudit: true
+    })
+    expect(result.ok, JSON.stringify(result.reasons)).toBe(true)
+  })
+
+  it('judge Windows 路径负控：错盘（D: 报告 ↔ E: 请求）仍红', () => {
+    const result = judgeHistoryCell({
+      activeCell: 'w5:isolation',
+      specFiles: [W5_SPEC],
+      report: reportOf(`D:/repo/test-results/run-${RUN_ID}-w5-isolation`, 'isolation'),
+      ledgerRaw: ledgerRawOf('isolation', true),
+      roundRunId: LEDGER_RUN,
+      roundSummary: ROUND_SUMMARY_OK,
+      scan: SCAN_OK,
+      expectedLeafAbs: winPath.join('E:', 'repo', 'test-results', `run-${RUN_ID}-w5-isolation`),
+      caseAudit: true
+    })
+    expect(result.ok).toBe(false)
+    expect(result.reasons.some((r) => r.includes('outputDir'))).toBe(true)
+  })
+
+  it('judge Windows 路径负控：错叶（同盘不同 UUID）仍红', () => {
+    const otherUuid = '0f2504e0-4f89-11d3-9a0c-0305e82c3302'
+    const result = judgeHistoryCell({
+      activeCell: 'w5:isolation',
+      specFiles: [W5_SPEC],
+      report: reportOf(`D:/repo/test-results/run-${RUN_ID}-w5-isolation`, 'isolation'),
+      ledgerRaw: ledgerRawOf('isolation', true),
+      roundRunId: LEDGER_RUN,
+      roundSummary: ROUND_SUMMARY_OK,
+      scan: SCAN_OK,
+      expectedLeafAbs: winPath.join('D:', 'repo', 'test-results', `run-${otherUuid}-w5-isolation`),
+      caseAudit: true
+    })
+    expect(result.ok).toBe(false)
+    expect(result.reasons.some((r) => r.includes('outputDir'))).toBe(true)
+  })
+
+  it('judge Windows 路径负控：app project 缺 outputDir 仍红', () => {
+    const reportMissing = JSON.parse(JSON.stringify(reportOf('/irrelevant', 'isolation'))) as {
+      config: { projects: Array<Record<string, unknown>> }
+    }
+    delete reportMissing.config.projects[0]?.outputDir
+    const result = judgeHistoryCell({
+      activeCell: 'w5:isolation',
+      specFiles: [W5_SPEC],
+      report: reportMissing,
+      ledgerRaw: ledgerRawOf('isolation', true),
+      roundRunId: LEDGER_RUN,
+      roundSummary: ROUND_SUMMARY_OK,
+      scan: SCAN_OK,
+      expectedLeafAbs: winPath.join('D:', 'repo', 'test-results', `run-${RUN_ID}-w5-isolation`),
+      caseAudit: true
+    })
+    expect(result.ok).toBe(false)
+    expect(result.reasons.some((r) => r.includes('outputDir'))).toBe(true)
+  })
+
+  it('judge Windows 路径负控：`..` 段不消解（词法别名不判同）仍红', () => {
+    const dotted = `D:/repo/test-results/run-${RUN_ID}-w5-isolation/../run-${RUN_ID}-w5-isolation`
+    const result = judgeHistoryCell({
+      activeCell: 'w5:isolation',
+      specFiles: [W5_SPEC],
+      report: reportOf(dotted, 'isolation'),
+      ledgerRaw: ledgerRawOf('isolation', true),
+      roundRunId: LEDGER_RUN,
+      roundSummary: ROUND_SUMMARY_OK,
+      scan: SCAN_OK,
+      expectedLeafAbs: winPath.join('D:', 'repo', 'test-results', `run-${RUN_ID}-w5-isolation`),
+      caseAudit: true
+    })
+    expect(result.ok).toBe(false)
+    expect(result.reasons.some((r) => r.includes('outputDir'))).toBe(true)
+  })
+
+  it('judge 路径形态负控：POSIX 报告 ↔ win 盘符请求（跨形态非同叶）仍红', () => {
+    // POSIX 原样对照：归一只统一分隔符形态，不把 /repo/… 判成 D:/repo/…
+    const result = judgeHistoryCell({
+      activeCell: 'w5:isolation',
+      specFiles: [W5_SPEC],
+      report: reportOf(`/repo/test-results/run-${RUN_ID}-w5-isolation`, 'isolation'),
+      ledgerRaw: ledgerRawOf('isolation', true),
+      roundRunId: LEDGER_RUN,
+      roundSummary: ROUND_SUMMARY_OK,
+      scan: SCAN_OK,
+      expectedLeafAbs: winPath.join('D:', 'repo', 'test-results', `run-${RUN_ID}-w5-isolation`),
       caseAudit: true
     })
     expect(result.ok).toBe(false)
