@@ -10,6 +10,7 @@
 | 提交前 | `npm run verify` | quality → tickets → lint → typecheck → Vitest → build 六段，看最后退出码；verify 不含真窗、覆盖率、依赖审计 |
 | 常规真窗：改跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | Linux 后台私有 1024×768 会话（每轮新建 Xvfb＋独立 D-Bus＋私有 XDG/TMP；正常退出路径结束即清理，SIGKILL 等强杀可能留置 `/tmp/run-e2e-1024.*`，按 INV-199 记名人工处置），不占用户桌面；`test:e2e` 自带 build，只跑 `app` project；跑后查 `test-results/round-summary-latest.json`（轮小摘要）与 `test-results/first-failure-latest/`（首败档——下一有首败轮替换，见 §5「查首败与重试」） |
 | 专项：显式历史回归 | `node scripts/run-history-e2e.mjs --group w2`（w3…w8 单选同式）或 `--group all`（W2–W8 单一串行入口，Linux 内部逐 PW 调用自套 `run-e2e-1024` 包装）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计；入口排他建包根 `.e2e-history-builds/`（已存在即使为空即停、退出码 3，失败/中断留置按名人工处置），每格证据在 `test-results/history-e2e/<runId>/<组档>/`（判据见 §5「历史 e2e 串行入口」） |
+| CI e2e 证据取回（Windows CI 门，无需本地命令） | push/PR 自动跑 `.github/workflows/ci.yml`；取回=GitHub Actions run 页下载 artifact `e2e-evidence-verify-<run_id>-<attempt>`（保留 7 天） | artifact=已核证据包：reader/full/历史各轮经即时取件＋末位完整性检查后才上传（构建前失败无 PW 轮则不传）；包内含逐轮小摘要与首败指针（INV-200），成功轮仍可能有首败（retryPass 面——首败档绝不改写为通过） |
 | 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
 
 开发模式（HMR）：`npm run dev`。
@@ -193,8 +194,15 @@
      轮证据）；下一有首败轮整体替换 latest——重要验收必须在替换前把
      `first-failure-latest/` 与当轮摘要复制到仓外档案；工作树不建逐轮副本库。
   6. 归档失败记入摘要 `firstFailures.archiveErrors` 与 `evidence.reasons`；
-     摘要缺失本身即验收失败。CI 上传口径未改（失败轮按既有规则上传
-     `test-results/` 时新产物随目录在列；成功轮上传/取回属总规④，未接线）。
+     摘要缺失本身即验收失败。CI 上传口径（F-TESTSYS-01 ④批升门，2026-12-06
+     接入）：旧「failure() 上传 `playwright-report/` 与 `test-results/` 全根」
+     退役。CI 对 reader/full 两轮 PW 步后即时取件、历史十格逐格取件进作业级
+     暂存根（`$RUNNER_TEMP/ci-evidence`，一次性工作区、随作业环境处置）；
+     末位取件完整性检查（逐枚回执；历史步成功须恰 10 格回执且零 not_run）
+     独立判红；上传门＝always() 且存在可发布轮，完整性红时仍上传其他已核叶
+     （缺应有叶时保住已核证据供下载）。「已核证据包」artifact 内逐轮摘要与
+     首败指针同包（取回见 §1 表「CI e2e 证据取回」行），成功轮仍可能有首败
+     （retryPass），构建前失败（无 PW 轮）不传。
 - 手动调试主进程（裸启产物，绕过统一启动器）：启用条件=手动诊断产品主进程自身
   （dev 模式之外复现启动链问题）；e2e 一律不经此路径。安全启动条件必须全部满足：
   后台虚拟显示（不占用户桌面）、独立 D-Bus 会话、**私有的早期 profile**——

@@ -629,8 +629,15 @@ lint → typecheck → test → build。
   `### P7-X：` 锚段集为已裁决域；done 票的 file 指向已删除文件时降级为
   note 观测——机制退役遗留定位符不卡 CI）。
 - 独立快跑入口：`npm run lint:model-names`；CI 在共有检查之外另跑覆盖率
-  （vitest --coverage）、e2e（Playwright 全量，需先 build）、npm audit 与
-  [dep-change] 提交尾注检查。
+  （vitest --coverage）、e2e（reader 回滚门＋Playwright 全量＋历史显式档
+  十格，均需先 build）、npm audit 与 [dep-change] 提交尾注检查。
+- e2e 证据链（F-TESTSYS-01 ④批升门）：reader/full 两轮 PW 步后即时取件、
+  历史十格逐格取件（run-history-e2e.mjs 经 SYNAPSE_CI_E2E_EVIDENCE_STAGING
+  装配）进作业级暂存根（一次性，随作业环境处置）；末位取件完整性检查逐枚
+  核回执（collected 且 publishable；历史步成功须恰 10 格回执且零 not_run），
+  独立判红；上传门＝always() 且存在可发布轮，完整性红时仍上传其他已核叶
+  ——「已核证据包」artifact 保留 7 天，含逐轮摘要与首败指针，构建前失败
+  （无 PW 轮）不传；旧 failure() 全根上传（playwright-artifacts）退役。
 - 受保护面（tests/shared/migrations/CI/检查脚本）变更须在提交说明中申报
   理由（原 sha256 锁与测试面指纹门已退役，凭申报与 diff 审查承载）。
 

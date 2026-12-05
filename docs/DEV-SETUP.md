@@ -96,6 +96,13 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   无 Bash/Xvfb 的 Windows 本机可直接跑 `npm run test:e2e`；已有普通 `out/`
   的 Windows CI 按工作流先 `npm run build` 再直接 `npx playwright test`
   （产物已就绪不重复构建）。
+- **Windows CI 准入现状（F-TESTSYS-01 ④批升门，2026-12-06）**：windows-latest
+  的 CI 门已是全链——共有六段＋reader 回滚门＋Playwright 全量＋历史显式档
+  十格（`node scripts/run-history-e2e.mjs --group all`）＋逐轮证据取件与
+  「已核证据包」artifact 上传（取回方式见 DEVELOPMENT §1/§5）。该入口形态
+  先经试验实证再升门（windows-latest 全链含历史十格；2026-12-05 升门量时
+  三组达标＋独立审核 PASS）。发布（`npm run dist`→installer smoke）不在
+  CI 准入面，分界不变。
 - 真窗包装前提：xvfb-run、Xvfb、dbus-run-session、xauth 在 PATH（Ubuntu 24.04
   桌面机随系统包装于 /usr/bin）。缺失或私有目录创建失败时包装非零退出并写明
   缺什么——环境阻断，不回落宿主桌面。`test:e2e` 已先 build，勿再手拼
