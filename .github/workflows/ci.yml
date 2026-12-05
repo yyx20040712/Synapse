@@ -1,5 +1,11 @@
 name: CI
 
+# [F-TESTSYS-01 ④批升门 2026-12-06] e2e 证据链接入正式门：reader/full 两轮
+# 即时取件＋历史显式档十格＋末位取件完整性检查＋「已核证据包」artifact 上传门。
+# 取件/暂存契约单源=scripts/ci-e2e-evidence.mjs（④B 收口）；历史逐格取件装配
+# =scripts/run-history-e2e.mjs 的 SYNAPSE_CI_E2E_EVIDENCE_STAGING（④C 收口）。
+# 旧「failure() 全根上传报告与 trace」由末位上传门取代。
+
 on:
   push:
     branches: [main]
@@ -55,6 +61,15 @@ jobs:
           fi
           echo "依赖无变更或已带尾注"
 
+      # e2e 取件/暂存契约（④B 收口=scripts/ci-e2e-evidence.mjs）：暂存根由本
+      # 作业排他预建一次（取件器只往里写不建根——缺预建即 collect 非零退出）；
+      # 回执落 <暂存根>/results/（publish/ 外）；PW_RUN_STAMP=ci-<run_id>-
+      # <attempt>-<label>（config outputDir 分 run 保号的共用逃生门），裸 CLI
+      # 轮 label=playwright-cli
+      - name: 预建取件暂存根（排他 mkdir，一次）
+        shell: bash
+        run: mkdir "$RUNNER_TEMP/ci-evidence"
+
       - name: 质量扫描（quality）
         run: node scripts/check-quality.mjs
 
@@ -74,29 +89,111 @@ jobs:
         run: npm run build
 
       - name: reader-text e2e（SYNAPSE_UNDO_ROLLOUT=off 回滚门）
+        id: reader_off
         run: npx playwright test tests/e2e/reader-text.spec.ts --project=app
         env:
           CI: 'true'
           SYNAPSE_UNDO_ROLLOUT: 'off'
+          PW_RUN_STAMP: ci-${{ github.run_id }}-${{ github.run_attempt }}-reader-off
+
+      # 即时取件：紧接 PW 步、早于下一 PW 步（后一步失败也不丢本轮证据；条件
+      # 含 failure——本轮失败正是取件的首要场景，INV-200 首败档随轮取走）
+      - name: reader 轮即时取件
+        if: ${{ always() && (steps.reader_off.outcome == 'success' || steps.reader_off.outcome == 'failure') }}
+        shell: bash
+        run: node scripts/ci-e2e-evidence.mjs collect --staging-root "$RUNNER_TEMP/ci-evidence" --slot reader-off --stamp "ci-${{ github.run_id }}-${{ github.run_attempt }}-reader-off" --platform win32 --label playwright-cli --result-json "$RUNNER_TEMP/ci-evidence/results/reader-off.json"
 
       - name: 首屏 chunk 边界检查（pdfjs 不入入口 chunk——INV-184）
         run: node scripts/check-first-screen-chunk.mjs
 
       - name: e2e（Playwright _electron，产物已就绪不重复构建）
+        id: pw_full
         run: npx playwright test
         env:
           CI: 'true'
+          PW_RUN_STAMP: ci-${{ github.run_id }}-${{ github.run_attempt }}-full
 
-      - name: 上传 e2e 失败产物（报告与 trace）
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-artifacts
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: 全量轮即时取件
+        if: ${{ always() && (steps.pw_full.outcome == 'success' || steps.pw_full.outcome == 'failure') }}
+        shell: bash
+        run: node scripts/ci-e2e-evidence.mjs collect --staging-root "$RUNNER_TEMP/ci-evidence" --slot pw-full --stamp "ci-${{ github.run_id }}-${{ github.run_attempt }}-full" --platform win32 --label playwright-cli --result-json "$RUNNER_TEMP/ci-evidence/results/pw-full.json"
 
+      # audit 保持在原全量后的旧门位置，且先于新增历史（历史失败不掩盖本可执行的审计）
       - name: 依赖审计（高危即红）
         run: npm audit --omit=dev --audit-level=high
+
+      # 历史显式档只加一命令（④C §4.4 收口）：不外包显示包装、不分拆 build、
+      # 不传自填 CELL/RUN_ID——父入口排他建包并自组两档 build；逐格取件回调经
+      # SYNAPSE_CI_E2E_EVIDENCE_STAGING 装配（该变量属 SYNAPSE_* 剥离面，暂存
+      # 路径不进历史 build/PW 子环境），回执写 <暂存根>/results/，未启动格由
+      # 入口记 not_run（INV-199 口径不增回收权）
+      - name: 历史显式档（W2–W8 十格串行）
+        id: history
+        run: node scripts/run-history-e2e.mjs --group all
+        env:
+          SYNAPSE_CI_E2E_EVIDENCE_STAGING: ${{ runner.temp }}/ci-evidence
+
+      # 未启动轮记账（④B 收口）：仅真正未启动步记 not_run、不造摘要
+      - name: 记账 reader-off 未启动（not_run）
+        if: ${{ always() && steps.reader_off.outcome == 'skipped' }}
+        shell: bash
+        run: node scripts/ci-e2e-evidence.mjs record-not-run --slot reader-off --result-json "$RUNNER_TEMP/ci-evidence/results/reader-off.json" --reason "reader 步骤未启动（前序失败/跳过）——not_run 记账不造摘要"
+
+      - name: 记账 pw-full 未启动（not_run）
+        if: ${{ always() && steps.pw_full.outcome == 'skipped' }}
+        shell: bash
+        run: node scripts/ci-e2e-evidence.mjs record-not-run --slot pw-full --result-json "$RUNNER_TEMP/ci-evidence/results/pw-full.json" --reason "全量步骤未启动（前序失败/跳过）——not_run 记账不造摘要"
+
+      - name: 记账历史步未启动（not_run）
+        if: ${{ always() && steps.history.outcome == 'skipped' }}
+        shell: bash
+        run: node scripts/ci-e2e-evidence.mjs record-not-run --slot history-all --result-json "$RUNNER_TEMP/ci-evidence/results/history-all.json" --reason "历史步骤未启动（前序失败/跳过）——not_run 记账不造摘要"
+
+      # 取件完整性检查（④B/④C 收口）：逐枚回执应 status='collected' 且
+      # publishable=true、failed=0、仅真正未启动轮记 not_run；历史步成功⇒恰
+      # 10 份历史格回执且零 not_run（父层已跑、格回执缺失即红——含取件回调
+      # 异常的回执缺失面）。hasPublishable 只作上传门。
+      - name: 取件完整性检查（逐枚回执）
+        id: bundle
+        if: ${{ always() }}
+        shell: bash
+        env:
+          HISTORY_OUTCOME: ${{ steps.history.outcome }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+          const dir = process.env.RUNNER_TEMP + '/ci-evidence/results'
+          let names = []
+          try { names = readdirSync(dir).filter((n) => n.endsWith('.json')) } catch {}
+          const results = names.map((n) => JSON.parse(readFileSync(dir + '/' + n, 'utf8')))
+          const collected = results.filter((r) => r.status === 'collected')
+          const notRun = results.filter((r) => r.status === 'not_run')
+          const problems = []
+          for (const r of results) {
+            if (r.status === 'failed') problems.push('failed receipt: ' + r.slot + ' ' + JSON.stringify(r.reasons ?? []))
+            if (r.status === 'collected' && r.publishable !== true) problems.push('collected but publishable!=true: ' + r.slot)
+            if (r.status === 'collected' && !(Array.isArray(r.publishedFiles) && r.publishedFiles.length > 0)) problems.push('collected but zero published files: ' + r.slot)
+          }
+          const historyReceipts = results.filter((r) => String(r.slot ?? '').startsWith('history-'))
+          if (process.env.HISTORY_OUTCOME === 'success') {
+            if (historyReceipts.length !== 10) problems.push('history step success but history receipts ' + historyReceipts.length + ' != 10')
+            const histNotRun = historyReceipts.filter((r) => r.status === 'not_run')
+            if (histNotRun.length !== 0) problems.push('history step success but not_run cell receipts: ' + histNotRun.length)
+          }
+          const hasPublishable = collected.some((r) => Array.isArray(r.publishedFiles) && r.publishedFiles.length > 0)
+          appendFileSync(process.env.GITHUB_OUTPUT, 'has_publishable=' + (hasPublishable ? 'true' : 'false') + '\n')
+          console.log('receipts=' + results.length + ' collected=' + collected.length + ' not_run=' + notRun.length + ' has_publishable=' + hasPublishable)
+          if (problems.length > 0) { console.error(problems.join('\n')); process.exit(1) }
+          EOF
+
+      # 上传门=always() && has_publishable（非 failure()）：一个作业一个不可变
+      # 证据包，逐轮摘要与本轮首败指针同包（INV-200——成功轮 retryPass 首败
+      # 亦随包、不改写为通过）；构建前失败（无 PW 轮）则不传。保留 7 天。
+      - name: 上传已核证据包（verified bundle）
+        if: ${{ always() && steps.bundle.outputs.has_publishable == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-evidence/publish
+          retention-days: 7
+          if-no-files-found: error
