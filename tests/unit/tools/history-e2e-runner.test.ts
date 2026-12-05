@@ -152,11 +152,18 @@ function ledgerRawOf(phase: 'isolation' | 'regular', withOk: boolean): string {
 const ROUND_SUMMARY_OK = { complete: true, attempts: 1, reasons: [], runId: LEDGER_RUN, status: 'ok', mode: 'execute', missingOutcome: [], missingExitEvidence: [] }
 const SCAN_OK = { judgeable: true, reasons: [], attemptsCount: 1, missingOutcome: [], missingExitEvidence: [] }
 
+/** 路径形态归一化（win32 反斜杠 → 正斜杠）——runner-core 以 node:path 拼路径，
+ *  Windows CI 上 join 产物含 `\`；本表键与断言字面量统一为正斜杠形态再比对
+ *  （PR #6 CI 首跑实据：mock 以正斜杠字面量 includes 判定，win32 全红）。 */
+function normPath(p: string): string {
+  return p.split('\\').join('/')
+}
+
 /** 假 fs：按路径查表；mkdirSync 对建包根可抛 EEXIST */
 function fakeFs(state: FakeState, occupiedRoot: string | null): FsLike {
   return {
     mkdirSync(path) {
-      if (occupiedRoot !== null && path === occupiedRoot) {
+      if (occupiedRoot !== null && normPath(path) === normPath(occupiedRoot)) {
         const e = new Error('EEXIST') as NodeJS.ErrnoException
         e.code = 'EEXIST'
         throw e
@@ -166,14 +173,15 @@ function fakeFs(state: FakeState, occupiedRoot: string | null): FsLike {
       // mock 的构建产物布局与 electron.vite.config.ts 实际产物一致：preload
       // 输出 index.cjs（entryFileNames '[name].cjs'）——与 BUILD_ENTRIES 同一
       // 事实来源；③真窗验收 B 首跑曾以 index.js 双双同错（见该批提交说明）
-      if (path.includes('main/index.js') || path.includes('preload/index.cjs') || path.includes('renderer/index.html')) return true
-      return state.files.has(path)
+      const n = normPath(path)
+      if (n.includes('main/index.js') || n.includes('preload/index.cjs') || n.includes('renderer/index.html')) return true
+      return state.files.has(n)
     },
     writeFileSync(path, data) {
-      state.files.set(path, data)
+      state.files.set(normPath(path), data)
     },
     readFileSync(path) {
-      const content = state.files.get(path)
+      const content = state.files.get(normPath(path))
       if (content === undefined) throw new Error(`fake fs: missing ${path}`)
       return content
     }
@@ -291,8 +299,8 @@ describe('history-e2e-runner 四条负控', () => {
     expect(result.ok, JSON.stringify(result)).toBe(true)
     const builds = state.spawnCalls.filter((c) => c.args.includes('build'))
     expect(builds).toHaveLength(2)
-    const isolation = builds.find((c) => String(c.args[c.args.indexOf('--outDir') + 1]).endsWith('/isolation'))
-    const regular = builds.find((c) => String(c.args[c.args.indexOf('--outDir') + 1]).endsWith('/regular'))
+    const isolation = builds.find((c) => normPath(String(c.args[c.args.indexOf('--outDir') + 1])).endsWith('/isolation'))
+    const regular = builds.find((c) => normPath(String(c.args[c.args.indexOf('--outDir') + 1])).endsWith('/regular'))
     expect(isolation && regular).toBeTruthy()
     expect(isolation?.env.SYNAPSE_BUILD_HISTORY_ISOLATION).toBe('1')
     for (const build of [isolation, regular]) {
@@ -337,7 +345,7 @@ describe('history-e2e-runner 四条负控', () => {
     const spawns = state.spawnCalls.filter((c) => c.args.includes('build') || c.args.includes('test'))
     expect(spawns.length).toBeGreaterThanOrEqual(3)
     // 隔离 build 由 extra 显式注回隔离开关（唯一合法注入点），循环中豁免
-    const isolationBuild = spawns.find((c) => c.args.includes('build') && String(c.args[c.args.indexOf('--outDir') + 1]).endsWith('/isolation'))
+    const isolationBuild = spawns.find((c) => c.args.includes('build') && normPath(String(c.args[c.args.indexOf('--outDir') + 1])).endsWith('/isolation'))
     expect(isolationBuild?.env.SYNAPSE_BUILD_HISTORY_ISOLATION).toBe('1')
     for (const sp of spawns) {
       if (sp === isolationBuild) continue
