@@ -22,7 +22,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ROUND_ATTACHMENT_CAP_BYTES, createFirstFailureSession, encodeForSnapshot, isUnexpectedResult,
-  type FirstFailureSession, type ObservedErrorEntry, type ObservedStep, type ObservedTestEnd
+  projectAttachment, projectErrorEntry, projectStep,
+  type FirstFailureSession, type ObservedAttachment, type ObservedErrorEntry, type ObservedStep, type ObservedTestEnd
 } from '../utils/e2e-first-failure'
 import {
   buildRoundSummary, caseKeyOfParts, writeRoundSummaryFileSync,
@@ -83,6 +84,9 @@ export class FirstFailureReporter implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult): void {
     this.sawTestEnd = true
+    // ③真窗验收 B 复跑实据：PW 原生 error/steps/attachments 对象比声明面宽
+    //（steps[].parent 回引成环、cause 链可自环）——按声明面投影（见
+    // e2e-first-failure.ts project* 组注），原样引用曾使快照编码 OOM abort
     const record: ObservedTestEnd = {
       runId: this.runId,
       platform: process.platform,
@@ -96,10 +100,10 @@ export class FirstFailureReporter implements Reporter {
       retry: result.retry,
       expectedStatus: test.expectedStatus,
       status: result.status,
-      error: (result.error ?? null) as ObservedErrorEntry | null,
-      errors: (result.errors ?? []) as ObservedErrorEntry[],
-      steps: (result.steps ?? []) as ObservedStep[],
-      attachments: result.attachments ?? []
+      error: result.error === undefined ? null : projectErrorEntry(result.error as ObservedErrorEntry),
+      errors: (result.errors ?? []).map((e) => projectErrorEntry(e as ObservedErrorEntry)),
+      steps: (result.steps ?? []).map((s) => projectStep(s as ObservedStep)),
+      attachments: (result.attachments ?? []).map((a) => projectAttachment(a as ObservedAttachment))
     }
     this.records.push(record)
     if (!isUnexpectedResult(record)) return

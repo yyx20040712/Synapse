@@ -163,7 +163,10 @@ function fakeFs(state: FakeState, occupiedRoot: string | null): FsLike {
       }
     },
     existsSync(path) {
-      if (path.includes('main/index.js') || path.includes('preload/index.js') || path.includes('renderer/index.html')) return true
+      // mock 的构建产物布局与 electron.vite.config.ts 实际产物一致：preload
+      // 输出 index.cjs（entryFileNames '[name].cjs'）——与 BUILD_ENTRIES 同一
+      // 事实来源；③真窗验收 B 首跑曾以 index.js 双双同错（见该批提交说明）
+      if (path.includes('main/index.js') || path.includes('preload/index.cjs') || path.includes('renderer/index.html')) return true
       return state.files.has(path)
     },
     writeFileSync(path, data) {
@@ -305,6 +308,47 @@ describe('history-e2e-runner 四条负控', () => {
       expect(build?.env.HOME).toBe('/home/x')
     }
     expect(regular?.env.SYNAPSE_BUILD_HISTORY_ISOLATION).toBeUndefined()
+    const pws = state.spawnCalls.filter((c) => c.args.includes('test'))
+    expect(pws).toHaveLength(2)
+  })
+
+  // ③真窗验收 B 首跑实据（20261205-w3-accept-b/01-group-all.log＋ddmin/probe
+  // 探针族）：白名单式 cleanEnv（仅 PATH/HOME）使 wrapper 会话的桌面变量
+  // （LANG/XDG/GTK 等）丢失，Electron 在 PW 子环境零输出秒退（exitCode=1
+  // ≈50ms）；修复=黑名单只剥试验开关面。本例锁合约：桌面变量必须完整进入
+  // build 与 PW 子环境（红=白名单削减，绿=黑名单保留）。
+  it('①b 桌面/显示/locale 变量进入 build 与 PW 子环境（黑名单只剥试验开关）', async () => {
+    const state = freshState()
+    const polluted = {
+      PATH: '/bin',
+      HOME: '/home/x',
+      LANG: 'zh_CN.UTF-8',
+      LC_CTYPE: 'zh_CN.UTF-8',
+      DISPLAY: ':99',
+      XAUTHORITY: '/tmp/private.xauth',
+      XDG_RUNTIME_DIR: '/run/user/1000',
+      XDG_CONFIG_HOME: '/tmp/xdg-config',
+      GTK_MODULES: 'canberra-gtk-module',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus',
+      SYNAPSE_BUILD_HISTORY_ISOLATION: '1'
+    }
+    const result = await runHistoryE2E({ groupArg: 'w5', repoRoot: '/repo', env: polluted, platform: 'linux', deps: fakeDeps(state) })
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const spawns = state.spawnCalls.filter((c) => c.args.includes('build') || c.args.includes('test'))
+    expect(spawns.length).toBeGreaterThanOrEqual(3)
+    // 隔离 build 由 extra 显式注回隔离开关（唯一合法注入点），循环中豁免
+    const isolationBuild = spawns.find((c) => c.args.includes('build') && String(c.args[c.args.indexOf('--outDir') + 1]).endsWith('/isolation'))
+    expect(isolationBuild?.env.SYNAPSE_BUILD_HISTORY_ISOLATION).toBe('1')
+    for (const sp of spawns) {
+      if (sp === isolationBuild) continue
+      expect(sp.env.LANG).toBe('zh_CN.UTF-8')
+      expect(sp.env.DISPLAY).toBe(':99')
+      expect(sp.env.XAUTHORITY).toBe('/tmp/private.xauth')
+      expect(sp.env.XDG_CONFIG_HOME).toBe('/tmp/xdg-config')
+      expect(sp.env.GTK_MODULES).toBe('canberra-gtk-module')
+      expect(sp.env.DBUS_SESSION_BUS_ADDRESS).toBe('unix:path=/tmp/bus')
+      expect(sp.env.SYNAPSE_BUILD_HISTORY_ISOLATION).toBeUndefined()
+    }
     const pws = state.spawnCalls.filter((c) => c.args.includes('test'))
     expect(pws).toHaveLength(2)
     for (const pw of pws) {

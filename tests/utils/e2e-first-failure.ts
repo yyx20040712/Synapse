@@ -45,20 +45,51 @@ export const ROUND_ATTACHMENT_CAP_BYTES = 262144
 const SNAPSHOT_BUFFER_TAG = '__synapse_snapshot_buffer__'
 
 /** JSON 落盘前的深变换：Buffer/Uint8Array → 显式标记形态（base64）；数组与
- *  普通对象递归，其余值原样。 */
+ *  普通对象深遍历，其余值原样。迭代实现（显式工作栈，无递归深度限制）——
+ *  ③真窗验收 B 首跑实证朴素递归在真实失败 result 的深嵌套错误对象上爆栈
+ *  （RangeError: Maximum call stack size exceeded，证据=仓外 20261205-w3-
+ *  accept-b/01-group-all.log reporter exit 摘要步），快照缺失使 runner 判
+ *  缺账红。语义与递归版逐位一致（无环假设同 JSON.stringify）。 */
 export function encodeForSnapshot(value: unknown): unknown {
   if (Buffer.isBuffer(value)) {
     return { [SNAPSHOT_BUFFER_TAG]: true, encoding: 'base64', data: value.toString('base64') }
   }
-  if (Array.isArray(value)) return value.map((item) => encodeForSnapshot(item))
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = encodeForSnapshot(item)
+  if (!Array.isArray(value) && (value === null || typeof value !== 'object')) return value
+  const encoded = Array.isArray(value) ? ([] as unknown[]) : ({} as Record<string, unknown>)
+  const work: Array<{ source: Record<string, unknown> | unknown[]; target: Record<string, unknown> | unknown[] }> = [
+    { source: value as unknown[], target: encoded }
+  ]
+  // 环防护（③真窗验收 B 复跑 OOM 实据）：仅「正在展开中」的源对象入 WeakSet
+  //（pop 处理开始时加入、该层 keys 完成后移除）——DAG 共享（同对象多引用）
+  // 合法展开多份、真环（PW step.parent 回引、error.cause 自环等）抛清晰错误
+  // 快照失败，不再以 OOM/爆栈形态终止 reporter 进程
+  const inProgress = new WeakSet<object>()
+  while (work.length > 0) {
+    const { source, target } = work.pop() as { source: Record<string, unknown> | unknown[]; target: Record<string, unknown> | unknown[] }
+    inProgress.add(source as object)
+    const keys: Array<number | string> = Array.isArray(source)
+      ? source.map((_, i) => i)
+      : Object.keys(source as Record<string, unknown>)
+    for (const key of keys) {
+      const item: unknown = (source as Record<string, unknown>)[key as never]
+      if (Buffer.isBuffer(item)) {
+        ;(target as Record<string, unknown>)[key as string] = { [SNAPSHOT_BUFFER_TAG]: true, encoding: 'base64', data: item.toString('base64') }
+        continue
+      }
+      if (Array.isArray(item) || (item !== null && typeof item === 'object')) {
+        if (inProgress.has(item as object)) {
+          throw new Error(`[snapshot] 循环引用——快照不可 JSON 序列化（路径键=${String(key)}；请核对 record 投影面）`)
+        }
+        const child: Record<string, unknown> | unknown[] = Array.isArray(item) ? ([] as unknown[]) : ({} as Record<string, unknown>)
+        ;(target as Record<string, unknown>)[key as string] = child
+        work.push({ source: item as Record<string, unknown>, target: child })
+      } else {
+        ;(target as Record<string, unknown>)[key as string] = item
+      }
     }
-    return out
+    inProgress.delete(source as object)
   }
-  return value
+  return encoded
 }
 
 /** JSON 读回后的深变换：标记形态（tag 恒真＋encoding=base64＋data 字符串三者
@@ -94,6 +125,34 @@ export interface ObservedStep {
 export interface ObservedAttachment {
   name: string; contentType: string
   path?: string | null; body?: Buffer | null
+}
+
+/**
+ * onTestEnd 记录面投影（③真窗验收 B 复跑实据：PW 原生 result 的 steps 带
+ * parent→children 回引、error.cause 可成环，运行时对象比本文件声明的最小
+ * 记录面宽——原样引用曾使快照编码 OOM（4GB heap 耗尽 abort，证据=仓外
+ * 20261205-w3-accept-b/01-group-all.log 复跑段）。本组函数按声明面投影：
+ * 只挑声明过的字段，剥掉 parent/cause 链环与未声明的宿主引用，让运行时
+ * 与「reporter 在 onTestEnd 处投影的最小记录面」（本件既有声明）一致。
+ * 纯函数、无 IO；error 投影复用 pickErrorFields 的 depth≤3 cause 语义。
+ */
+export function projectErrorEntry(entry: ObservedErrorEntry): ObservedErrorEntry {
+  return pickErrorFields(entry)
+}
+
+export function projectStep(step: ObservedStep): ObservedStep {
+  const out: ObservedStep = { title: step.title }
+  if (step.category !== undefined) out.category = step.category
+  if (step.error !== undefined && step.error !== null) out.error = projectErrorEntry(step.error)
+  if (step.steps !== undefined) out.steps = step.steps.map((child) => projectStep(child))
+  return out
+}
+
+export function projectAttachment(attachment: ObservedAttachment): ObservedAttachment {
+  const out: ObservedAttachment = { name: attachment.name, contentType: attachment.contentType }
+  if (attachment.path !== undefined) out.path = attachment.path
+  if (attachment.body !== undefined) out.body = attachment.body
+  return out
 }
 /** reporter 在 onTestEnd 处投影的最小记录面（runId/platform/group 由薄壳自轮 env 填） */
 export interface ObservedTestEnd {

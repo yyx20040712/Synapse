@@ -44,8 +44,12 @@ const ELECTRON_VITE_CLI = join(REPO_ROOT_FROM_MODULE, 'node_modules', 'electron-
 const PW_CLI = join(REPO_ROOT_FROM_MODULE, 'node_modules', 'playwright', 'cli.js')
 const DISPLAY_WRAPPER = join(REPO_ROOT_FROM_MODULE, 'scripts', 'run-e2e-1024.sh')
 const FIRST_FAILURE_REPORTER = './tests/e2e/first-failure-reporter.ts'
-// 构建产物入口（相对档目录；齐备后才写私有包——缺一即停，不启动）
-const BUILD_ENTRIES = ['main/index.js', 'preload/index.js', 'renderer/index.html']
+// 构建产物入口（相对档目录；齐备后才写私有包——缺一即停，不启动）。
+// preload 条目＝index.cjs：electron.vite.config.ts preload 段 entryFileNames
+// 固定 '[name].cjs'（沙箱渲染器不支持 ESM preload）；③真窗验收 B 首跑以真实
+// 构建抓到本常量误写 index.js（证据=仓外 20261205-w3-accept-b/01-group-all.log
+// 退出码 5 入口缺失），单测 mock 同一事实同步修正（理由随批申报）。
+const BUILD_ENTRIES = ['main/index.js', 'preload/index.cjs', 'renderer/index.html']
 
 /** 组档格计划（清单单一来源；清单为空格的组天然不出现）。 */
 export function planCells(groupArg, specs = HISTORY_E2E_SPECS) {
@@ -70,15 +74,22 @@ export function planCells(groupArg, specs = HISTORY_E2E_SPECS) {
   return cells
 }
 
-/** PW/构建子环境白名单重组：不回并父环境（t4a-replan §B.2）。 */
+/** PW/构建子环境黑名单剥离（t4a-replan §B.2）：剥外层波次/rollout/开发服务/
+ * 禁账开关（SYNAPSE_* 试验面、CI 与验收期注入的 PW_/T4_* 工具变量）；wrapper
+ * 会话的通用桌面/显示/locale 变量全量保留。③真窗验收 B 首跑实证：白名单式
+ * 削减（仅 PATH/HOME）使 Electron 在 PW 子环境零输出秒退（exitCode=1≈50ms、
+ * 无 stderr——证据=仓外 20261205-w3-accept-b/01-group-all.log 与 ddmin/probe
+ * 探针族：完整继承活、白名单面稳定死）；修复按规划原文意图只挡试验开关，
+ * 不挡 LANG/XDG/GTK 等宿主桌面变量。CELL/RUN_ID/LAUNCH/G0 等协议变量同属
+ * SYNAPSE_ 前缀被剥，由调用点 extra 显式注入本入口自组的值。 */
+const ENV_STRIP_PATTERN = /^(?:SYNAPSE_[A-Z0-9_]+|CI|PW_[A-Z0-9_]+|T4_LEGACY_EVIDENCE)$/
+
 function cleanEnv(env, platform, extra = {}) {
   const out = {}
-  if (typeof env.PATH === 'string') out.PATH = env.PATH
-  if (typeof env.HOME === 'string') out.HOME = env.HOME
-  if (platform === 'win32') {
-    for (const key of ['Path', 'SystemRoot']) {
-      if (typeof env[key] === 'string') out[key] = env[key]
-    }
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value !== 'string') continue
+    if (ENV_STRIP_PATTERN.test(key)) continue
+    out[key] = value
   }
   return { ...out, ...extra }
 }
