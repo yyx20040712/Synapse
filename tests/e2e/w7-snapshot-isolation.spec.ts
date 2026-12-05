@@ -11,6 +11,7 @@
  * handler（回执扣留），不伪造提交。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
@@ -181,13 +182,13 @@ async function bridgeVersion(win: Page): Promise<number> {
   })
 }
 
-// 守卫说明：CI 直跑 npx playwright test 时不建隔离产物目录（test-results/
-// w7-isolation-build 由 scripts/run-w7-isolation-e2e.mjs 构建）——无显式启用
-// 标志即跳过，与 w7-delete/close/recovery-isolation 三件同款（本件漏加曾致
-// CI 两例必挂：electron.launch 以不存在目录为 cwd 报 spawn ENOENT，见
-// w7-acceptance.md CI 节）。
+// 守卫说明：CI 直跑 npx playwright test 时不建私有包目录（.e2e-history-builds/
+// <runId>/isolation 由 scripts/run-history-e2e.mjs 构建与写私有包）——无选择
+// 环境（CELL/RUN_ID 两全无）即跳过，与 w7-delete/close/recovery-isolation 三件
+// 同款（本件漏加曾致 CI 两例必挂：electron.launch 以不存在目录为 cwd 报
+// spawn ENOENT，见 w7-acceptance.md CI 节）。
 test('未定稿点导入→提示零打开框；显式定稿→重点导入实字；同卷二次 noop', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const volume = await makeSnapshotFile(ANNO_D, '快照导入正文', '2027-01-01T00:00:00.000Z')
   const seeded = await setupStage(async (userData) => {
     await seedPaperPdf(userData, PAPER, TITLE, `W7B-MARK ${PDF_KNOWN_TEXT}`)
@@ -247,7 +248,7 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
 })
 
 test('四格核心路径（受控端口注入）：迟到回显不覆盖、触及拒绝零写、未触及可撤', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const volume = await makeSnapshotFile(ANNO_D, '导入值', '2027-06-01T00:00:00.000Z')
   const seeded = await setupStage(async (userData) => {
     await seedPaperPdf(userData, PAPER, TITLE, `W7B-MARK ${PDF_KNOWN_TEXT}`)

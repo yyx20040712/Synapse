@@ -8,6 +8,7 @@
  * 守卫后经夹具执行（无 suite 级钩子）。
  */
 import { test, expect } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import {
@@ -26,7 +27,7 @@ async function unitIds(win: Parameters<typeof topicSnapshot>[0]): Promise<{ past
 }
 
 test('W8 场景1 图域真实键撤/重做位移，撤至 reader 顶从图页按键跨页定位删批注', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_ID, PAPER_TITLE)
     await seedGraph(u, { nodes: [{ paperId: PAPER_ID, title: NODE_TITLE, year: 2026 }] })
@@ -87,7 +88,7 @@ test('W8 场景1 图域真实键撤/重做位移，撤至 reader 顶从图页按
 })
 
 test('W8 场景1b 库页真实键撤 reader 顶跨页定位＋reader 重做重建新行＋B8 工具栏禁用', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_ID, PAPER_TITLE)
   })
@@ -122,7 +123,7 @@ test('W8 场景1b 库页真实键撤 reader 顶跨页定位＋reader 重做重�
 })
 
 test('W8 场景2 批注框局部历史只改文字＋IME 组合期三键零派发＋结束后一次恢复', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_ID, PAPER_TITLE)
   })
@@ -210,7 +211,7 @@ test('W8 场景2 批注框局部历史只改文字＋IME 组合期三键零派�
 })
 
 test('W8 场景5 R11 零写 committed 零定位与实际 UPDATE 定位分断（图页按键）', async () => {
-  test.skip(process.env.SYNAPSE_W8_ISOLATION_E2E !== '1', 'W8 隔离 e2e 由专用 runner 启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_ID, PAPER_TITLE)
     await seedGraph(u, { nodes: [{ paperId: PAPER_ID, title: NODE_TITLE, year: 2026 }] })

@@ -6,6 +6,7 @@
  * 与图的真实渲染文本不丢（旧数据不清）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -24,14 +25,15 @@ interface W5TestHooks {
 
 async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 两相口径保留：隔离相=w5-isolation-build、常规负向相=w5-regular-build（互斥
-  // 标志判定原样），各 cwd＋args:['.']、rollout 透传、退出确认 seam 默认开、首窗
-  // 显式 show 兜底＋DOMContentLoaded 等待。组相标识 w5-isolation/w5-regular。
-  const regular = process.env.SYNAPSE_W5_REGULAR_E2E === '1' && process.env.SYNAPSE_W5_ISOLATION_E2E !== '1'
+  // 两相口径保留：本文件横跨 isolation/regular 两档（每例 @history tag＋守卫），
+  // 包目录按 activeCell 固定布局派生（③-B historyActiveRuntime——旧互斥标志
+  // 判定随协议切换退役），各 cwd＋args:['.']、rollout 透传、退出确认 seam 默认
+  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。组相标识=w5-isolation/regular。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: regular ? 'w5-regular' : 'w5-isolation',
-    buildDir: join(process.cwd(), 'test-results', regular ? 'w5-regular-build' : 'w5-isolation-build'),
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout,
     waitDomContentLoaded: true
   })
@@ -63,8 +65,8 @@ async function topicSnapshot(win: Page): Promise<{ version: number; past: string
   })
 }
 
-test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、失败可显式重试', async () => {
-  test.skip(process.env.SYNAPSE_W5_ISOLATION_E2E !== '1', 'W5 隔离 e2e 由 node scripts/run-w5-isolation-e2e.mjs 显式启用')
+test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、失败可显式重试', { tag: '@history-isolation' }, async () => {
+  guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w5-isolation-'))
   // 首跳走隔离根：真实应用完成建库迁移
   const migrationApp = await launchIsolation(userData)
@@ -193,8 +195,8 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
 })
 
 
-test('W5 常规 reader 档真实窗口：原保存链真实执行、无 W5 文案与隔离命令', async () => {
-  test.skip(process.env.SYNAPSE_W5_REGULAR_E2E !== '1' || process.env.SYNAPSE_W5_ISOLATION_E2E === '1', '常规窗口由 runner 第二阶段显式启用')
+test('W5 常规 reader 档真实窗口：原保存链真实执行、无 W5 文案与隔离命令', { tag: '@history-regular' }, async () => {
+  guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w5-regular-reader-'))
   // 首跳建库迁移（常规构建产物）→种子→重启
   const migrationApp = await launchIsolation(userData, 'reader')
@@ -243,8 +245,8 @@ test('W5 常规 reader 档真实窗口：原保存链真实执行、无 W5 文�
   }
 })
 
-test('W5 常规 off 档真实窗口：原保存链真实执行、无 W5 文案与隔离命令', async () => {
-  test.skip(process.env.SYNAPSE_W5_REGULAR_E2E !== '1' || process.env.SYNAPSE_W5_ISOLATION_E2E === '1', '常规窗口由 runner 第二阶段显式启用')
+test('W5 常规 off 档真实窗口：原保存链真实执行、无 W5 文案与隔离命令', { tag: '@history-regular' }, async () => {
+  guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w5-regular-off-'))
   // 首跳建库迁移（常规构建产物）→种子→重启
   const migrationApp = await launchIsolation(userData, 'off')

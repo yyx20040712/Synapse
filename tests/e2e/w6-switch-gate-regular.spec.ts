@@ -1,11 +1,12 @@
 /**
- * W6 常规负向（F-UNDOHIST-02 W6；run-w6-isolation-e2e.mjs 第二阶段——常规产物
- * test-results/w6-regular-build＋rollout reader/off 两档）。锁面：常规构建与
- * 显式 off=零门装配负证——三入口（选夹/选图/点卡）零拦截文案、DOM 零「定稿」
- * 字样（零 finalize 按钮沿 W5 负向）、原切换行为照常（夹切换列表刷新、图切换、
- * 课题切换 reload）。断言一律真实文本。
+ * W6 常规负向（F-UNDOHIST-02 W6；scripts/run-history-e2e.mjs 的 w6:regular
+ * 格——常规包 `.e2e-history-builds/<runId>/regular`＋rollout reader/off 两档）。
+ * 锁面：常规构建与显式 off=零门装配负证——三入口（选夹/选图/点卡）零拦截文
+ * 案、DOM 零「定稿」字样（零 finalize 按钮沿 W5 负向）、原切换行为照常（夹切
+ * 换列表刷新、图切换、课题切换 reload）。断言一律真实文本。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -25,12 +26,14 @@ const FOLDER_B_NAME = 'W6 乙夹'
 
 async function launchRegular(userData: string, rollout: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 常规负向档口径保留：cwd=w6-regular-build＋args:['.']、rollout 两档透传、
-  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // 常规负向档口径保留：cwd＋args:['.']、rollout 两档透传、退出确认 seam 默认
+  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选择协议固定
+  // 布局派生（historyActiveRuntime——守卫通过后才到达）。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: 'w6-regular',
-    buildDir: join(process.cwd(), 'test-results', 'w6-regular-build'),
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout,
     waitDomContentLoaded: true
   })
@@ -119,7 +122,7 @@ async function assertRegularNegativeFullChain(win: Page): Promise<void> {
 }
 
 test('W6 常规 reader 档真实窗口：三入口零门+原切换行为照常+零定稿文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_REGULAR_E2E !== '1', '常规窗口由 runner 第二阶段显式启用')
+  guardHistoryCase()
   const { app, win } = await setupRegular('reader')
   try {
     await assertRegularNegativeFullChain(win)
@@ -132,7 +135,7 @@ test('W6 常规 reader 档真实窗口：三入口零门+原切换行为照常+�
 })
 
 test('W6 常规 off 档真实窗口：三入口零门+原切换行为照常+零定稿文案', async () => {
-  test.skip(process.env.SYNAPSE_W6_REGULAR_E2E !== '1', '常规窗口由 runner 第二阶段显式启用')
+  guardHistoryCase()
   const { app, win } = await setupRegular('off')
   try {
     await assertRegularNegativeFullChain(win)

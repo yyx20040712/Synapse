@@ -8,6 +8,9 @@ coverage/
 # 测试产物
 playwright-report/
 test-results/
+# 历史 e2e 串行入口（scripts/run-history-e2e.mjs）的排他建包根——固定生成根，
+# runner 无删除权，失败/中断留置待按名人工处置（t4a-replan §B / ③-B）
+.e2e-history-builds/
 
 # 日志与系统文件
 *.log

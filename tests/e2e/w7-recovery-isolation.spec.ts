@@ -8,6 +8,7 @@
  * 断言一律真实文本＋隔离桥权威快照＋真实库回读。
  */
 import { test, expect, type Page } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
@@ -107,7 +108,7 @@ async function undoReader(win: Page): Promise<boolean> {
 }
 
 test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→确认→目标恢复文字/W1 target gone/旁项仍可撤/队列可保存', async () => {
-  test.skip(process.env.SYNAPSE_W7_ISOLATION_E2E !== '1', 'W7 隔离 e2e 由 node scripts/run-w7-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_A, TITLE_A, `${PDF_KNOWN_TEXT} A`)
     await seedGraph(u, { nodes: [{ paperId: PAPER_A, title: NODE_TITLE, year: 2026 }] })

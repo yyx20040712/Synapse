@@ -26,6 +26,8 @@ export default tseslint.config(
       'coverage/**',
       'playwright-report/**',
       'test-results/**',
+      // 历史 e2e 串行入口的排他建包根（固定生成根，runner 无删除权——③-B）
+      '.e2e-history-builds/**',
       'resources/**',
       'docs/**',
       '*.md'

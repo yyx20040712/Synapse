@@ -65,7 +65,7 @@
  * 模块加载即成轮（r3 阻断 5 收口）：仅 Playwright worker 进程
  * （框架实名 TEST_WORKER_INDEX 在场——r4 阻断 4 修正）加载本模块才自铸兜底轮——CLI 收集进程
  * 不再自铸 0 次轮（修复前 CLI 轮与 worker 轮分裂成两份互不关联的完整记录）；
- * 执行轮由父层成轮（W5/W8 runner 包裹各相、global-setup 包裹 CLI 全程），收集
+ * 执行轮由父层成轮（run-history-e2e.mjs 逐格包裹、global-setup 包裹 CLI 全程），收集
  * 模式（--list）零轮记录。单测经 e2e-launch-test-bootstrap 设
  * SYNAPSE_LAUNCH_LOG_DISABLE=1 关闭。
  * 依赖注入缝（launch/firstWindow/单调钟/定时器/事件出口/标记出口）仅供
@@ -513,7 +513,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
 // 进程自铸兜底轮——框架实名为 TEST_WORKER_INDEX（node_modules/playwright/lib/
 // worker/workerProcessEntry.js:1365 实测；PLAYWRIGHT_TEST_WORKER_INDEX 该文件
 // 0 次出现，r3 用错实名致真实 worker 门从未生效）。CLI 收集进程不自铸 0 次轮；
-// 执行轮由父层成轮（W5/W8 runner 包裹各相、global-setup 包裹 CLI 全程），收集
+// 执行轮由父层成轮（run-history-e2e.mjs 逐格包裹、global-setup 包裹 CLI 全程），收集
 // 模式（--list）零轮记录。真实导入边界测试=e2e-launch-policy.test.ts（Node 24
 // type-strip 导入）；单测经 e2e-launch-test-bootstrap 关闭。
 if (process.env.SYNAPSE_LAUNCH_LOG_DISABLE !== '1' && process.env.TEST_WORKER_INDEX !== undefined) {

@@ -6,6 +6,7 @@
  * F10 同源口径：不依赖默认 out/）。
  */
 import { test, expect } from '@playwright/test'
+import { guardHistoryCase } from '../utils/history-e2e-case'
 import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
@@ -19,8 +20,7 @@ import {
   TITLE_A,
   expectNoIsolationBridge,
   launchRegular,
-  setupRegular,
-  skipUnlessRegularE2E
+  setupRegular
 } from './w7-regular-env'
 
 /** 源签名卷：同 id 论文改名＋更晚 updated_at（LWW 判据），真实 UI 导出落盘。 */
@@ -112,11 +112,11 @@ async function regularSnapshotJourney(rollout: string): Promise<void> {
 }
 
 test('W7b 常规 reader 档快照导入/B8 原门旅程：原门拦零打开框＋导入实字＋noop＋零隔离桥', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await regularSnapshotJourney('reader')
 })
 
 test('W7b 常规显式 off 档快照导入/B8 原门旅程：原门拦零打开框＋导入实字＋noop＋零隔离桥', async () => {
-  skipUnlessRegularE2E()
+  guardHistoryCase()
   await regularSnapshotJourney('off')
 })

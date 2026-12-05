@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  ROUND_ATTACHMENT_CAP_BYTES, caseHash, createFirstFailureSession, extractErrorText,
-  firstFailureArchiveKey, isUnexpectedResult, lastStageOf,
+  ROUND_ATTACHMENT_CAP_BYTES, caseHash, createFirstFailureSession, decodeFromSnapshot,
+  encodeForSnapshot, extractErrorText, firstFailureArchiveKey, isUnexpectedResult, lastStageOf,
+  projectAttachment, projectStep,
   type FirstFailureCaseRecord, type FirstFailureManifest, type ObservedTestEnd
 } from '../utils/e2e-first-failure'
 import {
@@ -286,6 +287,94 @@ describe('F-TESTSYS-01② 首败存档与轮小摘要（规划 §6.3 用例照�
     expect(summary?.cases.notRunOrMissingEvidence).toBe(1)
     expect(summary?.evidence.complete).toBe(false)
     expect(summary?.evidence.reasons.join('')).toContain('不同状态或正文')
+  })
+
+  // ── ③-B 快照往返（补切片复审 finding 1）：附件 body 可为 Buffer——reporter
+  // 落盘点显式编码、runner-core 读回点成对恢复（不进 e2e-round-summary 纯函数）；
+  // 往返后 recordDigest 必须与子层直构同判：相同 Buffer 幂等去重、不同 Buffer
+  // 冲突归类。两路径断言同结果（父层 end 后复用同一纯摘要函数的无损要求）。 ──
+  it('Buffer 附件经快照往返后相同 body 去重幂等——子层直构与快照往返双路径同结果', () => {
+    const buildRecords = () => [
+      rec({ testId: 'buf-dup', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('same-audit-bytes') }] }),
+      rec({ testId: 'buf-dup', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('same-audit-bytes') }] })
+    ]
+    const direct = buildRoundSummary(summaryInput({ records: buildRecords() }))
+    const roundTripped = decodeFromSnapshot(JSON.parse(JSON.stringify(encodeForSnapshot(summaryInput({ records: buildRecords() })))))
+    const viaSnapshot = buildRoundSummary(roundTripped as RoundSummaryInput)
+    for (const summary of [direct, viaSnapshot]) {
+      expect(summary?.cases.firstPass).toBe(1)
+      expect(summary?.framework.resultRecords).toBe(1)
+      expect(summary?.cases.notRunOrMissingEvidence).toBe(0)
+      // 幂等判据=零冲突原因（夹具 launchDir=null 自带轮目录缺失 reason，
+      // evidence.complete 不作为幂等面）
+      expect(summary?.evidence.reasons.join('')).not.toContain('不同状态或正文')
+    }
+    expect(JSON.stringify(viaSnapshot)).toEqual(JSON.stringify(direct))
+  })
+
+  it('Buffer 附件经快照往返后不同 body 按冲突归类——子层直构与快照往返双路径同结果', () => {
+    const buildRecords = () => [
+      rec({ testId: 'buf-cc', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('payload-A') }] }),
+      rec({ testId: 'buf-cc', attachments: [{ name: 'audit', contentType: 'application/json', body: Buffer.from('payload-B') }] })
+    ]
+    const direct = buildRoundSummary(summaryInput({ records: buildRecords() }))
+    const roundTripped = decodeFromSnapshot(JSON.parse(JSON.stringify(encodeForSnapshot(summaryInput({ records: buildRecords() })))))
+    const viaSnapshot = buildRoundSummary(roundTripped as RoundSummaryInput)
+    for (const summary of [direct, viaSnapshot]) {
+      expect(summary?.cases.notRunOrMissingEvidence).toBe(1)
+      expect(summary?.evidence.complete).toBe(false)
+      expect(summary?.evidence.reasons.join('')).toContain('不同状态或正文')
+    }
+  })
+
+  // ③真窗验收 B 首跑实据（20261205-w3-accept-b/01-group-all.log）：真实失败
+  // result 的错误对象嵌套 190+ 层，encodeForSnapshot 朴素递归在 reporter exit
+  // 摘要步爆栈（RangeError: Maximum call stack size exceeded），快照缺失→
+  // runner 判「round-summary-input 快照缺失」红。本例先红后绿驱动迭代化修复。
+  it('深嵌套对象经 encodeForSnapshot 不爆栈且浅层往返保真', () => {
+    // encode 面：30000 层（远超递归栈阈）不抛 RangeError，顶层结构与叶子
+    // Buffer 标记形态保真（JSON.stringify 全量往返受 V8 自身深度限制，不是
+    // 本修复责任面——真实 B 轮失败栈全在 encodeForSnapshot，见回执）
+    let deep: Record<string, unknown> = { leaf: Buffer.from('deep-leaf') }
+    for (let i = 0; i < 30000; i++) deep = { nested: deep }
+    const encoded = encodeForSnapshot(deep) as Record<string, unknown>
+    expect(Object.keys(encoded)).toEqual(['nested'])
+    // decode 面：300 层完整 JSON 往返（该深度 stringify/parse 安全）
+    let mid: Record<string, unknown> = { leaf: Buffer.from('mid-leaf') }
+    for (let i = 0; i < 300; i++) mid = { nested: mid }
+    const decoded = decodeFromSnapshot(JSON.parse(JSON.stringify(encodeForSnapshot(mid))))
+    expect(decoded).toEqual(mid)
+  })
+
+  // ③真窗验收 B 复跑 OOM 实据（20261205-w3-accept-b/01-group-all.log 复跑段：
+  // 4GB heap 耗尽 abort）：PW step.parent 回引/error.cause 自环使无防护编码
+  // 无限展开。合约：真环→清晰 throw（不 OOM/不爆栈）；DAG 共享→合法多份展开。
+  it('循环引用经 encodeForSnapshot 抛清晰错误；DAG 共享合法展开', () => {
+    const cyclic: Record<string, unknown> = { name: 'c' }
+    cyclic.self = cyclic
+    expect(() => encodeForSnapshot(cyclic)).toThrow(/循环引用/)
+    const shared = { payload: Buffer.from('shared-bytes') }
+    const dag = { a: shared, b: shared }
+    const encoded = JSON.parse(JSON.stringify(encodeForSnapshot(dag))) as { a: { payload: unknown }, b: { payload: unknown } }
+    expect(JSON.stringify(encoded.a)).toEqual(JSON.stringify(encoded.b))
+    expect((encoded.a.payload as { data: string }).data).toBe(Buffer.from('shared-bytes').toString('base64'))
+  })
+
+  it('projectStep/projectAttachment 按声明面投影——剥 parent 回引与未声明宿主字段', () => {
+    // 模拟 PW 原生 step：声明面外带 parent 回引与宿主引用
+    const parentLike: Record<string, unknown> = { title: '外层', category: 'hook' }
+    const childLike: Record<string, unknown> = { title: '内层', steps: [], parent: parentLike, hostRef: globalThis }
+    parentLike.steps = [childLike]
+    const projected = projectStep(parentLike as unknown as Parameters<typeof projectStep>[0])
+    expect(JSON.stringify(projected)).toBe(JSON.stringify({
+      title: '外层',
+      category: 'hook',
+      steps: [{ title: '内层', steps: [] }]
+    }))
+    // 投影后对象可整体安全 JSON 化（含 encode 往返）
+    expect(() => JSON.stringify(encodeForSnapshot(projected))).not.toThrow()
+    const att = projectAttachment({ name: 'ctx', contentType: 'text/markdown', path: '/tmp/x.md', body: Buffer.from('z') } as Parameters<typeof projectAttachment>[0])
+    expect(att).toEqual({ name: 'ctx', contentType: 'text/markdown', path: '/tmp/x.md', body: Buffer.from('z') })
   })
 
   it('首次通过、复跑通过、最终失败、未跑缺证分别归类，expected 和 skipped 独立计数', () => {

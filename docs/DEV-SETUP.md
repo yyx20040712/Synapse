@@ -138,6 +138,16 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   userData 并发布 armed/terminal 协议文件。Windows/打包/裸启不读 G0、不签发、
   不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。所有真实轮
   （含健康轮）照常记名留置，处置须按名人工核对＋另获授权。
+- **历史 e2e 显式入口（F-TESTSYS-01 T4 ③-B，2026-12-05）**：`node
+  scripts/run-history-e2e.mjs --group w5`（或 w2…w8 单选／`--group all`）是
+  W2–W8 历史 e2e 的唯一入口，七个旧 `run-wN-isolation-e2e.mjs` 已撤。资源前提：
+  每格 PW 执行各占一个 G0 槽（`--group all` 共 10 格=10 槽，与 §上方 G0 准入
+  预算同口径）；排他建包根 `<仓根>/.e2e-history-builds/` 已存在（即使为空）
+  首次 build 前即停（退出码 3），入口无递归删除权、不认领上轮——下一次显式
+  运行前由创建者核对本轮已结束、证据已留（`test-results/history-e2e/<runId>/`）
+  后按名释放。INV-199 口径不变：历史入口不接入任何跨轮回收，T1 专项入口与 G0
+  记名留置语义不动。运行判据与证据布局见 `docs/DEVELOPMENT.md` §5「历史 e2e
+  串行入口」。
 - **锁边界探针（F-TESTSYS-01 T1-lock）**：Linux 后台运行 `node scripts/run-profile-lock-probe.mjs`。
   专项使用 `tests/diagnostics/playwright.profile-lock.config.ts`；常规 e2e 不收集该用例。
   - 外层入口清除继承的显示、总线和临时目录变量，创建本轮私有短目录、虚拟显示和

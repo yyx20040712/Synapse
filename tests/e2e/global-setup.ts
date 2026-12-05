@@ -81,10 +81,10 @@ export default async function globalSetup(): Promise<void> {
     })
     }
   }
-  // 轮所有权（r3 阻断 5）：已有父层轮 env（W5/W8 runner 经 spawnSync 下发，或
-  // 未来 T4 的 T1 轮）时本 CLI 是其子进程——不另成轮、不覆写 env，worker 事件
-  // 沿继承 env 落父层账本；轮开始/结束记录归那个父层（runner 收尾已扫描+end）。
-  // 仅无父层 env 的裸 CLI（npm run test:e2e）才自任父层成轮。
+  // 轮所有权（r3 阻断 5）：已有父层轮 env（历史入口 run-history-e2e.mjs 经
+  // spawnSync 下发，或未来 T4 的 T1 轮）时本 CLI 是其子进程——不另成轮、不覆写
+  // env，worker 事件沿继承 env 落父层账本；轮开始/结束记录归那个父层（runner
+  // 收尾已扫描+end）。仅无父层 env 的裸 CLI（npm run test:e2e）才自任父层成轮。
   if (resolveExternalRound() !== null) {
     return
   }

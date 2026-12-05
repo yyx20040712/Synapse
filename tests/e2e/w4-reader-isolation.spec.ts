@@ -5,6 +5,7 @@
  * 重做按真实顶推进。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -26,12 +27,14 @@ interface IsolationTestWindow {
 
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd=w4-isolation-build＋args:['.']、rollout=reader、退出确认
-  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // ③-B：包目录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才到
+  // 达）。隔离档口径保留：cwd＋args:['.']、rollout=reader、退出确认 seam 默认
+  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
-    groupPhase: 'w4-isolation',
-    buildDir: join(process.cwd(), 'test-results', 'w4-isolation-build'),
+    groupPhase: active.groupPhase,
+    buildDir: active.buildDir,
     rollout: 'reader',
     waitDomContentLoaded: true
   })
@@ -63,7 +66,7 @@ async function topicStack(win: Page): Promise<{ version: number; commands: strin
 }
 
 test('W4 隔离真实失焦保存批注文字后立即画高亮，顺序与文本可核', async () => {
-  test.skip(process.env.SYNAPSE_W4_ISOLATION_E2E !== '1', 'W4 隔离 e2e 由 node scripts/run-w4-isolation-e2e.mjs 显式启用')
+  guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w4-isolation-'))
   // 首跳也走隔离根：让真实应用完成建库迁移。
   const migrationApp = await launchIsolation(userData)
