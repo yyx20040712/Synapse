@@ -268,7 +268,8 @@ function fakeDeps(state: FakeState, opts: { occupiedRoot?: string; withOk?: bool
     summarizeRound: () => ROUND_SUMMARY_OK,
     scanLedger: () => SCAN_OK,
     writeRoundSummaryFileSync(path: string, summary: unknown) {
-      state.files.set(path, JSON.stringify(summary, null, 2))
+      // 键形态归一化与 fakeFs 同口径（win32 join 产物反斜杠→正斜杠表键）
+      state.files.set(normPath(path), JSON.stringify(summary, null, 2))
     },
     makeRunId: () => RUN_ID
   }
@@ -379,8 +380,9 @@ describe('history-e2e-runner 四条负控', () => {
     expect(result.ok).toBe(false)
     expect(result.code).not.toBe(0)
     expect(result.code).toBe(3)
-    // 归一化后比对（win32 下 runner 报路径含反斜杠——同 normPath 口径）
-    expect(JSON.stringify(result.reasons).split('\\').join('/')).toContain(root)
+    // 归一化后比对（win32 下 runner 报路径含反斜杠——同 normPath 口径；
+    // 不在 JSON.stringify 产物上做替换：转义会把反斜杠翻倍产生双斜杠假形态）
+    expect((result.reasons ?? []).map((r) => normPath(r)).join('\n')).toContain(root)
     expect(state.spawnCalls).toHaveLength(0)
     expect(state.files).toEqual(snapshot)
     expect(state.files.get(`${root}/sentinel.txt`)).toBe('keep-me')
