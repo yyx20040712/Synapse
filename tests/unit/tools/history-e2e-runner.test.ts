@@ -379,7 +379,8 @@ describe('history-e2e-runner 四条负控', () => {
     expect(result.ok).toBe(false)
     expect(result.code).not.toBe(0)
     expect(result.code).toBe(3)
-    expect(JSON.stringify(result.reasons)).toContain(root)
+    // 归一化后比对（win32 下 runner 报路径含反斜杠——同 normPath 口径）
+    expect(JSON.stringify(result.reasons).split('\\').join('/')).toContain(root)
     expect(state.spawnCalls).toHaveLength(0)
     expect(state.files).toEqual(snapshot)
     expect(state.files.get(`${root}/sentinel.txt`)).toBe('keep-me')

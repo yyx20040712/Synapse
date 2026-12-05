@@ -177,16 +177,20 @@ export function judgeHistoryCell({
   const ledger = parseLedger(ledgerRaw, roundRunId)
   reasons.push(...ledger.reasons)
 
-  // PW 报告与实际 outputDir 核对
+  // PW 报告与实际 outputDir 核对。形态归一化后比较（④批规划已预判、PR #6 CI
+  // 二跑实测：Windows 上 Playwright 把 config 的 outputDir 报告为正斜杠，本侧
+  // win32 join 请求路径为反斜杠——同叶被原字符串比较误判「不符」；归一化仍
+  // 是同一目录比对，不同盘/不同叶照红，判别力不变）
   if (report === null || report === undefined || typeof report !== 'object') {
     reasons.push('pw.json 缺失或不可解析（本格无报告，不判绿）')
     return { ok: false, reasons, failingTitles, titles: { run: runTitles, skip: skipTitles }, ledgerOkCount: ledger.okKeys.size, ledgerAttemptCount: ledger.attemptKeys.size }
   }
   const projects = Array.isArray(report.config?.projects) ? report.config.projects : []
   const appProject = projects.find((p) => p !== null && typeof p === 'object' && p.name === 'app')
+  const normDirForm = (p) => String(p).split('\\').join('/')
   if (appProject === undefined) {
     reasons.push('pw.json 缺 app project 配置（无法核对实际 outputDir）')
-  } else if (appProject.outputDir !== expectedLeafAbs) {
+  } else if (normDirForm(appProject.outputDir) !== normDirForm(expectedLeafAbs)) {
     reasons.push(`PW 实际 outputDir 与本格请求不符：${String(appProject.outputDir)} ≠ ${expectedLeafAbs}`)
   }
 
