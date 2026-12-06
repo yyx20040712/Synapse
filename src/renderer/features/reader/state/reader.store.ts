@@ -10,6 +10,7 @@
  */
 import { create } from 'zustand'
 import type { Annotation, AnnotationColor } from '@shared/models/annotation'
+import { releaseAnnotationDraftRetries } from '../interact/annotation-draft-retry'
 import { clearStack } from './annotation-undo'
 import { clearAllReaderOpHistory } from './reader-op-history-registry'
 import { createReaderOpHistory } from './reader-store-history'
@@ -107,13 +108,16 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
     set({ tabs: { ...tabs, [id]: fn(tab) } })
   }
 
-  /** 关单个 tab：进度账 flush；操作双栈/文本历史/写链/装载账同接缝清理（§3 关闭 tab 行） */
+  /** 关单个 tab：进度账 flush；操作双栈/文本历史/写链/装载账同接缝清理（§3 关闭 tab 行）；
+   *  [F-CLOSERETRY-01] 同接缝按原实例释放离体重试身份（同 paperId 重开的新实例条目不动） */
   const closeOne = (id: string): void => {
+    const instanceId = get().tabs[id]?.instanceId
     get().progressFlusher?.flush(id)
     loader.forget(id)
     clearStack(id)
     clearTabTextHistory(id)
     laneClearTab(id)
+    releaseAnnotationDraftRetries(id, instanceId)
     const { tabs, order, activeId, scrollRequest, noteHighlight } = get()
     const nextTabs = { ...tabs }
     delete nextTabs[id]
@@ -135,7 +139,8 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
     })
   }
 
-  // 关闭全部（App 切视图/全关语义）：全部进度账落账后整体复位
+  // 关闭全部（App 切视图/全关语义）：全部进度账落账后整体复位；
+  // [F-CLOSERETRY-01] 离体重试身份整体释放
   const closeAll = (): void => {
     get().progressFlusher?.flushAll()
     loader.forgetAll()
@@ -143,6 +148,7 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
       clearStack(id)
       laneClearTab(id)
     }
+    releaseAnnotationDraftRetries()
     clearAllTextHistory()
     clearAllReaderOpHistory()
     set(createReaderStoreInitialState())

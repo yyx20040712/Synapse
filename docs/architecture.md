@@ -233,6 +233,19 @@ internalDepth 豁免。订阅件不持第二份状态。批注动作行删除局
 命令禁用门（INV-106/194）。
 finalize 在挂载草稿后经 `reader-close-tab.flushNotesForTab` 复用
 `notes.flushNow`；工具栏按钮局部拦截 Space 冒泡，保留原生按钮激活。
+关 tab 编排（F-CLOSERETRY-01）：`requestCloseTab` 区分首次 flush 与对话框
+重试决策——首次收敛挂载句柄、总评与篇链后，逐篇复查
+`annotation-draft-retry` 的离体失败条目并呈报真实失败原因（优先于通用
+dirty 文字）；重试决策只投递，由原关闭流程在 flushing 内取本篇可执行身份
+快照（K={paperId, annotationId, draftId}，draftId=一次编辑器挂载绑定的
+不可复用身份，驻 annotation-draft-retry 叶子；正文快照仍驻草稿注册表），
+经批注现有写端逐个消费——常规 `autosaveComment`→篇链→`writeTask`，隔离
+档沿 `dispatchCommentSave` 收口不包第二层篇链；每身份本轮至多消费一次、
+同身份在途共享该次结果，失效（删除墓碑/写代际/文本代际/课题/tab 实例/
+目标缺席）在离体交接、IPC 前与回执作用于 store 前三段核对，只回传身份与
+具体原因。重挂由新身份接管，旧身份迟到回执按身份比对忽略；reader.store
+的 closeOne/closeAll 同接缝按原实例释放重试身份。叶子不 import
+reader.store——tab 实例与标注在场的存活事实由关闭编排注入。
 
 统一撤销历史契约驻 `src/renderer/shared/history` 与 ADR-0034。
 共享 registry 是唯一可写历史，并在 reset 前保留已用 generation；领域在

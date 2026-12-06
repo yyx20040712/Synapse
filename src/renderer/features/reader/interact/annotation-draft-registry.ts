@@ -82,6 +82,13 @@ export function takeAnnotationDraft(id: string): AnnotationDraftSnapshot | null 
   return entry
 }
 
+/** 只读查看条目（不消费）——[F-CLOSERETRY-01] 离体重试资格复查读正文与失败态；
+ *  资格/身份/失效原因驻 annotation-draft-retry（本件仍是正文唯一持有方） */
+export function peekAnnotationDraft(id: string): AnnotationDraftSnapshot | null {
+  const entry = drafts.get(id)
+  return entry === undefined ? null : { comment: entry.comment, failed: entry.failed }
+}
+
 /** 写成功等值清：落库值==条目值时条目过期（重挂载将由服务器值自愈为 clean）；异值保留（仍有更新草稿待存） */
 export function annotationDraftSaved(id: string, comment: string): void {
   const entry = drafts.get(id)

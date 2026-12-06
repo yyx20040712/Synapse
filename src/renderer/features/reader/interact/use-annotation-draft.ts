@@ -11,6 +11,8 @@
  * ── 宿主适配契约 ──
  * - onAutosave(value, key)：普通写通道（单元/blur/flush），返回 true=该值已在库。
  *   写体自身经 per-tab lane 入链（单层入链契约——tab-write-lane 头注）。
+ * - attempt（末位可选参数，[F-CLOSERETRY-01]）：本次写绑定的重试身份——仅批注 comment
+ *   宿主且 tab 有实例时在场，透传给写体两端（离体重试时写体据其在 IPC 前/回执前核对）。
  * - onAutosaveRaw(value, key)/onHistoryWriteRaw(value, key)：裸写体（[B4-A 回炉 R5]
  *   history 命令的预 flush/反向写）——控制器在自己的链任务体内直调，不自行入链。
  *   必选：缺省回落到自入链的 onAutosave 会在链任务体内再次入链（循环等待）。
@@ -19,7 +21,14 @@
  * - syncExternal：宿主草稿被 load/合并改写时采用外部值（零历史项跟随）。
  */
 import { useLayoutEffect, useRef, useState } from 'react'
-import { annotationDraftSaved } from './annotation-draft-registry'
+import type { Annotation } from '@shared/models/annotation'
+import {
+  beginDraftWriteAttempt,
+  settleDraftWriteAttempt,
+  type AnnotationDraftKey,
+  type DetachedDraftWrite,
+  type DraftWriteAttempt
+} from './annotation-draft-retry'
 import { useTextDraftRegistryBinding } from './use-text-draft-registry-binding'
 import {
   TextController,
@@ -59,10 +68,10 @@ export interface AnnotationDraft {
 
 export interface TextDraftOptions {
   /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全） */
-  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
+  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, attempt?: DraftWriteAttempt): Promise<boolean>
   /** [B4-A 回炉 R5] 落库裸写体（控制器 history 命令的预 flush——链任务体内直调，
    *  不自行入链）；必选（回落到自入链的 onAutosave=链任务体内再入链，循环等待） */
-  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器链任务体内直调，不自行入链；
    *  缺省=onAutosaveRaw——批注经 popups 注入免会话污染的裸通道） */
   onHistoryWriteRaw?(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
@@ -70,12 +79,15 @@ export interface TextDraftOptions {
   captureHistoryContext?(key: TextTargetKey, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** [W4 隔离] blur/closeout 因果边界（仅隔离档 comment 宿主注入）：宿主冻结结束
    *  值、登记收口句柄并入篇链意图任务；settle 由 hook 注入（账面推进与 writeNow
-   *  回执同源）。返回 flight=意图任务结果 promise（登记等值抑制）；void=无意图 */
+   *  回执同源）。返回 flight=意图任务结果 promise（登记等值抑制）；void=无意图。
+   *  [F-CLOSERETRY-01 回炉 B1] attempt=意图实际派发时绑定的重试身份（总评宿主/
+   *  无实例 tab=undefined）——blur/closeout 首写与 idle 写同一身份通道 */
   onBlurIntent?(args: {
     value: string
     generation: number
     isGenerationCurrent(): boolean
     settle(ok: boolean): void
+    attempt?: DraftWriteAttempt
   }): Promise<TextRawWriteResult> | void
   /** [W4 隔离] 卸载经同一收口边界立存未落库值（带目标身份的宿主持有收口）；
    *  常规构建保持 false=closeoutOnUnmount 行为不变 */
@@ -89,6 +101,10 @@ export interface TextDraftOptions {
   onSessionEnd?(key: TextTargetKey): void
   /** 卸载即收口（总评 true——离场关闭单元并无在途写时 fire flush；批注缺省 false） */
   closeoutOnUnmount?: boolean
+  /** [F-CLOSERETRY-01] 离体重试绑定（仅批注 comment 宿主注入）：固定目标行与固定写端
+   *  （批注现有 flush 写端）在挂载刻冻结——已卸载的失败草稿由关闭重试经该写端落库；
+   *  缺省（总评宿主）=不建重试身份 */
+  detachedRetry?: { target: Annotation; write: DetachedDraftWrite }
   /** 初值是否已落库（false=宿主草稿含未落库编辑——基线未知，待写；缺省 true） */
   initialPersisted?: boolean
 }
@@ -119,6 +135,8 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   optsRef.current = opts
   const pasteRef = useRef(false)
   const holderRef = useRef<{ key: string; ctl: TextController } | null>(null)
+  /** [F-CLOSERETRY-01] 本挂载的重试身份（绑定居 onBound 落位；卸载回 null——迟到回执无身份） */
+  const retryKeyRef = useRef<AnnotationDraftKey | null>(null)
   const [view, setView] = useState<{ key: string; value: TextView } | null>(null)
 
   // 空 target：释放控制器引用（旧控制器随注册表绑定 effect 清理销毁）
@@ -133,14 +151,17 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       // 正文）写在途时离开阅读器→条目在写落库后仍留在表里→课题切换 prepare 判脏静默取消、退出被判有
       // 未保存修改（B4-A 遗留；B4-B 的 A2 e2e 发现）
       persist: async (v, historyContext, bypassStructureConflict) => {
-        const saved = await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict)
-        if (saved) annotationDraftSaved(textDraftRegistryKey(ctl.target), v)
+        // [F-CLOSERETRY-01] 派发时绑定原身份与所写值；回执经身份结算（等值清随之——身份已被
+        // 重挂替换的迟到回执不清新身份的条目；写体已先报真实原因时此处兜底不覆盖）
+        const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
+        const saved = await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt)
+        settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
         return saved
       },
       persistRaw: async (v, context) => {
-        const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context)
-        const saved = typeof written === 'boolean' ? written : written.ok
-        if (saved) annotationDraftSaved(textDraftRegistryKey(ctl.target), v)
+        const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
+        const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context, attempt)
+        settleDraftWriteAttempt(attempt, typeof written === 'boolean' ? written : written.ok, v, textDraftRegistryKey(ctl.target))
         return written
       },
       historyWriteRaw: (v, context) => {
@@ -151,13 +172,25 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       blurIntent: (value, generation) => {
         const o = optsRef.current
         if (o.onBlurIntent === undefined) return false
+        // [F-CLOSERETRY-01 回炉 B1] 隔离意图实际派发时绑定当前 K：blur/closeout 首写
+        // 与 idle 写同一身份通道（失败卸载后可寻址）；attempt 随意图经宿主
+        // isolationBlurIntent 进 dispatchCommentSave（复用原请求号与篇链/收口），
+        // 结算沿写体回报，flight 兑现后此处兜底（写体已报真实原因时不覆盖）
+        const attempt = beginDraftWriteAttempt(retryKeyRef.current, value)
         const flight = o.onBlurIntent({
           value,
           generation,
           isGenerationCurrent: () => ctl.currentGeneration() === generation,
-          settle: (ok) => ctl.settleBlurIntent(value, ok)
+          settle: (ok) => ctl.settleBlurIntent(value, ok),
+          attempt
         })
-        if (flight !== undefined) ctl.holdBlurIntent(value, flight)
+        if (flight !== undefined) {
+          void flight.then(
+            (result) => settleDraftWriteAttempt(attempt, typeof result === 'boolean' ? result : result.ok, value, textDraftRegistryKey(ctl.target)),
+            () => settleDraftWriteAttempt(attempt, false, value, textDraftRegistryKey(ctl.target))
+          ).catch(() => undefined)
+          ctl.holdBlurIntent(value, flight)
+        }
         return true
       },
       mirror: (v, key, persisted) => optsRef.current.mirror?.(v, key, persisted),
@@ -178,6 +211,9 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   const registryKey = target !== null && ctl !== null ? textDraftRegistryKey(target) : null
 
   // [F-VISFB-12] 挂载期注册表交互（恢复 H1/句柄 H5/卸载注册 R1——绑定居 use-text-draft-registry-binding）
+  // [F-CLOSERETRY-01] 批注 comment 宿主的重试身份绑定（总评宿主缺省）：目标行与写端取挂载刻的
+  // opts（绑定 effect 只跑挂载刻的 deps——不读换目标后的 optsRef.current）
+  const detachedRetry = opts.detachedRetry
   useTextDraftRegistryBinding({
     id: registryKey,
     initial,
@@ -196,9 +232,16 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     isolationCloseoutOnUnmount: opts.isolationCloseoutOnUnmount === true,
     // [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（批注/总评两宿主同一注册点）；
     // registryKey≠null ⇔ ctl 在场（绑定 effect 内 id≠null 才注册）
-    rawPreflush: () => ({ paperId: ctl!.target.paperId, prepare: () => ctl!.flushPendingRaw() })
-    ,
-    freezeStructure: () => ctl?.freezeForStructure() ?? null
+    rawPreflush: () => ({ paperId: ctl!.target.paperId, prepare: () => ctl!.flushPendingRaw() }),
+    freezeStructure: () => ctl?.freezeForStructure() ?? null,
+    retry: detachedRetry === undefined ? undefined : {
+      target: detachedRetry.target,
+      write: detachedRetry.write,
+      tabInstanceId: () => useReaderStore.getState().tabs?.[detachedRetry.target.paperId]?.instanceId,
+      onBound: (key) => {
+        retryKeyRef.current = key
+      }
+    }
   })
   // 换 target 键后视图态随新键落位（控制器首帧视图入 state）
   useLayoutEffect(() => {

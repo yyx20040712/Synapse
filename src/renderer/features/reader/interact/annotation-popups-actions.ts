@@ -30,6 +30,11 @@
  *   （单元/收口驱动，非用户命令入口）。
  * - 删除：成功即该标注文本 target 代际失效（§4.2）+push delete 项。删除失败
  *   补偿（③）与墓碑/代际守卫原样保留。
+ * - [F-CLOSERETRY-01] 重试身份随写（writeTask 末位可选 attempt）：挂载期普通写/裸预写
+ *   派发时绑定原 K 与所写值，按原回显回报结果（W3 等值清随身份——不清被重挂替换的
+ *   新条目）；已卸载失败草稿的关闭重试经本件 autosaveComment→篇链→writeTask 同一写体
+ *   落库：离体重试写不切换在挂编辑器的 busy、以冻结基线作 expected，并在 IPC 前/回执
+ *   前核对身份（失效=零写/零迟到回显，回报具体原因）。无新写路/IPC/busy 队列。
  * - [F-VISFB-12] W1 零写/W2 迟到判废/W3 等值清/TABS-03 两写面语句零变。
  *
  * ── 接口层 ──
@@ -57,7 +62,6 @@ import {
 } from '../../../shared/history/text-history-command-context'
 import { useReaderStore } from '../state/reader.store'
 import {
-  annotationDraftSaved,
   annotationWriteGen,
   discardAnnotationDraft,
   isAnnotationWriteLive,
@@ -65,6 +69,7 @@ import {
   saveAnnotationDraft,
   takeAnnotationDraft
 } from './annotation-draft-registry'
+import { detachedWriteVoided, settleDraftWriteAttempt, type DraftWriteAttempt } from './annotation-draft-retry'
 import {
   abandonCommentCloseout,
   commentIsolationWriteActive,
@@ -86,11 +91,12 @@ const DELETE_CONFIRM = '删除这条标注？'
 
 /** busy 族动作（AnnotationPopups JSX 接线消费） */
 export interface AnnotationPopupActions {
-  /** 文本单元写（控制器 persist 端口——timer/blur/flush 在链外调用，本件入链一次） */
-  autosaveComment(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<boolean>
+  /** 文本单元写（控制器 persist 端口——timer/blur/flush 在链外调用，本件入链一次）。
+   *  attempt=[F-CLOSERETRY-01] 本次写的重试身份（关闭重试的离体写经本端入同一篇链） */
+  autosaveComment(a: Annotation, comment: string, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt): Promise<boolean>
   /** [B4-A 回炉 R5] 文本单元写裸体（控制器 persistRaw 端口——history 命令的预
    *  flush）：仅供控制器链任务体内直调，不自行入链（单层入链契约） */
-  autosaveCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  autosaveCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器 historyWriteRaw 端口）：仅供
    *  控制器链任务体内直调，不自行入链；免会话——不新建操作项 */
   writeCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
@@ -182,18 +188,24 @@ export function useAnnotationPopupActions(args: {
     return currentReaderHistoryBackend() === 'off' ? ok : { ok, row }
   }
 
-  /** 链任务写体（save/autosave/raw 共用）：运行时复判存活+值，真实结果返回 */
+  /** 链任务写体（save/autosave/raw 共用）：运行时复判存活+值，真实结果返回。
+   *  [F-CLOSERETRY-01] attempt=本次写的重试身份：离体重试写（attempt.detached）不切换在挂
+   *  编辑器的 busy，IPC 前/回执前核对身份并以冻结基线作 expected；挂载期写的身份只用于
+   *  按身份回报结果 */
   async function writeTask(
     a: Annotation,
     comment: string,
     gen: number,
     track: WriteTrack,
-    context?: TextHistoryCommandContext
+    context?: TextHistoryCommandContext,
+    attempt?: DraftWriteAttempt
   ): Promise<TextRawWriteResult> {
-    setBusy(true)
+    const detached = attempt?.detached === true
+    if (!detached) setBusy(true)
     try {
-      // 运行时复判存活：排队期间目标已删（墓碑/代际变）→判废零写
-      if (!isAnnotationWriteLive(a.id, gen)) return writeResult(false)
+      // 运行时复判存活：排队期间目标已删（墓碑/代际变）→判废零写；
+      // 离体重试在 IPC 前同样核对身份（失效=零写，回报具体原因）
+      if (detachedWriteVoided(attempt) || !isAnnotationWriteLive(a.id, gen)) return writeResult(false)
       const reverse = track === 'touch'
       const protectedRow = reverse ? reverseExpectedRow(a, context) : { ok: true, row: null as Annotation | null }
       if (!protectedRow.ok) {
@@ -202,8 +214,11 @@ export function useAnnotationPopupActions(args: {
       }
       // 值复判（链任务运行时——排队期间前序写可能已落同值）：lastPersisted 命中
       // **AND** store 现值等值（双证）→真实结果=已落库，true 零冗余重写
+      // [F-CLOSERETRY-01] 离体重试的首证跨实例：同对象前序写（另一弹层实例/收口）已回显
+      // → store 现值即落库证据，不再叠发同值写
+      const sameValueInStore = storeAnnotationComment(a) === comment
       const persisted = lastPersistedRef.current
-      if (persisted !== null && persisted.id === a.id && persisted.comment === comment && storeAnnotationComment(a) === comment) {
+      if (sameValueInStore && (detached || (persisted !== null && persisted.id === a.id && persisted.comment === comment))) {
         const echoRow = useReaderStore.getState().tabs?.[a.paperId]?.annotations?.find((item) => item.id === a.id) ?? null
         if (reverse && currentReaderHistoryBackend() !== 'off' && !sameProtectedAnnotation(protectedRow.row as Annotation, echoRow)) {
           showToast(REVERSE_WRITE_FAILED, 'error')
@@ -216,7 +231,8 @@ export function useAnnotationPopupActions(args: {
       }
       const next: Annotation = { ...a, comment, updatedAt: new Date().toISOString() }
       // 写前快照须先于 store 回写取（comment-edit 的 before=本次写前的标注现值）
-      const before = beforeSnapshot(a)
+      // 离体重试用冻结基线作 expected（不在重试时无条件采纳新权威行）；其余=写前快照
+      const before = attempt?.expectedRow ?? beforeSnapshot(a)
       const rawBound = track === 'raw' ? rawExpectedRow(a, context) : { ok: true, row: null as Annotation | null }
       if (!rawBound.ok) return writeResult(false)
       const expectedRow = reverse
@@ -226,8 +242,10 @@ export function useAnnotationPopupActions(args: {
         annotation: next,
         expected: annotationWriteExpectation(a.paperId, a.id, expectedRow as Annotation | null)
       }))
-      // W2：迟到写判废——删除发起后代际已变，零 store 同步零记账（防复活）
-      if (!isAnnotationWriteLive(a.id, gen)) return writeResult(false)
+      // W2：迟到写判废——删除发起后代际已变，零 store 同步零记账（防复活）。
+      // [F-CLOSERETRY-01] 回执作用于 store/历史/草稿前同样核对离体重试身份（目标缺席/
+      // 实例换代/被重挂替换）：已派发不声称可撤回，禁止迟到回显/记账/清账
+      if (detachedWriteVoided(attempt) || !isAnnotationWriteLive(a.id, gen)) return writeResult(false)
       // 回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 paperId 寻址）
       useReaderStore.getState().updateAnnotation(saved)
       const coveredUnits = track === 'touch'
@@ -246,8 +264,8 @@ export function useAnnotationPopupActions(args: {
       } else if (!commentIsolationWriteActive()) {
         touchCommentEditAfter(a.paperId, a.id, saved, context?.operationUnitId)
       }
-      // W3：成功等值清注册表条目（后台立存落库后不留过期恢复面）
-      annotationDraftSaved(a.id, comment)
+      // W3：成功等值清注册表条目（后台立存落库后不留过期恢复面）；随写身份在场时按身份清
+      settleDraftWriteAttempt(attempt, true, comment, a.id)
       useReaderStore.getState().clearTabDirty(a.paperId)
       lastPersistedRef.current = { id: a.id, comment }
       return track === 'touch'
@@ -259,51 +277,68 @@ export function useAnnotationPopupActions(args: {
       // 保存失败：tab IO 错误旗标置位（TABS-03 两写面之一）。反向写（touch）失败不置位：
       // 反向值不本地应用、无未落库修改可重试（notes.store.historyWriteNow「有待写才置」同义）
       if (track !== 'touch') useReaderStore.getState().markTabDirty(a.paperId)
-      showToast(track === 'touch' ? REVERSE_WRITE_FAILED : e instanceof ApiClientError ? e.message : UPDATE_FAILED, 'error')
+      // [F-CLOSERETRY-01] 原异常的可显示原因回报重试身份（关闭错误态用；裸失败=领域兜底）
+      const reason = e instanceof ApiClientError ? e.message : UPDATE_FAILED
+      showToast(track === 'touch' ? REVERSE_WRITE_FAILED : reason, 'error')
+      attempt?.report({ ok: false, reason })
       return writeResult(false)
     } finally {
-      setBusy(false)
+      if (!detached) setBusy(false)
     }
   }
 
   /** [W4 隔离] blur/closeout 因果边界入口（AnnotationPopups 注入）：冻结结束值、
-   *  登记收口句柄并入篇链意图任务；控制器账面由 settle 回执推进。 */
+   *  登记收口句柄并入篇链意图任务；控制器账面由 settle 回执推进。
+   *  [F-CLOSERETRY-01 回炉 B1] attempt=意图派发时绑定的重试身份，随意图进收口
+   *  （复用原请求号与篇链位置；真实结果沿写体回报该身份）。 */
   function isolationBlurIntent(
     a: Annotation,
-    intent: { value: string; isGenerationCurrent(): boolean; settle(ok: boolean): void }
+    intent: { value: string; isGenerationCurrent(): boolean; settle(ok: boolean): void; attempt?: DraftWriteAttempt }
   ): Promise<TextRawWriteResult> {
     const args: CommentIntentArgs = {
       annotation: a,
       comment: intent.value,
       isGenerationCurrent: intent.isGenerationCurrent,
-      settle: intent.settle
+      settle: intent.settle,
+      attempt: intent.attempt
     }
     return dispatchCommentSave(args)
   }
 
   /** 文本单元写：链任务+运行时复判，不收层不 onChanged。[W4 隔离] 隔离档全部
    *  自动保存路径走 W1 正向命令（意图收口句柄承载篇链位置——含 1.5s 空闲）。 */
-  function autosaveComment(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<boolean> {
+  function autosaveComment(
+    a: Annotation,
+    comment: string,
+    context?: TextHistoryCommandContext,
+    attempt?: DraftWriteAttempt
+  ): Promise<boolean> {
     if (commentIsolationWriteActive()) {
-      return dispatchCommentSave({ annotation: a, comment, historyContext: context }).then(
+      // [W4 隔离] 沿原 dispatchCommentSave 收口（不包第二层篇链）；离体重试身份随收口端核对
+      return dispatchCommentSave({ annotation: a, comment, historyContext: context, attempt }).then(
         (result) => normalizeTextRawWriteResult(result).ok,
         () => false
       )
     }
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
-    return enqueueTabTask(a.paperId, async () => normalizeTextRawWriteResult(await writeTask(a, comment, gen, 'session', context)).ok)
+    return enqueueTabTask(a.paperId, async () => normalizeTextRawWriteResult(await writeTask(a, comment, gen, 'session', context, attempt)).ok)
   }
 
   /** 文本单元写裸体（控制器 history 复合任务体内直调——[回炉 R5]）：运行时复判同上。
    *  [W4 隔离] 预 flush run 走 W1 正向命令（请求号在裸写调用刻分配，不自行入链）。 */
-  function autosaveCommentRaw(a: Annotation, comment: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> {
+  function autosaveCommentRaw(
+    a: Annotation,
+    comment: string,
+    context?: TextHistoryCommandContext,
+    attempt?: DraftWriteAttempt
+  ): Promise<TextRawWriteResult> {
     if (commentIsolationWriteActive()) {
-      return submitCommentSaveRaw({ annotation: a, comment, historyContext: context })
+      return submitCommentSaveRaw({ annotation: a, comment, historyContext: context, attempt })
     }
     const gen = annotationWriteGen(a.id)
     if (!isAnnotationWriteLive(a.id, gen)) return Promise.resolve(false)
-    return writeTask(a, comment, gen, 'raw', context)
+    return writeTask(a, comment, gen, 'raw', context, attempt)
   }
 
   /** 文本反向写裸体（undo/redo 通道——控制器 history 复合任务体内直调，[回炉 R5]）：

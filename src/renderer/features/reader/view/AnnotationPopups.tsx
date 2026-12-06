@@ -19,6 +19,9 @@
  *   [B4-A 回炉 R5] 文本 undo/redo 的两笔写经裸体接线（控制器链任务体内直调）：
  *   onAutosaveRaw→actions.autosaveCommentRaw（预 flush）、onHistoryWriteRaw→
  *   actions.writeCommentRaw（反向写）。
+ *   [F-CLOSERETRY-01] 固定目标写端接线：retryWrite 绑定本次渲染的 editing.annotation
+ *   与 actions.autosaveComment（批注现有 flush 写端）——编辑器挂载刻随重试身份冻结，
+ *   已卸载失败草稿的关闭重试经它落库；本件只接线，不含写路。
  *
  * ── 接口层 ──
  * - export function AnnotationPopups(props: { menu: PopupTarget | null;
@@ -101,8 +104,9 @@ export function AnnotationPopups(props: {
           busy={busy}
           onCancel={() => setEditing(null)}
           onDelete={() => void actions.deleteAnnotation(editing.annotation)}
-          onAutosave={(comment, _key, context) => actions.autosaveComment(editing.annotation, comment, context)}
-          onAutosaveRaw={(comment, _key, context) => actions.autosaveCommentRaw(editing.annotation, comment, context)}
+          onAutosave={(comment, _key, context, attempt) => actions.autosaveComment(editing.annotation, comment, context, attempt)}
+          retryWrite={(comment, attempt) => actions.autosaveComment(editing.annotation, comment, undefined, attempt)}
+          onAutosaveRaw={(comment, _key, context, attempt) => actions.autosaveCommentRaw(editing.annotation, comment, context, attempt)}
           captureHistoryContext={(direction) => actions.commentHistoryContext(editing.annotation, direction)}
           onHistoryWriteRaw={(comment, _key, context) => actions.writeCommentRaw(editing.annotation, comment, context)}
           onBlurIntent={topicHistoryIsolationActive()

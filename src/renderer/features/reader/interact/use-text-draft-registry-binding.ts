@@ -5,15 +5,18 @@
  * annotation-draft-flush/editor 族全量零改即绿）。
  *
  * ── 接口层 ──
- * - export interface TextDraftBindingDeps
+ * - export interface TextDraftBindingDeps / TextDraftRetryBinding
  * - export function useTextDraftRegistryBinding(deps): void
  *
  * ── 架构层 ──
- * - reader/interact 域 React 适配件：只 import react 与 annotation-draft-registry
- *   （注册表函数）；唯一消费方 use-annotation-draft。注册表语义（草稿表/flush 句柄
- *   表/写侧守卫/删除侧）见 annotation-draft-registry 头注。
+ * - reader/interact 域 React 适配件：只 import react、annotation-draft-registry
+ *   （注册表函数）与 annotation-draft-retry（[F-CLOSERETRY-01] 重试身份叶子——同样
+ *   无 React、不引 store）；唯一消费方 use-annotation-draft。注册表语义（草稿表/
+ *   flush 句柄表/写侧守卫/删除侧）见 annotation-draft-registry 头注，重试身份语义见
+ *   annotation-draft-retry 头注。
  */
 import { useLayoutEffect } from 'react'
+import type { Annotation } from '@shared/models/annotation'
 import {
   type AnnotationDraftFlush,
   registerDraftFlush,
@@ -22,6 +25,12 @@ import {
   unregisterDraftFlush,
   type AnnotationDraftRawPreflush
 } from './annotation-draft-registry'
+import {
+  bindAnnotationDraftRetry,
+  detachAnnotationDraftRetry,
+  type AnnotationDraftKey,
+  type DetachedDraftWrite
+} from './annotation-draft-retry'
 
 /**
  * [B4-A R1 §11.1] 文本控制器挂载绑定（use-annotation-draft 的注册表接线——
@@ -29,6 +38,8 @@ import {
  * （key=草稿注册表键）：①attach（存活位复位+注册表订阅——StrictMode 重挂回真）
  * ②恢复（H1）卸载草稿命中且≠服务器值→恢复值+态 ③flush 句柄注册（finalize/quit/
  * 切目标收口消费面）④卸载=注销句柄+dispose+按 R1 入表（未尝试 dirty 不入表锚保持）。
+ * [F-CLOSERETRY-01] 批注 comment 宿主另注入 retry：③′挂载即绑定重试身份（deps 取
+ * 挂载刻的值——固定目标行与写端随闭包冻结）；④′卸载时离体交接（见 cleanup 内注）。
  */
 export interface TextDraftBindingDeps {
   /** 草稿注册表键（批注=annotation.id；总评=note:<paperId>）——句柄/草稿表同键；
@@ -46,7 +57,7 @@ export interface TextDraftBindingDeps {
   flush: AnnotationDraftFlush
   dispose(): void
   /** 卸载即收口（总评 true：离场先关闭单元并无在途写时 fire flush——其空闲计时
-   *  随卸载消亡；批注编辑器 false：未尝试 dirty 不入表锚，由切目标/离场挂点承接） */
+   * 随卸载消亡；批注编辑器 false：未尝试 dirty 不入表锚，由切目标/离场挂点承接） */
   closeoutOnUnmount: boolean
   /** [W4 隔离] 带目标身份的宿主卸载收口（仅隔离档启用）：有未落库值时经同一
    *  收口边界（意图任务）立存并登记篇级等待表；常规构建恒 false 零变化 */
@@ -57,6 +68,20 @@ export interface TextDraftBindingDeps {
   rawPreflush?(): AnnotationDraftRawPreflush
   /** 结构事件冻结当前控制器；返回需保留的本地值，无未落库值=null */
   freezeStructure?(): string | null
+  /** [F-CLOSERETRY-01] 离体重试绑定（仅批注 comment 宿主注入；总评缺省=不建身份） */
+  retry?: TextDraftRetryBinding
+}
+
+/** [F-CLOSERETRY-01] 重试身份绑定面：固定目标行与固定写端在挂载刻冻结（重试不读换
+ *  目标后的 props、不重放失效代际）；课题/写代际/文本代际由叶子在绑定时记下 */
+export interface TextDraftRetryBinding {
+  target: Annotation
+  /** 固定写端：批注现有 flush 写端（autosaveComment→篇链→writeTask；隔离档收口） */
+  write: DetachedDraftWrite
+  /** 该篇当前 tab 实例（缺席=不建身份——fail-closed） */
+  tabInstanceId(): string | undefined
+  /** 身份落位回执：挂载=K（hook 写端口派发时据此绑定身份）、卸载=null */
+  onBound(key: AnnotationDraftKey | null): void
 }
 
 export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
@@ -69,6 +94,9 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
     if (entry !== null && entry.comment !== d.initial) {
       d.applyRestore(entry.comment, entry.failed)
     }
+    const retry = d.retry
+    const retryKey = retry === undefined ? null : bindAnnotationDraftRetry({ target: retry.target, instanceId: retry.tabInstanceId(), write: retry.write })
+    if (retry !== undefined) retry.onBound(retryKey)
     const freezeStructure = d.freezeStructure
     registerDraftFlush(
       id,
@@ -89,8 +117,13 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
       // 未尝试 dirty 不入（锁定锚语义保持）
       const state = d.getState()
       const attempted = state === 'failed' || state === 'saving'
-      if (d.getComment() !== d.getLastSaved() && (attempted || d.wasRestored())) {
-        saveAnnotationDraft(id, d.getComment(), state === 'failed')
+      const residual = d.getComment() !== d.getLastSaved() && (attempted || d.wasRestored())
+      if (residual) saveAnnotationDraft(id, d.getComment(), state === 'failed')
+      // [F-CLOSERETRY-01] 离体交接：有残留正文才留下重试身份（基线=控制器最后已知
+      // 落库值）；clean/saved/未尝试 dirty 卸载=撤本身份（迟到回执无归属）
+      if (retry !== undefined) {
+        detachAnnotationDraftRetry(retryKey, residual ? d.getLastSaved() : null)
+        retry.onBound(null)
       }
     }
     // 依赖=草稿注册表键：target 变更换控制器——整段重挂（deps 其余成员随 key 闭包稳定）

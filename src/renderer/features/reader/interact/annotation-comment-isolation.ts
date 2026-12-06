@@ -27,6 +27,13 @@
  * - 篇级等待表（键=课题:篇:tab 实例）：登记于意图捕获（同步段），释放于意图任
  *   务终态；SelectionLayer 高亮在派发前等待同键全部句柄。
  *
+ * ── 关闭重试的离体写（[F-CLOSERETRY-01]）──
+ * - 已卸载失败草稿的关闭重试经同一 dispatchCommentSave 收口（不包第二层篇链、
+ *   不改请求号/台账流程）；随写携带的重试身份（attempt）在发 IPC 前、回执作用于 store 前
+ *   核对存活——失效即撤可执行体并回报具体原因（零写/零迟到回显），真实业务结果（含
+ *   detail）回报给该身份进关闭错误态；同一在途收口按原语义共享该次结果。
+ *   submitCommentSaveRaw 只做隔离档判废；写体 dispatchCommentSave 内的入链位置不变。
+ *
  * ── 局部文本撤销和解（裁决 1/5）──
  * - 局部 Ctrl+Z/重做的实际逆写沿既有严格整行条件写；成功后派发 text-local-
  *   reconcile（零 SQL 写，协调器栈内结算），成功不新增全局正向记录。关联单元由
@@ -59,10 +66,10 @@ import { useReaderStore } from '../state/reader.store'
 import { ordinaryTextHistoryContext } from '../state/reader-text-ordinary-context'
 import type { TextTargetKey } from '../state/reader-text-history'
 import {
-  annotationDraftSaved,
   annotationWriteGen,
   isAnnotationWriteLive
 } from './annotation-draft-registry'
+import { detachedWriteVoided, settleDraftWriteAttempt, type DraftWriteAttempt } from './annotation-draft-retry'
 import {
   recordCommentUnitAssociation,
   resetCommentAssociationsForTests
@@ -89,6 +96,23 @@ export interface CommentIsolationWriteArgs {
   comment: string
   /** history 命令上下文（回显台账的覆盖单元来源）；裸写透传、意图任务缺省。 */
   historyContext?: TextHistoryCommandContext
+  /** [F-CLOSERETRY-01] 本次写的重试身份（关闭重试的离体写在场）：收口端在 IPC 前/回执前
+   *  核对其存活并把真实结果回报给它。 */
+  attempt?: DraftWriteAttempt
+}
+
+/** 写结果回报随写身份（真实原因已由收口端先报时不覆盖——report 首次生效）；
+ *  无身份写（总评宿主/无实例 tab）=零回报 */
+function reportWriteOutcome(attempt: DraftWriteAttempt | undefined, result: TextRawWriteResult, comment: string): void {
+  if (attempt === undefined) return
+  attempt.report(normalizeTextRawWriteResult(result).ok ? { ok: true, comment } : { ok: false, reason: null })
+}
+
+/** 收口入口的早退（删除已发起/无实例身份/课题换代）：离体重试身份按失效或裸失败回报 */
+function reportEarlyExit(attempt: DraftWriteAttempt | undefined): void {
+  if (attempt === undefined) return
+  if (attempt.detached && !attempt.isLive()) attempt.invalidate()
+  else attempt.report({ ok: false, reason: null })
 }
 
 /**
@@ -106,8 +130,9 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
 }): Promise<CommentBookkeepingOutcome> {
   const { annotation, comment } = args
   // 删除作废（R5）：发 IPC 前以最新代际复核——已失效保存不发 IPC、不写行；
-  // 已分配请求按原冻结载荷登记已取消终态（零业务写、无确认水位缺口）
-  if (!isAnnotationWriteLive(annotation.id, args.gen)) {
+  // 已分配请求按原冻结载荷登记已取消终态（零业务写、无确认水位缺口）。
+  // [F-CLOSERETRY-01] 离体重试身份失效（重挂替换/实例换代/目标缺席）同在此核对
+  if (detachedWriteVoided(args.attempt) || !isAnnotationWriteLive(annotation.id, args.gen)) {
     await cancelPrepared(args.prepared)
     return { kind: 'cancelled' }
   }
@@ -122,7 +147,7 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
   } catch {
     // 丢回执沿 W1 惯例（按 ID 核账）：同号同载荷重试一次——先次已执行则共享终态
     // （只结算一次），未到达则本次执行；重试前再次复核代际（作废不补发）。
-    if (!isAnnotationWriteLive(annotation.id, args.gen)) {
+    if (detachedWriteVoided(args.attempt) || !isAnnotationWriteLive(annotation.id, args.gen)) {
       await cancelPrepared(args.prepared)
       return { kind: 'cancelled' }
     }
@@ -139,7 +164,7 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
   // submitPrepared 内的响应观察完成，水位不缺口；结果未知时补登记已取消终态，
   // 首发与同号重试成功返回同口径——REV7-1）；
   // 目标仍有效→按原语义（成功回显/失败凭据）处理。
-  if (!isAnnotationWriteLive(annotation.id, args.gen)) {
+  if (detachedWriteVoided(args.attempt) || !isAnnotationWriteLive(annotation.id, args.gen)) {
     if (!responseReceived) await cancelPrepared(args.prepared)
     return { kind: 'cancelled' }
   }
@@ -158,10 +183,9 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
     return { kind: 'result', result: { ok: true, row: echoRow } }
   }
   useReaderStore.getState().markTabDirty(annotation.paperId)
-  showToast(
-    !outcome.done && outcome.detail !== undefined ? `${COMMENT_SAVE_FAILED}（${outcome.detail}）` : COMMENT_SAVE_FAILED,
-    'error'
-  )
+  const failureText = !outcome.done && outcome.detail !== undefined ? `${COMMENT_SAVE_FAILED}（${outcome.detail}）` : COMMENT_SAVE_FAILED
+  showToast(failureText, 'error')
+  args.attempt?.report({ ok: false, reason: failureText })   // [F-CLOSERETRY-01] 真实失败原因
   return { kind: 'result', result: { ok: false, row: null } }
 }
 
@@ -176,7 +200,8 @@ function applyCommentEcho(
   if (context?.historyScope !== undefined) {
     recordTextOrdinaryEcho(context.historyScope, coveredUnits, saved, comment)
   }
-  annotationDraftSaved(args.annotation.id, comment)
+  // W3 等值清随写身份（不清被重挂替换的新条目）；成功结果同时回报该身份
+  settleDraftWriteAttempt(args.attempt, true, comment, args.annotation.id)
   useReaderStore.getState().clearTabDirty(args.annotation.paperId)
 }
 
@@ -240,18 +265,25 @@ export interface CommentIntentArgs extends CommentIsolationWriteArgs {
 export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWriteResult> {
   const existing = closeoutsByAnnotation.get(args.annotation.id)
   if (existing !== undefined && existing.frozenValue === args.comment) {
+    // [F-CLOSERETRY-01] 同一在途收口共享该次结果：后到的离体重试身份随它回报（不另起写）
+    const attempt = args.attempt
+    if (attempt !== undefined) void existing.writePromise.then((result) => reportWriteOutcome(attempt, result, args.comment))
     return existing.writePromise
   }
   const gen = annotationWriteGen(args.annotation.id)
   // 删除发起（代际作废）后不再创建保存意图（放弃草稿零写零分配）
   if (!isAnnotationWriteLive(args.annotation.id, gen)) {
+    reportEarlyExit(args.attempt)
     return Promise.resolve({ ok: false, row: null })
   }
   const workspaceId = currentReaderHistoryWorkspaceId()
   const tabInstanceId = useReaderStore.getState().tabs[args.annotation.paperId]?.instanceId
   // W7d/R3-补编：无实例身份=无受控写身份——零意图零分配（fail-closed；生产
   // 隔离档 tab 恒有 instanceId，此径仅测试夹具或异常态可达）。
-  if (tabInstanceId === undefined) return Promise.resolve({ ok: false, row: null })
+  if (tabInstanceId === undefined) {
+    reportEarlyExit(args.attempt)
+    return Promise.resolve({ ok: false, row: null })
+  }
   const key = waitTableKey(workspaceId, args.annotation.paperId, tabInstanceId)
   const target: TextTargetKey = {
     paperId: args.annotation.paperId,
@@ -286,6 +318,7 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
       if (!prepared.done) {
         entry.settledOk = false
         args.settle?.(false)
+        reportEarlyExit(args.attempt)
         return { ok: false, row: null }
       }
       entry.requestId = prepared.prepared.request.request.requestId
@@ -295,6 +328,7 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
           //（零业务写、无确认水位缺口）
           if (args.isGenerationCurrent !== undefined && !args.isGenerationCurrent()) {
             await cancelPrepared(prepared.prepared)
+            reportWriteOutcome(args.attempt, { ok: false, row: null }, args.comment)
             return { ok: false, row: null }
           }
           const bookkeeping = await submitWithBookkeeping({
@@ -302,7 +336,8 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
             comment: args.comment,
             historyContext: fallbackContext,
             prepared: prepared.prepared,
-            gen
+            gen,
+            attempt: args.attempt
           })
           // W4-RR3 取消与业务失败分流：判废/换代取消路径零凭据（已放弃任务不得
           // 重建高亮凭据；既有真实失败凭据仍由 R3 语义保留至成功替代或显式放弃）；
@@ -312,6 +347,7 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
             entry.settledOk = false
             entry.settledRow = null
             args.settle?.(false)
+            reportWriteOutcome(args.attempt, { ok: false, row: null }, args.comment)
             return { ok: false, row: null }
           }
           const result = bookkeeping.result
@@ -335,6 +371,7 @@ export function dispatchCommentSave(args: CommentIntentArgs): Promise<TextRawWri
     } catch {
       entry.settledOk = false
       args.settle?.(false)
+      reportEarlyExit(args.attempt)
       releaseWaitTable(key, entry.verdict)
       if (closeoutsByAnnotation.get(args.annotation.id) === entry) {
         closeoutsByAnnotation.delete(args.annotation.id)

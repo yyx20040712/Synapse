@@ -25,6 +25,12 @@
  * - tab IO 查态（tabFlushError/tabNotePending）：flush/finalize 收口后的落库判定
  *   单源（INV-141：不把 Promise fulfilled 等同已落库）——显式保存 drain 后经
  *   同一查态复查（§4.3 #4、§2.5 #23）。
+ * - [F-CLOSERETRY-01] 关闭重试编排：首次 flush 与 'retry' 决策分路——首次经
+ *   firstFlushPhase 收敛后复查本 paper 离体失败条目（逐篇寻址，真实原因优先于
+ *   通用 dirty 文字）；重试经 retryFlushPhase 取本篇可执行身份快照经原写端消费
+ *   （原篇链排队、同身份在途共享、失效回报具体原因不放行），再沿原 flush 复查。
+ *   本件是重试叶子的宿主（存活事实注入自 reader.store——叶子不 import store）；
+ *   单飞/重入/挂载句柄复扫语义零变。
  *
  * ── 接口层 ──
  * - export function requestCloseTab(paperId, onAccepted?): Promise<boolean>
@@ -45,10 +51,20 @@ import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { laneDrain } from '../../../shared/tab-write-lane'
 import { markTopicScopeBoundaryFault } from '../../../shared/history/topic-scope-boundary'
 import { useNotesStore } from '../../notes/notes.store'
+import {
+  DETACHED_DRAFT_REASONS,
+  detachedDraftFailures,
+  retryDetachedDraftFailures,
+  type AnnotationDraftKey,
+  type DetachedDraftFailure
+} from '../interact/annotation-draft-retry'
 import { allDraftFlushHandles } from '../interact/annotation-draft-registry'
 import { useReaderStore } from './reader.store'
 import { startTabClosing, tabClosingFlight } from './tab-closing-gate'
 import type { TabClosingState } from './tab-state'
+
+/** 无具体异常时的领域兜底文字（标注面——本文件内单源） */
+const ANNOTATION_WRITE_FAILED = '标注写失败'
 
 /** 对话框决策：confirm 相=是(true)/否(false)；error 相=重试('retry')/留下(false) */
 export type CloseTabDecision = boolean | 'retry'
@@ -81,7 +97,7 @@ function setClosing(paperId: string, closing: TabClosingState): void {
  * 原因（<reason> 进关闭冻结文案）或 null=无 IO 错误。
  */
 export function tabFlushError(paperId: string): string | null {
-  if (useReaderStore.getState().tabs[paperId]?.dirty === true) return '标注写失败'
+  if (useReaderStore.getState().tabs[paperId]?.dirty === true) return ANNOTATION_WRITE_FAILED
   if (useNotesStore.getState().noteByPaper[paperId]?.saveFailed === true) return '笔记保存失败'
   return null
 }
@@ -133,7 +149,7 @@ async function flushMountedDraftHandles(paperId: string): Promise<string | null>
     )
     if (states.some((s) => s === 'failed')) {
       useReaderStore.getState().markTabDirty(paperId)
-      return '标注写失败'
+      return ANNOTATION_WRITE_FAILED
     }
     const unsettled = states.some((s) => s === 'dirty' || s === 'saving')
     const fresh = allDraftFlushHandles().some((h) => !seen.has(h))
@@ -161,6 +177,50 @@ async function closeFlushPhase(paperId: string): Promise<string | null> {
   }
   await laneDrain(paperId)
   return closeFlushError(paperId)
+}
+
+/**
+ * [F-CLOSERETRY-01] 离体失败条目的宿主存活注入：tab 实例与标注在场的事实单源=
+ * reader.store（重试叶子不 import store 防环——本件是 store 与叶子之间的宿主）。
+ * 返回 null=仍可重试；字符串=具体失效原因。
+ */
+function detachedDraftHost(key: AnnotationDraftKey, instanceId: string): string | null {
+  const tab = useReaderStore.getState().tabs[key.paperId]
+  if (tab === undefined || tab.instanceId !== instanceId) return DETACHED_DRAFT_REASONS.tab
+  if (!tab.annotations.some((item) => item.id === key.annotationId)) return DETACHED_DRAFT_REASONS.deleted
+  return null
+}
+
+/** 离体失败条目呈报文字：真实原因优先（null 原因=领域兜底） */
+function detachedFailureText(failures: DetachedDraftFailure[]): string {
+  return failures[0]?.reason ?? ANNOTATION_WRITE_FAILED
+}
+
+/**
+ * [F-CLOSERETRY-01] 首次 flush：照旧收敛挂载句柄/总评/已入链写后，复查本 paper
+ * 的离体失败条目（逐篇寻址——不靠 dirty 位推测失败对象、不用全表判定）；已有
+ * 离体失败先呈真实原因，不把首次进框当作用户已点重试。
+ */
+async function firstFlushPhase(paperId: string): Promise<string | null> {
+  const flushError = await closeFlushPhase(paperId)
+  const failures = detachedDraftFailures(paperId, detachedDraftHost)
+  if (failures.length > 0) return detachedFailureText(failures)
+  return flushError
+}
+
+/**
+ * [F-CLOSERETRY-01] 重试 flush（#29 'retry'）：取本篇可执行身份快照逐个消费（经
+ * 原篇链排队、同身份在途共享该次结果；失效身份回报具体原因且本轮不放行），再沿
+ * 原 flush 复查挂载句柄/总评/IO——成功整篇重查其他条目，不是「一个成功=清全篇」。
+ */
+async function retryFlushPhase(paperId: string): Promise<string | null> {
+  const { invalid, remaining } = await retryDetachedDraftFailures(paperId, detachedDraftHost)
+  if (invalid !== null) return invalid
+  if (remaining.length > 0) return detachedFailureText(remaining)
+  const flushError = await closeFlushPhase(paperId)
+  if (flushError !== null) return flushError
+  const stillPending = detachedDraftFailures(paperId, detachedDraftHost)
+  return stillPending.length > 0 ? detachedFailureText(stillPending) : null
 }
 
 /**
@@ -198,7 +258,7 @@ function runAcceptedCallback(onAccepted: (paperId: string) => void, paperId: str
 async function closeTabFlow(paperId: string, onAccepted?: (paperId: string) => void): Promise<boolean> {
   try {
     setClosing(paperId, { phase: 'flushing', error: null })
-    let error = await closeFlushPhase(paperId)
+    let error = await firstFlushPhase(paperId)
     // #29 失败：真实错误+重试/留下（无「放弃未落库修改」径）
     while (error !== null) {
       setClosing(paperId, { phase: 'error', error })
@@ -207,7 +267,7 @@ async function closeTabFlow(paperId: string, onAccepted?: (paperId: string) => v
         return false
       }
       setClosing(paperId, { phase: 'flushing', error: null })
-      error = await closeFlushPhase(paperId)
+      error = await retryFlushPhase(paperId)
     }
     // #25/#26：成功后按 U 分流（灰点=unfinalized 单源——§10.1）
     let accepted: boolean

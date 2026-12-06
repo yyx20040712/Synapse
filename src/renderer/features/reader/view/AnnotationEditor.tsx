@@ -19,6 +19,9 @@
  *   路由〕时的 failed 条目兜底——删除链先清册〔discard 出表+墓碑拒注册〕，
  *   不经此兜底）。UI 反馈不阻塞面=写经 onAutosave
  *   （AnnotationPopups）置 busy 全钮禁用。
+ *   [F-CLOSERETRY-01] 上述 flush 分支是用户重试入口：目标 tab 关闭在途/退出冻结期
+ *   过闸拒绝（零写不收层）；已卸载失败草稿的重试由关闭流程经固定写端
+ *   （retryWrite→挂载绑定）内部执行，本件只接线。
  */
 import { useEffect, useRef } from 'react'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
@@ -29,6 +32,9 @@ import { AnnotationEditorActions } from './AnnotationEditorActions'
 import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import type { TextHistoryCommandContext, TextRawWriteResult } from '../../../shared/history/text-history-command-context'
 import type { TextTargetKey } from '../state/reader-text-history'
+import type { DraftWriteAttempt } from '../interact/annotation-draft-retry'
+import { tabWriteBlocked } from '../state/tab-closing-gate'
+import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 
 export function AnnotationEditor(props: {
   annotation: Annotation
@@ -36,10 +42,13 @@ export function AnnotationEditor(props: {
   busy: boolean
   onCancel(): void
   onDelete(): void
-  /** 落库写通道（单元/blur/flush 的普通写——写体自入链） */
-  onAutosave(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<boolean>
-  /** [B4-A 回炉 R5] 落库裸写体（history 命令预 flush）；契约=TextDraftOptions.onAutosaveRaw */
-  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** 落库写通道（单元/blur/flush 的普通写——写体自入链）；attempt=[F-CLOSERETRY-01]
+   *  本次写的重试身份（随写透传写体两端；TextDraftOptions 的 bypass 参数由本件
+   *  内层接线丢弃——批注宿主沿旧状不消费） */
+  onAutosave(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt): Promise<boolean>
+  /** [B4-A 回炉 R5] 落库裸写体（history 命令预 flush）；契约=TextDraftOptions.onAutosaveRaw；
+   *  attempt 同上 */
+  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（缺省=onAutosaveRaw）；契约见 TextDraftOptions */
   onHistoryWriteRaw?(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** 命令起步捕获宿主现态；scope/unitId/run 由控制器历史链统一补齐 */
@@ -47,45 +56,56 @@ export function AnnotationEditor(props: {
   /** 编辑会话终止通知（blur 与卸载——popups 据此结束操作层编辑合并会话） */
   onSessionEnd?(): void
   /** [W4 隔离] blur/closeout 因果边界（仅隔离档由 AnnotationPopups 注入）：
-   *  同步段冻结结束值→收口句柄→篇链意图任务；缺省=旧 writeNow 路径 */
+   *  同步段冻结结束值→收口句柄→篇链意图任务；缺省=旧 writeNow 路径。
+   *  [F-CLOSERETRY-01 回炉 B1] attempt=意图派发时绑定的重试身份（随意图透传） */
   onBlurIntent?(intent: {
     value: string
     isGenerationCurrent(): boolean
     settle(ok: boolean): void
+    attempt?: DraftWriteAttempt
   }): Promise<TextRawWriteResult> | void
   /** [W4 隔离] 卸载经同一收口边界立存未落库值（带目标身份的宿主）；缺省 false */
   isolationCloseout?: boolean
+  /** [F-CLOSERETRY-01] 固定目标写端：已卸载失败草稿的关闭重试经批注现有 flush 写端
+   *  落库（挂载刻随绑定冻结——不读换目标后的 props）；缺省=不建重试身份 */
+  retryWrite?(comment: string, attempt: DraftWriteAttempt): Promise<boolean>
 }): JSX.Element {
   const { annotation, rect, busy, onCancel, onDelete, onAutosave, onAutosaveRaw } = props
   const historyWrite = props.onHistoryWriteRaw
   const legacyAutosave = onAutosave as (
     comment: string,
     key?: TextTargetKey,
-    context?: TextHistoryCommandContext
+    context?: TextHistoryCommandContext,
+    attempt?: DraftWriteAttempt
   ) => Promise<boolean>
   const legacyAutosaveRaw = onAutosaveRaw as (
     comment: string,
     key?: TextTargetKey,
-    context?: TextHistoryCommandContext
+    context?: TextHistoryCommandContext,
+    attempt?: DraftWriteAttempt
   ) => Promise<TextRawWriteResult>
   const hostRef = useRef<HTMLDivElement | null>(null)
   const draft = useAnnotationDraft(
     { paperId: annotation.paperId, kind: 'annotation-comment', annotationId: annotation.id },
     annotation.comment,
     {
-      onAutosave: (comment, key, context) => context === undefined
-        ? legacyAutosave(comment)
-        : legacyAutosave(comment, key, context),
-      onAutosaveRaw: (comment, key, context) => context === undefined
-        ? legacyAutosaveRaw(comment)
-        : legacyAutosaveRaw(comment, key, context),
+      // [F-CLOSERETRY-01] 末位 attempt=本次写的重试身份：在场时随写透传固定写端；缺席
+      //  （无身份宿主）保持旧调用形状（裸 onAutosave(comment) 锚不动）
+      onAutosave: (comment, key, context, _bypass, attempt) => attempt === undefined
+        ? (context === undefined ? legacyAutosave(comment) : legacyAutosave(comment, key, context))
+        : legacyAutosave(comment, key, context, attempt),
+      onAutosaveRaw: (comment, key, context, attempt) => attempt === undefined
+        ? (context === undefined ? legacyAutosaveRaw(comment) : legacyAutosaveRaw(comment, key, context))
+        : legacyAutosaveRaw(comment, key, context, attempt),
       captureHistoryContext: (_key, direction) => props.captureHistoryContext?.(direction),
       onHistoryWriteRaw: historyWrite
         ? (comment, key, context) => historyWrite(comment, key, context)
         : undefined,
       onBlurIntent: props.onBlurIntent,
       isolationCloseoutOnUnmount: props.isolationCloseout === true,
-      onSessionEnd: props.onSessionEnd
+      onSessionEnd: props.onSessionEnd,
+      // [F-CLOSERETRY-01] 固定目标行=挂载刻的 annotation；写端=AnnotationPopups 注入
+      detachedRetry: props.retryWrite === undefined ? undefined : { target: annotation, write: props.retryWrite }
     }
   )
   const { comment, saveState } = draft
@@ -119,6 +139,10 @@ export function AnnotationEditor(props: {
       onCancel()
       return
     }
+    // [F-CLOSERETRY-01] 用户重试入口过闸：目标 tab 关闭在途/退出冻结期拒绝发起 flush
+    // （零写不收层）——对话框的重试决策不是绕过 gate 的用户写 API，关闭流程内部的
+    // 离体重试不经本入口；「留下」解冻后本入口恢复
+    if (tabWriteBlocked(annotation.paperId) || quitWriteBlocked()) return
     void draft.flush().then((finalState) => {
       if (finalState === 'failed') {
         // failed=不收层：停留编辑器呈现保存失败态；二次 Escape=再 flush 重试
