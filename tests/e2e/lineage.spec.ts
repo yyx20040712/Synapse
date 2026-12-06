@@ -49,13 +49,13 @@
  *   显示面=脉络侧板，种子直写即断言面）。
  * - **⑦ mock**：app.evaluate 于 main 侧 ipcMain.removeHandler+handle 重注册
  *   'lineage/patch-node' 抛错（[F-ALIGN-01] 通道拆分换名）；退出拦截走
- *   **真聚合链**，close/断言形态=reader-text.spec.ts:285 退出拦截先例同型。
+ *   **真聚合链**，close/断言形态=两态共享助手 tests/utils/quit-intercept.ts
+ *   （[F-QUITHAND-01] 任务面③抽出——同号 abort 同步点，机制见该件文件头）。
  * - **写落地证据**：编辑后 poll 落点/序到位（store 回填在 await unwrap
  *   之后）再 reload，不用裸 sleep。
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { stubDialogsViaEvaluate, scheduleQuitScript } from '../utils/controlled-dialog'
-import { lastAttemptRecord } from '../utils/controlled-attempt'
+import { quitInterceptTwoState } from '../utils/quit-intercept'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -375,44 +375,13 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
 
     // 退出拦截（真聚合链：store error→useLineageDirty→App effect→main 缓存；
-    // effect+IPC 往返毫秒级，1s 缓冲后 close——reader-text.spec 同型两态）
+    // effect+IPC 往返毫秒级，1s 缓冲后 close）——两态序列与 close#2 同步点已
+    // 抽共享助手 tests/utils/quit-intercept.ts（[F-QUITHAND-01]：取消腿
+    // poll===1 瞬时通过后，close#2 与 receipt#1 亚 10ms 竞速、输则落 WD 态被
+    // 忽略且无第三次 close=结构性超窗；助手以同号 abort=main 回 I 因果见证
+    // 消除之。两态断言语义不变：取消=保持／确认=归零）
     await win.waitForTimeout(1_000)
-    const aliveWindows = (): Promise<number> =>
-      app
-        .evaluate((electronMod) =>
-          (electronMod as unknown as { BrowserWindow: { getAllWindows(): Array<{ isDestroyed(): boolean }> } })
-            .BrowserWindow.getAllWindows()
-            .filter((w) => !w.isDestroyed()).length
-        )
-        .catch(() => -1) // -1=主进程已退出（比窗口归零更强的终局信号）
-    // T3 两态安排：受控 Linux main 的 quit 确认在 native-dialog-policy 受控分支
-    // 消费（evaluate 桩拦不到委托前的策略面）——经 attempt FIFO 严格排队；
-    // win legacy 走同款 evaluate 窄桩（迁移前同款）
-    const arrangeQuitResponse = async (response: number): Promise<void> => {
-      if (process.platform === 'win32') await stubDialogsViaEvaluate(app, { messageResponse: response })
-      else scheduleQuitScript((lastAttemptRecord() as { attemptDir: string }).attemptDir, [response === 0 ? 0 : 1])
-    }
-    const closeMain = (): Promise<unknown> =>
-      app.evaluate((electronMod) => {
-        ;(
-          electronMod as unknown as {
-            BrowserWindow: { getAllWindows(): Array<{ close(): void }> }
-          }
-        ).BrowserWindow.getAllWindows()[0]?.close()
-      })
-    // 取消（response 1）：preventDefault 生效——窗口保持
-    await arrangeQuitResponse(1)
-    // [64-e2e-hang 收尾] closeMain 的 evaluate 往返可与「握手→确认→销毁→全链
-    // 退出」竞态（进程在往返途中退出→transport 断拒「Target closed」——主控
-    // 2026-10-18 全量 e2e 实录）；两态调用一律吞拒，窗口生死断言由下方
-    // aliveWindows 轮询承载（app.close() 同型防御 383 行先例）。
-    await closeMain().catch(() => undefined)
-    await expect.poll(aliveWindows).toBe(1)
-    // 确认（response 0）：destroy 强制关闭——窗口归零
-    await arrangeQuitResponse(0)
-    await closeMain().catch(() => undefined)
-    await expect.poll(aliveWindows).toBeLessThan(1)
-    await app.close().catch(() => undefined)
+    await quitInterceptTwoState(app, win)
   })
 
   /**
