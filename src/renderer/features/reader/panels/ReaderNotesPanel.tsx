@@ -93,8 +93,12 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
   const draft = useAnnotationDraft(paperId === null ? null : { paperId, kind: 'paper-note' }, entry?.contentMd ?? '', {
     onAutosave: (_value, key, historyContext, bypassStructureConflict) =>
       useNotesStore.getState().persistNow(key.paperId, historyContext, bypassStructureConflict),
-    onAutosaveRaw: (value, key, commandContext) => useNotesStore.getState().persistNowRaw(key.paperId, value, commandContext),
+    onAutosaveRaw: (value, key, commandContext, _attempt, rawStart) =>
+      useNotesStore.getState().persistNowRaw(key.paperId, value, commandContext, rawStart),
     captureHistoryContext: (key, direction) => useNotesStore.getState().historyCommandContext(key.paperId, direction),
+    // [F-NOTESRAW-01] 命令起步快照捕获与操作层准入（notes.store 窄端口）
+    captureRawWriteStart: (pid) => useNotesStore.getState().captureRawWriteStart(pid),
+    notesRawCommandAdmission: (pid) => !useNotesStore.getState().notesRawCommandBlocked(pid),
     onHistoryWriteRaw: (value, key, commandContext) =>
       useNotesStore.getState().historyWriteNow(key.paperId, value, commandContext).then((written) => {
         if (!normalizeTextRawWriteResult(written).ok) showToast(REVERSE_WRITE_FAILED, 'error')
@@ -182,6 +186,10 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
             const cmd = matchTextLayerKey(e.nativeEvent)
             if (cmd === null) return
             e.preventDefault()
+            // [F-NOTESRAW-01] 准入：首载未就绪/最新加载失败时拒绝总评键命令——
+            // 已 preventDefault，不漏给浏览器原生撤销/页面命令；加载重试只读，
+            // 成功读（含合法 null）恢复准入
+            if (!useNotesStore.getState().notesRawReady(paperId)) return
             if (cmd === 'undo') void draft.undoEdit()
             else if (cmd === 'redo') void draft.redoEdit()
             else void finalizeActiveTab()

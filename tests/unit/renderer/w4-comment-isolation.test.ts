@@ -38,6 +38,7 @@ import {
   dispatchCommentTextReconcile,
   waitForPaperCommentCloseouts
 } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
+import type { RawWriteStartTicket } from '../../../src/renderer/shared/history/text-history-command-context'
 import { TextController } from '../../../src/renderer/features/reader/state/reader-text-controller'
 import { useAnnotationDraft } from '../../../src/renderer/features/reader/interact/use-annotation-draft'
 import { act, createElement } from 'react'
@@ -250,7 +251,7 @@ describe('W4 隔离批注 comment 写', () => {
   })
 
   it('常规档不接新面：无 blurIntent 端口的控制器 blur 仍走 writeNow 持久通道', async () => {
-    const persist = vi.fn(async (_value: string, _context?: unknown, _bypass?: boolean) => true)
+    const persist = vi.fn(async (_value: string, _context?: unknown, _flag?: boolean | RawWriteStartTicket) => true)
     const controller = new TextController(
       { paperId, kind: 'annotation-comment', annotationId: 'anno-plain' },
       'A',
@@ -265,7 +266,7 @@ describe('W4 隔离批注 comment 写', () => {
   it('隔离档控制器 blur：意图端口接管（writeNow 不并发），账面由 settle 推进且定时器零重发', async () => {
     vi.useFakeTimers()
     try {
-      const persist = vi.fn(async (_value: string, _context?: unknown, _bypass?: boolean) => true)
+      const persist = vi.fn(async (_value: string, _context?: unknown, _flag?: boolean | RawWriteStartTicket) => true)
       let intentValue: string | null = null
       const controller = new TextController(
         { paperId, kind: 'annotation-comment', annotationId: 'anno-iso' },
@@ -303,7 +304,7 @@ describe('W4 隔离批注 comment 写', () => {
   it('IME 定案：组词整组一项入栈，失焦意图携带终值零重发', async () => {
     vi.useFakeTimers()
     try {
-      const persist = vi.fn(async (_value: string, _context?: unknown, _bypass?: boolean) => true)
+      const persist = vi.fn(async (_value: string, _context?: unknown, _flag?: boolean | RawWriteStartTicket) => true)
       const intentValues: string[] = []
       const controller = new TextController(
         { paperId, kind: 'annotation-comment', annotationId: 'anno-ime' },

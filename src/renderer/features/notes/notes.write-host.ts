@@ -22,10 +22,11 @@
  *   经 deps 按引用注入，本件不持第二份（notes.persistence 同约）；对 notes.store
  *   仅 type-only import（零运行时环）。
  */
-import { noteAuthority, noteAuthorityWriteBlocked, noteHistoryCommandContext } from './notes-authority'
+import { noteAuthority, noteAuthorityAtCurrentEpoch, noteAuthorityWriteBlocked, noteHistoryCommandContext } from './notes-authority'
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import { createNotesPersistence, type NotesDispatchCtx, type NotesDispatchResult } from './notes.persistence'
-import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
+import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
+import type { TextRawWriteResult } from '../../shared/history/text-history-command-context'
 import type { NoteDraft, NotesStore } from './notes.store'
 
 /** 写宿主消费的宿主 store 切片（宿主 store 的子集——薄壳注入零耦合） */
@@ -46,6 +47,8 @@ export interface NotesWriteHostDeps {
   touchedFields: Map<string, { contentMd?: boolean }>
   loadedOnce: Set<string>
   lastEditedAt: Map<string, number>
+  /** [F-NOTESRAW-01] 最新加载失败的篇（成功读清除——命令准入读数依据） */
+  loadFailed: Set<string>
 }
 
 /** 写宿主面：持久化适配器＋立存核心＋文本控制器端口（四 action 原样挂入宿主 store——签名取 NotesStore，类型不双写） */
@@ -56,12 +59,23 @@ export interface NotesWriteHost extends Pick<NotesStore, 'persistNow' | 'persist
   dispatchSaveNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<NotesDispatchResult | null>
   /** 总评反向命令的起步上下文（reader 档；off=undefined） */
   historyCommandContext(paperId: string, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
+  /** [F-NOTESRAW-01] 命令准入读数：ready=首载已落地（含合法 null）且最新加载未失败。
+   *  entry 存在/savedAt 非空/await load 兑现都不是 ready 证明 */
+  notesRawReady(paperId: string): boolean
+  /** [F-NOTESRAW-01] 命令起步快照捕获（命令准入的同步段一次调用）：返回同一刻的
+   *  待写正文与宿主编辑序号；null=未就绪。捕获时本地输入已回到已确认基线而 P 尚在
+   *  （同 G、无在途前驱、权威行确已等于草稿）则按已落库回显清该修订的 P（不推进
+   *  savedAt、不清 U、后续 idle/收口不再发等值写） */
+  captureRawWriteStart(paperId: string): RawWriteStartTicket | null
 }
 
 export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
-  const { get, setDraft, markSaved, clearTimer, editSeq, pendingEdit, touchedFields, loadedOnce, lastEditedAt } = deps
+  const { get, setDraft, markSaved, clearTimer, editSeq, pendingEdit, touchedFields, loadedOnce, lastEditedAt, loadFailed } = deps
 
   // [B4-A R1 §11.1] 保存派发单口驻 notes.persistence.ts——本闭包即 ports 装配点
+  // [回炉 B5] 本件裸写在途记账（captureRawWriteStart 等值清排除可能改写基线的
+  // 裸写前驱——普通在途经 persistence.inflightOf 排除）
+  const rawInflight = new Map<string, Promise<TextRawWriteResult>>()
   const persistence = createNotesPersistence({
     readPayload: (paperId) => {
       const draft = get().noteByPaper[paperId]
@@ -75,6 +89,21 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       setDraft(paperId, { saving: true, saveFailed: false })
     },
     onSettled: (paperId, saved, ctx: NotesDispatchCtx) => {
+      // [F-NOTESRAW-01] 裸预写按命令起步凭据结算：宿主序号与实际写入内容双确认
+      // （同字新修订不清——C3/ABA）；新输入保留 P，但已有后继普通写不再生成重复
+      // timer 写（inflight 在链上承载；无后继才启新防抖收尾未落库值）
+      if (ctx.rawStart !== undefined) {
+        const draft = get().noteByPaper[paperId]
+        if ((editSeq.get(paperId) ?? 0) === ctx.rawStart.seqAtStart && draft?.contentMd === ctx.rawStart.content) {
+          markSaved(paperId, saved.updatedAt)
+          return
+        }
+        setDraft(paperId, { saving: false, savedAt: saved.updatedAt, pending: true })
+        if (draft !== undefined && draft.contentMd !== ctx.rawStart.content && persistence.inflightOf(paperId) === undefined) {
+          get().saveSoon(paperId)
+        }
+        return
+      }
       // 编辑已落库：清"未保存编辑"标记与触碰记录——仅当派发后无新编辑（编辑
       // 序号未前进）；有新编辑则不清（仍受合并保护，由重排的防抖收尾）
       if ((editSeq.get(paperId) ?? 0) === ctx.seqAtDispatch) {
@@ -93,6 +122,10 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       if (ctx.authorityEpochAtDispatch !== currentReaderAuthorityEpoch()) return
       // 失败不推进 savedAt、pending 保留（未保存态延续）；[B3] saveFailed 置位
       setDraft(paperId, { saving: false, saveFailed: true })
+    },
+    // [回炉 B2] 过期回执：仅复位 in-flight 旗标（不记错误/savedAt/P）
+    onStaleSettled: (paperId) => {
+      setDraft(paperId, { saving: false })
     },
     // [B4-A 回炉 R5] 反向写成功（库值=content）：草稿仍=content→已落库；草稿≠content
     // （history 在途窗内的新输入，或控制器尚未采纳的旧值）→草稿未落库，置未保存标记
@@ -127,6 +160,40 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
     dispatchSaveNow,
     historyCommandContext: noteHistoryCommandContext,
 
+    notesRawReady(paperId) {
+      return loadedOnce.has(paperId) && !loadFailed.has(paperId)
+    },
+
+    captureRawWriteStart(paperId) {
+      // [F-NOTESRAW-01] 首载未落地或最新加载失败=null（成功读含合法 null 才恢复准入）
+      if (!loadedOnce.has(paperId) || loadFailed.has(paperId)) return null
+      // 输入已回到已确认基线而 P 尚在：[回炉 B5] 仅当当前 G 的权威行确已等于草稿
+      // （权威行带代际——旧 G 行不参与）且读中/失败写门未封锁、无普通/裸写在途前驱
+      // （可能改写基线）时，按已落库回显清该修订的 P（不推进 savedAt；后一轮
+      // idle/收口不再发等值写）
+      const draft = get().noteByPaper[paperId]
+      if (
+        draft !== undefined &&
+        pendingEdit.has(paperId) &&
+        !noteAuthorityWriteBlocked(paperId) &&
+        rawInflight.has(paperId) === false &&
+        persistence.inflightOf(paperId) === undefined
+      ) {
+        const authority = noteAuthorityAtCurrentEpoch(paperId)
+        if (authority !== null && authority.contentMd === draft.contentMd) {
+          pendingEdit.delete(paperId)
+          touchedFields.delete(paperId)
+          setDraft(paperId, { saving: false, pending: false, saveFailed: false })
+        }
+      }
+      // 同一刻捕获 {S,r,G}——命令准入的同步段一次取齐，随链任务传递
+      return {
+        content: get().noteByPaper[paperId]?.contentMd ?? '',
+        seqAtStart: editSeq.get(paperId) ?? 0,
+        authorityEpochAtStart: currentReaderAuthorityEpoch()
+      }
+    },
+
     async persistNow(paperId, historyContext, bypassStructureConflict) {
       const authorityEpoch = currentReaderAuthorityEpoch()
       let flight = persistence.inflightOf(paperId)
@@ -144,7 +211,7 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       return result !== null && result.ok && get().noteByPaper[paperId]?.contentMd === result.content
     },
 
-    async persistNowRaw(paperId, content, commandContext?) {
+    async persistNowRaw(paperId, content, commandContext?, rawStart?: RawWriteStartTicket) {
       // 首载门控同 persistNow（服务器基线未知不抢存）；在途等待不需要——调用方
       // （控制器链任务）在链上已排在本篇全部已入链写之后
       if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return false
@@ -153,7 +220,15 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
         return { ok: true, row: noteAuthority(paperId), echoUnits: [] }
       }
       clearTimer(paperId)
-      const result = await persistence.writeDraftRaw(paperId, content, commandContext)
+      // [F-NOTESRAW-01] 起步票据随本次裸写传递（结算按起步凭据，不按派发时另取序号）；
+      // [回炉 B5] 在途记账供等值清排除裸写前驱
+      const rawFlight = persistence.writeDraftRaw(paperId, content, commandContext, rawStart)
+      rawInflight.set(paperId, rawFlight)
+      const releaseRaw = (): void => {
+        if (rawInflight.get(paperId) === rawFlight) rawInflight.delete(paperId)
+      }
+      void rawFlight.then(releaseRaw, releaseRaw)
+      const result = await rawFlight
       // 预 flush 只判起步快照是否落库；等待窗内的新输入留在 pending，不改判本次预写失败。
       return { ok: result.ok, row: result.row, echoUnits: result.echoUnits }
     },

@@ -15,8 +15,10 @@
  *   本件只承载其组成件，语义不变。）
  *
  * ── 接口层 ──
- * - export interface TextHistoryCommand / TextPreflushInput / TextHistoryTaskArgs
- * - export function peekTextCommand / captureTextPreflush / enqueueTextHistoryTask
+ * - export interface TextHistoryCommand / TextPreflushInput / TextHistoryTaskArgs /
+ *   TextPreflightStart（re-export 自 model）/ TextPreflushBuildArgs（迁驻 model）
+ * - export function peekTextCommand / buildTextPreflushInput / captureTextPreflush /
+ *   enqueueTextHistoryTask
  *
  * ── 架构层 ──
  * - 纯函数件：不持控制器状态——起步时刻的值/在途写快照与裸写体端口经入参显式传入
@@ -32,14 +34,18 @@ import {
   type TextTargetKey
 } from './reader-text-history'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
-import { currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
 import {
   normalizeTextRawWriteResult,
+  type TextPreflightStart,
+  type TextPreflushBuildArgs,
   type TextRawWriteEcho,
   type TextRawWriteResult,
   type TextSaveState,
-  type TextHistoryCommandContext
+  type TextHistoryCommandContext,
+  type RawWriteStartTicket
 } from './reader-text-controller-model'
+export type { TextPreflightStart } from './reader-text-controller-model'
 
 /** 一次文本 history 命令：expected=反向写目标值；settle=成功回执结算（按条目身份，
  *  pending=在途窗内闭合单元的 before 值） */
@@ -76,12 +82,19 @@ export interface TextPreflushInput {
   lastSaved: string | null
   /** 在途且有待写值时重挂空闲计时（控制器 TextUnitMachine.schedule） */
   reschedule(): void
-  /** 裸预 flush 写体（TextControllerPorts.persistRaw——链任务体内直调） */
-  persistRaw(value: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+  /** 裸预 flush 写体（TextControllerPorts.persistRaw——链任务体内直调）；
+   *  [回炉 B1] rawStart=起步票据（载荷/结算按准入刻凭据） */
+  persistRaw(value: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<TextRawWriteResult>
+  /** [回炉 B1] 命令准入同步段捕获的起步快照（缺席=轮到时捕获的旧路径——兼容
+   *  未随命令入队的新挂载宿主）；载荷/序号/代际一律取自快照而非轮到时状态 */
+  start?: TextPreflightStart
   /** history 命令上下文；普通独立 preflush 可缺席 */
   commandContext?: TextHistoryCommandContext
   /** 预 flush 写结果结算（控制器 settleWrite——账面照记） */
   settle(value: string, ok: boolean): TextSaveState
+  /** [F-NOTESRAW-01] 裸预 flush 真实失败回调（控制器据此撤等值遗留 idle——同一失败
+   *  修订的既有 timer 到期不得偷重试；新输入重排不受影响） */
+  onPreflightFailure?(value: string): void
 }
 
 /** history 命令起步时的预 flush 捕获（[回炉 R5] 文本层 step 与 [回炉三 A] 操作层
@@ -98,18 +111,55 @@ export function normalizeTextPreflushResult(value: TextPreflushRunResult): TextR
   return normalizeTextRawWriteResult(value)
 }
 
-export function captureTextPreflush(input: TextPreflushInput): { pending: string | null; run(commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult> } {
-  const { inflight: inflightAtStart, value, lastSaved } = input
-  const pending = value !== lastSaved && inflightAtStart === null ? value : null
-  if (value !== lastSaved && inflightAtStart !== null) input.reschedule()
+export function buildTextPreflushInput(args: TextPreflushBuildArgs): TextPreflushInput {
+  // [R2-B4] 失败修订判据=入队刻（快照携带）——轮到时捕获会把排队期新输入的修订当本命令修订
+  const editSeqAtIssue = args.start !== undefined ? args.start.editSeqAtStart : args.failureGuard().editSeq
+  const epochAtIssue = args.start?.ticket?.authorityEpochAtStart ?? args.commandContext?.authorityEpochAtStart
   return {
-    pending,
+    inflight: args.inflight,
+    value: args.value,
+    lastSaved: args.lastSaved,
+    start: args.start,
+    reschedule: args.reschedule,
+    persistRaw: (value, runtimeContext) => args.persistRaw(value, runtimeContext ?? args.commandContext, args.start?.ticket ?? undefined),
+    commandContext: args.commandContext,
+    settle: args.settle,
+    // [回炉 B4] 只撤「失败修订=入队刻修订未进且代际未进」的 timer：同字 ABA（editSeq 前进）
+    // 或换代判废（epoch 已进）均不撤——新修订的 idle 调度不被旧失败回执偷走
+    onPreflightFailure: (value) => {
+      if (editSeqAtIssue !== args.failureGuard().editSeq) return
+      if (epochAtIssue !== undefined && epochAtIssue !== currentReaderAuthorityEpoch()) return
+      if (args.failureGuard().value !== value) return
+      args.cancelIdle()
+    }
+  }
+}
+
+export function captureTextPreflush(input: TextPreflushInput): { pending: string | null; run(commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult> } {
+  const inflightAtStart = input.start !== undefined ? input.start.inflight : input.inflight
+  const pendingAtStart = input.start !== undefined
+    ? input.start.pendingValue
+    : (input.value !== input.lastSaved && input.inflight === null ? input.value : null)
+  // [回炉 B1] 在途且有待写（轮到时 value≠基线）→重挂空闲计时：在途写失败后由该
+  // 计时自动重试（B4-A R1 原条件——start.pendingValue 不承载重试链）
+  if (input.value !== input.lastSaved && inflightAtStart !== null) input.reschedule()
+  return {
+    pending: pendingAtStart,
     run: async (commandContext?: TextHistoryCommandContext) => {
       if (inflightAtStart !== null && (await inflightAtStart.catch(() => 'failed')) === 'failed') return false
-      if (pending === null) return true
-      const flushed = await input.persistRaw(pending, commandContext ?? input.commandContext).catch(() => false)
+      // [回炉 B1] 载荷=起步捕获的待写值；已被前驱落定（==轮到时基线）则不回写已满足的 S
+      const payload = pendingAtStart !== null && pendingAtStart !== input.lastSaved ? pendingAtStart : null
+      if (payload === null) return true
+      const flushed = await input.persistRaw(payload, commandContext ?? input.commandContext, input.start?.ticket ?? undefined).catch(() => false)
       const normalized = normalizeTextRawWriteResult(flushed)
-      input.settle(pending, normalized.ok)
+      // [回炉 B3] 过期结果（起步代际已进）不进 settleWrite(false)、不撤新代 timer——
+      // 控制器视图与调度留给新代；只有真实同代失败进失败结算
+      const epochAtStart = input.start?.ticket?.authorityEpochAtStart ?? input.commandContext?.authorityEpochAtStart
+      if (epochAtStart !== undefined && epochAtStart !== currentReaderAuthorityEpoch()) {
+        return currentReaderHistoryBackend() === 'off' ? false : normalized
+      }
+      input.settle(payload, normalized.ok)
+      if (!normalized.ok) input.onPreflightFailure?.(payload)
       return currentReaderHistoryBackend() === 'off' ? normalized.ok : normalized
     }
   }

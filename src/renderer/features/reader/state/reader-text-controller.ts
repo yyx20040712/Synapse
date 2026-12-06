@@ -28,9 +28,11 @@ import {
 } from './reader-text-shared-history'
 import { TextUnitMachine } from './reader-text-unit'
 import {
+  buildTextPreflushInput,
   captureTextPreflush,
   enqueueTextHistoryTask,
   peekTextCommand,
+  type TextPreflightStart,
   type TextPreflushInput
 } from './reader-text-history-task'
 import { currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
@@ -40,10 +42,10 @@ import {
   ordinaryTextHistoryContext
 } from './reader-text-ordinary-context'
 import { settleTextWrite } from './reader-text-write-settle'
-import type { RawPreflush, TextControllerPorts, TextFlushOptions, TextSaveState, TextView, TextHistoryCommandContext } from './reader-text-controller-model'
+import type { RawPreflush, RawWriteStartTicket, TextControllerPorts, TextFlushOptions, TextSaveState, TextView, TextHistoryCommandContext } from './reader-text-controller-model'
 
 // [F-SLIMB4A-01 拆件] 契约类型迁驻 reader-text-controller-model——原名再导出，既有导入面零改动
-export type { RawPreflush, TextControllerPorts, TextFlushOptions, TextSaveState, TextView, TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from './reader-text-controller-model'
+export type { RawPreflush, RawWriteStartTicket, TextControllerPorts, TextFlushOptions, TextPreflightStart, TextPreflushBuildArgs, TextSaveState, TextView, TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from './reader-text-controller-model'
 
 export class TextController {
   private value: string
@@ -249,14 +251,17 @@ export class TextController {
    * 时点与文本层 history 命令同口径）：提交打开单元并捕获此刻的待写值/在途普通写。
    * 返回体由调用方在链任务体内直调 run()（单层入链契约——不自行入链）、命令终结时
    * 调用 release()；在途期间与预 flush 对象同值的普通写不叠发（writeNow）。
+   * [F-NOTESRAW-01] 宿主起步票据随本准备体传递到裸预写结算（不按派发时另取序号）；
+   * [R2-B1] rawStartEdit 取入队刻修订（start 快照），非执行时 this.editSeq。
    */
-  flushPendingRaw(): RawPreflush {
+  flushPendingRaw(start?: TextPreflightStart): RawPreflush {
     this.machine.close()
     this.emit()
-    const { pending, run } = captureTextPreflush(this.preflushInput())
+    const { pending, run } = captureTextPreflush(this.preflushInput(undefined, start))
     let settle: () => void = () => undefined
     this.rawPending = pending
-    this.rawStartEdit = this.editSeq
+    // [R2-B1] rawStartEdit=入队刻修订（快照）——排队期新输入经 onRegistry 走保留分支
+    this.rawStartEdit = start !== undefined ? start.editSeqAtStart : this.editSeq
     this.rawFlight = new Promise<void>((r) => {
       settle = r
     })
@@ -270,13 +275,30 @@ export class TextController {
     }
   }
 
+  /** [回炉 B1] 命令准入同步段捕获（交给 historyTail / opChains 之前一次取齐——同一刻的
+   *  {G,S,r} 与待写/修订证据；每请求不可变、随链传递，轮到时只作已落定核对）。
+   *  [R2-B1] 文本 undo/redo 与操作层 captureStart 共用本口（快照单源装配） */
+  capturePreflightStart(): TextPreflightStart {
+    return {
+      ticket: this.preflightTicket(),
+      // 裸写载荷证据：起步无在途且 value≠基线（在途已有普通写承载同值→载荷无——
+      // 等值不叠发；其失败重试由 step 时点的空闲重排条件承接）
+      pendingValue: this.value !== this.lastSaved && this.inflight === null ? this.value : null,
+      inflight: this.inflight,
+      editSeqAtStart: this.editSeq,
+      valueAtStart: this.value
+    }
+  }
+
   /** 文本 undo/redo：完整动作成功=true（排队不并发——同 target 逐个执行） */
   undo(): Promise<boolean> {
-    return this.queue('undo', captureTextHistoryCommandContext('undo', (direction) => this.ports.captureHistoryContext?.(direction), this.editSeq))
+    const start = this.capturePreflightStart()
+    return this.queue('undo', captureTextHistoryCommandContext('undo', (direction) => this.ports.captureHistoryContext?.(direction), this.editSeq), start)
   }
 
   redo(): Promise<boolean> {
-    return this.queue('redo', captureTextHistoryCommandContext('redo', (direction) => this.ports.captureHistoryContext?.(direction), this.editSeq))
+    const start = this.capturePreflightStart()
+    return this.queue('redo', captureTextHistoryCommandContext('redo', (direction) => this.ports.captureHistoryContext?.(direction), this.editSeq), start)
   }
 
   /** 外部值采用（load/合并/操作层恢复旧文）：不开历史单元不清 redo；
@@ -403,30 +425,39 @@ export class TextController {
     return this.rawFlight !== null && this.rawPending === value ? this.rawFlight : null
   }
 
-  /** 预 flush 捕获的起步快照（控制器状态→reader-text-history-task 显式入参；同步
-   *  读取——与原内联实现同刻） */
-  private preflushInput(commandContext?: TextHistoryCommandContext): TextPreflushInput {
-    return {
+  /** [F-NOTESRAW-01] 命令起步同步段捕获宿主票据（{S,r} 同一刻；总评宿主注入，
+   *  其他宿主=null） */
+  private preflightTicket(): RawWriteStartTicket | null {
+    return this.ports.captureRawWriteStart?.() ?? null
+  }
+
+  /** 预 flush 捕获的起步快照装配（[回炉 B1] 自控制器迁驻 history-task.buildTextPreflushInput
+   *  ——读取仍在本同步段；修订/代际判据在装配刻冻结供失败回执判定） */
+  private preflushInput(commandContext?: TextHistoryCommandContext, start?: TextPreflightStart): TextPreflushInput {
+    return buildTextPreflushInput({
       inflight: this.inflight,
       value: this.value,
       lastSaved: this.lastSaved,
+      start,
       reschedule: () => this.machine.schedule(),
-      persistRaw: (value, runtimeContext) => this.ports.persistRaw(value, runtimeContext ?? commandContext),
+      persistRaw: (value, runtimeContext, rawStart) => this.ports.persistRaw(value, runtimeContext, rawStart),
       commandContext,
-      settle: (value, ok) => this.settleWrite(value, ok)
-    }
+      settle: (value, ok) => this.settleWrite(value, ok),
+      failureGuard: () => ({ editSeq: this.editSeq, value: this.value }),
+      cancelIdle: () => this.machine.cancelIdle()
+    })
   }
 
-  private queue(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext): Promise<boolean> {
+  private queue(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext, start?: TextPreflightStart): Promise<boolean> {
     const next = this.historyTail.then(
-      () => currentReaderHistoryBackend() === 'off' ? this.step(direction, commandContext) : this.sharedStep(direction, commandContext),
-      () => currentReaderHistoryBackend() === 'off' ? this.step(direction, commandContext) : this.sharedStep(direction, commandContext)
+      () => currentReaderHistoryBackend() === 'off' ? this.step(direction, commandContext, start) : this.sharedStep(direction, commandContext, start),
+      () => currentReaderHistoryBackend() === 'off' ? this.step(direction, commandContext, start) : this.sharedStep(direction, commandContext, start)
     )
     this.historyTail = next.catch(() => false)
     return next
   }
 
-  private async step(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext): Promise<boolean> {
+  private async step(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext, start?: TextPreflightStart): Promise<boolean> {
     // 冻结期拒绝（栈与值不变）：全局 quit 门 + 目标 tab 关闭在途（入口与排队项
     // 起步各查一次——§2.5 #12）
     if (quitWriteBlocked() || tabWriteBlocked(this.target.paperId)) return false
@@ -439,11 +470,17 @@ export class TextController {
     }
     const expected = command.expected
     // 命令起步时的已提交值（栈顶项对应的现值——#16/#17 进 future/past 的 current）；
-    // await 窗内的新输入不得改写它
-    const base = this.value
+    // await 窗内的新输入不得改写它。[R2-B1] 基线=入队刻值；入队后无新输入（修订未进）
+    // 时取执行时值（含前驱已确认端态采纳）——排队期输入不冒充基线（逆写成功不得
+    // 采纳清除）
+    const base = start !== undefined && start.editSeqAtStart !== this.editSeq ? start.valueAtStart : this.value
+    // [R3-B1-ABA] 采纳判据与 base 同源：起步后已有新修订（含排队期同字回改 ABA）
+    // 不采纳——§2:42 同字新修订不清 P、正文不回退；无快照（start=undefined）保持原等值条件
+    const hasNewInput = start !== undefined && start.editSeqAtStart !== this.editSeq
     const generationAtStart = this.generation
-    // [回炉 R5] 起步时的预 flush 捕获（captureTextPreflush——操作层 history 命令同口径）
-    const { pending, run } = captureTextPreflush(this.preflushInput(commandContext))
+    // [回炉 R5] 起步时的预 flush 捕获（captureTextPreflush——操作层 history 命令同口径）；
+    // [回炉 B1] 起步快照随命令传递（载荷/序号/代际取准入刻，轮到时只核对已落定）
+    const { pending, run } = captureTextPreflush(this.preflushInput(commandContext, start))
     this.historyPending = pending
     // history 步在途：其间的单元提交延后入栈（§4.3——history 写 → 后续单元提交）
     this.historyBusy = true
@@ -465,7 +502,7 @@ export class TextController {
       // finalize——idle-flush 不动 U）
       this.ports.onUserEdit?.()
       this.lastSaved = expected // 反向写已落库
-      if (this.value === base) {
+      if (this.value === base && !hasNewInput) {
         this.value = expected
         // [回炉 R5] 采纳镜像以已落库语义通知，且不随卸载跳过：宿主另持的草稿（总评
         // notes.store）须与已落库的反向值一致——卸载后重挂载读宿主草稿，不采纳则旧
@@ -497,15 +534,20 @@ export class TextController {
     }
   }
 
-  private async sharedStep(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext): Promise<boolean> {
+  private async sharedStep(direction: 'undo' | 'redo', commandContext?: TextHistoryCommandContext, start?: TextPreflightStart): Promise<boolean> {
     if (quitWriteBlocked() || tabWriteBlocked(this.target.paperId)) return false
     this.machine.close()
-    const base = this.value
+    // [R2-B1] 命令基线：入队后无新输入（修订未进）=执行时值（前驱已确认端态）；
+    // 已有新输入=入队刻值——排队期输入不冒充基线
+    const base = start !== undefined && start.editSeqAtStart !== this.editSeq ? start.valueAtStart : this.value
+    // [R3-B1-ABA] 采纳判据与 base 同源：起步后已有新修订（含排队期同字回改 ABA）
+    // 不采纳——§2:42 同字新修订不清 P、正文不回退；无快照（start=undefined）保持原等值条件
+    const hasNewInput = start !== undefined && start.editSeqAtStart !== this.editSeq
     const generationAtStart = this.generation
-    // pending 是 preflush 可立即承载的快照；pendingAtStart 是命令起步内容端态，
-    // 即使已有较早 inflight，也为后续补裸预写提供确证证据。
-    const pendingAtStart = this.value !== this.lastSaved ? this.value : null
-    const { pending, run } = captureTextPreflush(this.preflushInput(commandContext))
+    // pendingAtStart 是命令起步内容端态（[回炉 B1] 取准入刻快照；无快照时退轮到时
+    // 状态），为后续补裸预写提供确证证据。
+    const pendingAtStart = start !== undefined ? start.pendingValue : (this.value !== this.lastSaved ? this.value : null)
+    const { pending, run } = captureTextPreflush(this.preflushInput(commandContext, start))
     this.historyPending = pending
     this.historyBusy = true
     try {
@@ -514,7 +556,7 @@ export class TextController {
         isGenerationCurrent: () => this.generation === generationAtStart,
         preflush: (_selected, context) => run(context),
         reverseWrite: (expected: string, context?: TextHistoryCommandContext) => this.ports.historyWriteRaw(expected, context),
-        barePrefill: (value: string, context: TextHistoryCommandContext) => this.ports.persistRaw(value, context),
+        barePrefill: (value: string, context: TextHistoryCommandContext) => this.ports.persistRaw(value, context, start?.ticket ?? undefined),
         commandContext,
         valueAtStart: base,
         pendingAtStart,
@@ -532,7 +574,7 @@ export class TextController {
       this.deferredCommits = []
       this.ports.onUserEdit?.()
       this.lastSaved = expected
-      if (this.value === base) {
+      if (this.value === base && !hasNewInput) {
         this.value = expected
         this.ports.mirror?.(expected, this.target, true)
         this.state = 'saved'

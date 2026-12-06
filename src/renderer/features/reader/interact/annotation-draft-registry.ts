@@ -26,7 +26,7 @@
  *   接受——notes.store 模块级元数据同口径）
  */
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
-import type { RawPreflush, TextFlushOptions } from '../state/reader-text-controller'
+import type { RawPreflush, TextFlushOptions, TextPreflightStart } from '../state/reader-text-controller'
 
 /** 卸载期草稿快照：comment=最新未落盘值；failed=最近一次保存尝试是否失败（重挂载恢复态依据） */
 export interface AnnotationDraftSnapshot {
@@ -37,11 +37,23 @@ export interface AnnotationDraftSnapshot {
 /** flush 句柄形态（结构兼容 use-annotation-draft 的 draft.flush；finalize 可专用禁自动重试） */
 export type AnnotationDraftFlush = (options?: TextFlushOptions) => Promise<unknown>
 
+/** [回炉 B1] 操作层命令入队前捕获的起步快照账（chainOp 准入同步段一次取齐——
+ *  epoch=入队刻权威代际；starts 按句柄对象键控，随命令闭包传递到轮到执行） */
+export interface OpChainStartSnapshot {
+  epoch: number
+  starts: Map<AnnotationDraftRawPreflush, TextPreflightStart | null>
+}
+
 /** [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（controller.flushPendingRaw——
- *  命令起步时同步调用，返回链任务体内直调的裸预 flush 体）；paperId=控制器所属 tab */
+ *  起步快照随命令传递；返回链任务体内直调的裸预 flush 体）；paperId=控制器所属 tab。
+ *  [F-NOTESRAW-01] admission=只读命令准入（本宿主有待写且未就绪=false；缺省=true
+ *  ——默认兼容其他宿主），入队前与排队项起步各查一次；
+ *  [回炉 B1] captureStart=入队前起步捕获（同一同步段；缺省=轮到时捕获——兼容其他宿主） */
 export interface AnnotationDraftRawPreflush {
   paperId: string
-  prepare(): RawPreflush
+  prepare(start?: TextPreflightStart): RawPreflush
+  admission?(): boolean
+  captureStart?(): TextPreflightStart
 }
 
 /** 卸载后可重试的最新草稿（重挂载恢复面） */
@@ -140,6 +152,12 @@ export function allDraftRawPreflushes(paperId: string): AnnotationDraftRawPreflu
   return [...flushHandles.values()].flatMap((h) =>
     h.rawPreflush !== undefined && h.rawPreflush.paperId === paperId ? [h.rawPreflush] : []
   )
+}
+
+/** [F-NOTESRAW-01] 操作层命令准入：本篇任一挂载宿主报告「有待写且未就绪」=true
+ *  （不提交打开单元、不建复合任务、不逆写）；无总评参与的他篇操作/本篇 clean=false */
+export function draftRawPreflushBlocked(paperId: string): boolean {
+  return allDraftRawPreflushes(paperId).some((h) => h.admission?.() === false)
 }
 
 /**

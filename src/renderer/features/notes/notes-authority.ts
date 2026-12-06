@@ -7,7 +7,8 @@ import type { ReaderNoteExpectation } from '@shared/ipc/reader-write-expectation
 import { currentReaderAuthorityEpoch, currentReaderHistoryBackend, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 
-const serverNoteByPaper = new Map<string, Note>()
+// 权威行按代际记账（[回炉 B5] 行须属当前 G 才参与等值清判据——旧 G 行不提前清 P）
+const serverNoteByPaper = new Map<string, { row: Note; epoch: number }>()
 
 interface NoteHistoryRows {
   /** 下一次 undo 的反向写基线：普通或 redo 成功回显。 */
@@ -32,7 +33,7 @@ function currentAuthorityRead(paperId: string): NoteAuthorityRead | undefined {
 
 /** 权威读只更新显示基线；历史 unit 的冻结端态不得被改写。 */
 export function recordNoteAuthority(note: Note): void {
-  serverNoteByPaper.set(note.paperId, note)
+  serverNoteByPaper.set(note.paperId, { row: note, epoch: currentReaderAuthorityEpoch() })
   if (currentAuthorityRead(note.paperId)?.failed) authorityReadsByPaper.delete(note.paperId)
 }
 
@@ -40,7 +41,7 @@ export type NoteEchoSource = 'ordinary' | 'undo' | 'redo'
 
 /** 物理写成功回显是历史端态的唯一更新点；普通写锚定 undo 并清旧 redo。 */
 export function recordNoteAuthorityEcho(note: Note, source: NoteEchoSource = 'ordinary'): void {
-  serverNoteByPaper.set(note.paperId, note)
+  serverNoteByPaper.set(note.paperId, { row: note, epoch: currentReaderAuthorityEpoch() })
   const rows = noteHistoryRows.get(note.paperId) ?? { undoExpected: null, redoExpected: null }
   if (source === 'undo') rows.redoExpected = note
   else if (source === 'redo') rows.undoExpected = note
@@ -52,7 +53,13 @@ export function recordNoteAuthorityEcho(note: Note, source: NoteEchoSource = 'or
 }
 
 export function noteAuthority(paperId: string): Note | null {
-  return serverNoteByPaper.get(paperId) ?? null
+  return serverNoteByPaper.get(paperId)?.row ?? null
+}
+
+/** [回炉 B5] 当前 G 的权威行（行记账代际≠当前代际=旧 G 行——等值清不参与） */
+export function noteAuthorityAtCurrentEpoch(paperId: string): Note | null {
+  const entry = serverNoteByPaper.get(paperId)
+  return entry !== undefined && entry.epoch === currentReaderAuthorityEpoch() ? entry.row : null
 }
 
 export function noteHistoryExpectedRow(paperId: string, direction: 'undo' | 'redo'): Note | null {
@@ -66,7 +73,7 @@ export function noteWriteExpectation(paperId: string): ReaderNoteExpectation | u
   return {
     workspaceId: currentReaderHistoryWorkspaceId(),
     paperId,
-    row: serverNoteByPaper.get(paperId) ?? null
+    row: serverNoteByPaper.get(paperId)?.row ?? null
   }
 }
 

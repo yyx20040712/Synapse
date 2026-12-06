@@ -15,6 +15,7 @@ import { remapAnnotationIds, toOperationInput, type ReaderOperationEntry } from 
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { tabWriteBlocked } from './tab-closing-gate'
+import { draftRawPreflushBlocked, type OpChainStartSnapshot } from '../interact/annotation-draft-registry'
 import {
   readerOpHistoryRegistry,
   lookupReaderOpHistory
@@ -123,12 +124,17 @@ function applyOf(entry: ReaderOperationEntry, direction: 'undo' | 'redo', echo: 
 export async function runSharedOpHistory(
   paperId: string,
   direction: 'undo' | 'redo',
-  applyToStore?: (outcome: SharedOpOutcome) => void
+  applyToStore?: (outcome: SharedOpOutcome) => void,
+  atEnqueue?: OpChainStartSnapshot
 ): Promise<SharedOpOutcome> {
   const scope = lookupReaderOpHistory(paperId)?.scope
   if (scope === undefined) return { done: false, reason: 'empty' }
-  const authorityEpochAtStart = currentReaderAuthorityEpoch()
-  const preflushes = allDraftRawPreflushes(paperId).map((handler) => handler.prepare())
+  // [回炉 B1] 命令代际=入队刻捕获（排队期换代→admitCommand 判废，旧命令不归新 G）
+  const authorityEpochAtStart = atEnqueue?.epoch ?? currentReaderAuthorityEpoch()
+  // [F-NOTESRAW-01] 排队项起步复核：本篇挂载总评有待写而宿主未就绪——不提交打开
+  // 单元、不建复合任务、不逆写（零 api；入队前查在 reader-history-commands.chainOp）
+  if (draftRawPreflushBlocked(paperId)) return { done: false, reason: 'busy' }
+  const preflushes = allDraftRawPreflushes(paperId).map((handler) => handler.prepare(atEnqueue?.starts.get(handler) ?? undefined))
   const execution: { unit?: HistoryUnit<ReaderOperationEntry> } = {}
   const runHistory = makeRunHistory(readerOpHistoryRegistry)
   try {

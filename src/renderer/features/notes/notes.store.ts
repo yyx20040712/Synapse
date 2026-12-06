@@ -18,12 +18,18 @@
  * - [B4-A R1] persistNow：立存并回报终态（reader 文本控制器 persist 端口——
  *   总评单元 1.5s 空闲/blur/flush 的落库通道）；true=当前草稿已在库
  * - [B4-A 回炉 R5] 文本 undo/redo 的两笔写经裸写体（控制器把 history 命令做成
- *   复合链任务，任务体内直调——不自行入链）：persistNowRaw=命令预 flush（写当前
- *   草稿，结算同普通写）；historyWriteNow=反向写（写指定值，**不写进草稿**——
- *   history 在途窗内的新输入显示值保留，§2.5 #16b；结算按内容：草稿≠已写值→草稿
- *   保未保存标记，由控制器落库调度承接）。反向值进草稿只经 adoptPersisted
+ *   复合链任务，任务体内直调——不自行入链）：persistNowRaw=命令预 flush（写命令
+ *   起步捕获的传入 S——非「写当前草稿」；等待窗内新输入不改写本次载荷）；
+ *   [F-NOTESRAW-01] rawStart=命令起步快照票据（宿主在命令准入同步段捕获的
+ *   同一刻 {S,r,G}，随链任务传递）——裸预写结算按起步凭据（宿主序号＋写入内容双
+ *   确认），不按派发时另取的序号清账；过期回执不结算不入新态；historyWriteNow=反向写（写指定值，**不写进
+ *   草稿**——history 在途窗内的新输入显示值保留，§2.5 #16b；结算按内容：草稿≠已写
+ *   值→草稿保未保存标记，由控制器落库调度承接）。反向值进草稿只经 adoptPersisted
  *   （控制器采纳已落库反向值时的镜像——不打新编辑点）；反向写失败=草稿与未保存
  *   标记不动（反向值不本地应用，失败两栈不动），有待写草稿才置 saveFailed
+ * - [F-NOTESRAW-01] 命令准入窄端口：notesRawReady=首载已落地（含合法 null）且最新
+ *   加载未失败；notesRawCommandBlocked=本篇挂载总评有待写且未就绪（操作层命令入队
+ *   前查、排队项起步复核）；captureRawWriteStart=命令起步快照捕获（未就绪=null）
  * - saveNow：点击立即落盘（closing gate 用户入口）；flushAll/flushNow/
  *   flushAllNow：收口面（实现驻 notes.persistence）；状态机补格（四态钮后端，
  *   INV-106）：派发即清 saveFailed、成功且无新编辑→clean、成功但有新编辑→
@@ -59,7 +65,7 @@ import { createNotesCloseout, type NotesCloseout } from './notes.persistence'
 import { createNotesWriteHost } from './notes.write-host'
 import { noteAuthorityReading, noteAuthorityWriteBlocked, recordNoteAuthority, recordNoteAuthorityAbsence } from './notes-authority'
 import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../shared/history/reader-history-backend'
-import type { TextHistoryCommandContext, TextRawWriteResult } from '../../shared/history/text-history-command-context'
+import type { RawWriteStartTicket, TextHistoryCommandContext, TextRawWriteResult } from '../../shared/history/text-history-command-context'
 
 export interface NoteDraft {
   contentMd: string
@@ -87,8 +93,10 @@ export interface NotesStore extends NotesCloseout {
   /** [B4-A R1] 立存并回报终态（reader 文本控制器 persist 端口）：true=当前草稿已在库 */
   persistNow(paperId: string, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
   /** [B4-A 回炉 R5] 立存裸写（控制器 history 复合任务体内直调——不自行入链）：
-   *  写当前草稿；true=当前草稿已在库；首载门控命中=false */
-  persistNowRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+   *  写传入的起步待写正文 S（命令预 flush；非「写当前草稿」——等待窗内新输入不改写
+   *  本次载荷）；true=该值已在库；首载门控命中=false。[F-NOTESRAW-01] rawStart=
+   *  命令起步快照票据（结算按起步凭据——宿主序号＋写入内容双确认，非派发时另取序号） */
+  persistNowRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器链任务体内直调——不自行入
    *  链）：把 value 写入库，true=该值已在库；反向值不写进草稿（窗内新输入保留） */
   historyWriteNow(paperId: string, value: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
@@ -97,6 +105,16 @@ export interface NotesStore extends NotesCloseout {
   /** [B4-A 回炉 R5] 已落库值采纳（控制器采纳 undo/redo 成功的反向值）：草稿置为
    *  该值并清未保存标记；不按新编辑打点 */
   adoptPersisted(paperId: string, contentMd: string): void
+  /** [F-NOTESRAW-01] 命令准入读数：ready=首载已落地（含合法 null）且最新加载未失败；
+   *  markAuthoritativeLoaded 为另一合法入口。entry 存在/savedAt 非空/await load 兑现
+   *  都不是 ready 证明 */
+  notesRawReady(paperId: string): boolean
+  /** [F-NOTESRAW-01] 操作层命令准入：本篇挂载总评有待写且未就绪=true（他篇操作/
+   *  本篇 clean=false 不封锁）；操作命令入队前查、排队项起步复核 */
+  notesRawCommandBlocked(paperId: string): boolean
+  /** [F-NOTESRAW-01] 命令起步快照捕获（命令准入的同步段一次调用，同一刻 {S,r,G}）；
+   *  null=未就绪。语义详见 notes.write-host.captureRawWriteStart */
+  captureRawWriteStart(paperId: string): RawWriteStartTicket | null
   /** 测试隔离锚（生产代码不调用——tab-write-lane resetTabLanes 同型）：清全部篇的
    *  防抖计时与编辑元数据（pendingEdit/touchedFields/lastEditedAt/editSeq）并清空
    *  条目。loadedOnce 不清（首载门控打卡跨用例保持——与既有清理口径一致） */
@@ -119,6 +137,8 @@ const touchedFields = new Map<string, { contentMd?: boolean }>()
 const loadedOnce = new Set<string>()
 const pendingEdit = new Set<string>()
 const editSeq = new Map<string, number>()
+// [F-NOTESRAW-01] 最新加载失败的篇（本篇非迟到失败打点、成功读清除——命令准入读数）
+const loadFailed = new Set<string>()
 
 export const useNotesStore = create<NotesStore>()((set, get) => {
   // 每篇文献一个防抖句柄；换文献互不干扰
@@ -165,7 +185,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
     pendingEdit,
     touchedFields,
     loadedOnce,
-    lastEditedAt
+    lastEditedAt,
+    loadFailed
   })
 
   // 收口面（flush/flushAll/flushNow/flushAllNow）实现驻 notes.persistence——
@@ -196,6 +217,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
         const note = await unwrap(api.notes.get({ paperId }))
         // 旧响应晚到：丢弃，不覆盖新结果/编辑中的草稿
         if (seq !== loadSeq.get(paperId) || authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityReading(paperId)) return
+        // [F-NOTESRAW-01] 成功读（含合法 null）清除加载失败标记——命令准入恢复
+        loadFailed.delete(paperId)
         if (note !== null) recordNoteAuthority(note)
         else recordNoteAuthorityAbsence(paperId)
         const serverContent = note?.contentMd ?? ''
@@ -235,6 +258,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
       } catch (e) {
         // 旧请求与权威读取期间请求的失败都按迟到丢弃
         if (seq !== loadSeq.get(paperId) || authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityReading(paperId)) return
+        // [F-NOTESRAW-01] 非迟到加载失败打点——成功重试读（只读）才恢复命令准入
+        loadFailed.add(paperId)
         throw e
       }
     },
@@ -284,14 +309,17 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
       if (noteAuthorityWriteBlocked(paperId) || (!bypassStructureConflict && get().noteByPaper[paperId]?.structureConflict === true)) return false
       return writeHost.persistNow(paperId, historyContext, bypassStructureConflict)
     },
-    persistNowRaw: async (paperId, content, commandContext) => {
+    persistNowRaw: async (paperId, content, commandContext, rawStart) => {
       // 裸预写也是自动口；冲突保留本地草稿，不把导入值提前逆写。
       if (noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true) return false
-      return writeHost.persistNowRaw(paperId, content, commandContext)
+      return writeHost.persistNowRaw(paperId, content, commandContext, rawStart)
     },
     historyWriteNow: writeHost.historyWriteNow,
     historyCommandContext: writeHost.historyCommandContext,
     adoptPersisted: writeHost.adoptPersisted,
+    notesRawReady: (paperId) => writeHost.notesRawReady(paperId),
+    notesRawCommandBlocked: (paperId) => pendingEdit.has(paperId) && !writeHost.notesRawReady(paperId),
+    captureRawWriteStart: (paperId) => writeHost.captureRawWriteStart(paperId),
 
     flush: closeout.flush,
     flushAll: closeout.flushAll,
@@ -300,6 +328,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
 
     markAuthoritativeLoaded(paperId) {
       loadedOnce.add(paperId)
+      // [F-NOTESRAW-01] 权威读取成功=成功读：恢复命令准入（另一合法入口）
+      loadFailed.delete(paperId)
     },
 
     resetEditStateForTests() {
@@ -309,6 +339,7 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
       touchedFields.clear()
       lastEditedAt.clear()
       editSeq.clear()
+      loadFailed.clear()
       set({ noteByPaper: {} })
     }
   }

@@ -32,6 +32,7 @@ import {
 import { useTextDraftRegistryBinding } from './use-text-draft-registry-binding'
 import {
   TextController,
+  type RawWriteStartTicket,
   type TextHistoryCommandContext,
   type TextSaveState,
   type TextFlushOptions,
@@ -70,8 +71,14 @@ export interface TextDraftOptions {
   /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全） */
   onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, attempt?: DraftWriteAttempt): Promise<boolean>
   /** [B4-A 回炉 R5] 落库裸写体（控制器 history 命令的预 flush——链任务体内直调，
-   *  不自行入链）；必选（回落到自入链的 onAutosave=链任务体内再入链，循环等待） */
-  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt): Promise<TextRawWriteResult>
+   *  不自行入链）；必选（回落到自入链的 onAutosave=链任务体内再入链，循环等待）。
+   *  [F-NOTESRAW-01] rawStart=命令起步宿主票据（结算按起步凭据） */
+  onAutosaveRaw(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext, attempt?: DraftWriteAttempt, rawStart?: RawWriteStartTicket): Promise<TextRawWriteResult>
+  /** [F-NOTESRAW-01] 命令起步快照捕获（总评宿主注入——notes.store 窄端口；缺省=null） */
+  captureRawWriteStart?(paperId: string): RawWriteStartTicket | null
+  /** [F-NOTESRAW-01] 操作层命令准入（notes.store 窄端口：本篇挂载总评有待写且未就绪
+   *  =false；缺省=true——默认兼容其他宿主） */
+  notesRawCommandAdmission?(paperId: string): boolean
   /** [B4-A 回炉 R5] 文本 undo/redo 反向写裸体（控制器链任务体内直调，不自行入链；
    *  缺省=onAutosaveRaw——批注经 popups 注入免会话污染的裸通道） */
   onHistoryWriteRaw?(comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
@@ -158,9 +165,9 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
         settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
         return saved
       },
-      persistRaw: async (v, context) => {
+      persistRaw: async (v, context, rawStart) => {
         const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
-        const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context, attempt)
+        const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context, attempt, rawStart)
         settleDraftWriteAttempt(attempt, typeof written === 'boolean' ? written : written.ok, v, textDraftRegistryKey(ctl.target))
         return written
       },
@@ -169,6 +176,8 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
         return (o.onHistoryWriteRaw ?? o.onAutosaveRaw)(v, ctl.target, context)
       },
       captureHistoryContext: (direction) => optsRef.current.captureHistoryContext?.(ctl.target, direction),
+      // [F-NOTESRAW-01] 命令起步同步段捕获宿主票据（总评宿主；批注缺省=null）
+      captureRawWriteStart: () => optsRef.current.captureRawWriteStart?.(ctl.target.paperId) ?? null,
       blurIntent: (value, generation) => {
         const o = optsRef.current
         if (o.onBlurIntent === undefined) return false
@@ -231,8 +240,16 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     // 边界立存并登记篇级等待表；常规构建行为零变化
     isolationCloseoutOnUnmount: opts.isolationCloseoutOnUnmount === true,
     // [B4-A 回炉三 A] 操作层 history 命令的预 flush 准备（批注/总评两宿主同一注册点）；
-    // registryKey≠null ⇔ ctl 在场（绑定 effect 内 id≠null 才注册）
-    rawPreflush: () => ({ paperId: ctl!.target.paperId, prepare: () => ctl!.flushPendingRaw() }),
+    // registryKey≠null ⇔ ctl 在场（绑定 effect 内 id≠null 才注册）。
+    // [F-NOTESRAW-01] admission=只读准入（有待写且宿主未就绪=false）；
+    // [回炉 B1] captureStart=入队前起步捕获（[R2-B1] 快照单源=ctl.capturePreflightStart
+    // ——票据＋待写证据＋入队刻修订/显示值同刻取齐）
+    rawPreflush: () => ({
+      paperId: ctl!.target.paperId,
+      prepare: (start) => ctl!.flushPendingRaw(start),
+      admission: () => optsRef.current.notesRawCommandAdmission?.(ctl!.target.paperId) ?? true,
+      captureStart: () => ctl!.capturePreflightStart()
+    }),
     freezeStructure: () => ctl?.freezeForStructure() ?? null,
     retry: detachedRetry === undefined ? undefined : {
       target: detachedRetry.target,

@@ -9,13 +9,20 @@
  *   操作层 undo/redo 反向写共用一条串行链（同篇在途写不再并发；单层入链契约：
  *   写体内不再入链）。
  * - [B4-A 回炉 R5] 裸写体（不自行入链——reader 文本控制器把 history 命令做成
- *   复合链任务，任务体内直调；再入链=循环等待）：writeDraftRaw=写 store 当前草稿
- *   （命令的预 flush，结算同普通写）；writeValueRaw=写指定内容（文本 undo/redo
- *   反向值——不是 store 草稿），成功结算按内容经 ports.onSettledContent 回喂、失败
- *   结算归宿主（错误态置不置位取决于有无待写草稿——notes.store.historyWriteNow）。
+ *   复合链任务，任务体内直调；再入链=循环等待）：writeDraftRaw=写传入的起步待写
+ *   正文 S（命令的预 flush）；[F-NOTESRAW-01] 结算凭据=调用方传入的命令起步票据
+ *   （rawStart——同一刻的 S 与宿主序号 r；票据缺席回退派发快照），权威代际门=起步
+ *   代际（排队期零裸写、回执期不结算），**不再用执行时的序号/代际冒充起步**；
+ *   writeValueRaw=写指定内容（文本 undo/redo 反向值——不是 store 草稿），成功结算
+ *   按内容经 ports.onSettledContent 回喂、失败结算归宿主（错误态置不置位取决于有
+ *   无待写草稿——notes.store.historyWriteNow）。
  *   两者**不入在途表**：表按「最新一笔」语义供 persistNow/收口面等待，裸写在链上先于
  *   其后入链的普通写落定——记入会使早记录、晚落定的普通写出表（收口面丢失等待）；
  *   裸写自身由调用方的链位承载（收口面的 laneDrain 等它落定）。
+ * - [F-NOTESRAW-01] 同代因果基线：本件确认的物理回显行按篇记账（lastEchoRow）；
+ *   普通写在本件某笔回显之后才轮到执行时（派发早于回显），expected 取该已因果确认
+ *   的回显行——不重读服务器、不把权威读当回显（权威读不入此账）；代际门与严格
+ *   条件写不变。
  * - 在途回显（inflight Map 本件持有）：同篇并发在途记最新一笔；早到笔 settle
  *   时若 map 已指向新笔则不删（flush 语义按最新在途收敛）。
  * - 结果经 ports 回喂（onSettled/onFailed）——编辑序号守卫（editSeq）与草稿
@@ -44,7 +51,7 @@ import type { Note } from '@shared/models/note'
 import { noteAuthorityWriteBlocked, noteWriteExpectation, recordNoteAuthorityEcho } from './notes-authority'
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import type { HistoryScope } from '../../shared/history/history-types'
-import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
+import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../shared/history/text-history-echo'
 
 /** 派发上下文（宿主在派发时捕获的快照——编辑序号守卫判定输入） */
@@ -54,6 +61,9 @@ export interface NotesDispatchCtx {
   authorityEpochAtDispatch?: number
   /** 本次命令对应的内容快照代序（普通保存=编辑序号） */
   contentGeneration?: number
+  /** [F-NOTESRAW-01] 命令起步票据（裸预写结算凭据——宿主序号与写入内容双确认；
+   *  普通写缺席=按 seqAtDispatch 结算） */
+  rawStart?: RawWriteStartTicket
   /** reader 文本 prepare 绑定的完整 scope；缺席=无 unit 台账回显。 */
   historyScope?: HistoryScope
   selectedUnitId?: string
@@ -73,14 +83,19 @@ export interface NotesDispatchResult {
 export interface NotesPersistPorts {
   /** 派发载荷读取（返回 undefined=草稿条目不存在→零写） */
   readPayload(paperId: string): { contentMd: string } | undefined
-  /** 派发时刻快照（editSeq 编辑序号——回调比对输入） */
+  /** 派发时刻快照（editSeq 编辑序号——普通写结算比对输入；裸写被 rawStart 覆盖） */
   captureCtx(paperId: string): NotesDispatchCtx
   /** 派发即清 saveFailed（error+点击→saving 格） */
   onDispatch(paperId: string): void
-  /** 保存成功回喂（宿主按代际守卫清/保 pending 镜像） */
+  /** 保存成功回喂（宿主按代际守卫清/保 pending 镜像；[F-NOTESRAW-01] ctx.rawStart
+   *  在场=裸预写——按起步凭据结算而非派发序号） */
   onSettled(paperId: string, saved: Note, ctx: NotesDispatchCtx): void
-  /** 保存失败回喂（saving 复位+saveFailed 置位；savedAt 不推进） */
+  /** 保存失败回喂（saving 复位+saveFailed 置位；savedAt 不推进；过期回执由宿主
+   *  按 ctx.authorityEpochAtDispatch 分流，不污染新态） */
   onFailed(paperId: string, ctx: NotesDispatchCtx): void
+  /** [回炉 B2] 过期回执落定：仅复位 in-flight 旗标（saving=false），不记错误/
+   *  savedAt/P——防 in-flight 卡 true；新在途接管时不得调用 */
+  onStaleSettled?(paperId: string, ctx: NotesDispatchCtx): void
   /** [B4-A 回炉 R5] 反向写成功回喂（库值=content；不经编辑序号守卫——content≠
    *  store 草稿时草稿尚未落库）：草稿仍=content→按已落库清未保存标记；草稿≠content
    *  （history 在途窗内的新输入，或控制器尚未采纳的旧值）→草稿保未保存标记 */
@@ -90,9 +105,11 @@ export interface NotesPersistPorts {
 export function createNotesPersistence(ports: NotesPersistPorts): {
   /** 保存派发（返回在途 promise——flush 等待用；永不 reject） */
   dispatch(paperId: string, historyContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
-  /** [回炉 R5] 裸写 store 当前草稿（控制器链任务体内直调——不自行入链；不入在途
-   *  表；永不 reject） */
-  writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
+  /** [回炉 R5] 裸写传入的起步待写正文（控制器链任务体内直调——不自行入链；不入在途
+   *  表；永不 reject）；[F-NOTESRAW-01] rawStart=命令起步票据（结算/代际门按起步凭据；
+   *  [回炉 B2] 入场先按凭据复核代际/写门——过期零副作用：不 onDispatch 不 onFailed，
+   *  新态 saving/saveFailed 不被旧命令翻转） */
+  writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<NotesDispatchResult>
   /** [回炉 R5] 裸写指定内容——文本 undo/redo 反向值（同上；永不 reject） */
   writeValueRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
   /** 在途句柄读取（无在途=undefined） */
@@ -103,6 +120,9 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   /** [F-UIRES-03 B3] 每篇在途保存 promise（flush 等待在途完成的依据）。
    *  同篇并发在途时记最新一笔；早到笔 settle 时若 map 已指向新笔则不删 */
   const inflight = new Map<string, Promise<NotesDispatchResult>>()
+  /** [F-NOTESRAW-01] 各篇最近一次经本件确认的物理回显行（只记本件写路径的成功回显；
+   *  权威读不入账）——同代排队后继的因果基线 */
+  const lastEchoRow = new Map<string, Note>()
 
   /** 链任务写体（per-tab lane 内执行）：结果经 ports 回喂，永不 reject */
   async function write(
@@ -111,7 +131,12 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     ctx: NotesDispatchCtx,
     expected: ReturnType<typeof noteWriteExpectation>
   ): Promise<NotesDispatchResult> {
-    if (expected !== undefined && (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch || noteAuthorityWriteBlocked(paperId))) {
+    // 换代判废门（IPC 前）：reader 档携 expected、裸写携起步票据（off 档亦受起步
+    // 代际约束——排队期判废零裸写）；普通 off 写无票据无 expected，沿既有零门
+    if (
+      (expected !== undefined || ctx.rawStart !== undefined) &&
+      (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch || noteAuthorityWriteBlocked(paperId))
+    ) {
       ports.onFailed(paperId, ctx)
       return { ok: false, content, row: null, echoUnits: [] }
     }
@@ -122,10 +147,12 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
         expected
       }))
       if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch) {
+        // [回炉 B2] 过期回执：错误/P/savedAt/视图不动（in-flight 复位在本笔落定钩子）
         ports.onFailed(paperId, ctx)
         return { ok: false, content, row: null, echoUnits: [] }
       }
       recordNoteAuthorityEcho(saved, 'ordinary')
+      lastEchoRow.set(paperId, saved)
       if (
         ctx.historyScope !== undefined &&
         ctx.selectedUnitId !== undefined &&
@@ -162,23 +189,46 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     }
     ports.onDispatch(paperId)
     const expected = noteWriteExpectation(paperId)
-    const flight = enqueueTabTask(paperId, () => write(paperId, draft.contentMd, ctx, expected))
+    // [F-NOTESRAW-01] 派发时刻的因果回显行：执行时若已被本件更新的物理回显推进
+    // （本笔排队在某命令回显之后），expected 取该已因果确认的回显行——普通写基线
+    // 随 lane 序因果推进，不重读服务器、不把权威读当回显
+    const echoAtDispatch = lastEchoRow.get(paperId)
+    const flight = enqueueTabTask(paperId, () => {
+      const confirmed = lastEchoRow.get(paperId)
+      const effective = expected === undefined || confirmed === undefined || confirmed === echoAtDispatch
+        ? expected
+        : { ...expected, row: confirmed }
+      return write(paperId, draft.contentMd, ctx, effective)
+    })
     inflight.set(paperId, flight)
     const release = (): void => {
       // 同篇并发在途时只清自己（map 已指向新笔则保留——flush 按最新在途收敛）
       if (inflight.get(paperId) === flight) inflight.delete(paperId)
     }
-    void flight.then(release, release)
+    void flight.then((result) => {
+      release()
+      // [回炉 B2] 过期回执落定且无其余在途：仅复位 in-flight 旗标（不记错误/savedAt/P）
+      if (!result.ok && currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch && inflight.get(paperId) === undefined) {
+        ports.onStaleSettled?.(paperId, ctx)
+      }
+    }, release)
     return flight
   }
 
-  /** 裸写 store 当前草稿（不入在途表——头注）；无草稿条目=零写 */
-  function writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext): Promise<NotesDispatchResult> {
+  /** [F-NOTESRAW-01] 裸写传入的起步待写正文（不入在途表——头注）；无草稿条目=零写。
+   *  结算凭据=起步票据（rawStart）——宿主序号 r 与权威代际都取命令起步刻，排队期
+   *  判废零裸写、回执期判废不结算；票据缺席回退派发快照（兼容旧调用面）。
+   *  [回炉 B2] 入场即按凭据复核代际/写门：过期零副作用（不 onDispatch 不 onFailed） */
+  function writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<NotesDispatchResult> {
+    if (rawStart !== undefined && (currentReaderAuthorityEpoch() !== rawStart.authorityEpochAtStart || noteAuthorityWriteBlocked(paperId))) {
+      return Promise.resolve({ ok: false, content, row: null, echoUnits: [] })
+    }
     const captured = ports.captureCtx(paperId)
     const ctx: NotesDispatchCtx = {
       ...captured,
-      authorityEpochAtDispatch: currentReaderAuthorityEpoch(),
+      authorityEpochAtDispatch: rawStart?.authorityEpochAtStart ?? currentReaderAuthorityEpoch(),
       contentGeneration: captured.seqAtDispatch,
+      rawStart,
       ...commandContext
     }
     ports.onDispatch(paperId)
@@ -189,7 +239,15 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
           paperId,
           row: commandContext.expectedRow as Note | null
         }
-    return write(paperId, content, ctx, expected)
+    const flight = write(paperId, content, ctx, expected)
+    // [回炉 B2] 裸写过期回执落定且无其余在途：仅复位 in-flight 旗标（不入在途表——
+    // 普通后继接管时不复位）
+    void flight.then((result) => {
+      if (!result.ok && currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch && inflight.get(paperId) === undefined) {
+        ports.onStaleSettled?.(paperId, ctx)
+      }
+    }, () => undefined)
+    return flight
   }
 
   /** 裸写指定内容——文本 undo/redo 反向值（不入在途表——头注）。失败不经 onFailed：
@@ -232,6 +290,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
         )
       }
       recordNoteAuthorityEcho(saved, commandContext?.direction ?? 'ordinary')
+      lastEchoRow.set(paperId, saved)
       ports.onSettledContent(paperId, saved, content)
       return {
         ok: true,

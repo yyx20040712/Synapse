@@ -17,10 +17,11 @@
  */
 import type { TextTargetKey } from './reader-text-history'
 import type {
+  RawWriteStartTicket,
   TextHistoryCommandContext,
   TextRawWriteResult
 } from '../../../shared/history/text-history-command-context'
-export type { TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from '../../../shared/history/text-history-command-context'
+export type { RawWriteStartTicket, TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from '../../../shared/history/text-history-command-context'
 export { normalizeTextRawWriteResult } from '../../../shared/history/text-history-command-context'
 
 export type TextSaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed'
@@ -43,13 +44,19 @@ export interface TextControllerPorts {
   persist(value: string, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
   /** [B4-A 回炉 R5] 裸预 flush 写：true=该值已在库。仅供链任务体内直调——单层入链
    *  契约：不自行入链、直调 API 写（任务体内再入链=循环等待，命令永久挂起且该 tab
-   *  写链堵死）；调用方=本控制器的 history 链任务或操作层 history 命令的复合链任务 */
-  persistRaw(value: string, commandContext?: TextHistoryCommandContext): Promise<TextRawWriteResult>
+   *  写链堵死）；调用方=本控制器的 history 链任务或操作层 history 命令的复合链任务。
+   *  [F-NOTESRAW-01] rawStart=命令起步捕获的宿主票据（同一刻的 S 与 r）——裸预写
+   *  结算按起步凭据（宿主序号＋写入内容双确认），不按派发时另取的序号 */
+  persistRaw(value: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<TextRawWriteResult>
   /** [B4-A 回炉 R5] 裸反向写（文本 undo/redo）：契约同 persistRaw——仅供控制器
    *  链任务体内直调，不自行入链 */
   historyWriteRaw(value: string, context?: TextHistoryCommandContext): Promise<TextRawWriteResult>
   /** reader 档反向命令的起步快照；off/不需要宿主上下文时可缺席 */
   captureHistoryContext?(direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
+  /** [F-NOTESRAW-01] 命令起步快照捕获（总评宿主注入；其他宿主缺省）：预 flush 捕获
+   *  的同一同步段调用，返回同一刻的宿主 {S,r} 票据；null=宿主未就绪（本票不入结算，
+   *  结算回退派发快照；准入拒绝由面板/操作层入口在调用命令前完成） */
+  captureRawWriteStart?(): RawWriteStartTicket | null
   /** 显示值采用镜像（宿主另持草稿态时同步写回——notes 总评；key=本控制器的
    *  target：宿主回调按 key 寻址，不读渲染帧闭包——离场篇的收口写不落新篇）。
    *  persisted=false：用户新输入——宿主按未落库草稿保留（打未保存标记），不应用
@@ -69,6 +76,41 @@ export interface TextControllerPorts {
   blurIntent?(value: string, generation: number): boolean
   /** 视图变更通知（宿主据此重渲染） */
   onChange(): void
+}
+
+/**
+ * [F-NOTESRAW-01 回炉 B1] 命令准入同步段捕获的起步快照（每请求不可变、随链传递；
+ * 轮到时只作「已由前驱落定」核对，不另取新草稿/新序号）：
+ * ticket=宿主起步凭据（{S,r,G}；批注宿主=null）；pendingValue=控制器起步待写值
+ * （value≠基线且无在途时才有）；inflight=起步已承载的在途普通写；
+ * [R2-B1/B4] editSeqAtStart/valueAtStart=入队刻修订与显示值，不以执行时状态替代。
+ */
+export interface TextPreflightStart {
+  ticket: RawWriteStartTicket | null
+  pendingValue: string | null
+  inflight: Promise<TextSaveState> | null
+  editSeqAtStart: number
+  valueAtStart: string
+}
+
+/**
+ * [回炉 B1] 预 flush 捕获入参装配（控制器 preflushInput 迁驻 history-task
+ * buildTextPreflushInput——同一同步段读取；失败回执的修订/代际判据在装配刻冻结，
+ * 判定通过才撤等值遗留 idle）。
+ */
+export interface TextPreflushBuildArgs {
+  inflight: Promise<TextSaveState> | null
+  value: string
+  lastSaved: string | null
+  start?: TextPreflightStart
+  reschedule(): void
+  persistRaw(value: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<TextRawWriteResult>
+  commandContext?: TextHistoryCommandContext
+  settle(value: string, ok: boolean): TextSaveState
+  /** 失败回执刻取值器：当前显示值（同修订比对）；[R2-B4] start 缺席时修订判据亦取此 */
+  failureGuard(): { editSeq: number; value: string }
+  /** [回炉 B4] 判定通过后撤等值遗留 idle（控制器 machine.cancelIdle） */
+  cancelIdle(): void
 }
 
 export interface TextView {

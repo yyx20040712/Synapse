@@ -44,7 +44,7 @@ import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { tabWriteBlocked } from './tab-closing-gate'
 import { notifyReaderCommandState } from './reader-command-state'
-import { allDraftRawPreflushes } from '../interact/annotation-draft-registry'
+import { allDraftRawPreflushes, draftRawPreflushBlocked, type OpChainStartSnapshot } from '../interact/annotation-draft-registry'
 import {
   endCommentEditSession,
   peekRedo,
@@ -58,7 +58,7 @@ import {
 } from './annotation-undo'
 import { bumpTextGeneration, type TextTargetKey } from './reader-text-history'
 import type { RawPreflush } from './reader-text-controller'
-import { currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
 import { runSharedOpHistory } from './reader-op-run'
 
 export type OpHistoryFailReason = 'empty' | 'busy' | 'write-failed' | 'api-failed'
@@ -128,15 +128,19 @@ async function executeRedo(paperId: string, entry: ReaderOperationEntry): Promis
 async function runOpHistory(
   paperId: string,
   direction: 'undo' | 'redo',
-  applyToStore?: (outcome: OpHistoryOutcome) => void
+  applyToStore?: (outcome: OpHistoryOutcome) => void,
+  atEnqueue?: OpChainStartSnapshot
 ): Promise<OpHistoryOutcome> {
   // 排队项起步时冻结期已到：拒绝（栈不变零 api）
   if (quitWriteBlocked() || tabWriteBlocked(paperId)) return { done: false, reason: 'busy' }
+  // [F-NOTESRAW-01] 排队项起步复核：本篇挂载总评有待写而宿主未就绪——不提交打开
+  // 单元、不建复合任务、不逆写（零 api）
+  if (draftRawPreflushBlocked(paperId)) return { done: false, reason: 'busy' }
   opRunning.set(paperId, (opRunning.get(paperId) ?? 0) + 1)
   notifyReaderCommandState(paperId)
   if (currentReaderHistoryBackend() !== 'off') {
     try {
-      const outcome = await runSharedOpHistory(paperId, direction, applyToStore)
+      const outcome = await runSharedOpHistory(paperId, direction, applyToStore, atEnqueue)
       return outcome
     } finally {
       const rest = (opRunning.get(paperId) ?? 1) - 1
@@ -147,8 +151,9 @@ async function runOpHistory(
   }
   let preflushes: RawPreflush[] = []
   try {
-    // 命令起步（同一同步段内入链占位）：提交本 tab 挂载控制器的打开单元并捕获待写值
-    preflushes = allDraftRawPreflushes(paperId).map((h) => h.prepare())
+    // 命令起步（同一同步段内入链占位）：提交本 tab 挂载控制器的打开单元；起步快照
+    // [回炉 B1] 取入队刻捕获（缺席=轮到时捕获——入队后新挂载的宿主）
+    preflushes = allDraftRawPreflushes(paperId).map((h) => h.prepare(atEnqueue?.starts.get(h) ?? undefined))
     // [B4-A 回炉三 A] 复合链任务——起步时已在链的任务先落库，起步后入链的写排在本任务
     // 之后。任务体内只调裸写体（单层入链契约——tab-write-lane 头注）
     const step = await enqueueTabTask(paperId, async (): Promise<OpStep> => {
@@ -199,7 +204,18 @@ function chainOp(
   if (quitWriteBlocked() || tabWriteBlocked(paperId)) {
     return Promise.resolve({ done: false, reason: 'busy' })
   }
-  const run = (): Promise<OpHistoryOutcome> => runOpHistory(paperId, direction, applyToStore)
+  // [F-NOTESRAW-01] 入队前准入：本篇挂载总评有待写而宿主未就绪即拒（零写零入链；
+  // 排队项起步复核在 runOpHistory / runSharedOpHistory）
+  if (draftRawPreflushBlocked(paperId)) {
+    return Promise.resolve({ done: false, reason: 'busy' })
+  }
+  // [回炉 B1] 准入同步段捕获起步快照与入队刻代际（每请求不可变、随命令闭包传递；
+  // 轮到执行时只作已落定核对与换代判废，不再另取新草稿/新序号/新代际）
+  const atEnqueue: OpChainStartSnapshot = {
+    epoch: currentReaderHistoryBackend() === 'off' ? 0 : currentReaderAuthorityEpoch(),
+    starts: new Map(allDraftRawPreflushes(paperId).map((h) => [h, h.captureStart?.() ?? null]))
+  }
+  const run = (): Promise<OpHistoryOutcome> => runOpHistory(paperId, direction, applyToStore, atEnqueue)
   const next = (opChains.get(paperId) ?? Promise.resolve()).then(run, run)
   const guarded = next.catch(() => undefined)
   opChains.set(paperId, guarded)

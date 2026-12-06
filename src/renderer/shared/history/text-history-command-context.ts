@@ -22,6 +22,20 @@ export interface TextHistoryCommandContext {
 }
 import type { HistoryScope } from './history-types'
 
+/**
+ * [F-NOTESRAW-01] 命令起步捕获的宿主裸预写票据：命令准入的同步段一次捕获同一刻的
+ * 待写正文与宿主编辑序号，随链任务传递到裸预写结算（不进 IPC；总评宿主生产，
+ * 控制器不可变透传）。r 判别「同字新修订」——结算按 seqAtStart 与 content 双确认。
+ */
+export interface RawWriteStartTicket {
+  /** 起步待写正文（宿主草稿此刻值） */
+  content: string
+  /** 起步宿主编辑序号（notes 宿主=editSeq；非控制器私有序号） */
+  seqAtStart: number
+  /** 起步结构权威代际（排队期/回执期判废用） */
+  authorityEpochAtStart: number
+}
+
 /** 物理写成功后的真实回显行；失败不得构造伪行。 */
 export interface TextRawWriteEcho {
   ok: boolean

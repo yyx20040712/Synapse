@@ -70,6 +70,15 @@ export class TextUnitMachine {
     }
   }
 
+  /**
+   * [F-NOTESRAW-01] 只撤空闲计时的窄口：真实同修订裸预写失败后，遗留的空闲触发
+   * 不得偷重试同一失败修订（重试只归用户再命令/保存/关闭/卸载收口）。只撤计时——
+   * 新输入经 input 重排计时、开放单元不动（close/reset 语义不在此处）。
+   */
+  cancelIdle(): void {
+    this.cancelTimer()
+  }
+
   /** 闭合打开单元（零差单元不产历史项）；幂等——无单元零动作 */
   close(): void {
     const u = this.open
