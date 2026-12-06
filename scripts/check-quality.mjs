@@ -211,9 +211,51 @@ for (const f of srcFiles) {
 //     独立收集面：不并入 srcFiles（ts/tsx 占位/乱码扫描面不意外扩到 CSS）。
 for (const f of walk(join(root, 'src', 'renderer'), (p) => p.endsWith('.css'))) {
   const rel = relative(root, f).replaceAll('\\', '/')
-  const lines = readFileSync(f, 'utf-8').split('\n').length
+  const lines = readFileSync(f, 'utf8').split('\n').length
   if (lines > 450) {
     violations.push(`${rel}: CSS 文件 ${lines} 行超上限 450（分域拆件——token/皮肤域分离）`)
+  }
+}
+
+// 4c) [F-TESTLEN-01] 测试件行数关卡——新增硬门＋存量锁定（2026-12-06 用户裁决；
+//     盘点=tests/** 786 件物理行 p50=200/p90=471/max=3768，超 500 行 62 件锁现值）。
+//     口径=物理行（同 4/4b split('\n')；测试行数预算沿规划惯例按物理行）。ESLint
+//     max-lines 对 tests 的显式关闭保持不动（eslint.config.js tests/**/*.ts off）——
+//     有效行口径不适用于测试件，物理行门由此段单独承载。清单单源=
+//     scripts/test-len-locks.json（键=仓库相对路径，值=建锁时物理行数）；条目指向
+//     文件不存在=违规（清单失真须清账），降至门下或拆件/改名后移除条目。
+//     四态判定（现树零违规/新增超限/锁内增长/清单失真）仓外探针预验=
+//     20261206-testlen/probe-4c.mjs。
+const testLenLocksPath = join(root, 'scripts', 'test-len-locks.json')
+let testLenLocks = null
+try {
+  const doc = JSON.parse(readFileSync(testLenLocksPath, 'utf8'))
+  if (doc?.schema === 1 && doc.locks && typeof doc.locks === 'object') {
+    testLenLocks = doc.locks
+  } else {
+    violations.push('scripts/test-len-locks.json: schema/locks 结构不符——F-TESTLEN-01 关卡失能')
+  }
+} catch (e) {
+  violations.push(`scripts/test-len-locks.json: 读取/解析失败（${e.message}）——F-TESTLEN-01 关卡失能`)
+}
+if (testLenLocks !== null) {
+  const TEST_LEN_MAX = 500
+  const lockedSeen = new Set()
+  for (const f of testFiles) {
+    const rel = relative(root, f).replaceAll('\\', '/')
+    const lines = readFileSync(f, 'utf8').split('\n').length
+    const locked = testLenLocks[rel]
+    if (locked !== undefined) {
+      lockedSeen.add(rel)
+      if (lines > locked) {
+        violations.push(`${rel}: 测试件 ${lines} 行超存量锁定值 ${locked}（只许降不许升；降至 ${TEST_LEN_MAX} 以下后移除清单条目）`)
+      }
+    } else if (lines > TEST_LEN_MAX) {
+      violations.push(`${rel}: 测试件 ${lines} 行超上限 ${TEST_LEN_MAX}（拆件；确属存量误漏先补清单再放行）`)
+    }
+  }
+  for (const rel of Object.keys(testLenLocks)) {
+    if (!lockedSeen.has(rel)) violations.push(`scripts/test-len-locks.json: 条目 ${rel} 无对应文件（拆件/改名后未清账）`)
   }
 }
 

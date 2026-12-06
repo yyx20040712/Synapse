@@ -23,7 +23,9 @@ Electron + 纯 TypeScript。项目处于半成品阶段：功能逐步完善；�
 - 分层单向：`ipc → services → repos → db`；`renderer → window.api → ipc`
   （ESLint 强制）
 - 文件 ≤500 行（ESLint max-lines 硬上限）；repo ≤300 行、renderer 组件
-  ≤250 行（分级上限，quality 强制）；出现第二职责就拆文件
+  ≤250 行（分级上限，quality 强制）；tests/** 测试件 ≤500 物理行（quality
+  强制；存量超限件按 scripts/test-len-locks.json 锁定现值，只许降不许升，
+  拆件或降至门下后移除条目）；出现第二职责就拆文件
 - 行数上限（含设计稿的行数预算）靠拆文件和迁出代码达成，不得以删减
   注释的方式满足（注释记录工单编号、约束来源与取舍理由）；拆文件或
   迁出代码时注释随其描述的代码迁移

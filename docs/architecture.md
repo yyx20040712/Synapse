@@ -634,7 +634,9 @@ runner=`scripts/run-history-e2e.mjs --group w8`（历史 e2e 单一串行入口�
 本地 `npm run verify` 六段链（不含 e2e 与覆盖率）：quality → tickets →
 lint → typecheck → test → build。
 
-- quality 多段：占位/乱码/跨域/行数分级（repo≤300·组件≤250·CSS 450）/分层
+- quality 多段：占位/乱码/跨域/行数分级（repo≤300·组件≤250·CSS 450·测试件
+  ≤500 物理行＋存量锁定清单 scripts/test-len-locks.json——F-TESTLEN-01，62 件
+  锁现值只许降不许升）/分层
   方向解析/同值双常量棘轮/CSS 字号+色值 token 负锚（AST inline 色规则驻
   eslint.config.js——quality 6b 段哨兵防回退）/CSS var() 语义锚/src 模型代号
   负锚/e2e 截图负锚/节点唯一来源负锚词表/src-main 冲突替换式删除负锚。
