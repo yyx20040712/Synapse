@@ -22,6 +22,7 @@ import {
   type MountedNotes,
   type UpsertGate
 } from '../../utils/lineage-p2-note-world'
+import { subscribeNoteCreateFact, type NoteCreateFact } from '../../../src/renderer/features/lineage/note-create-write-receipt'
 
 let mounted: MountedNotes | null = null
 afterEach(async () => {
@@ -197,5 +198,132 @@ describe('创建复焦的一次性消费', () => {
     expect(storeState().queue).toHaveLength(0)
     expect(taOf(id)).not.toBeNull()
     expect(document.activeElement).not.toBe(taOf(id)) // 重试成功后无人复焦（不复活意图）
+  })
+
+  // [P2 返工 B1] 真前驱格（R3 的「前驱失败」实为后件失败）：队前 fn-9 upsert 先入队→
+  // 创建入队尾→门闩扣首次调用=前驱→其系统失败停队（chain-settled aborted）→创建未派发
+  // 随链中止 K 清（计划 §3 真前驱中止格）——用户重试原链落库但许可已清、不复焦。
+  async function abortedPredecessorCreation(): Promise<{
+    id: string; facts: NoteCreateFact[]; unsub(): void; gate: UpsertGate; flush: Promise<void>
+  }> {
+    mounted = await mountFloatingNotes([makeNote({ id: 'fn-9', content: '前驱' })])
+    const facts: NoteCreateFact[] = []
+    const off = subscribeNoteCreateFact((f) => facts.push(f))
+    await act(async () => {
+      storeState().updateFloatingNote('fn-9', { content: '队前改' }) // 队前他笔（链未起步）
+    })
+    const id = await createViaMenu(mounted!.contentEl)
+    if (id === null) throw new Error('创建未接纳')
+    const gate = gateUpsertNoteOnce() // 无 matchId=扣首次调用=队前他笔
+    let flush: Promise<void> = Promise.resolve()
+    await act(async () => {
+      flush = storeState().save()
+    })
+    expect(gate.id()).toBe('fn-9') // 门闩扣住的是队前动作（创建仍未派发——K 停在 Q）
+    return { id, facts, unsub: off, gate, flush }
+  }
+
+  it('F6 真实队前动作系统失败停队：创建未派发随链中止取消，重试落库不复焦', async () => {
+    const trace = trackFocusin()
+    const { id, facts, unsub, gate, flush } = await abortedPredecessorCreation()
+    await releaseSettleWindow(async () => {
+      gate.fail('注入的队前系统失败')
+      await flush
+    })
+    const abortedSettle = facts.find((f) => f.type === 'chain-settled' && f.settled === 'aborted')
+    expect(abortedSettle).toBeDefined() // 结算事实携带链终结状态（现实现无此字段→红）
+    expect(storeState().lastWriteError).toBe('注入的队前系统失败') // 系统型失败停队真实可见
+    expect(storeState().queue).toHaveLength(2) // 前驱保留+创建未派发（创建仍在队中）
+    unsub()
+    // 重试：原链落库（前驱透传成功+创建经门闩放行）——K 已随中止清除→零复焦
+    const gate2 = gateUpsertNoteOnce(id)
+    let flush2: Promise<void> = Promise.resolve()
+    await act(async () => {
+      flush2 = storeState().save()
+    })
+    await releaseSettleWindow(async () => {
+      gate2.release()
+      await flush2
+    })
+    expect(storeState().queue).toHaveLength(0) // 重试落库（前驱+创建全清）
+    expect(storeState().saveStatus).toBe('clean')
+    expect(storeState().floatingNotes.some((n) => n.id === id)).toBe(true) // 创建真实在册
+    const ta = taOf(id)
+    expect(ta).not.toBeNull() // 编辑器随 saving 结束回挂（失败不丢会话）
+    expect(document.activeElement).not.toBe(ta) // 重试成功不复焦（现实现 K 残留→复焦→红）
+    expect(trace.targets.filter((t) => t === ta)).toHaveLength(0) // 复焦窗口零 focusin
+    trace.stop()
+  })
+
+  it('F7 重试成功后无自动 focusin（许可已清——复焦窗口零事件）', async () => {
+    const { id, facts, unsub, gate, flush } = await abortedPredecessorCreation()
+    await releaseSettleWindow(async () => {
+      gate.fail('注入的队前系统失败')
+      await flush
+    })
+    expect(facts.some((f) => f.type === 'chain-settled' && f.settled === 'aborted')).toBe(true)
+    unsub()
+    const trace = trackFocusin() // 只观察重试链的复焦窗口
+    const gate2 = gateUpsertNoteOnce(id)
+    let flush2: Promise<void> = Promise.resolve()
+    await act(async () => {
+      flush2 = storeState().save()
+    })
+    await releaseSettleWindow(async () => {
+      gate2.release()
+      await flush2
+    })
+    expect(storeState().queue).toHaveLength(0)
+    expect(storeState().saveStatus).toBe('clean')
+    const ta = taOf(id)
+    expect(ta).not.toBeNull() // 创建回执真实交付（编辑器在场——资格正证）
+    expect(trace.targets.filter((t) => t === ta)).toHaveLength(0) // K 已清：复焦窗口零 focusin（现实现=1→红）
+    expect(document.activeElement).not.toBe(ta)
+    trace.stop()
+  })
+
+  // [P2 返工 W1] C1 blur 双判据=逻辑或（B6 §5.1）：relatedTarget 与紧随 activeElement 独立判别取
+  // 或——组合格 body+外控件同样取消（现实现 fallback 漏该格→红）。composing 窗使 textarea 在 blur
+  // 派发时在座（closeEdit 对 flushing 早退=C1 唯一取消沿）；activeElement 以 defineProperty 注入
+  // （jsdom 无默认焦点链——受控输入注入，不触产品路径）。
+  it.each([
+    ['relatedTarget=body+activeElement=外控件（fallback 漏格）', 'body-ext'],
+    ['relatedTarget=外控件+activeElement=body（或的第一腿）', 'ext-body']
+  ] as const)('F2b blur 双判据逻辑或：%s→取消', async (_label, kind) => {
+    mounted = await mountFloatingNotes([])
+    const trace = trackFocusin()
+    const id = await createViaMenu(mounted!.contentEl)
+    if (id === null) throw new Error('创建未接纳')
+    const taBefore = taOf(id)!
+    expect(document.activeElement).toBe(taBefore) // 资格正证（创建即编辑态聚焦）
+    await act(async () => {
+      taBefore.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })) // composing 让位豁免——blur 派发窗编辑器在座（React 根委托收冒泡）
+    })
+    const gate = gateUpsertNoteOnce(id)
+    let flush: Promise<void> = Promise.resolve()
+    await act(async () => {
+      flush = storeState().save()
+    })
+    expect(gate.id()).toBe(id)
+    expect(taOf(id)).toBe(taBefore) // composing 窗 textarea 不让位（blur 派发前提）
+    const external = document.createElement('button')
+    document.body.appendChild(external)
+    const active = kind === 'body-ext' ? external : document.body
+    const related = kind === 'body-ext' ? document.body : external
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => active })
+    await act(async () => {
+      taBefore.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: related }))
+    })
+    delete (document as unknown as { activeElement?: unknown }).activeElement
+    await releaseSettleWindow(async () => {
+      gate.release()
+      await flush
+    })
+    const ta = taOf(id)
+    expect(ta).not.toBeNull() // closeEdit flushing 早退=会话保留；笔记回挂
+    expect(document.activeElement).not.toBe(ta) // C1 已取消：不抢焦（现实现 body-ext 格复焦→红）
+    expect(trace.targets.filter((t) => t === ta)).toHaveLength(0) // 复焦窗口零 focusin
+    trace.stop()
+    external.remove()
   })
 })

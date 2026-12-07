@@ -167,14 +167,14 @@ test.describe('创建回执越过用户边界', () => {
       [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
     )
     try {
-      await installNoteWriteGate(app, { mode: 'hold-each' })
+      await installNoteWriteGate(app, { mode: 'hold-ms', ms: 6_500 })
       await installNoteDomTrace(win)
       await createBlankNote(win)
       const id = await win.locator('.tl-note').first().getAttribute('data-note-id')
       expect(id).not.toBeNull()
       await expect
         .poll(async () => (await readHeldNoteRequests(app)).length, { timeout: 10_000 })
-        .toBe(1) // 创建回执保持挂起
+        .toBe(1) // 创建回执保持挂起（hold-ms 定时自放——与等待逻辑同源）
       // 预装 quit 帧/abort 帧监听（先于 close——帧毫秒级；quit-intercept 同型观察面）
       const flushIdP = win.evaluate(
         () =>
@@ -212,11 +212,17 @@ test.describe('创建回执越过用户边界', () => {
       ])
       expect(abortId).toBe(flushId) // 同号 abort=产品回 I 因果见证
       await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible({ timeout: 15_000 }) // 仍见图标题
-      // 回执由 hold-ms 定时自放（quit-cancel 态 main evaluate 往返挂起——释放时点=安装时显式设定）；
-      // 观察与收尾都等过自放窗（自放后写链落定——app.close 不撞在途）
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0) // 回执扣住=让位窗在场（交付前无编辑器）
+      // 回执由 hold-ms 定时自放（quit-cancel 态 main evaluate 往返挂起——不引入显式放行
+      // 依赖 evaluate）；等过自放窗后断言三件套：①同 id textarea 已回挂（回执真实交付）
+      // ②saving 相位复位 ③该 id 无新增 focusin（迟到交付不复焦）
       await win.waitForTimeout(6_500)
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(1, { timeout: 10_000 }) // ① 回挂=交付证明
+      // ② saving 相位复位=spinner 撤（idle-flush 落库后保存钮回 dirty 角点未定稿态——
+      // B4 既有合约「idle-flush≠定稿」，disabled 不是本格判据）
+      await expect(win.locator('[data-testid="lineage-save-btn"] .spinner')).toHaveCount(0, { timeout: 10_000 })
       const trace = await readNoteDomTrace(win)
-      expect(id !== null && countEditorFocusins(trace, id)).toBe(1) // 笔记在而重挂无 focusin
+      expect(id !== null && countEditorFocusins(trace, id)).toBe(1) // ③ 仅创建聚焦（迟到交付零新增 focusin）
       const focused = await win.evaluate(() => document.activeElement?.classList.contains('tl-note-input') ?? false)
       expect(focused).toBe(false)
     } finally {

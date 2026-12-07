@@ -113,10 +113,11 @@ export function useNoteCreateFocus(layerRef: MutableRefObject<HTMLDivElement | n
       const cur = armed.current
       if (cur === null) return
       if (fact.type === 'chain-settled') {
+        // [P2 返工 B1] Q 先于链匹配判（Q 态 chainId 未关联）：aborted=系统型失败停队——创建未派发随本链中止→清，失败重试不新增恢复焦点意图（计划 §3 真前驱中止格）；clean=本轮未覆盖创建不可代结算——K 保留待后续 drain-start
+        if (cur.stage === 'Q') return fact.settled === 'aborted' ? cancel() : undefined
         if (cur.chainId !== fact.chainId) return // 非本链结算：不动 K
         if (cur.stage === 'A') consume() // 守卫全真→focus 恰一次→Ø
-        else if (cur.stage === 'W') cancel() // 该尝试结束无本笔成功凭据——清
-        return // Q：本轮未覆盖创建，不可代结算（K 保留待后续 drain）
+        else cancel() // W：该尝试结束无本笔成功凭据——清
       }
       if (fact.action !== cur.action) return // 非本动作引用/旧序号/孤儿回执：不动 K
       if (fact.type === 'drain-start') {
@@ -189,10 +190,11 @@ export function useNoteCreateFocus(layerRef: MutableRefObject<HTMLDivElement | n
       const cur = armed.current
       if (cur === null || cur.noteId !== noteId) return // 迟到旧节点 blur 不接手
       const container = document.querySelector(`.tl-note[data-note-id="${noteId}"]`)
-      const from = related instanceof Element ? related : document.activeElement
-      // C1：relatedTarget 或紧随 activeElement 指向容器外可聚焦控件（null/body/容器内/
-      // 不可聚焦不构成证明）；真正 blur 仍由调用面走 closeEdit（门序不改）
-      if (from instanceof Element && isExternalFocusable(from, container)) cancel()
+      // C1：relatedTarget 与紧随 activeElement 各自独立判别后取或（W1 返工——B6 §5.1
+      // 双判据逻辑或：组合格 relatedTarget=body+activeElement=外控件同样取消）；
+      // null/body/容器内/不可聚焦不构成证明；真正 blur 仍由调用面走 closeEdit（门序不改）
+      if ((related instanceof Element && isExternalFocusable(related, container)) ||
+        (document.activeElement instanceof Element && isExternalFocusable(document.activeElement, container))) cancel()
     },
     [cancel]
   )

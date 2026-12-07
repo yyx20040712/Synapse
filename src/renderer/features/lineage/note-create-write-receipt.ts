@@ -34,6 +34,10 @@ export interface NoteCreateFact {
   chainId: number
   /** success 专属：applyAction 笔记分支回报的真实落库行 id */
   savedId?: string
+  /** [P2 返工 B1] chain-settled 专属：链终结状态——clean=正常收尾；aborted=系统型
+   *  失败停队（写链以 error 相位结算）。订阅方据此落计划 §3 真前驱中止格：Q 态许可
+   *  随本链中止清除（创建未派发即中止→失败重试不新增恢复焦点意图） */
+  settled?: 'clean' | 'aborted'
 }
 
 type FactListener = (fact: NoteCreateFact) => void

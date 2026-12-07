@@ -311,8 +311,9 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
       queued -= 1
       // [F-NOTEFOCUS-01] 所属链结算事实（计划 §2 消费点）：F=0 已发布、React 重挂微任务
       // 先于此段运行（P2-0 探针实测偏序）——创建复焦凭据只在结算链自己的这一同步段消费；
-      // 让位早退的 flush() 不排新链，不产生本事实，不能代报（R3）
-      publishNoteCreateFact({ type: 'chain-settled', action: null, chainId: activeChainId })
+      // 让位早退的 flush() 不排新链，不产生本事实，不能代报（R3）；[P2 返工 B1] settled=
+      // 链终结状态（结算时 IO 相位 error=系统型失败停队 aborted——真前驱中止格清 Q 态许可）
+      publishNoteCreateFact({ type: 'chain-settled', action: null, chainId: activeChainId, settled: get().saveStatus === 'error' ? 'aborted' : 'clean' })
     }
     const result = queued === 1 ? run() : tail.then(run, run)
     tail = result.then(settle, settle)
