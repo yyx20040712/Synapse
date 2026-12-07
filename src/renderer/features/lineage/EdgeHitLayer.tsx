@@ -177,7 +177,9 @@ export function EdgeHitLayer(props: {
   }, [props.browseScan, props.paths, props.hostRef, props.onBrowseHover, props.edgeById])
 
   return (
+    // [P2 返工 B3] onMouseDown 串证人：mousedown detail=双击第二拍=2（P2-0 实测 pointerdown detail 恒 0）
     <svg className="tl-edge-hits" data-testid="tl-edge-hits"
+      onMouseDown={(ev) => edit.onEdgeChordBeat(ev.detail)}
       onDoubleClick={(ev) => {
         // [F-EDGEDBL-01] 唯一双击分派=稳定命中 svg 局部事件层（首拍零位移
         // 物化后第二拍换靶落新增顶点柄——path 旧分派不在冒泡路径=漏消费面）；

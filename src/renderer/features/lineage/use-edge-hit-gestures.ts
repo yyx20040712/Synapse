@@ -47,8 +47,11 @@ interface SegGesture {
 }
 
 export interface EdgeHitGestureApi {
-  /** 首拍 pointerdown 命中已选线身（onSegDown 入口）——建立/替换凭据 */
+  /** 首拍 pointerdown 命中已选线身（onSegDown 入口）——建立/替换凭据（替换前暂存
+   *  旧凭据交串证人裁决，见 noteChordBeat） */
   armSegBeat(edgeId: string, startVia: LineageViaPoint[]): void
+  /** [P2 返工 B3] svg 层 mousedown 串证人：detail=1 新串首拍=废弃被替旧凭据；≥2 同串第二拍=恢复首拍被整替凭据（P2-0 实测 pointerdown detail 恒 0——判别源=mousedown） */
+  noteChordBeat(detail: number): void
   /** 任一相关会话出现真实 move——committed 声明作废 */
   markMoved(): void
   /** 首拍零位移提交路：expected=提交门实参；storeAfter=门后 store 读数——
@@ -73,9 +76,19 @@ export function classifyEdgeDblSource(target: Element, selectedEdgeId: string | 
 
 export function useEdgeHitGestures(): EdgeHitGestureApi {
   const ref = useRef<SegGesture | null>(null)
+  /** [P2 返工 B3] armSegBeat 整替前暂存的旧凭据（串证人裁决：新串首拍废弃/同串第二拍恢复） */
+  const pendingRef = useRef<SegGesture | null>(null)
 
   const armSegBeat = useCallback((edgeId: string, startVia: LineageViaPoint[]): void => {
+    pendingRef.current = ref.current // 整替前暂存——去留由 noteChordBeat 按原生串 detail 裁决
     ref.current = { edgeId, startVia: startVia.map((v) => ({ ...v })), moved: false, committed: null }
+  }, [])
+
+  const noteChordBeat = useCallback((detail: number): void => {
+    const pending = pendingRef.current
+    pendingRef.current = null
+    // detail=1 新串首拍=废弃被替旧凭据（下一普通串覆盖旧串）；≥2 同串第二拍=恢复首拍被整替凭据
+    if (detail !== 1 && pending !== null) ref.current = pending
   }, [])
 
   const markMoved = useCallback((): void => {
@@ -96,6 +109,7 @@ export function useEdgeHitGestures(): EdgeHitGestureApi {
 
   const clear = useCallback((): void => {
     ref.current = null
+    pendingRef.current = null
   }, [])
 
   const resolveDbl = useCallback((source: EdgeDblSource): EdgeDblVerdict => {
@@ -117,7 +131,7 @@ export function useEdgeHitGestures(): EdgeHitGestureApi {
     return { action: 'ignore' }
   }, [])
 
-  return useMemo(() => ({ armSegBeat, markMoved, noteZeroMoveCommit, clear, resolveDbl }), [armSegBeat, markMoved, noteZeroMoveCommit, clear, resolveDbl])
+  return useMemo(() => ({ armSegBeat, noteChordBeat, markMoved, noteZeroMoveCommit, clear, resolveDbl }), [armSegBeat, noteChordBeat, markMoved, noteZeroMoveCommit, clear, resolveDbl])
 }
 
 /** [F-EDGEDBL-01] svg 局部事件层唯一双击分派（EdgeHitLayer onDoubleClick 消费

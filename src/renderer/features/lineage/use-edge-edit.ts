@@ -80,6 +80,8 @@ export function useEdgeEdit(args: {
   /** [F-EDGEDBL-01] 命中层 svg 局部事件层唯一双击入口（按原生实际 target
    *  裁决三格；返回 verdict 供事件层决定消费preventDefault面） */
   onEdgeSurfaceDbl(source: EdgeDblSource, pt: Pt): EdgeDblVerdict
+  /** [P2 返工 B3] svg 层 mousedown 串证人（命中层转发——见 onEdgeChordBeat 实现） */
+  onEdgeChordBeat(detail: number): void
   onEdgeHitDown(edgeId: string, pt: Pt, button: number, clientX: number, clientY: number): void
   onVertexDown(idx: number, button: number, pt: Pt): void
   onVertexContext(idx: number, clientX: number, clientY: number): void
@@ -173,6 +175,10 @@ export function useEdgeEdit(args: {
     },
     [gestures, onEdgeHitDbl, enabledRef]
   )
+
+  /** [P2 返工 B3] svg 层 mousedown 串证人转发（detail=1 新串／d≥2 同串第二拍——
+   *  P2-0 实测 pointerdown detail 恒 0 不可用；暂存/恢复在手势件侧 noteChordBeat） */
+  const onEdgeChordBeat = useCallback((detail: number): void => gestures.noteChordBeat(detail), [gestures])
 
   // [F-EDGEDBL-01] 手势凭据随会话收尾清空：Esc/中断 abort/点空白/切模式切
   // 工具/边失效全部汇入 idle（单 seam）；卸载=ref 随宿主销毁
@@ -431,6 +437,7 @@ export function useEdgeEdit(args: {
     closeMenu,
     onEdgeHitClick,
     onEdgeSurfaceDbl,
+    onEdgeChordBeat,
     onEdgeHitDown,
     onVertexDown,
     onVertexContext,

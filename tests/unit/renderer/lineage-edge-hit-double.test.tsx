@@ -95,6 +95,13 @@ const beat = (el: Element, x: number, y: number): void => {
   segDown(el, x, y)
   docUp(x, y)
 }
+/** [P2 返工 B3] 串拍=pointerdown+mousedown(detail)+document up（svg 层 mousedown
+ *  串证人在场的完整拍形——P2-0 实测 pointerdown detail 恒 0，串判别源=mousedown detail） */
+const beatChord = (el: Element, x: number, y: number, detail: number): void => {
+  act(() => { el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: x, clientY: y })) })
+  act(() => { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, detail, clientX: x, clientY: y })) })
+  docUp(x, y)
+}
 const dbl = (el: Element, x: number, y: number): void => {
   act(() => { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: x, clientY: y })) })
 }
@@ -140,6 +147,26 @@ describe('线身双击事件归属（F-EDGEDBL-01）', () => {
     expect(s2.undoStack.length).toBe(before + 1) // 只产生原单元（不再写）
     expect(s2.undoStack[s2.undoStack.length - 1]!.id).toBe(unitId) // 原单元 id
     expect(s2.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // via 内容=原单元
+    expect(s2.queue.filter((a) => a.kind === 'upsert-edge').length).toBe(1) // 修订不变
+  })
+
+  it('D1b 自动线首拍零位移物化→第二拍仍落线身（同串 detail=2）→dblclick 被消费且恰一点', () => {
+    layout(undefined)
+    click(hitOf('e1'))
+    const before = useLineageStore.getState().undoStack.length
+    beatChord(hitOf('e1'), 276, 66, 1) // 第一拍（新串 detail=1）零位移物化（既有合同——一单元）
+    const s1 = useLineageStore.getState()
+    expect(s1.edges[0]?.via).toEqual([{ x: 278, y: 66 }])
+    expect(s1.undoStack.length).toBe(before + 1)
+    const unitId = s1.undoStack[s1.undoStack.length - 1]!.id
+    // 第二拍仍落线身（真实线身 target——非换靶柄格；串证人 mousedown detail=2）
+    beatChord(hitOf('e1'), 276, 66, 2)
+    dbl(hitOf('e1'), 276, 66)
+    const s2 = useLineageStore.getState()
+    expect(dblConsumed).toEqual([true]) // 被消费（现实现第二拍清凭据→add→即红）
+    expect(s2.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 恰首拍物化的那一点（无第二点写入）
+    expect(s2.undoStack.length).toBe(before + 1) // 撤销单元恰一个（采纳已提交结果）
+    expect(s2.undoStack[s2.undoStack.length - 1]!.id).toBe(unitId) // 原单元 id
     expect(s2.queue.filter((a) => a.kind === 'upsert-edge').length).toBe(1) // 修订不变
   })
 

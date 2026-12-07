@@ -15,6 +15,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { expectSegmentAt, readRoutePts } from './helpers/lineage-edge-geometry'
 
 const NODES = [
   { paperId: 'e2e-lg-root', title: '脉络根文献', year: 2020 },
@@ -67,18 +68,6 @@ async function seed(userData: string): Promise<void> {
 
 const cardNode = (win: Page, title: string) => win.locator('.tl-card[data-node-id]').filter({ hasText: title })
 
-/** 段身可命中验证（elementFromPoint——1024×768 锚定后双保险） */
-async function expectSegmentAt(win: Page, x: number, y: number): Promise<void> {
-  const desc = await win.evaluate(
-    (pos: [number, number]) => {
-      const el = document.elementFromPoint(pos[0], pos[1])
-      return el instanceof Element ? el.getAttribute('data-testid') ?? el.getAttribute('class') ?? el.tagName : String(el)
-    },
-    [x, y] as [number, number]
-  )
-  expect(desc, `段身 elementFromPoint 守卫 @(${String(x)},${String(y)})`).toContain('tl-edge-hit')
-}
-
 /** 进入脉络页编辑态（不选线） */
 async function openLineage(win: Page): Promise<void> {
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
@@ -88,15 +77,17 @@ async function openLineage(win: Page): Promise<void> {
   await win.getByTestId('lineage-tool-select').click()
 }
 
-/** 首次进入：选中第一条命中线（root→a——探针同径：段身中心可命中） */
+/** 首次进入：选中第一条命中线（root→a——探针同径：段身中心可命中；W3 无 force=归属实证在先） */
 async function openAndSelect(win: Page): Promise<{ edgeId: string }> {
   await openLineage(win)
   const hit = win.locator('.tl-edge-hit').nth(0)
   await hit.scrollIntoViewIfNeeded()
-  await hit.click({ force: true })
-  await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
   const edgeId = await hit.evaluate((el) => (el as SVGPathElement).getAttribute('data-edge-id') ?? '')
   expect(edgeId, '命中线 data-edge-id 非空守卫').not.toBe('')
+  const hb = (await hit.boundingBox())!
+  await expectSegmentAt(win, hb.x + hb.width * 0.5, hb.y + hb.height / 2, edgeId)
+  await win.mouse.click(hb.x + hb.width * 0.5, hb.y + hb.height / 2)
+  await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
   return { edgeId }
 }
 
@@ -108,8 +99,8 @@ async function selectEdgeById(win: Page, edgeId: string, atFrac: number): Promis
   const hb = (await hit.boundingBox())!
   const px = hb.x + hb.width * atFrac
   const py = hb.y + hb.height / 2
-  await expectSegmentAt(win, px, py)
-  await hit.click({ force: true, position: { x: hb.width * atFrac, y: hb.height / 2 } })
+  await expectSegmentAt(win, px, py, edgeId)
+  await win.mouse.click(px, py)
   await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
 }
 
@@ -135,8 +126,9 @@ test('P2-D1 已选自动线中点双击只物化一个点，冷读保留', async
     const hb = (await hit.boundingBox())!
     await installDocRecorder(win)
     // 原生两拍（Playwright dblclick=CDP 第二拍 clickCount=2——第二拍落首拍
-    // 刚物化的顶点柄；旧缺陷=该原生 dblclick 漏消费，修后=手势凭据采纳）
-    await hit.dblclick({ force: true, position: { x: hb.width * 0.5, y: hb.height / 2 } })
+    // 刚物化的顶点柄；旧缺陷=该原生 dblclick 漏消费，修后=手势凭据采纳）；无 force=归属实证在先
+    await expectSegmentAt(win, hb.x + hb.width * 0.5, hb.y + hb.height / 2, edgeId)
+    await win.mouse.dblclick(hb.x + hb.width * 0.5, hb.y + hb.height / 2)
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
     // 因果面：首按来源=命中层线身，第二拍 mousedown/click/dblclick detail=2
     // 真实 target=新增顶点柄（换靶事实），恰一次原生 dblclick
@@ -162,6 +154,16 @@ test('P2-D1 已选自动线中点双击只物化一个点，冷读保留', async
     const via = await readVia(userData, edgeId)
     expect(via, '真库 via 恰一点').toHaveLength(1)
     expect(Number.isFinite(via[0]!.x) && Number.isFinite(via[0]!.y)).toBe(true)
+    // [P2 返工 W3] 新点=提交门算得的格点值（单源车道表）：物化点落在该边路线所在车道
+    // 上——via.y 与 route d 车道 y 全等、x 在锚段内（D1 中点物化与直路共线，d 无弯顶点
+    // 可查——route-diag 探针实测；车道值随缩放布局可为小数，非整数锁）
+    const routePts = await readRoutePts(win, edgeId)
+    const anchorA = routePts[0]!
+    const anchorB = routePts[routePts.length - 1]!
+    expect(routePts.length).toBeGreaterThanOrEqual(2)
+    expect(via[0]!.y, '物化点 y=路线车道精确值').toBe(anchorA[1])
+    expect(via[0]!.x, '物化点 x 在锚段内').toBeGreaterThan(Math.min(anchorA[0], anchorB[0]))
+    expect(via[0]!.x, '物化点 x 在锚段内').toBeLessThan(Math.max(anchorA[0], anchorB[0]))
     // 冷读：reload 再选见同点（真库恒等）+两端卡真标题（物化后 manual 边按
     // id 定位；quarter 点避开顶点柄占位的中点）
     await win.reload()
@@ -184,10 +186,11 @@ test('P2-D2 已有 via 的另一条合法段单击不变、真实双击恰增一
   const win = await app.firstWindow()
   try {
     const { edgeId } = await openAndSelect(win)
-    // 前置：正向 UI 物化一点（中点双击=恰一点——不手写路由）
+    // 前置：正向 UI 物化一点（中点双击=恰一点——不手写路由；无 force=归属实证在先）
     const hit = win.locator('.tl-edge-hit').nth(0)
     const hb0 = (await hit.boundingBox())!
-    await hit.dblclick({ force: true, position: { x: hb0.width * 0.5, y: hb0.height / 2 } })
+    await expectSegmentAt(win, hb0.x + hb0.width * 0.5, hb0.y + hb0.height / 2, edgeId)
+    await win.mouse.dblclick(hb0.x + hb0.width * 0.5, hb0.y + hb0.height / 2)
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
     await win.getByTestId('lineage-save-btn').click()
     await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 15_000 })
@@ -198,15 +201,15 @@ test('P2-D2 已有 via 的另一条合法段单击不变、真实双击恰增一
     await selectEdgeById(win, edgeId, 0.25)
     const hit2 = win.locator(`.tl-edge-hit[data-edge-id="${edgeId}"]`)
     const hb = (await hit2.boundingBox())!
-    // 单击不变：零写（按钮保持禁用）+DB 同一 via 数组+柄数不变
-    await hit2.click({ force: true, position: { x: hb.width * 0.25, y: hb.height / 2 } })
+    // 单击不变：零写（按钮保持禁用）+DB 同一 via 数组+柄数不变（同点复点——归属实证在先）
+    await win.mouse.click(hb.x + hb.width * 0.25, hb.y + hb.height / 2)
     await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1)
     await expect(win.getByTestId('lineage-save-btn')).toBeDisabled()
     expect(await readVia(userData, edgeId)).toEqual(viaBefore)
     const oldHandle = (await win.locator('[data-testid="edge-handle-vertex"]').first().boundingBox())!
-    // 真实双击恰增一点（同段）：保旧点+恰一撤销单元+redo
-    await hit2.dblclick({ force: true, position: { x: hb.width * 0.25, y: hb.height / 2 } })
+    // 真实双击恰增一点（同段）：保旧点+恰一撤销单元+redo（同点复双击——归属实证在先）
+    await win.mouse.dblclick(hb.x + hb.width * 0.25, hb.y + hb.height / 2)
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(2, { timeout: 5_000 })
     const b0 = (await win.locator('[data-testid="edge-handle-vertex"]').nth(0).boundingBox())!
     const b1 = (await win.locator('[data-testid="edge-handle-vertex"]').nth(1).boundingBox())!
