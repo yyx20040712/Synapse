@@ -84,8 +84,10 @@ export interface NoteEditSession {
   layerRef: MutableRefObject<HTMLDivElement | null>
   /** 创建（打断收口在先〔R2③〕；右键点 own 坐标+钳制；拒绝域=不进编辑态） */
   createNoteAt(ownPt: { x: number; y: number }): void
-  /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话） */
-  beginEdit(n: FloatingNote): void
+  /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话）。
+   *  [F-NOTECLICK-01] 返回=确实从展示态开了本笔记（已是本笔记编辑态则 false）——
+   *  供首按手势只在真实开编辑时接纳待消费按下（use-note-open-press） */
+  beginEdit(n: FloatingNote): boolean
   /** 会话收口单点（提交并关闭） */
   closeEdit(id: string, value: string): void
   /** 打断收口共用 */
@@ -128,6 +130,10 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
       `.tl-note[data-note-id="${editingId}"] textarea`
     )
     ta?.focus()
+    // [F-NOTECLICK-01] 首按 caret=内容末尾：单击重开的首按壳体 mousedown 默认动作被消费
+    // （preventDefault），原生 caret 放置不再发生，focus() 缺省 caret=0 会让直接键入打到
+    // 开头——主动放末尾承接「续写」语义（创建路径内容为空，位置无差别）
+    ta?.setSelectionRange(ta.value.length, ta.value.length)
   }, [editingId])
 
   const raise = (id: string): void => {
@@ -148,12 +154,14 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     setDraft('')
   }
 
-  /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话） */
-  const beginEdit = (n: FloatingNote): void => {
-    if (editingId === n.id) return
+  /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话）；
+   *  [F-NOTECLICK-01] 返回=确实从展示态开了本笔记（见接口注释） */
+  const beginEdit = (n: FloatingNote): boolean => {
+    if (editingId === n.id) return false
     commitActiveEdit()
     setEditingId(n.id)
     setDraft(n.content)
+    return true
   }
 
   // [回炉 W-B2·D-3] 自身 idle 提交后的 saving 窗：已开编辑会话不让位（任务书 (b)）；窗结束即复位

@@ -46,6 +46,7 @@ import { NOTE_GRIP_H, NOTE_H, NOTE_W } from './lineage-note-geom'
 import { useNoteDrag } from './use-note-drag'
 import { useNoteDraftBridge } from './lineage-note-draft'
 import { useNoteEditSession } from './use-note-edit-session'
+import { useNoteOpenPress } from './use-note-open-press'
 import { useNoteCreateMenu } from './use-note-create-menu'
 import { useNoteDraftRestoreCtl } from './use-note-draft-restore-ctl'
 import { quitWriteBlocked } from '../../app/quit-closing-gate'
@@ -85,6 +86,7 @@ export function LineageFloatingNotes(props: {
     composing, settledText, composeStart, resetCompose,
     createNoteAt, beginEdit, closeEdit, commitActiveEdit, commitRef, idleCommitRef
   } = useNoteEditSession(contentRef)
+  const openPress = useNoteOpenPress() // [F-NOTECLICK-01] 首按手势 ref（见 use-note-open-press 头注——真实 blur/打断收口不经此件）
   // 右键空白→创建菜单（[F-VISFB-65 拆件] use-note-create-menu——纯移动零语义改）
   useNoteCreateMenu(contentRef, commitRef, setMenu)
 
@@ -134,10 +136,16 @@ export function LineageFloatingNotes(props: {
                 pointerEvents: interactive || editOpen ? undefined : 'none'
               }}
               onPointerDown={(e) => {
+                openPress.supersede() // [F-NOTECLICK-01] 新的按下使残留手势失效
                 raise(n.id)
                 if (!interactive || e.button !== 0 || drag !== null) return
-                beginEdit(n)
+                if (beginEdit(n)) openPress.accept(n.id) // 仅确实从展示态开了本笔记才记待消费按下
               }}
+              // [F-NOTECLICK-01] 紧随首按的可取消壳体 mousedown：只对同笔记左键、正文/壳体造成的默认移焦
+              // 消费一次（实际命中 textarea 放行原生 caret）；主键 up/cancel 清残留（触屏/笔不污染下次输入）
+              onMouseDown={(e) => openPress.shellMouseDown(e, n.id, editingId === n.id)}
+              onPointerUp={(e) => openPress.settle(e)}
+              onPointerCancel={(e) => openPress.settle(e)}
               onContextMenu={(e: ReactMouseEvent) => {
                 if (!interactive) return
                 // [R5] 编辑态 textarea 上右键=原生菜单放行（剪切/复制/粘贴）
@@ -155,6 +163,7 @@ export function LineageFloatingNotes(props: {
                   style={{ top: -NOTE_GRIP_H, height: NOTE_GRIP_H }}
                   onPointerDown={(e) => {
                     e.stopPropagation()
+                    openPress.supersede() // [F-NOTECLICK-01] 拖柄新按下不经容器（S4 同族冒泡隔离），显式失效
                     raise(n.id)
                     // [R2③] 拖柄打断编辑会话——先收口（空稿回收后在场核拦会话）
                     commitActiveEdit()

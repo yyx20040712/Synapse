@@ -523,11 +523,14 @@ runner=`scripts/run-history-e2e.mjs --group w8`（历史 e2e 单一串行入口�
   - 交互=use-edge-edit 调线态机+useDrawLine 画线+12 锚吸附
     （钉定锚体系）/ card-drag-grid 拖拽算术落点 /
     drag-autoscroll 四会话统一自动滚动（INV-154）。
-  - 悬浮笔记=LineageFloatingNotes（交互门四源：edit∧select∧非 saving∧非 recovery 冻结——INV-149）
-    +use-note-edit-session 编辑会话 hook（恰一编辑会话、会话收口单点 closeEdit；idle 到期
-    提交正文不关编辑器；输入法合成期不提交）+lineage-note-draft 草稿注册族（草稿四落定
-    INV-150；内容快照是草稿状态的数据单源，恢复副本 draft 字段直读）
-    +lineage-note-draft-settle 未收口草稿残留的出口。
+  - 悬浮笔记=LineageFloatingNotes（交互门四源：edit∧select∧无活动 IO 在途〔inflight!==null〕
+    ∧非 recovery 冻结——INV-149）+use-note-open-press 首按手势 ref（[F-NOTECLICK-01] 单击
+    既有笔记在 pointerdown 开编辑，紧随的壳体 mousedown 默认移焦被消费 preventDefault 一次
+    并把首按 caret 放到内容末尾；浏览器实际命中 textarea 时放行原生 caret）+use-note-edit-session
+    编辑会话 hook（恰一编辑会话、会话收口单点 closeEdit；idle 到期提交正文不关编辑器；
+    输入法合成期不提交——被拦截的只是壳体 mousedown 默认动作，真正 blur/打断仍走会话收口）
+    +lineage-note-draft 草稿注册族（草稿四落定 INV-150；内容快照是草稿状态的数据单源，
+    恢复副本 draft 字段直读）+lineage-note-draft-settle 未收口草稿残留的出口。
   - 会话与写路径（B4-B）：lineage-session-registry（per-folder 会话注册表——数据面单源）
     →lineage-session-lane（每 folder 一条串行写命令链；1.5s idle-flush 的 timer 排布、取消
     与到期分发=lineage-idle-scheduler）→lineage-write-queue（暂存队列、融合、drain、串行链
