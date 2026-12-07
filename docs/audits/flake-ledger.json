@@ -167,7 +167,7 @@
     {
       "spec": "tests/e2e/smoke.spec.ts",
       "case": "frameless 标题栏：自绘三键可见可交互 + drag/no-drag 区域正确（R2-SH3）（:116）",
-      "count": 23,
+      "count": 24,
       "fingerprint": "同值型稳定（:148 expect.poll BrowserWindow.isMaximized 5s 轮询恒收 false——Expected true/Received false，X11 WM 最大化面）；五数据点同指纹=U6 批 executor 全量红+定向复跑红+基线 worktree 红（自述未留档）+probe 主树全量红+基线树 worktree@57b442ea 无 U6 diff 复现红（档内四数据点——U6 diff 致病排除，21 件 diff 零窗口/标题栏/main 接触面）",
       "status": "filed",
       "first_seen": "2026-10-14",
@@ -333,6 +333,26 @@
       "cause": "两次全量非确定失败→立案排查（AGENTS 线）。实物排查（A/t3-final-gW47Jcwt 侧 slot r10 attempt 58b1336fe5529098deb1e5b9750a88d7）：受控 quit 链零缺陷——policy 两态消费正确（dialog-consumed.jsonl：response 1 @14:31:48.233 → response 0 @14:31:53.160）、零 violation、FIFO 清空、terminal 无；红因=（历史假设——已被 2026-12-03 根因测量取代，见本条后段与票面「根因测量」段：实为 close#2 vs receipt#1 亚 10ms 竞速，输则 close#2 被 WD 态忽略且用例无第三次 close）confirm 态 renderer quit-flush 回执曾推定在全量负载下超 5000ms 脏态握手超时、销毁落在用例 poll 5s 窗口之外（既有 quit-close 握手时序余量与用例窗口同量级——非 T3 接缝引入：policy 消费仅毫秒级文件读写；定向单跑与复跑均绿＝负载放大面——该解释仅描述现象面，竞速与忽略语义才是机制）。处置（主控 2026-12-03）：复跑放行记台账不销项；时序余量修复触旧断言且属产品时序域——不扩入 T3，台账立案即闭环，战役收口由主控汇总呈用户决定是否立专项票。凭据=app-full/app-full2 两份 PLAYWRIGHT_JSON（A/t3-final-gW47Jcwt、t3-r2-accept-zx4jymff）＋slot r10 attempt 实物＋t3-lineage4 定向绿；三现（同日第三次全量 runId lr-20261203T144250-f1183e、slot r11 attempt 71cdeada7e381e2f49f1003dc58e7e4b——consumed 两态 response 1→0 相差 4.9s 与第二次全量同模式、零 violation、FIFO 清空——受控链三次确认无缺陷；3/3 全量红 vs 定向绿＝全量负载下确定性时序触发而非偶发，按主控裁决停手另裁）〔2026-12-03 返工续派更新：T3 返工期全量三现同指纹 confirm 态 Received 1（报告 A/t3-rw-full2-mDunhUAv/app-full.json、t3-rw-full3-KWpOemoQ/app-full2.json、t3-rw2-full-fjclzrzf/app-full.json）＋定向复跑七现（A/t3-t3-rw-lineage*、t3-rw2-lineage-idle*）＝亚 10ms 竞速非确定（插桩根因测量见票面 F-QUITHAND-01「2026-12-03 根因测量」段：close#2 vs receipt#1 次序 −2ms 输/+39ms 赢；输则 close#2 被 WD 态忽略且用例无第三次 close＝结构性必超窗，13.2s 长尾=poll 5s+封账等待 8s+teardown 投影、产品零超时参与；F1 消费点 128–505µs 排除）。按方案 1 口径定向复跑放行：rw2 全量后定向 try1 即绿（A/t3-rw2-full-*/lineage-try1.json，1/1 过、审计 sealed=true 零违规、双 attempt exit code 0）。〕〔2026-12-03 rw6（S1–S5 修复轮）全量再现（报告 A/t3-rw6-full-*/app-full.json——该轮唯一红，213+42+1）＋定向复跑三连红（A/t3-rw6-full-*/lineage-try1/2/3.json，18.6–19.0s 均匀分布——竞速偏置未回摆，三连输非小概率尾巴；前批 rw5-lock7 期定向 once 绿＝t3-rw5 期；两批绿样对照在案）。全量口径计数 6→7。〕",
       "status": "resolved（F-QUITHAND-01 任务面③ 2026-12-06 落地：第二次 close 前同号 abort 同步点＝tests/utils/quit-intercept.ts 共享助手〔lineage.spec.ts 退出拦截段迁出接入〕——改前基线 3 连跑 2 红同指纹→改后定向 8 连绿＋三轮全量目标指纹零出现＋仓外插桩探针 T3-RACE-FIX-PASS×2（close#2 恒 prev=I/IGNORED_CLOSES=0/插桩还原 diff 空）；实现审查 PASS（0B/0W/1O 注释措辞已收窄）；win legacy 双口径=代码级同链核对＋CI 尖端承载）",
       "first_seen": "2026-12-03"
+    },
+    {
+      "spec": "tests/e2e/lineage-conflict.spec.ts",
+      "case": "R-D1（1280×800）撤销被拒后出口钮在视口内且横排（错误行与确认框截图）（:549）",
+      "count": 1,
+      "fingerprint": "同值型稳定（:555 附近 expect 关闭通知钮 toHaveCount(0) 5s 恒收 1——丢弃出口确认后残留 Toast 关闭钮未按预期清场；本地全量 225 例负载下两例同指纹首败，单 spec 定向复跑全绿 exit0；Windows CI 历来过（②③两轮 failure run 日志中其余 217 例含本两例均过）——Toast 自动消失时长在重负载本地时序敏感",
+      "status": "open",
+      "first": "2026-12-07",
+      "last": "2026-12-07",
+      "notes": "P2 收尾全量（a658da01 树）首败；同轮 B5-E06 同指纹；若再出现同指纹即立案排查"
+    },
+    {
+      "spec": "tests/e2e/lineage-conflict.spec.ts",
+      "case": "B5-E06 focus 模式：撤销与重做各被 HISTORY_STALE 拒→方向文案+无保存重试+丢弃出口→确认后更旧历史可用（1024×768）（:572）",
+      "count": 1,
+      "fingerprint": "同 R-D1（:549）同指纹（关闭通知钮 toHaveCount(0) 恒收 1）——同一轮全量负载下同时首败，同批定性",
+      "status": "open",
+      "first": "2026-12-07",
+      "last": "2026-12-07",
+      "notes": "P2 收尾全量首败；与 R-D1 同根因（Toast 残留时序敏感）"
     }
   ]
 }
