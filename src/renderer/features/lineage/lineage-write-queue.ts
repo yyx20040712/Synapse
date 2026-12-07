@@ -56,6 +56,8 @@ import { reconcileAtTail } from './lineage-reconcile-tail'
 import type { EntityEcho } from './lineage-history-commands'
 import { writeFailure, writeFailureCleared, type LineageWriteErrorSource } from './lineage-write-failure'
 import { createWriteExecutor } from './lineage-write-executor'
+// [F-NOTEFOCUS-01] 创建写最小事实发布（叶子不 import 本件——单向）
+import { publishNoteCreateFact } from './note-create-write-receipt'
 
 /** [F-VISFB-65] 写动作（排队单元）=shared 单源 re-export（判别联合迁移锚——
  *  恢复副本载荷与暂存队列同型；[F-VISFB-66 裁定 3] 旧换父标记随三入口退役
@@ -169,6 +171,10 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
   let queued = 0
   /** 在途任务类别（flush=IO 收口；command=history/finalize——须严格串行） */
   let running: 'flush' | 'command' | null = null
+  /** [F-NOTEFOCUS-01] 链实例标识与当前在途链 id（不入载荷——drain 事实与末端结算的
+   *  关联键；串行链保证结算段读到的仍是本链 id） */
+  let chainSeq = 0
+  let activeChainId = 0
 
   /** [R3] lazy 同实体融合：patch 字段级合并（不同字段共存；同字段后值胜）；
    *  override 整替（语义轴互斥） */
@@ -192,6 +198,12 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
     }
     const action = rawAction.kind === 'upsert-edge' ? { ...rawAction, input: normalizeEdgeInput(rawAction.input) } : rawAction
     const withId = withLocalId(action)
+    // [F-NOTEFOCUS-01] 覆盖未派发的同 id 笔记动作=原引用永不派发——原地发失效事实
+    // （订阅方按引用身份过滤；UUID 只在动作构造层生成，这里只整替引用）
+    if (withId.kind === 'upsert-floating-note') {
+      const covered = get().queue.find((x) => x !== flight && x.kind === 'upsert-floating-note' && sameTarget(x, withId))
+      if (covered !== undefined) publishNoteCreateFact({ type: 'superseded', action: covered, chainId: activeChainId })
+    }
     set((s) => {
       let queue: WriteAction[]
       if (isLazyPatch(withId)) {
@@ -219,12 +231,15 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
     while (get().queue.length > 0) {
       const action = get().queue[0]!
       flight = action // [R3] 派发中标记：enqueue 融合面排除
+      const isNoteUpsert = action.kind === 'upsert-floating-note' // [F-NOTEFOCUS-01] 创建事实只对笔记 upsert 发布
+      if (isNoteUpsert) publishNoteCreateFact({ type: 'drain-start', action, chainId: activeChainId })
       try {
-        await applyAction(action)
+        const savedNoteId = await applyAction(action)
         // 按动作身份出队（非 slice(1)：flight 期间同实体动作可能被合并替换，
         // 盲切首位会误删未发送的后值——「最后写胜出」与出队的组合缺陷，测试拦出）
         set((s) => ({ queue: s.queue.filter((x) => x !== action) }))
         notifyRecoverySaveNow(key()) // 出队即存（fire-and-forget 不等回执）
+        if (isNoteUpsert) publishNoteCreateFact({ type: 'success', action, chainId: activeChainId, savedId: savedNoteId ?? undefined })
       } catch (e) {
         if (e instanceof ApiClientError && e.code === 'CONFLICT') {
           // 拒绝型：永不成功——丢弃继续（不卡队头不误报脏）
@@ -245,6 +260,8 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
                 floatingNotes: patch.floatingNotes(s.floatingNotes)
               }))
               ;(deps.onRemapMain ?? (() => useLineageViewStore.getState().clearFocus()))()
+              // [F-NOTEFOCUS-01] remap 换出原引用（续发=remapped 新引用）——原地发失效
+              if (isNoteUpsert) publishNoteCreateFact({ type: 'ghost-remap', action, chainId: activeChainId })
               flight = null
               continue
             }
@@ -253,6 +270,8 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
            // 放弃这条修改：该 folderId 全部 upsert 一次性走既有 CONFLICT 丢弃路径
           const dead = deadFolderId
           set((s) => ({ queue: dead === null ? s.queue.filter((x) => x !== action) : s.queue.filter((x) => !isGhostUpsertOf(x, dead)) }))
+          // [F-NOTEFOCUS-01] 拒绝型丢弃=该引用永不成功——原地发失效
+          if (isNoteUpsert) publishNoteCreateFact({ type: 'conflict-discard', action, chainId: activeChainId })
           flight = null
           continue
         }
@@ -261,6 +280,8 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
         flight = null
         set(writeFailure(message, 'save'))
         writeFailToast(message)
+        // [F-NOTEFOCUS-01] 系统型失败=本尝试结束无凭据——失效原地发布（重试不置 K）
+        if (isNoteUpsert) publishNoteCreateFact({ type: 'failure', action, chainId: activeChainId })
         return { ok: false, conflictTouched, conflictMessage }
       }
       flight = null
@@ -274,6 +295,8 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
 
   const chain = <T>(task: () => Promise<T>, kind: 'flush' | 'command' = 'command'): Promise<T> => {
     const run = async (): Promise<T> => {
+      const chainId = ++chainSeq // [F-NOTEFOCUS-01] 本链实例 id（串行链——run 起步即认领）
+      activeChainId = chainId
       running = kind
       set({ flushing: true, saveStatus: 'saving', inflight: { kind: 'write' } })
       try {
@@ -286,6 +309,10 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
     queued += 1
     const settle = (): void => {
       queued -= 1
+      // [F-NOTEFOCUS-01] 所属链结算事实（计划 §2 消费点）：F=0 已发布、React 重挂微任务
+      // 先于此段运行（P2-0 探针实测偏序）——创建复焦凭据只在结算链自己的这一同步段消费；
+      // 让位早退的 flush() 不排新链，不产生本事实，不能代报（R3）
+      publishNoteCreateFact({ type: 'chain-settled', action: null, chainId: activeChainId })
     }
     const result = queued === 1 ? run() : tail.then(run, run)
     tail = result.then(settle, settle)

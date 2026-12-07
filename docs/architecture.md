@@ -531,6 +531,13 @@ runner=`scripts/run-history-e2e.mjs --group w8`（历史 e2e 单一串行入口�
     输入法合成期不提交——被拦截的只是壳体 mousedown 默认动作，真正 blur/打断仍走会话收口）
     +lineage-note-draft 草稿注册族（草稿四落定 INV-150；内容快照是草稿状态的数据单源，
     恢复副本 draft 字段直读）+lineage-note-draft-settle 未收口草稿残留的出口。
+  - 创建写复焦（[F-NOTEFOCUS-01]/INV-201）：许可状态机 Ø/Q/W/A 驻 use-note-create-focus
+    （useNoteEditSession 持有——只在菜单创建动作的接纳回调置位）；原写链经
+    note-create-write-receipt 发布最小事实（覆盖/drain/成功/失败/CONFLICT/remap/链结算，
+    链实例标识关联 drain 与末端，executor 笔记分支回报真实 saved.id），UI 在所属链
+    result.then(settle,settle) 同步段消费凭据并对重挂节点 focus 恰一次；六类取消判别落点
+    与「只清许可不代提交」见 INV-201。冻结广播=command-freeze-events 可退订多订阅
+    （reader 消费面仅改登记方式，通知语义不动）。
   - 会话与写路径（B4-B）：lineage-session-registry（per-folder 会话注册表——数据面单源）
     →lineage-session-lane（每 folder 一条串行写命令链；1.5s idle-flush 的 timer 排布、取消
     与到期分发=lineage-idle-scheduler）→lineage-write-queue（暂存队列、融合、drain、串行链

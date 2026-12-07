@@ -38,7 +38,9 @@ drag-hint 和错误行把工具组挤成多排。
 8. write/history error 使用同一持久告警但按来源分流；保存失败才提供保存重试，history 失败
    指引重按原方向命令。四种 CONFLICT 的确认丢弃出口三模式可达，取代 R4 edit-only 限制。
 9. `ioUnsettled=Q∨F`，Q0/F0 error 不再单独阻退出、课题切换或结构写；R3 keepOpen 窄口径
-   不变，自身 idle 提交的同 DOM/焦点问题由同一 React 提交批修复。
+   不变，自身 idle 提交的同 DOM/焦点问题由同一 React 提交批修复。创建写（[F-NOTEFOCUS-01]）
+   另有让位后复焦一路：saving 预期卸载后由创建回执在同链结算同 tick 聚焦**重挂的新节点**
+   （非 idle 提交的「同 DOM 不卸载」口径——INV-201），六类取消判别见该行。
 
 ## Consequences
 

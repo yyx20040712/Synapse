@@ -9,15 +9,16 @@
  * 只依赖共享冻结事件；监听器异常不吞入其他订阅。
  */
 
-import { setQuitFreezeChangedListener } from '../../../shared/command-freeze-events'
+import { subscribeQuitFreezeChanged } from '../../../shared/command-freeze-events'
 
 type CommandStateListener = () => void
 
 const listeners = new Map<string, Set<CommandStateListener>>()
 const versions = new Map<string, number>()
 
-/** [B6] 全局退出冻结影响全部已订阅 tab；真值仍由 quit-closing-gate 持有 */
-setQuitFreezeChangedListener(() => {
+/** [B6] 全局退出冻结影响全部已订阅 tab；真值仍由 quit-closing-gate 持有。
+ *  [F-NOTEFOCUS-01] 登记方式迁多订阅口（原通知语义不动——模块级订阅，无退订面） */
+subscribeQuitFreezeChanged(() => {
   for (const paperId of listeners.keys()) notifyReaderCommandState(paperId)
 })
 

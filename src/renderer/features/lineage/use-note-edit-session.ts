@@ -72,12 +72,14 @@ import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { recoveryBlocked } from './recoveryScheduler'
 import { setNoteDraftSnapshot } from './lineage-note-draft'
 import { clampToContent, NOTE_H, NOTE_W } from './lineage-note-geom'
+import { useNoteCreateFocus, type NoteCreateFocusCtl } from './use-note-create-focus'
 
 export interface NoteEditSession {
   /** 渲染序=z 序 */
   order: string[]
   raise(id: string): void
   editingId: string | null
+  /** [F-NOTEFOCUS-01] 经复焦许可失效边界的包装（收口/切目标/恢复注入同一失效边界） */
   setEditingId(id: string | null): void
   draft: string
   setDraft(text: string): void
@@ -106,6 +108,9 @@ export interface NoteEditSession {
   composeStart(): void
   /** [回炉 W-B4·R1] 合成状态复位（compositionend／非合成输入自愈／closeEdit 入口／编辑器不在场共用） */
   resetCompose(): void
+  /** [F-NOTEFOCUS-01] 创建写复焦许可接线面（唯一 focusIntent 驻地——组件只接
+   *  textarea ref 与 blur 前置判别；状态机/取消矩阵见 use-note-create-focus 头注） */
+  createFocus: NoteCreateFocusCtl
 }
 
 /** 提交守卫（closeEdit 与 idle 提交共用，会话 id 现值由调用方比对）：closing gate + recovery 门 */
@@ -122,6 +127,14 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   // [回炉 W-B2·D-3] 草稿现值 ref（idle 提交由注册族句柄触发——取最新会话的草稿）
   const draftRef = useRef('')
   draftRef.current = draft
+
+  // [F-NOTEFOCUS-01] 创建写复焦许可 hook（唯一 focusIntent 驻地；layerRef 供消费点
+  // 的当前重挂节点查询）+ 编辑 id 变更统一失效边界（createNoteAt 认领同 id=无变更）
+  const createFocus = useNoteCreateFocus(layerRef)
+  const setEditingIdBounded = useCallback((id: string | null): void => {
+    createFocus.onEditingIdChanged(id)
+    setEditingId(id)
+  }, [createFocus])
 
   // 创建即编辑态（textarea 聚焦——effect 时点挂载已落位）
   useEffect(() => {
@@ -140,17 +153,19 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     setOrder((prev) => (prev[prev.length - 1] === id ? prev : [...prev.filter((x) => x !== id), id]))
   }
 
-  /** 创建（打断收口在先〔R2③〕；右键点 own 坐标+钳制；拒绝域=不进编辑态） */
+  /** 创建（打断收口在先〔R2③〕；右键点 own 坐标+钳制；拒绝域=不进编辑态）。
+   *  [F-NOTEFOCUS-01] 只在菜单创建动作传接纳回调：editUnit 通过且队列前进后才置位
+   *  focusIntent（接纳回调同一同步段认领编辑身份——下方 raise/setEditingId/setDraft） */
   const createNoteAt = (ownPt: { x: number; y: number }): void => {
     commitActiveEdit()
     const before = useLineageStore.getState().floatingNotes.length
     const p = clampToContent(contentRef, ownPt, NOTE_W, NOTE_H)
-    useLineageStore.getState().addFloatingNote(p.x, p.y, '')
+    useLineageStore.getState().addFloatingNote(p.x, p.y, '', createFocus.acceptCreation)
     const after = useLineageStore.getState().floatingNotes
     if (after.length === before) return
     const created = after[after.length - 1]!
     raise(created.id)
-    setEditingId(created.id)
+    setEditingIdBounded(created.id)
     setDraft('')
   }
 
@@ -159,7 +174,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   const beginEdit = (n: FloatingNote): boolean => {
     if (editingId === n.id) return false
     commitActiveEdit()
-    setEditingId(n.id)
+    setEditingIdBounded(n.id)
     setDraft(n.content)
     return true
   }
@@ -230,7 +245,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     // ——清会话态之前先把快照对齐到提交值。本帧的残留再水化效应（useNoteDraftBridge）以「正文＝快照
     // text」甄别「本帧刚收口」与「未收口残留」；不对齐则已提交的收口被误判为残留，以组词前值复活编辑器
     if (composingAtClose) setNoteDraftSnapshot({ noteId: id, text: value })
-    setEditingId(null)
+    setEditingIdBounded(null)
     setDraft('')
     submitDraft(id, value)
   }
@@ -270,7 +285,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   idleCommitRef.current = commitDraftKeepOpen
 
   return {
-    order, raise, editingId, setEditingId, draft, setDraft, layerRef, createNoteAt, beginEdit, closeEdit, commitActiveEdit,
-    commitRef, idleCommitRef, keepOpen, composing, settledText, composeStart, resetCompose
+    order, raise, editingId, setEditingId: setEditingIdBounded, draft, setDraft, layerRef, createNoteAt, beginEdit, closeEdit, commitActiveEdit,
+    commitRef, idleCommitRef, keepOpen, composing, settledText, composeStart, resetCompose, createFocus
   }
 }

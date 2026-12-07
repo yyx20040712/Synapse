@@ -8,6 +8,9 @@
  * ── 行为层 ──
  * - applyAction(action)：执行一条已出队的 WriteAction——发 IPC，成功后把服务器行回填
  *   图态（回显）并经 onEcho 锚定历史项（lineage-history-commands reanchorHistory）。
+ *   [F-NOTEFOCUS-01] 返回值=普通写结果回报：upsert-floating-note 分支回报真实落库行
+ *   saved.id（回显 id——可能与入参 id 不同，队列据此发布 success 事实）；其他 kind 无
+ *   笔记结果恒 null（queue 只对笔记动作发布创建事实）。
  * - 节点缺席（[F-VISFB-65 回炉轮2 Z4]）：重放面节点不在图中=ApiClientError CONFLICT
  *   ——由 queue 的 drain 按拒绝型丢弃（封死重放死循环，见 nodeOf 头注）。
  * - 失败路径不在本件：ApiClientError 原样上抛，由 queue 的 drain 区分系统型（停队头、
@@ -48,7 +51,7 @@ export interface WriteExecutorDeps {
   remappedTo(): string | null
 }
 
-export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(action: WriteAction): Promise<void> } {
+export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(action: WriteAction): Promise<string | null> } {
   const { set, get } = deps
   const remappedTo = (): string | null => deps.remappedTo()
 
@@ -69,12 +72,12 @@ export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(acti
     }))
   const echo = (e: EntityEcho): void => deps.onEcho?.(e)
 
-  const applyAction = async (action: WriteAction): Promise<void> => {
+  const applyAction = async (action: WriteAction): Promise<string | null> => {
     if (action.kind === 'patch-node') {
       const saved = await unwrap(api.lineage.patchNode({ id: action.id, ...lazyInput(action, nodeOf(action.id)) }))
       putNode(saved)
       echo({ kind: 'node', id: saved.id, server: saved })
-      return
+      return null
     }
     if (action.kind === 'remove-node') {
       await unwrap(api.lineage.removeNode({ id: action.id }))
@@ -83,7 +86,7 @@ export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(acti
         // 级联镜像：两端点任一为该节点的边全清（DDL CASCADE 的 store 面）
         edges: s.edges.filter((e) => e.fromNode !== action.id && e.toNode !== action.id)
       }))
-      return
+      return null
     }
     if (action.kind === 'upsert-edge') {
       const saved = await unwrap(api.lineage.upsertEdge(upsertEdgeRequest(action.input)))
@@ -93,28 +96,29 @@ export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(acti
       // [回炉 R9] 画线动作面（silentSave）抑制——「已画线，保存后生效」暂存
       // 提示已承载，双 toast 合一
       if (action.isNew === true && action.silentSave !== true) showToast('连线已保存', 'success')
-      return
+      return null
     }
     if (action.kind === 'upsert-line-type-names') {
       // 整批替换（Res=归一后回显恰 6 行）——[D2] folderId 由单一适配函数注入（[回炉 W-B1·R-remap] remap 后按目标键——会话 data.folderId 不变）
       const saved = await unwrap(api.lineage.upsertLineTypes(lineTypeTypesRequest(remappedTo() ?? get().folderId, action.input)))
       set({ lineTypeNames: saved })
       echo({ kind: 'line-type-names', names: saved })
-      return
+      return null
     }
     if (action.kind === 'upsert-floating-note') {
       const saved = await unwrap(api.lineage.upsertFloatingNote(action.input))
       set((s) => ({ floatingNotes: s.floatingNotes.some((n) => n.id === saved.id) ? s.floatingNotes.map((n) => (n.id === saved.id ? saved : n)) : [...s.floatingNotes, saved] }))
       echo({ kind: 'floating-note', id: saved.id, server: saved })
-      return
+      return saved.id // [F-NOTEFOCUS-01] 真实回显行 id 回报队列（不只报入参 id）
     }
     if (action.kind === 'remove-floating-note') {
       await unwrap(api.lineage.removeFloatingNote({ id: action.id }))
       set((s) => ({ floatingNotes: s.floatingNotes.filter((n) => n.id !== action.id) }))
-      return
+      return null
     }
     await unwrap(api.lineage.removeEdge({ id: action.id }))
     set((s) => ({ edges: s.edges.filter((e) => e.id !== action.id) }))
+    return null
   }
 
   return { applyAction }

@@ -84,7 +84,7 @@ export function LineageFloatingNotes(props: {
   const {
     order, raise, editingId, setEditingId, draft, setDraft, layerRef, keepOpen,
     composing, settledText, composeStart, resetCompose,
-    createNoteAt, beginEdit, closeEdit, commitActiveEdit, commitRef, idleCommitRef
+    createNoteAt, beginEdit, closeEdit, commitActiveEdit, commitRef, idleCommitRef, createFocus
   } = useNoteEditSession(contentRef)
   const openPress = useNoteOpenPress() // [F-NOTECLICK-01] 首按手势 ref（见 use-note-open-press 头注——真实 blur/打断收口不经此件）
   // 右键空白→创建菜单（[F-VISFB-65 拆件] use-note-create-menu——纯移动零语义改）
@@ -176,6 +176,7 @@ export function LineageFloatingNotes(props: {
                   className="tl-note-input"
                   value={draft}
                   title="输入笔记内容（空内容失焦自动回收）"
+                  ref={createFocus.editorRef}
                   onPointerDown={(e) => {
                     // [S4] 正文区点击止于 textarea（不达容器画线处理器——caret 定位不触画线链）
                     e.stopPropagation()
@@ -192,7 +193,12 @@ export function LineageFloatingNotes(props: {
                   // [回炉 W-B4·R1] 合成开始记组词前值／合成结束复位（状态机与守卫驻 use-note-edit-session）
                   onCompositionStart={composeStart}
                   onCompositionEnd={resetCompose}
-                  onBlur={() => closeEdit(n.id, draft)}
+                  onBlur={(e) => {
+                    // [F-NOTEFOCUS-01] blur 先以发出事件的节点+容器判 C1 主动移焦（真正 blur
+                    // 仍走原 closeEdit——composition 复位/门序/空稿回收不动）
+                    createFocus.beforeEditorBlur(n.id, e.relatedTarget)
+                    closeEdit(n.id, draft)
+                  }}
                 />
               ) : (
                 <div className="tl-note-text">{n.content}</div>

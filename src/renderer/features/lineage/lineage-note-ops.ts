@@ -30,8 +30,11 @@ import type { EditUnit } from './lineage-session-ops'
 export interface NoteOps {
   /** [F-VISFB-61] 悬浮笔记创建（当前图域——folderId=store.folderId；乐观
    *  应用+入队，不发 IPC；一单元=一撤销步）；62 号 UI 按 effective-scale
-   *  换算内容坐标后传入（store 只存取画布 own 域坐标） */
-  addFloatingNote(x: number, y: number, content: string): void
+   *  换算内容坐标后传入（store 只存取画布 own 域坐标）。
+   *  [F-NOTEFOCUS-01] onAccept=可选同步接纳回调：只对通过 editUnit、真实入暂存且
+   *  乐观应用成功的创建，交出刚生成的 id 和该 isNew 动作对象（UUID 仍只在原处生成；
+   *  拒绝/异常/回滚零接纳——转发走原泛型，三参调用与 void 返回不变） */
+  addFloatingNote(x: number, y: number, content: string, onAccept?: (id: string, action: WriteAction) => void): void
   /** [F-VISFB-61] 编辑（content/x/y patch——全载荷合成防半更新清字段，
    *  A8 同族；同 id 队列合并最后写胜出） */
   updateFloatingNote(id: string, patch: Partial<Pick<FloatingNote, 'content' | 'x' | 'y'>>): void
@@ -51,12 +54,19 @@ export function createNoteOps(deps: NoteOpsDeps): NoteOps {
   const { get, editUnit, enqueue } = deps
 
   // 悬浮笔记三动作（editUnit→enqueue——与边/节点写同链：乐观+changes+可等待）
-  const addFloatingNote = (x: number, y: number, content: string): void => {
-    editUnit('addFloatingNote', (u) => {
+  const addFloatingNote = (x: number, y: number, content: string, onAccept?: (id: string, action: WriteAction) => void): void => {
+    // [F-NOTEFOCUS-01] 同步接纳：body 内捕获本创建的 id+动作引用，editUnit 通过且
+    // 队列前进后才回调——动作引用=入队同一对象（withLocalId 对已携 id 笔记原样返回）
+    const acceptedBox: { accepted: { id: string; action: WriteAction } | null } = { accepted: null }
+    const ok = editUnit('addFloatingNote', (u) => {
       const id = crypto.randomUUID() // 本地乐观 id=落库 id（登记先于乐观应用）
       u.watchNote(id)
-      enqueue({ kind: 'upsert-floating-note', input: { id, folderId: get().folderId, x, y, content }, isNew: true })
+      const action: WriteAction = { kind: 'upsert-floating-note', input: { id, folderId: get().folderId, x, y, content }, isNew: true }
+      acceptedBox.accepted = { id, action }
+      enqueue(action)
     })
+    const accepted = acceptedBox.accepted
+    if (ok && accepted !== null && onAccept !== undefined) onAccept(accepted.id, accepted.action)
   }
 
   const updateFloatingNote = (id: string, patch: Partial<Pick<FloatingNote, 'content' | 'x' | 'y'>>): void => {
