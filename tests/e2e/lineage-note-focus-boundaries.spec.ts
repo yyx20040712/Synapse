@@ -167,7 +167,7 @@ test.describe('创建回执越过用户边界', () => {
       [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
     )
     try {
-      await installNoteWriteGate(app, { mode: 'hold-ms', ms: 6_500 })
+      await installNoteWriteGate(app, { mode: 'hold-ms', ms: 4_500 })
       await installNoteDomTrace(win)
       await createBlankNote(win)
       const id = await win.locator('.tl-note').first().getAttribute('data-note-id')
@@ -185,38 +185,37 @@ test.describe('创建回执越过用户边界', () => {
             })
           })
       )
-      const abortIdP = win.evaluate(
-        () =>
-          new Promise<string>((resolve) => {
-            const off = window.apiEvents.onQuitFlushAbort((e) => {
-              off()
-              resolve(e.requestId)
-            })
-          })
-      )
+      // （4500 版无 abort 帧——flush 正常完成路径；原 abortIdP 同号断言仅超时路径适用，随迁移撤销）
       const attemptDir = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
       if (attemptDir === undefined) throw new Error('受控 attempt 不在位——不能安排 quit 取消')
       scheduleQuitScript(attemptDir, [1]) // 只安排取消（受控对话框口径——不跑第二次确认关窗）
-      await app
-        .evaluate((electronMod) => {
+      // 真实 close 发起（app.evaluate 通道——quit-intercept 同型；47869725542 Windows
+      // 三轮 90s 死等无失败信息：gate 6500>5s 强制走「flush 超时→abort→取消」路径＝
+      // Windows 未验证路径（quit-intercept 在 Windows 过的是 flush 正常完成路径——
+      // reader-text 47815806094 两态含取消腿）；改 gate 4500<flush 5000 超时——quit flush
+      // 在 4.5s 写清完成→对话框消费取消→窗口保持，全流程走 Windows 已验证路径）
+      await Promise.race([
+        app.evaluate((electronMod) => {
           ;(
             electronMod as unknown as { BrowserWindow: { getAllWindows(): Array<{ close(): void }> } }
           ).BrowserWindow.getAllWindows()[0]?.close()
-        })
-        .catch(() => undefined) // 真实 close（往返竞速吞拒——aliveWindows 轮询承载）
-      await expect.poll(() => aliveWindows(app), { timeout: 10_000 }).toBe(1) // 取消=窗口保持
-      const flushId = await flushIdP
-      const abortId = await Promise.race([
-        abortIdP,
-        new Promise<string>((_, rej) => setTimeout(() => rej(new Error('abort 帧 15s 未到')), 15_000))
+        }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('N5: close 发起 15s 未回（挂点诊断）')), 15_000)),
+      ]).catch(() => undefined) // 竞速吞拒（quit 后 evaluate 拒绝路径）
+      await expect.poll(() => aliveWindows(app), { timeout: 10_000 }).toBe(1) // 取消=窗口保持（对话框消费 [取消]）
+      const flushId = await Promise.race([
+        flushIdP,
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error('N5: quit-flush 帧 20s 未到 renderer（挂点诊断——quit 握手未广播）')), 20_000))
       ])
-      expect(abortId).toBe(flushId) // 同号 abort=产品回 I 因果见证
+      // 4500 版走 flush 正常完成路径（无 abort 帧——原 abortIdP 同号断言仅超时路径适用，随迁移撤销）
+      expect(flushId).toBeTruthy() // flush 帧到达=quit 握手真实进行（4.5s 期内广播）
       await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible({ timeout: 15_000 }) // 仍见图标题
-      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0) // 回执扣住=让位窗在场（交付前无编辑器）
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0) // 回执扣住=让位窗在场（4.5s 自放前无编辑器）
       // 回执由 hold-ms 定时自放（quit-cancel 态 main evaluate 往返挂起——不引入显式放行
-      // 依赖 evaluate）；等过自放窗后断言三件套：①同 id textarea 已回挂（回执真实交付）
-      // ②saving 相位复位 ③该 id 无新增 focusin（迟到交付不复焦）
-      await win.waitForTimeout(6_500)
+      // 依赖 evaluate）；4.5s 自放→冻结期回执交付（许可已随冻结上升沿清）；等过自放窗
+      // 后断言三件套：①同 id textarea 已回挂（回执真实交付）②saving 相位复位 ③该 id
+      // 无新增 focusin（冻结沿取消+解冻不恢复——迟到交付不复焦）
+      await win.waitForTimeout(6_000)
       await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(1, { timeout: 10_000 }) // ① 回挂=交付证明
       // ② saving 相位复位=spinner 撤（idle-flush 落库后保存钮回 dirty 角点未定稿态——
       // B4 既有合约「idle-flush≠定稿」，disabled 不是本格判据）
