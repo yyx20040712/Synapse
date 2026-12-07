@@ -522,7 +522,15 @@ runner=`scripts/run-history-e2e.mjs --group w8`（历史 e2e 单一串行入口�
     清除免门直写回自动路由）。
   - 交互=use-edge-edit 调线态机+useDrawLine 画线+12 锚吸附
     （钉定锚体系）/ card-drag-grid 拖拽算术落点 /
-    drag-autoscroll 四会话统一自动滚动（INV-154）。
+    drag-autoscroll 四会话统一自动滚动（INV-154）；调线拆件〔F-EDGEDBL-01〕=
+    edge-edit-session-model（状态/端口模型）+use-edge-via-gestures（工作折线
+    与 via 的双击/顶点/段手势——宿主仍持状态机、坐标 ref、会话解绑/重连）+
+    use-edge-hit-gestures（线身双击手势短时凭据）。线身双击责任=同一边一次加点：
+    唯一双击分派驻命中 svg 局部事件层（path 不重复分派——首拍零位移物化后第二拍
+    换靶落新增顶点柄时 path 级分派不在冒泡路径）；该手势凭据只在首拍来自已选线身
+    且提交门接受∧store 实际前进时建立，第二拍（落新增柄或仍落线身）被其消费并采纳
+    已提交结果，不再写第二点；非此手势的既有方柄/端柄/SVG 空白/跨边串不转发；真实
+    拖动/中断/换图换工具作废凭据；一次手势至多一个编辑单元（INV-80）。
   - 悬浮笔记=LineageFloatingNotes（交互门四源：edit∧select∧无活动 IO 在途〔inflight!==null〕
     ∧非 recovery 冻结——INV-149）+use-note-open-press 首按手势 ref（[F-NOTECLICK-01] 单击
     既有笔记在 pointerdown 开编辑，紧随的壳体 mousedown 默认移焦被消费 preventDefault 一次

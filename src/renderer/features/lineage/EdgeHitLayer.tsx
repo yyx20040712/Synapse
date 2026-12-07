@@ -18,6 +18,7 @@ import type { LineageEdge } from '@shared/models/lineage'
 import type { RoutedPath } from './lineage-routing'
 import { clientToOwnPt } from './timeline-zoom'
 import type { useEdgeEdit } from './use-edge-edit'
+import { onSurfaceDbl } from './use-edge-hit-gestures'
 import { EdgeHandles } from './EdgeHandles'
 
 type EditApi = ReturnType<typeof useEdgeEdit>
@@ -176,7 +177,14 @@ export function EdgeHitLayer(props: {
   }, [props.browseScan, props.paths, props.hostRef, props.onBrowseHover, props.edgeById])
 
   return (
-    <svg className="tl-edge-hits" data-testid="tl-edge-hits">
+    <svg className="tl-edge-hits" data-testid="tl-edge-hits"
+      onDoubleClick={(ev) => {
+        // [F-EDGEDBL-01] 唯一双击分派=稳定命中 svg 局部事件层（首拍零位移
+        // 物化后第二拍换靶落新增顶点柄——path 旧分派不在冒泡路径=漏消费面）；
+        // 来源归类+三格裁决+消费面驻 use-edge-hit-gestures，path 不再重复分派
+        onSurfaceDbl(ev, props.editEnabled === true, edit, props.hostRef)
+      }}
+    >
       {props.paths.map((p) => {
         if (p.clearance === 'blocked') return null
         const e = props.edgeById.get(p.edgeId)
@@ -190,13 +198,6 @@ export function EdgeHitLayer(props: {
             onClick={(ev) => {
               props.onEdgeHitClick?.(p.edgeId, ev)
               if (props.editEnabled) edit.onEdgeHitClick(p.edgeId)
-            }}
-            onDoubleClick={(ev) => {
-              if (props.editEnabled !== true) return
-              const content = props.hostRef.current?.parentElement
-              if (!(content instanceof HTMLElement)) return
-              const base = content.getBoundingClientRect()
-              edit.onEdgeHitDbl(p.edgeId, clientToOwnPt(base, ev.clientX, ev.clientY))
             }}
             onPointerDown={(ev) => {
               if (props.editEnabled !== true) return
