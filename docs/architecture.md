@@ -280,7 +280,7 @@ flush 内部传递，在途失败回执仍作为该次句柄终态，不在同�
 （`HISTORY_ISOLATION_BUILD`＋`SYNAPSE_USER_DATA`＋非打包＋rollout 非 `off`）装配：
 main 协调器唯一持有 W1 权威历史（past/future/版本/代际/请求账本），IPC 面仅
 start/submit/snapshot/acknowledge/cancel 五通道（`src/shared/history/topic-
-isolation-surface.ts`）。W9① 总评（全文笔记）普通写在隔离档经 paper-note-save 正向命令落库（载荷冻结正文与物理 expected；main 沿 notes.save 同一严格条件写体，同值与缺行空文 no_change 零项零造行，首写撤销=更新同 ID 空行），局部 Ctrl+Z/重做逆写独走原裸写体并派发总评目标的局部和解；独立批注删除（W9③）在隔离档经 reader/annotation-delete strict 正向命令（冻结整行 expected、事务内严格比对非空实读行、删后核缺席），undo 从冻结业务行重建得新 UUID、redo 严格删最新重建行，凡重建按类型化改指器同提交改指两侧（详见 ADR-0034 决策 13/14）。按构建档与入口分清三个保存面：常规构建与逐篇保存
+isolation-surface.ts`）。W9① 总评（全文笔记）普通写在隔离档经 paper-note-save 正向命令落库（载荷冻结正文与物理 expected；main 沿 notes.save 同一严格条件写体，同值与缺行空文 no_change 零项零造行，首写撤销=更新同 ID 空行），局部 Ctrl+Z/重做逆写独走原裸写体并派发总评目标的局部和解；独立批注删除（W9③）在隔离档经 reader/annotation-delete strict 正向命令（冻结整行 expected、事务内严格比对非空实读行、删后核缺席），undo 从冻结业务行重建得新 UUID、redo 严格删最新重建行，凡重建按类型化改指器同提交改指两侧（详见 ADR-0034 决策 13/14）。脉络图独立边编辑载荷族（W9④：画边/改标签/设或清 via/换端/独立删边五子型）在隔离档经各子型 strict 正向命令落库——renderer 在图 lane 既有 per-graph owner 槽冻结手势载荷（画边 UUID 意图捕获一次，身份键剥离 edgeId），main 侧事务内实读实际行/图再验并从实际行合成变更，复用既有 service 单边守卫与 history-unit 同体精确恢复（原 id/createdAt＋恢复时戳），换端只改被抓端锚并清 via、同值 no_change 零写；回显按端态分派（删除后不选替代物），只停五子型 B8 pushHistory，⑤线型色与行名走原路（详见 ADR-0034 决策 15）。按构建档与入口分清三个保存面：常规构建与逐篇保存
 （reader 各入口=本篇 finalizeTab、图页保存钮=单图 finalize）遵循 ADR-0032 的
 「显式保存清 redo/U、undo 保留」，本波零改动；逐篇正向提交的自然清 future
 仍由 W1 pushForward 承担；隔离档独有的课题全局定稿（`finalize-topic`）只经

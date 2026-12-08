@@ -27,6 +27,14 @@ import {
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import { showToast } from '../../shared/ui/toast-store'
 import { notifyLineageHistorySettled } from './lineage-history-locate'
+import { applyTopicEdgeEcho } from './lineage-topic-edge-echo'
+import {
+  freezeTopicEdgeIntent,
+  runTopicEdgeIntent,
+  type FrozenTopicEdgeIntent,
+  type TopicEdgeGesture,
+  type TopicEdgeOwnerGate
+} from './lineage-topic-edge-intent'
 import { admissionFor, applyTopicNodeEcho } from './lineage-topic-node-echo'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
 import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
@@ -46,6 +54,8 @@ export interface LineageTopicIsolationDeps {
 
 export interface LineageTopicIsolationLane {
   move(node: { id: string; x: number | null; y: number | null }, x: number, y: number): boolean
+  /** [W9④] 独立边编辑五子型正向入口（冻结→既有链位→owner 同槽；执行体在 intent 件）。 */
+  edge(gesture: TopicEdgeGesture): boolean
   history(direction: LineageHistoryDirection): Promise<boolean>
   /** [W8/S2] 键盘形：prepared 已按冻结顶构造（归属门已过）；unknownTopicCommand/flight 仍为原图唯一 owner。 */
   historyFromTop(prepared: PreparedTopicHistoryUnitReverse, epochAtFreeze: number): Promise<boolean>
@@ -62,6 +72,7 @@ export interface LineageTopicIsolationLane {
 type UnknownTopicCommand =
   | { kind: 'move'; key: string; prepared: FrozenTopicNodeMove; epochAtFreeze?: number }
   | { kind: 'reverse'; key: string; prepared: PreparedTopicHistoryUnitReverse; epochAtFreeze?: number }
+  | { kind: 'edge'; key: string; prepared: FrozenTopicEdgeIntent; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -77,6 +88,24 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
   const blocked = (key: string): boolean =>
     (unknownTopicCommand !== null && !sameUnknown(key)) ||
     (topicCommandFlight !== null && !sameFlight(key))
+  // [W9④] 边意图 owner 门面：同图单 owner 槽（unknownTopicCommand/flight）与 move/
+  // reverse 共用——本件不另造一套；执行体（链序/提交/回显）在 lineage-topic-edge-intent。
+  const edgeOwner: TopicEdgeOwnerGate = {
+    blocked,
+    sameFlight,
+    retainedPrepared: (key) =>
+      unknownTopicCommand?.kind === 'edge' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
+    beginUnknown: (key, prepared, epochAtFreeze) => {
+      if (unknownTopicCommand === null) {
+        unknownTopicCommand = { kind: 'edge', key, prepared, epochAtFreeze }
+        return true
+      }
+      return unknownTopicCommand.key === key
+    },
+    clearUnknown: () => { unknownTopicCommand = null },
+    setFlight: (key, running) => { topicCommandFlight = { key, running } },
+    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
+  }
 
   /**
    * [W8/S2] 逆向共享执行核心：W3 受控入口（history——prepare 自行 sync 取顶）与键盘
@@ -158,7 +187,10 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
             return false
           }
           // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
-          const echoed = applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
+          // [W9④] 回显按已验子型分派：node-move 走既有判读，边族走类型化边回显
+          //（删除后不选替代物——edge/remove 端态缺席）。
+          const echoed = applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
+            applyTopicEdgeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
           // [W8/S4] 合法回显完成后的提交后定位（资格与可见性核验在 locate 件——
           // 仅当前可见同图/代际/epoch/节点仍匹配；只结算不导航的场景静默跳过）。
           if (echoed) notifyLineageHistorySettled(outcome.response, generation, epochAtFreeze)
@@ -184,6 +216,14 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
   }
 
   return {
+    /** [W9④] 独立边编辑五子型正向（手势原参→冻结→既有链位）。离页=拒绝（busy
+     * 语义——接纳反馈不冒称落库成功，区别于 move 的静默丢弃）。 */
+    edge(gesture: TopicEdgeGesture): boolean {
+      if (!topicHistoryIsolationActive()) return false
+      if (!deps.pageVisible()) return false
+      return runTopicEdgeIntent({ deps, owner: edgeOwner, intent: freezeTopicEdgeIntent(gesture, get()) })
+    },
+
     move(node, x, y) {
       if (!topicHistoryIsolationActive()) return false
       if (!deps.pageVisible()) return true

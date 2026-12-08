@@ -39,12 +39,16 @@ async function launchIsolation(userData: string): Promise<ElectronApplication> {
   })
 }
 
-async function graphRows(userData: string): Promise<Array<{ id: string; title: string; x: number | null; y: number | null }>> {
+async function graphRows(userData: string, title: string = NODE_TITLE): Promise<Array<{ id: string; title: string; x: number | null; y: number | null }>> {
   return await liveDbScript(
     userData, 'all',
     'SELECT id, title, x, y FROM lineage_nodes WHERE title = ?',
-    [NODE_TITLE]
+    [title]
   ) as Array<{ id: string; title: string; x: number | null; y: number | null }>
+}
+
+async function edgeRows(userData: string): Promise<Array<{ id: string; from_node: string; to_node: string; label: string; via: string | null }>> {
+  return await liveDbScript(userData, 'all', 'SELECT id, from_node, to_node, label, via FROM lineage_edges', []) as Array<{ id: string; from_node: string; to_node: string; label: string; via: string | null }>
 }
 
 async function annotationCount(userData: string): Promise<number> {
@@ -135,6 +139,105 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     await expect(card).toContainText(NODE_TITLE)
     expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 0 })
     expect(await annotationCount(userData)).toBe(1)
+  } finally {
+    await app.close()
+  }
+})
+
+const EDGE_LABEL = 'W9 边名'
+const NODE_A = 'W9 边端甲卡'
+const NODE_B = 'W9 边端乙卡'
+const PAPER_A = 'w9-edge-paper-a'
+const PAPER_B = 'w9-edge-paper-b'
+
+test('W9④ 隔离真实边编辑删除与双击加点（菜单实字＋SQLite 行＋栈版本）', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w9-edge-'))
+  const migrationApp = await launchIsolation(userData)
+  const migrationWindow = await migrationApp.firstWindow()
+  await expect(migrationWindow.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await migrationApp.close()
+
+  for (const [paperId, title] of [[PAPER_A, NODE_A], [PAPER_B, NODE_B]] as const) {
+    const bytes = createTinyPdf(`${PDF_KNOWN_TEXT} ${paperId}`) // sha UNIQUE——按 id 区分内容
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
+    const abs = join(userData, 'files', ...fileRef.split('/'))
+    mkdirSync(dirname(abs), { recursive: true })
+    writeFileSync(abs, bytes)
+    await seedPaperRow(userData, fileRef, sha, title, paperId)
+  }
+  await seedLineageGraph(userData, {
+    nodes: [
+      { paperId: PAPER_A, title: NODE_A, year: 2026 },
+      { paperId: PAPER_B, title: NODE_B, year: 2026 }
+    ],
+    edges: [{ from: PAPER_A, to: PAPER_B, label: EDGE_LABEL }]
+  })
+
+  const app = await launchIsolation(userData)
+  const win = await app.firstWindow()
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A })).toBeVisible({ timeout: 10_000 })
+    // 编辑模式开命中层（.timeline.editing）——右键菜单/双击加点为真实手势
+    await win.getByTestId('lineage-mode-edit').click()
+    const hit = win.locator('[data-testid="tl-edge-hits"] path[data-edge-id]').first()
+    await expect(hit).toBeAttached({ timeout: 10_000 })
+    await win.locator('.tl-card[data-node-id]').first().scrollIntoViewIfNeeded()
+    // 命中路径=零高线段（stroke 透明+fill none）——Playwright 可见性判否，
+    // 按几何用 mouse 坐标直点（真实浏览器命中，坐标=线段起端 20px 处）
+    const edgePointAt = async (offset: number): Promise<{ x: number; y: number }> => {
+      const box = await hit.boundingBox()
+      if (box === null || box.width <= 0) throw new Error('边命中层无几何')
+      return { x: box.x + Math.min(offset, box.width / 2), y: box.y + box.height / 2 }
+    }
+    const menuPoint = await edgePointAt(20)
+    await win.mouse.click(menuPoint.x, menuPoint.y, { button: 'right' })
+    // 菜单标题=边名实字（非单看 SVG）
+    await expect(win.getByTestId('edge-menu-title')).toContainText(`线「${EDGE_LABEL}」`)
+    // 真实菜单改名→W1 单元＋SQLite 行
+    await win.getByRole('menuitem', { name: '命名' }).click()
+    const input = win.getByTestId('edge-rename-input')
+    await expect(input).toBeVisible()
+    await input.fill('改名边名')
+    await input.press('Enter')
+    await expect(win.getByTestId('edge-menu')).toBeHidden() // 提交后菜单收口——双击/右键直达命中层
+    await expect.poll(async () => (await edgeRows(userData))[0]?.label).toBe('改名边名')
+    expect(await topicStack(win)).toEqual({ version: 1, past: 1, future: 0 })
+    // P2 双击加点：一次真实双击=一次实际写（via 落库非空；双击点=线段中点）
+    const dblPoint = await edgePointAt(36)
+    await win.mouse.dblclick(dblPoint.x, dblPoint.y)
+    await expect.poll(async () => (await edgeRows(userData))[0]?.via).not.toBeNull()
+    await win.keyboard.press('Escape') // 收编辑态/弹层（双击首拍开的线型选择器）——后续右键直达命中层
+    expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
+    // 菜单删除→行消失；seam 撤销→原行恢复（改名保留）；重做再删
+    // 双击点已落新路点（中点）——右键点位避开顶点柄（菜单须为线态才有「删除连线」）
+    const delPoint = await edgePointAt(12)
+    await win.mouse.click(delPoint.x, delPoint.y, { button: 'right' })
+    await win.getByRole('menuitem', { name: '删除连线' }).click()
+    await expect.poll(async () => (await edgeRows(userData)).length).toBe(0)
+    expect(await topicStack(win)).toEqual({ version: 3, past: 3, future: 0 })
+    const undone = await win.evaluate(async () => {
+      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
+      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
+      return commands.undo()
+    })
+    expect(undone).toBe(true)
+    await expect.poll(async () => (await edgeRows(userData))[0]?.label).toBe('改名边名')
+    expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 1 })
+    const redone = await win.evaluate(async () => {
+      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
+      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
+      return commands.redo()
+    })
+    expect(redone).toBe(true)
+    await expect.poll(async () => (await edgeRows(userData)).length).toBe(0)
+    expect(await topicStack(win)).toEqual({ version: 5, past: 3, future: 0 })
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A })).toContainText(NODE_A)
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_B })).toContainText(NODE_B)
+    expect((await graphRows(userData, NODE_A)).length).toBe(1)
   } finally {
     await app.close()
   }

@@ -279,6 +279,13 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       if (!topicHistoryIsolationActive()) return false
       if (get().flushing || deps.dragPending() || frozen()) return true
       return topicIsolation.move(node, x, y)
+    },
+    // [W9④] 独立边编辑五子型隔离路由（闸拒绝=false——不尝试 B8 兜底；冻结在
+    // lane.edge 薄壳完成，owner 槽=lane 既有 per-graph 单槽）
+    isolatedEdge(gesture) {
+      if (!topicHistoryIsolationActive()) return undefined
+      if (get().flushing || deps.dragPending() || frozen()) return false
+      return topicIsolation.edge(gesture)
     }
   })
   const noteOps = createNoteOps({ get, editUnit, enqueue: wq.enqueue })

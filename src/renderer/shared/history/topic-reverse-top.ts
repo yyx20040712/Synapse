@@ -18,13 +18,18 @@ import {
 
 /** W8/W9 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4、
  *  paper-note-save=W9① 总评两方向、annotation-delete=W9③ 独立删除两方向；lineage：
- *  node-move=W3——S2 图域键盘入口开放）。 */
+ *  node-move=W3——S2 图域键盘入口开放；W9④ 独立边编辑五子型两方向）。 */
 const OPEN_REVERSE_COMMANDS = new Set([
   'annotation-create',
   'annotation-comment-save',
   'paper-note-save',
   'annotation-delete',
-  'node-move'
+  'node-move',
+  'edge-draw',
+  'edge-label',
+  'edge-via',
+  'edge-reconnect',
+  'edge-delete'
 ])
 
 export interface FrozenReverseTop {

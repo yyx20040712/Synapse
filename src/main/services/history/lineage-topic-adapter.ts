@@ -1,18 +1,28 @@
-/** W3 仅隔离构建装配；事务由 W1 持有，沿用现行 patchNode 合并与归一。 */
+/**
+ * W3 仅隔离构建装配；事务由 W1 持有，沿用现行 patchNode 合并与归一。
+ * W9④：主件只分派——独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边）
+ * 执行体驻 lineage-topic-edge；node-move 原分支保留（W3 键面不迁移）。
+ */
 import { lineageNodeMoveSchema } from '../../../shared/history/lineage-topic-contract'
 import { singleKindKey } from '../../../shared/history/topic-entity-deps'
-import type { TopicHistoryDomainAdapter } from '../../../shared/history/topic-contract'
+import type { TopicHistoryDomainAdapter, TopicHistoryDomainInput, TopicHistoryDomainResult } from '../../../shared/history/topic-contract'
 import type { Repos } from '../../db/repos'
 import { createLineageService } from '../lineage/lineage.service'
+import { executeLineageEdgeCommand } from './lineage-topic-edge'
 
 export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspaceId(): string }): TopicHistoryDomainAdapter {
   return {
     admit: async () => undefined,
-    execute(input) {
+    execute(input: TopicHistoryDomainInput): TopicHistoryDomainResult {
       const selected = input.selectedUnit
-      if (selected?.domain !== 'lineage' || selected.command !== 'node-move' ||
+      if (selected?.domain !== 'lineage' ||
           (input.direction !== 'forward' && input.command !== input.direction)) {
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
+      }
+      if (selected.command !== 'node-move') {
+        // W9④：独立边编辑载荷族分派（每子型只消费该手势的字段和实体形状——
+        // 非本片字段/未知命令由执行体 strict 拒绝）
+        return executeLineageEdgeCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
       }
       const source = input.direction === 'undo' ? selected.inverse.undo
         : input.direction === 'redo' ? selected.inverse.redo : selected.forward

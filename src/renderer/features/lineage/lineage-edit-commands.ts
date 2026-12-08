@@ -36,6 +36,7 @@ import { showToast } from '../../shared/ui/toast-store'
 import type { EditUnit } from './lineage-session-ops'
 import { frameViaClearEdges, removeNodeWatches } from './lineage-history-commands'
 import { materializeEdgeInput } from './lineage-write-actions'
+import type { TopicEdgeGesture } from './lineage-topic-edge-intent'
 
 /** [F-VISFB-66 §C.3] 画线建边结果枚举（查重单点=store 层） */
 export type DrawEdgeResult = { ok: true; id: string } | { ok: false; reason: 'duplicate' | 'busy' }
@@ -49,6 +50,14 @@ export interface EditCommandHost {
 
 export interface EditCommandsDeps {
   isolatedMove?(node: LineageNode, x: number, y: number): boolean
+  /**
+   * [W9④] 独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边）隔离路由钩子：
+   * undefined=隔离未装配（落回既有 B8 路径）；true=已接纳入链（手势终结）；false=
+   * 闸拒绝/busy（同 isolatedMove 语义——不尝试 B8 兜底）。冻结（会话身份/载荷）在
+   * lane.edge 完成，本层只传手势原参——一次手势多个 UI 事件经 lane owner 槽只接纳
+   * 一次。
+   */
+  isolatedEdge?(gesture: TopicEdgeGesture): boolean | undefined
   get(): EditCommandHost
   enqueue(action: WriteAction): void
   /** 同步编辑单元边界（gate 拒绝返回 false——零副作用） */
@@ -156,9 +165,10 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
     drawEdge(from, to, payload) {
       // 查重单点（§C.3——service UNIQUE 兜底）；[R6] saving/gate=busy（非假成功）
       if (hasPair(get().edges, from, to)) return { ok: false, reason: 'duplicate' }
-      let id = ''
+      const id = crypto.randomUUID() // [W9④] 新建 UUID 意图捕获一次（隔离/常规同一次生成）
+      const isolated = deps.isolatedEdge?.({ command: 'draw', edgeId: id, from, to, payload })
+      if (isolated !== undefined) return isolated ? { ok: true, id } : { ok: false, reason: 'busy' }
       const opened = editUnit('drawEdge', (u) => {
-        id = crypto.randomUUID()
         u.watchEdge(id)
         // [R9] silentSave=双 toast 合一；[R23] 构造层物化（id/双锚必填+via:null）
         enqueue({
@@ -185,6 +195,7 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
 
     editManualEdgeLabel(edgeId, label) {
       const e = mustEdge(get().edges, edgeId)
+      if (deps.isolatedEdge?.({ command: 'label', edgeId, row: e, label }) !== undefined) return
       // 更新语义：id 提供端点保持（label 后编辑不换父——F-LG15）；全载荷含
       // 视觉字段+via（A8 接缝：缺省合成不回清）；[F-VISFB-66] 物化扩面：
       // via/双锚随现值 null 归一（未钉定=null 幂等落库）
@@ -206,6 +217,7 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
 
     setEdgeVia(edgeId, via) {
       const e = mustEdge(get().edges, edgeId)
+      if (deps.isolatedEdge?.({ command: 'via', edgeId, row: e, via }) !== undefined) return
       // id 全载荷（A8：from/to/label/视觉字段读现值——防半更新清字段）；
       // [F-VISFB-66] via=显式 null 清除（约定迁移——null/null 归一恒透传）
       editUnit('setEdgeVia', (u) => {
@@ -224,6 +236,12 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
         (x) => x.id !== edgeId && ((x.fromNode === next.from && x.toNode === next.to) || (x.fromNode === next.to && x.fromNode === next.from))
       )
       if (dup) return { ok: false, reason: 'duplicate' }
+      // [W9④] 隔离路由：只传被抓端（end+新端点+新锚）——固定端由 main 从实际行保持
+      const isolated = deps.isolatedEdge?.({
+        command: 'reconnect', edgeId, row: e,
+        next: { end: next.end, anchor: next.anchor, node: next.end === 'from' ? next.from : next.to }
+      })
+      if (isolated !== undefined) return isolated ? { ok: true } : { ok: false, reason: 'busy' }
       const grabbed: { fromAnchor?: LineageAnchor } | { toAnchor?: LineageAnchor } =
         next.end === 'from' ? { fromAnchor: next.anchor } : { toAnchor: next.anchor }
       const opened = editUnit('reconnectEdge', (u) => {
@@ -265,6 +283,10 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
     },
 
     removeEdge(id) {
+      // [W9④] 隔离路由需要冻结行——缺行时沿用原路径（enqueue 后由 main 侧拒绝），
+      // 不引入 mustEdge 改变常规 removeEdge 语义
+      const e = get().edges.find((x) => x.id === id)
+      if (e !== undefined && deps.isolatedEdge?.({ command: 'delete', edgeId: id, row: e }) !== undefined) return
       editUnit('removeEdge', (u) => {
         u.watchEdge(id)
         enqueue({ kind: 'remove-edge', id })

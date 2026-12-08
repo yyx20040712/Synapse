@@ -5,6 +5,13 @@
 import { z } from 'zod'
 import { annotationSchema } from '../models/annotation'
 import { noteSchema } from '../models/note'
+import {
+  lineageEdgeDeleteSchema,
+  lineageEdgeDrawSchema,
+  lineageEdgeLabelSchema,
+  lineageEdgeReconnectSchema,
+  lineageEdgeViaSchema
+} from './lineage-edge-contract'
 import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import {
   readerAnnotationCreateDraftSchema,
@@ -52,6 +59,23 @@ const topicPendingInverseSchema = z.object({
   undo: z.object({ kind: z.literal('pending') }).strict(),
   redo: z.object({ kind: z.literal('pending') }).strict()
 }).strict()
+
+/**
+ * W9④ 独立边编辑正向请求成员构造器（A2 批准 strict 成员；载荷 schema 单源在
+ * lineage-edge-contract——本件只组合信封，泛型保成员输出具体型，不复制形状）。
+ */
+const lineageEdgeForwardMember = <F extends z.ZodTypeAny>(
+  command: 'edge-draw' | 'edge-label' | 'edge-via' | 'edge-reconnect' | 'edge-delete',
+  forward: F
+) =>
+  z.object({
+    requestId: z.number().int().min(1),
+    originInstance: z.string().min(1),
+    unit: topicForwardUnitBaseSchema.extend({
+      domain: z.literal('lineage'), command: z.literal(command),
+      scopeId: z.tuple([z.string().min(1)]), forward, inverse: topicPendingInverseSchema
+    }).strict()
+  }).strict()
 
 export const topicHistoryRequestSchema = z.union([
   z.object({
@@ -120,6 +144,14 @@ export const topicHistoryRequestSchema = z.union([
       }).strict()
     })
     .strict(),
+  // W9④：独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边——A2 批准
+  // strict 成员；载荷 strict 子成员分文件 lineage-edge-contract）。来源实例=
+  // 图会话身份（同 node-move 口径）；pending 逆side=main 结算面从实际行重建。
+  lineageEdgeForwardMember('edge-draw', lineageEdgeDrawSchema),
+  lineageEdgeForwardMember('edge-label', lineageEdgeLabelSchema),
+  lineageEdgeForwardMember('edge-via', lineageEdgeViaSchema),
+  lineageEdgeForwardMember('edge-reconnect', lineageEdgeReconnectSchema),
+  lineageEdgeForwardMember('edge-delete', lineageEdgeDeleteSchema),
   z
     .object({
       requestId: z.number().int().min(1),

@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -286,6 +286,35 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     rect。批注删除≠文献删除：不调用 papers/folders 永久删除、不触碰
     `.trash`/paper 行，W7a 拒绝键仍按 deps 整项清除删除单元。常规构建与显式
     off 零装配零行为变化（B8 原删除路径逐位保留）。
+
+15. W9④ 在既有 W1/W8 隔离组合中接线脉络图独立边编辑载荷族：画边（∅→E）、改
+    标签、设或清 via（加/拖/删拐点、清/重置走线）、换端、独立删边五个子型，
+    各一个 strict 正向命令成员（`lineage-edge-contract.ts` 分文件——每子型只
+    含该手势字段：dashed/color 不属任何④子型载荷，编辑/删除的 missing 不得变
+    upsert 新建）。renderer 冻结在命令层手势原参＋lane 薄壳完成（会话身份/
+    代/epoch/expected=冻结业务形状 null 归一；画边 UUID 意图捕获一次，身份键
+    剥离 edgeId——同手势重复 UI 事件与已派发未知的原号核账重试命中同一意图）；
+    链位复用 lineage-topic-isolation-lane 既有 per-graph 单 owner（unknown/
+    flight 槽经门面共享，不另造一套）。main 侧 lineage-topic-edge 执行体：W1
+    外层事务内实读实际行/图终检（workspace/scope/语义比对冻结形状——排除时间
+    戳），从实际行合成合法变更后经既有 service 写面落笔（upsertEdge 单边守卫
+    自环/悬空/跨图/重复/成环/via/锚与普通写逐字同源）；换端只改被抓端锚并清
+    via（固定端从实际行保持）；同值 no_change 零写。逆向三形状
+    （edge-create/edge-remove/edge-update=规范时序载荷）经既有
+    lineage-history-unit 同体执行（嵌套 unit()=同一连接 savepoint——探针
+    graph-atomic-closure A 相实证外层单 COMMIT；指纹核对、归属图、最终图守卫、
+    恢复时戳单调、原 id/createdAt 精确恢复）。结算 forward/inverse 三槽同一规
+    范时序载荷（create={before:∅,after:原行}；remove={before:期望行,after:∅}；
+    update=全行前后），方向由 history-unit 走查决定；结算 forward 恒携带本方
+    向实际端态（echo 判读单源，node-move 同约定）。deps 两向=graph+实际
+    edge+有向 pair（换端含旧/新两对）+两侧节点+其绑定 paper（事务内事实图重
+    建）——W7a 永久删键仍按 deps 整项清除。renderer 回显按已验子型分派
+    （lineage-topic-edge-echo：create=服务器行在场/remove=按 id 缺席不选替代
+    物/update=after 行），沿用准入/epoch/定稿边界三道门；成功后定位对边族=只
+    结算不导航（边无既裁定位面，不发明新视觉反馈）。只停五个子型
+    editUnit(command) 的 B8 pushHistory（⑤线型色与行名仍走原路，绘制/换端载
+    荷中的 dashed/color 只随实际值保留）；接纳反馈不冒称落库成功（无成功
+    toast，失败写错误面）。
 
 ## 生命周期
 
