@@ -7,6 +7,7 @@
  */
 import type { RefObject } from 'react'
 import type { NoteDraftRestoreCtl } from './lineage-note-draft'
+import { runWithNoteWriteSource } from './lineage-note-draft-identity'
 import { useLineageStore } from './lineage.store'
 import { clampToContent, NOTE_H, NOTE_W } from './lineage-note-geom'
 import { showToast } from '../../shared/ui/toast-store'
@@ -31,7 +32,9 @@ export function useNoteDraftRestoreCtl(
     // 新建落位：内容区左上钳制（编辑器可视面内——缺省位非恢复位，N-06 语义
     // =内容进新建流程）
     const p = clampToContent(contentRef, { x: 60, y: 60 }, NOTE_W, NOTE_H)
-    useLineageStore.getState().addFloatingNote(p.x, p.y, text)
+    // [W9⑥] 恢复重放=显式来源语境：不隔离（原业务写经既有 B8 链发生——不借它
+    // 生成第二条 W1 用户记录；asNewNote 接管与提示原样保留）
+    runWithNoteWriteSource({ source: 'recovery-replay' }, () => useLineageStore.getState().addFloatingNote(p.x, p.y, text))
     const notes = useLineageStore.getState().floatingNotes
     if (notes.length === before) return false
     const created = notes[notes.length - 1]!

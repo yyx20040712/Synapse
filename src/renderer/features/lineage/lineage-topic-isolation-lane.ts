@@ -42,6 +42,9 @@ import {
   type TopicLineNamesOwnerGate
 } from './lineage-topic-line-names-intent'
 import { applyTopicLineNamesEcho } from './lineage-topic-line-names-echo'
+import { freezeTopicNoteIntent, type FrozenTopicNoteIntent, type TopicNoteGesture } from './lineage-topic-note-intent'
+import { runTopicNoteIntent, type TopicNoteOwnerGate } from './lineage-topic-note-run'
+import { applyTopicNoteEcho } from './lineage-topic-note-echo'
 import { admissionFor, applyTopicNodeEcho } from './lineage-topic-node-echo'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
 import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
@@ -65,6 +68,10 @@ export interface LineageTopicIsolationLane {
   edge(gesture: TopicEdgeGesture): boolean
   /** [W9⑤] 色行名整批正向入口（六行 after=手势值；before 在 freeze 按手势时会话冻结）。 */
   names(names: string[]): boolean
+  /** [W9⑥] 悬浮笔记三子型正向入口（建/改正文坐标/删——冻结→既有链位→owner 同
+   *  槽；接纳段在 intent 件 owner 检查后同步乐观投影+P2 动作引用认领；residual
+   *  内部收口写免 pageVisible）。 */
+  note(gesture: TopicNoteGesture): boolean
   history(direction: LineageHistoryDirection): Promise<boolean>
   /** [W8/S2] 键盘形：prepared 已按冻结顶构造（归属门已过）；unknownTopicCommand/flight 仍为原图唯一 owner。 */
   historyFromTop(prepared: PreparedTopicHistoryUnitReverse, epochAtFreeze: number): Promise<boolean>
@@ -83,6 +90,7 @@ type UnknownTopicCommand =
   | { kind: 'reverse'; key: string; prepared: PreparedTopicHistoryUnitReverse; epochAtFreeze?: number }
   | { kind: 'edge'; key: string; prepared: FrozenTopicEdgeIntent; epochAtFreeze?: number }
   | { kind: 'names'; key: string; prepared: FrozenTopicLineNamesIntent; epochAtFreeze?: number }
+  | { kind: 'note'; key: string; prepared: FrozenTopicNoteIntent; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -126,6 +134,24 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
     beginUnknown: (key, prepared, epochAtFreeze) => {
       if (unknownTopicCommand === null) {
         unknownTopicCommand = { kind: 'names', key, prepared, epochAtFreeze }
+        return true
+      }
+      return unknownTopicCommand.key === key
+    },
+    clearUnknown: () => { unknownTopicCommand = null },
+    setFlight: (key, running) => { topicCommandFlight = { key, running } },
+    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
+  }
+  // [W9⑥] 悬浮笔记 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位
+  const noteOwner: TopicNoteOwnerGate = {
+    blocked,
+    sameFlight,
+    currentFlight: () => topicCommandFlight?.running ?? null,
+    retainedPrepared: (key) =>
+      unknownTopicCommand?.kind === 'note' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
+    beginUnknown: (key, prepared, epochAtFreeze) => {
+      if (unknownTopicCommand === null) {
+        unknownTopicCommand = { kind: 'note', key, prepared, epochAtFreeze }
         return true
       }
       return unknownTopicCommand.key === key
@@ -215,12 +241,15 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
             return false
           }
           // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
-          // [W9④/⑤] 回显按已验子型分派：node-move 走既有判读，边族走类型化边回
+          // [W9④/⑤/⑥] 回显按已验子型分派：node-move 走既有判读，边族走类型化边回
           // 显（删除后不选替代物——edge/remove 端态缺席），色行名走本件整组六行
-          // 回显（无既裁定位面——色板关闭不为定位强行打开编辑器）。
+          // 回显（无既裁定位面——色板关闭不为定位强行打开编辑器），悬浮笔记走
+          // 类型化笔记回显（逆向 bumpRevision=权威外部变化；同族无既裁定位面——
+          // 只结算，不选代理不开编辑框）。
           const echoed = applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
             applyTopicEdgeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
-            applyTopicLineNamesEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
+            applyTopicLineNamesEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
+            applyTopicNoteEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true)
           // [W8/S4] 合法回显完成后的提交后定位（资格与可见性核验在 locate 件——
           // 仅当前可见同图/代际/epoch/节点仍匹配；只结算不导航的场景静默跳过）。
           if (echoed) notifyLineageHistorySettled(outcome.response, generation, epochAtFreeze)
@@ -260,6 +289,14 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       if (!topicHistoryIsolationActive()) return false
       if (!deps.pageVisible()) return false
       return runTopicLineNamesIntent({ deps, owner: namesOwner, intent: freezeTopicLineNamesIntent(names, get()) })
+    },
+
+    /** [W9⑥] 悬浮笔记三子型正向（手势原参→冻结→既有链位；接纳段在 intent 件
+     *  owner 检查后同步乐观投影+P2 认领）。离页=user 手势=拒绝（busy——草稿由
+     *  再水化保真）；residual 内部收口写免页门（quit/切工作区发生在页外）。 */
+    note(gesture: TopicNoteGesture): boolean {
+      if (!topicHistoryIsolationActive()) return false
+      return runTopicNoteIntent({ deps, owner: noteOwner, gesture, intent: freezeTopicNoteIntent(gesture, get()) })
     },
 
     move(node, x, y) {

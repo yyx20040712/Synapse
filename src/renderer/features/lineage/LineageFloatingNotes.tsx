@@ -45,6 +45,7 @@ import { useLineageViewStore } from './lineage-view.store'
 import { NOTE_GRIP_H, NOTE_H, NOTE_W } from './lineage-note-geom'
 import { useNoteDrag } from './use-note-drag'
 import { useNoteDraftBridge } from './lineage-note-draft'
+import { runWithNoteWriteSource } from './lineage-note-draft-identity'
 import { useNoteEditSession } from './use-note-edit-session'
 import { useNoteOpenPress } from './use-note-open-press'
 import { useNoteCreateMenu } from './use-note-create-menu'
@@ -215,7 +216,11 @@ export function LineageFloatingNotes(props: {
           onCreateAt={createNoteAt}
           onRemoveNote={(id) => {
             const store = useLineageStore.getState()
-            if (store.floatingNotes.some((f) => f.id === id)) store.removeFloatingNote(id)
+            if (store.floatingNotes.some((f) => f.id === id)) {
+              // [W9⑥] 菜单删除=用户删除来源语境（同按钮出口整组经隔离路由——不
+              // 因入口差异退回 B8）
+              runWithNoteWriteSource({ source: 'user' }, () => store.removeFloatingNote(id))
+            }
           }}
           onClose={() => setMenu(null)}
         />

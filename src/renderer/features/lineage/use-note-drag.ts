@@ -20,6 +20,7 @@ import type { Pt } from './routing/anchors'
 import { useLineageStore } from './lineage.store'
 import { lineageIoInFlight } from './lineage-session-model'
 import { clampToContent, NOTE_H, NOTE_W, toOwnPt } from './lineage-note-geom'
+import { runWithNoteWriteSource } from './lineage-note-draft-identity'
 import { startAutoScroll, type AutoScrollHandle } from './drag-autoscroll'
 
 interface DragState {
@@ -126,7 +127,8 @@ export function useNoteDrag(contentRef: RefObject<HTMLDivElement | null>): {
       if (d.live.x !== d.start.x || d.live.y !== d.start.y) {
         const store = useLineageStore.getState()
         if (store.floatingNotes.some((f) => f.id === d.id)) {
-          store.updateFloatingNote(d.id, { x: d.live.x, y: d.live.y })
+          // [W9⑥] 拖动落点=用户移动来源语境（隔离接纳段乐观投影）
+          runWithNoteWriteSource({ source: 'user' }, () => store.updateFloatingNote(d.id, { x: d.live.x, y: d.live.y }))
         }
       }
     }

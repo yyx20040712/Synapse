@@ -9,6 +9,7 @@ import type { TopicHistoryDomainAdapter, TopicHistoryDomainInput, TopicHistoryDo
 import type { Repos } from '../../db/repos'
 import { createLineageService } from '../lineage/lineage.service'
 import { executeLineageEdgeCommand } from './lineage-topic-edge'
+import { executeLineageFloatingNoteCommand } from './lineage-topic-floating-note'
 import { executeLineageStyleCommand } from './lineage-topic-style'
 
 export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspaceId(): string }): TopicHistoryDomainAdapter {
@@ -21,11 +22,14 @@ export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspace
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
       }
       if (selected.command !== 'node-move') {
-        // W9④/⑤：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
-        // 字段/未知命令由执行体 strict 拒绝）；⑤颜色/行名族驻 lineage-topic-style
-        // （同族分派不加新域）
+        // W9④/⑤/⑥：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
+        // 字段/未知命令由执行体 strict 拒绝）；⑤颜色/行名族驻 lineage-topic-style，
+        // ⑥悬浮笔记族驻 lineage-topic-floating-note（同族分派不加新域）
         if (selected.command === 'edge-style' || selected.command === 'line-type-names') {
           return executeLineageStyleCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
+        }
+        if (selected.command === 'floating-note-add' || selected.command === 'floating-note-edit' || selected.command === 'floating-note-remove') {
+          return executeLineageFloatingNoteCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
         }
         return executeLineageEdgeCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
       }

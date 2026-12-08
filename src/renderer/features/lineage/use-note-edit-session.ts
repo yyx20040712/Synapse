@@ -71,6 +71,7 @@ import { lineageIoInFlight } from './lineage-session-model'
 import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { recoveryBlocked } from './recoveryScheduler'
 import { setNoteDraftSnapshot } from './lineage-note-draft'
+import { runWithNoteWriteSource } from './lineage-note-draft-identity'
 import { clampToContent, NOTE_H, NOTE_W } from './lineage-note-geom'
 import { useNoteCreateFocus, type NoteCreateFocusCtl } from './use-note-create-focus'
 
@@ -160,7 +161,9 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     commitActiveEdit()
     const before = useLineageStore.getState().floatingNotes.length
     const p = clampToContent(contentRef, ownPt, NOTE_W, NOTE_H)
-    useLineageStore.getState().addFloatingNote(p.x, p.y, '', createFocus.acceptCreation)
+    // [W9⑥] 菜单创建=用户创建来源语境（隔离接纳段乐观投影——after.length 据此判
+    // 接纳；恢复重放的 createNewNote 不经此处）
+    runWithNoteWriteSource({ source: 'user' }, () => useLineageStore.getState().addFloatingNote(p.x, p.y, '', createFocus.acceptCreation))
     const after = useLineageStore.getState().floatingNotes
     if (after.length === before) return
     const created = after[after.length - 1]!
@@ -214,13 +217,20 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     const n = store.floatingNotes.find((f) => f.id === id)
     if (n === undefined) return false
     const revision = store.editRevision
-    if (value === '') {
-      store.removeFloatingNote(id)
-    } else if (value !== n.content) {
-      store.updateFloatingNote(id, { content: value })
-    } else {
-      return false // 内容未变不提交（零写单元）
-    }
+    let written = false
+    // [W9⑥] 编辑会话提交=用户编辑来源语境（closeEdit/idle 提交共用；隔离接纳段
+    // 同步乐观投影——editRevision 随接纳前进，不以回执回填修订而谎报未接纳丢稿）
+    runWithNoteWriteSource({ source: 'user' }, () => {
+      if (value === '') {
+        store.removeFloatingNote(id)
+      } else if (value !== n.content) {
+        store.updateFloatingNote(id, { content: value })
+      } else {
+        return // 内容未变不提交（零写单元）
+      }
+      written = true
+    })
+    if (!written) return false
     return useLineageStore.getState().editRevision !== revision
   }
 

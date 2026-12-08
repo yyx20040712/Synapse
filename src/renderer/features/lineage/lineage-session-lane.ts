@@ -295,7 +295,17 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       return topicIsolation.names(names)
     }
   })
-  const noteOps = createNoteOps({ get, editUnit, enqueue: wq.enqueue })
+  // [W9⑥] 悬浮笔记三子型隔离路由（闸拒绝=false——不尝试 B8 兜底；undefined=
+  // 隔离未装配或来源语境未接（recovery-replay/无语境）落回既有 B8 路径；闸面同
+  // editUnit：settle 域（残稿内部收口写）免用户闸——链内串行已保证同会话不并发；
+  // 冻结在 intent 件完成，owner 槽=lane 既有 per-graph 单槽）
+  const noteOps = createNoteOps({ get, editUnit, enqueue: wq.enqueue,
+    isolatedNote(gesture) {
+      if (!topicHistoryIsolationActive()) return undefined
+      if (!settling && (get().flushing || deps.dragPending() || frozen())) return false
+      return topicIsolation.note(gesture)
+    }
+  })
   const history = createHistoryUnit({
     set: hostSet<Parameters<Parameters<typeof createHistoryUnit>[0]['set']>[0]>,
     get,

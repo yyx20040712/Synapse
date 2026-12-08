@@ -71,6 +71,8 @@ const store = (): LineageStoreApi => {
 }
 import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { notifyRecoveryDraftChange, recoveryBlocked } from './recoveryScheduler'
+import { captureNoteDraftIdentity, currentNoteWriteSource } from './lineage-note-draft-identity'
+import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import type { LineageRecoveryPayload, NoteDraftSnapshot } from '@shared/recovery/schemas'
 
 /**
@@ -191,6 +193,19 @@ export function setNoteDraftSnapshot(snap: NoteDraftSnapshot | null): void {
   const current = draft?.kind === 'open' ? draft.snap : null
   if (current !== null && snap !== null && current.noteId === snap.noteId && current.text === snap.text) return // 等值置位零触发
   setDraftState(snap === null ? null : { kind: 'open', snap })
+  // [W9⑥] 运行时草稿身份随快照同生共死（真实编辑落快照即捕获来源/图代/结构代
+  // ——残稿交接据此按原意图结算；快照给恢复层仍投影原 schema，身份不入恢复载荷；
+  // 跨代相同 id/text 不共用身份）。store 未装配（部分夹具直写快照）=身份缺席，
+  // 残稿交接退回既有 B8（不借 owner 现值伪造原代身份）
+  if (snap !== null) {
+    const s = storeApi?.getState()
+    captureNoteDraftIdentity(s === undefined ? null : {
+      workspaceId: currentReaderHistoryWorkspaceId(), folderId: s.folderId, sessionGeneration: s.sessionGeneration,
+      epoch: s.invalidationEpoch, noteId: snap.noteId, revision: s.editRevision, source: currentNoteWriteSource()?.source ?? 'user'
+    })
+  } else {
+    captureNoteDraftIdentity(null)
+  }
   if (current === null && snap === null) return // 快照值未变（无草稿→无草稿；或仅清掉兼容入口的在场标记）：不走变更沿
   notifyRecoveryDraftChange() // 变更沿（置/清皆触发——[回炉 R1] 既有：清快照后副本收敛为无草稿）
   if (snap !== null) draftChangeSink?.() // [回炉 W-B2·D-3] 草稿内容变更沿：活动会话重排 idle timer

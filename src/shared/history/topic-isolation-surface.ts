@@ -13,6 +13,11 @@ import {
   lineageEdgeViaSchema
 } from './lineage-edge-contract'
 import { lineageEdgeStyleSchema, lineTypeNamesIntentSchema } from './lineage-style-contract'
+import {
+  floatingNoteAddSchema,
+  floatingNoteEditSchema,
+  floatingNoteRemoveSchema
+} from './lineage-floating-note-contract'
 import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import {
   readerAnnotationCreateDraftSchema,
@@ -74,7 +79,10 @@ const lineageGraphForwardMember = <F extends z.ZodTypeAny>(
     | 'edge-reconnect'
     | 'edge-delete'
     | 'edge-style'
-    | 'line-type-names',
+    | 'line-type-names'
+    | 'floating-note-add'
+    | 'floating-note-edit'
+    | 'floating-note-remove',
   forward: F
 ) =>
   z.object({
@@ -166,6 +174,13 @@ export const topicHistoryRequestSchema = z.union([
   // lineage-style-contract）。来源实例=图会话身份（同④口径）。
   lineageGraphForwardMember('edge-style', lineageEdgeStyleSchema),
   lineageGraphForwardMember('line-type-names', lineTypeNamesIntentSchema),
+  // W9⑥：悬浮笔记三子型（建/改正文坐标/删——A2 批准 strict 成员；载荷单源在
+  // lineage-floating-note-contract：add 无 expected=期望缺席（UUID 意图捕获一
+  // 次），edit/remove expected=冻结业务形状（去时间戳）。来源实例=图会话身份
+  // （同④口径）；pending 逆side=main 结算面从实际行重建。
+  lineageGraphForwardMember('floating-note-add', floatingNoteAddSchema),
+  lineageGraphForwardMember('floating-note-edit', floatingNoteEditSchema),
+  lineageGraphForwardMember('floating-note-remove', floatingNoteRemoveSchema),
   z
     .object({
       requestId: z.number().int().min(1),

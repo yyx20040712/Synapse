@@ -20,7 +20,17 @@ export const api = makeApiStub({
     graph: vi.fn(),
     patchNode: vi.fn(),
     upsertEdge: vi.fn(async () => ({ ok: true as const, data: { id: 'x', fromNode: 'x', toNode: 'x', label: '', dashed: false, color: '#c07a2a', createdAt: '', updatedAt: '' } })),
-    removeEdge: vi.fn(async () => ({ ok: true as const, data: { deleted: 1 } }))
+    removeEdge: vi.fn(async () => ({ ok: true as const, data: { deleted: 1 } })),
+    // [W9⑥] 悬浮笔记 B8 落库口（恢复重放等常规链的 DB 真写——stub 落 repos）
+    upsertFloatingNote: vi.fn(async (input: { id?: string; folderId: string; x: number; y: number; content: string }) => {
+      await Promise.resolve()
+      const row = repos.floatingNotes.upsert(input)
+      return { ok: true as const, data: row }
+    }),
+    removeFloatingNote: vi.fn(async (req: { id: string }) => {
+      await Promise.resolve()
+      return { ok: true as const, data: { deleted: repos.floatingNotes.remove(req.id) } }
+    })
   }
 })
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -40,7 +50,7 @@ import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
-import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
+import type { FloatingNote, LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
 export const FOLDER = 'folder-edge'
@@ -117,6 +127,13 @@ export function teardownEdgeScope(): void {
 }
 
 export const dbEdge = (id: string): LineageEdge | null => repos.lineageHistory.getEdge(id)
+/** [W9⑥] 悬浮笔记行实读（history repo 同读口——W1 单元结算面同源） */
+export const dbNote = (id: string): FloatingNote | null => repos.lineageHistory.getFloatingNote(id)
+export const dbNoteRows = (): FloatingNote[] => repos.floatingNotes.listAll()
+/** [W9⑥] 笔记行种子（直写 repo——读图投影经 show() 再水化） */
+export function seedNote(id: string, content: string, x = 30, y = 40, folderId = FOLDER): void {
+  repos.floatingNotes.upsert({ id, folderId, x, y, content })
+}
 /** [W9⑤] 色行名 meta 行实读（键=lineTypeNamesKey(folderId) 同字面量） */
 export const dbNamesMeta = (folderId: string): string[] | null => {
   const row = db.prepare('SELECT value FROM lineage_graph_meta WHERE key = ?').get(`lineTypeNames:${folderId}`) as { value: string } | undefined
@@ -128,6 +145,7 @@ export const entryData = (folderId: string): LineageSession =>
 export const snap = (): ReturnType<typeof coordinator.getSnapshot> => coordinator.getSnapshot(generation)
 export const requestIds = (): number[] => submitCalls.map((c) => c.requestId)
 export const storeEdges = (): LineageEdge[] => useLineageStore.getState().edges
+export const storeNotes = (): FloatingNote[] => useLineageStore.getState().floatingNotes
 export const storeLineTypeNames = (): string[] => useLineageStore.getState().lineTypeNames
 export const undoStackDepth = (): number => useLineageStore.getState().undoStack.length
 export const holdMain = (): void => { holdSubmit = true }
@@ -143,6 +161,7 @@ export function show(): void {
   const edges = repos.lineage.listGraph().edges
   useLineageStore.setState({
     nodes: nodes.map((n) => structuredClone(n)) as LineageNode[], edges: edges.map((e) => structuredClone(e)),
+    floatingNotes: repos.floatingNotes.listByFolder(FOLDER).map((n) => structuredClone(n)),
     folderId: FOLDER, status: 'ready', queue: [], undoStack: [], redoStack: [], saveStatus: 'clean',
     lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null, unfinalized: false,
     editRevision: 0, needsReload: false, restoredAwaitingCommand: false,
@@ -150,11 +169,13 @@ export function show(): void {
   })
 }
 
-/** [W9⑤] 第二夹（迟到旧夹回执/换图拒绝面的他图）：激活并植入空图 ready 会话。 */
+/** [W9⑤] 第二夹（迟到旧夹回执/换图拒绝面的他图）：激活并植入空图 ready 会话。
+ *  [W9⑥] floatingNotes 投影同步植入（本夹笔记种子读面）。 */
 export function showOther(): void {
   lineageRegistry.activate(FOLDER_B)
   useLineageStore.setState({
-    nodes: [], edges: [], folderId: FOLDER_B, status: 'ready', queue: [], undoStack: [], redoStack: [],
+    nodes: [], edges: [], floatingNotes: repos.floatingNotes.listByFolder(FOLDER_B).map((n) => structuredClone(n)),
+    folderId: FOLDER_B, status: 'ready', queue: [], undoStack: [], redoStack: [],
     saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null,
     unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false,
     lineTypeNames: repos.lineage.getLineTypeNames(FOLDER_B)

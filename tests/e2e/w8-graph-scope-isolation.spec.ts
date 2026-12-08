@@ -11,15 +11,20 @@
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
-import { switchLineageGraph } from './e2e-env'
+import { switchLineageGraph, liveDbScript } from './e2e-env'
 import {
-  highlightOnce, moveNodeViaHook, nodeRows, seedGraph, seedPaperPdf, setupStage, topicSnapshot,
+  highlightOnce, moveNodeViaHook, nodeRows, scalarQuery, seedGraph, seedPaperPdf, setupStage, topicSnapshot,
   submitForwardMoveProbe, submitUndoProbe
 } from './helpers/w8-history-fixture'
 // [W8 返工 r1 非阻断收口] 错图键的独立证据面：完整单元比对＋低号无登记终态（见该件头注）。
 import { fullSnapshot, lowNumberUnregistered } from './helpers/w8-topic-bridge-audit'
 
 const PAPER_A = 'w8-scope-paper-a'
+/** W9⑥：原图 floating_notes 行实读（活库子进程单源 liveDbScript；按正文查） */
+async function noteRows(userData: string, content: string): Promise<Array<{ id: string; content: string }>> {
+  return await liveDbScript(userData, 'all', 'SELECT id, content FROM floating_notes WHERE content = ?', [content]) as Array<{ id: string; content: string }>
+}
+
 const PAPER_B = 'w8-scope-paper-b'
 const TITLE_A = 'W8 甲卡'
 const TITLE_B = 'W8 乙卡'
@@ -267,6 +272,62 @@ test('W8 场景4 对称 redo 侧：测试桥先撤 B 至 future 首，真实键�
     await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_A })).toBeVisible()
     await expect(win.locator('.tl-card.sel')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+// [W9⑥] 悬浮笔记（建/改正文/删）入隔离链：真实右键菜单创建→定案文本 blur 提交
+// →原图 SQLite 行；W8 键盘撤/重各行同步（undo 撤 edit 正文回空→再撤删行，redo
+// 对称恢复）；菜单删除=remove 单元且 undo 恢复同 id。真实笔记文字断言（非几何
+// 全绿）；1024×768 下右键点内容区右下空白避卡。
+test('W9⑥ 悬浮笔记：创建/编辑入链、键盘撤重与原图 SQLite 行同步、菜单删除往返', async () => {
+  guardHistoryCase()
+  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, false) })
+  try {
+    await gotoLineage(win)
+    await switchLineageGraph(win, FOLDER_A, GRAPH_A)
+    await win.getByTestId('lineage-mode-edit').click()
+    const NOTE_TEXT = 'W9 悬浮笔记实字'
+    const content = win.locator('.tl-content')
+    const cb = await content.boundingBox()
+    if (cb === null) throw new Error('内容层不可见')
+    await content.click({ button: 'right', position: { x: cb.width - 60, y: cb.height - 60 } })
+    await win.getByTestId('note-anchor-menu').getByRole('menuitem', { name: '新建悬浮笔记' }).click()
+    await win.locator('.tl-note-input').fill(NOTE_TEXT)
+    await content.click({ position: { x: 40, y: 40 } }) // blur 收口（定案值提交）
+    await expect(win.locator('.tl-note-text').filter({ hasText: NOTE_TEXT })).toBeVisible({ timeout: 10_000 })
+    await expect.poll(async () => (await noteRows(userData, NOTE_TEXT)).length, { timeout: 10_000 }).toBe(1)
+    const rowId = (await noteRows(userData, NOTE_TEXT))[0]!.id
+    // 双单元：空正文实体（add）+正文定案（edit）；undo 先撤 edit 再撤 add
+    expect((await topicSnapshot(win)).past.slice(-2).map((u) => u.command))
+      .toEqual(['floating-note-add', 'floating-note-edit'])
+    await win.keyboard.press('Control+z')
+    await expect.poll(async () => (await noteRows(userData, NOTE_TEXT)).length, { timeout: 10_000 }).toBe(0)
+    expect((await topicSnapshot(win)).future).toHaveLength(1)
+    await win.keyboard.press('Control+z')
+    await expect.poll(async () => (await scalarQuery(userData, 'SELECT COUNT(*) AS c FROM floating_notes', [])).valueOf(), { timeout: 10_000 }).toBe(0)
+    await expect(win.locator('.tl-note')).toHaveCount(0)
+    // redo 对称：先 add（空行回位）再 edit（实字回位），行 id 不变
+    await win.keyboard.press('Control+y')
+    await expect.poll(async () => (await scalarQuery(userData, 'SELECT COUNT(*) AS c FROM floating_notes', [])).valueOf(), { timeout: 10_000 }).toBe(1)
+    await expect(win.locator('.tl-note')).toHaveCount(1)
+    await win.keyboard.press('Control+y')
+    await expect.poll(async () => (await noteRows(userData, NOTE_TEXT)).length, { timeout: 10_000 }).toBe(1)
+    expect((await noteRows(userData, NOTE_TEXT))[0]!.id).toBe(rowId) // 恢复同 graph note id
+    await expect(win.locator('.tl-note-text').filter({ hasText: NOTE_TEXT })).toBeVisible()
+    // 菜单删除=remove 单元；undo 恢复同 id
+    const note = win.locator('.tl-note').first()
+    await note.scrollIntoViewIfNeeded()
+    await note.click({ button: 'right' })
+    await win.getByTestId('note-anchor-menu').getByRole('menuitem', { name: '删除笔记' }).click()
+    await expect.poll(async () => (await scalarQuery(userData, 'SELECT COUNT(*) AS c FROM floating_notes', [])).valueOf(), { timeout: 10_000 }).toBe(0)
+    await expect(win.locator('.tl-note')).toHaveCount(0)
+    expect((await topicSnapshot(win)).past.at(-1)).toMatchObject({ command: 'floating-note-remove', scopeId: [FOLDER_A] })
+    await win.keyboard.press('Control+z')
+    await expect.poll(async () => (await noteRows(userData, NOTE_TEXT)).length, { timeout: 10_000 }).toBe(1)
+    expect((await noteRows(userData, NOTE_TEXT))[0]!.id).toBe(rowId)
+    await expect(win.locator('.tl-note-text').filter({ hasText: NOTE_TEXT })).toBeVisible()
   } finally {
     await app.close()
   }

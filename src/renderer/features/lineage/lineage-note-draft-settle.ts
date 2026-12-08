@@ -27,6 +27,7 @@
  */
 import { lineageRegistry as registry } from './lineage-session-registry'
 import { noteDraftSnapshot, setNoteDraftSnapshot } from './lineage-note-draft'
+import { noteDraftIdentity, runWithNoteWriteSource } from './lineage-note-draft-identity'
 import { recoveryBlocked } from './recoveryScheduler'
 
 export async function settleNoteDraftResidual(): Promise<boolean> {
@@ -41,10 +42,25 @@ export async function settleNoteDraftResidual(): Promise<boolean> {
   const note = owner.data.floatingNotes.find((n) => n.id === snap.noteId)
   if (note === undefined) return false
   const { noteId, text } = snap
+  // [W9⑥] 残稿交接按**捕获时**原意图身份结算（至多一次）：身份缺席（store 未装
+  // 配/跨代——跨代相同 id/text 不共用身份）或来源为恢复重放（原业务写经既有 B8
+  // 链发生，不生成第二条用户记录/旧代定位）→落回既有 B8 交接路径
+  const identity = noteDraftIdentity()
+  const viaIsolation = identity !== null && identity.noteId === noteId && identity.source === 'user'
   setNoteDraftSnapshot(null) // 交接：快照同步清，正文由下面的写链接管
   if (note.content === text) return true
   const lane = owner.lane
-  const applied = await lane.settleEdit(() => lane.noteOps.updateFloatingNote(noteId, { content: text }))
+  const applied = await lane.settleEdit(() => {
+    // [W9⑥] 'residual' 语境在闭包执行期同步包裹（语境不跨 await）：隔离路由以
+    // 原会话代/结构代冻结——owner 会话已换代或结构代已推进时交接抛错（下方快照
+    // 回驻，不覆盖较新草稿、不借新图同 id 写）
+    runWithNoteWriteSource(
+      viaIsolation && identity !== null
+        ? { source: 'residual', sessionGeneration: identity.sessionGeneration, epochAtCapture: identity.epoch, workspaceId: identity.workspaceId }
+        : { source: 'residual' },
+      () => lane.noteOps.updateFloatingNote(noteId, { content: text })
+    )
+  })
   if (!applied) {
     // 未能成单元（图在交接与入链之间变了）：快照放回，仍按未落库呈现（其间若已有新草稿则不覆盖）
     if (noteDraftSnapshot() === null) setNoteDraftSnapshot(snap)
