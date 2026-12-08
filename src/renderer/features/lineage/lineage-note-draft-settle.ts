@@ -10,7 +10,10 @@
  *   · 恢复冻结期不落库（R5：冻结期提交拒绝——副本承载恢复）；
  *   · 笔记已不在任何会话：正文无从落回原笔记，留给再水化（「原笔记已不存在，将作为新笔记」
  *     ——确认建立才消费）。
- * - 所属会话：先查活动会话，再查其余在册会话（切 folder 后的残留可能属非活动会话）。
+ * - 所属会话：[W9⑥-B1 返工] 身份在（source=user）时按**完整捕获身份**唯一锁定
+ *   原 owner（workspace/folderId/sessionGeneration/epoch 全等且原笔记仍在场）；
+ *   失配=保快照零写（不落 B8、不改选活动图/他图/新代的同 id 笔记）。身份缺席或
+ *   来源为恢复重放=既有选择（先活动会话、再其余在册会话按 noteId 找）落回 B8。
  * - 写法：lane.settleEdit(() => noteOps.updateFloatingNote(noteId, { content: text }))——与编辑器
  *   的 closeEdit 提交走同一 recorder（历史项+队列写），只是不经用户编辑闸（同会话 saving 锁、
  *   quit/recovery/conflict 冻结——它是收口写，不是新用户输入）；串行于该会话写链。入链后
@@ -25,47 +28,78 @@
  * ── 架构层 ── 纯编排件：registry 与注册族读取；被 lineage.store（切 folder）、quit-flush、
  * workspace-switch、recovery-host-ports 调用，不被它们的上游 import（零环）。
  */
-import { lineageRegistry as registry } from './lineage-session-registry'
+import { lineageRegistry as registry, type SessionEntry } from './lineage-session-registry'
 import { noteDraftSnapshot, setNoteDraftSnapshot } from './lineage-note-draft'
 import { noteDraftIdentity, runWithNoteWriteSource } from './lineage-note-draft-identity'
+import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import { recoveryBlocked } from './recoveryScheduler'
 
-export async function settleNoteDraftResidual(): Promise<boolean> {
-  const snap = noteDraftSnapshot()
-  if (snap === null || recoveryBlocked()) return false
-  const active = registry.entry(registry.activeFolder())
-  const owner =
-    active !== undefined && active.data.floatingNotes.some((n) => n.id === snap.noteId)
-      ? active
-      : registry.sessions().find((e) => e.data.floatingNotes.some((n) => n.id === snap.noteId))
-  if (owner === undefined || !registry.isAlive(owner)) return false
-  const note = owner.data.floatingNotes.find((n) => n.id === snap.noteId)
-  if (note === undefined) return false
-  const { noteId, text } = snap
-  // [W9⑥] 残稿交接按**捕获时**原意图身份结算（至多一次）：身份缺席（store 未装
-  // 配/跨代——跨代相同 id/text 不共用身份）或来源为恢复重放（原业务写经既有 B8
-  // 链发生，不生成第二条用户记录/旧代定位）→落回既有 B8 交接路径
-  const identity = noteDraftIdentity()
-  const viaIsolation = identity !== null && identity.noteId === noteId && identity.source === 'user'
+/** 交接主体（身份命中走原会话隔离结算；legacy=B8 交接）：清快照→settleEdit→失败回驻 */
+async function handoff(
+  owner: SessionEntry,
+  note: { id: string; content: string },
+  text: string,
+  captured: { sessionGeneration: number; epoch: number; workspaceId: string; folderId: string } | null
+): Promise<boolean> {
+  const { id: noteId } = note
   setNoteDraftSnapshot(null) // 交接：快照同步清，正文由下面的写链接管
   if (note.content === text) return true
   const lane = owner.lane
   const applied = await lane.settleEdit(() => {
     // [W9⑥] 'residual' 语境在闭包执行期同步包裹（语境不跨 await）：隔离路由以
-    // 原会话代/结构代冻结——owner 会话已换代或结构代已推进时交接抛错（下方快照
-    // 回驻，不覆盖较新草稿、不借新图同 id 写）
+    // 原会话代/结构代/原图域冻结——owner 会话已换代或结构代已推进时交接抛错
+    // （下方快照回驻，不覆盖较新草稿、不借新图同 id 写）
     runWithNoteWriteSource(
-      viaIsolation && identity !== null
-        ? { source: 'residual', sessionGeneration: identity.sessionGeneration, epochAtCapture: identity.epoch, workspaceId: identity.workspaceId }
+      captured !== null
+        ? { source: 'residual', sessionGeneration: captured.sessionGeneration, epochAtCapture: captured.epoch, workspaceId: captured.workspaceId, folderId: captured.folderId }
         : { source: 'residual' },
       () => lane.noteOps.updateFloatingNote(noteId, { content: text })
     )
   })
   if (!applied) {
     // 未能成单元（图在交接与入链之间变了）：快照放回，仍按未落库呈现（其间若已有新草稿则不覆盖）
-    if (noteDraftSnapshot() === null) setNoteDraftSnapshot(snap)
+    if (noteDraftSnapshot() === null) setNoteDraftSnapshot({ noteId, text })
     return false
   }
   await lane.save()
   return true
+}
+
+export async function settleNoteDraftResidual(): Promise<boolean> {
+  const snap = noteDraftSnapshot()
+  if (snap === null || recoveryBlocked()) return false
+  const identity = noteDraftIdentity()
+  // [W9⑥-B1 返工] 残稿 owner 按**完整捕获身份**选择：身份在（source=user）时唯一
+  // 候选=workspace+folderId+sessionGeneration+epoch 全等且仍在册未换代的原会话，
+  // 且原笔记仍在该会话。失配（原会话已 replace 换代、结构代已推进、workspace 已
+  // 切、或原笔记已不在——含他图/新代恰有同 id 笔记）→保快照零写直接返回：不落
+  // B8、不改选活动图/其他会话/新代的同 id 笔记（跨代相同 id 不共用身份——
+  // ADR-0034 决策 17；原 owner 唯一，找不到=留给再水化按「原笔记已不存在」裁决）
+  if (identity !== null && identity.source === 'user' && identity.noteId === snap.noteId) {
+    const entry =
+      identity.workspaceId === currentReaderHistoryWorkspaceId()
+        ? registry.entry(identity.folderId)
+        : undefined
+    const matched =
+      entry !== undefined &&
+      registry.isAlive(entry) &&
+      entry.data.sessionGeneration === identity.sessionGeneration &&
+      entry.data.invalidationEpoch === identity.epoch &&
+      entry.data.floatingNotes.some((n) => n.id === snap.noteId)
+    if (!matched) return false
+    // 身份命中：owner 锁定为原会话——不落入下方「活动优先」通用选择（活动图
+    // 恰有同 id 笔记时不得改选）
+    const note = entry!.data.floatingNotes.find((n) => n.id === snap.noteId)!
+    const { text } = snap
+    return await handoff(entry!, note, text, identity)
+  }
+  const active = registry.entry(registry.activeFolder())
+  const owner: SessionEntry | undefined =
+    active !== undefined && active.data.floatingNotes.some((n) => n.id === snap.noteId)
+      ? active
+      : registry.sessions().find((e) => e.data.floatingNotes.some((n) => n.id === snap.noteId))
+  if (owner === undefined || !registry.isAlive(owner)) return false
+  const note = owner.data.floatingNotes.find((n) => n.id === snap.noteId)
+  if (note === undefined) return false
+  return await handoff(owner, note, snap.text, null)
 }

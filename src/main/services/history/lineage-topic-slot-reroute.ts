@@ -78,10 +78,12 @@ function executeForward(deps: LineageEdgeExecutorDeps, selected: TopicHistoryUni
       members.some((n) => !expectedSlot.has(n.id) || (n.slot ?? null) !== expectedSlot.get(n.id))) return CONFLICT
   if (!members.some((n) => n.id === payload.nodeId)) return CONFLICT // 被拖卡须在帧内（schema 已拒——防御再核）
   const frameIds = new Set(members.map((n) => n.id))
-  // ② 变化帧 manual via 边：集合与每行（两端完整值——冻结业务形状比对）
+  // ② 变化帧 manual via 边：集合与每行（两端完整值——冻结业务形状比对）。
+  // [W9 返工 W1] 同时核载荷原数组长度（schema 唯一性之外的防御纵深——长度核对
+  // 与 deltas 生成同源同数组，重复 id 载荷在 Map.size 面不再可能穿透）
   const viaEdges = graph.edges.filter((e) => hasVia(e) && (frameIds.has(e.fromNode) || frameIds.has(e.toNode)))
   const expectedEdge = new Map<string, LineageEdgeState>(payload.expectedViaEdges.map((e) => [e.id, e]))
-  if (viaEdges.length !== expectedEdge.size ||
+  if (viaEdges.length !== expectedEdge.size || viaEdges.length !== payload.expectedViaEdges.length ||
       viaEdges.some((e) => !lineageEdgeStateMatches(e, expectedEdge.get(e.id)!))) return CONFLICT
   // ③ 有效 delta：slot 按新序（同值不写）；via 全帧清除——载荷序输出（确定性结算形）
   const byId = new Map(members.map((n) => [n.id, n]))

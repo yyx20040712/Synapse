@@ -45,9 +45,14 @@ export interface FrozenTopicNoteIntent {
 
 export function freezeTopicNoteIntent(gesture: TopicNoteGesture, session: LineageSession): FrozenTopicNoteIntent {
   const ctx: NoteWriteSourceContext | null = currentNoteWriteSource()
-  const folderId = gesture.command === 'add' ? session.folderId : gesture.row.folderId
   // residual 交接=原编辑会话身份（语境捕获）；user=本会话现值。图代/结构代已
   // 变化由准入与 epoch 拦截拒绝——不借新图同 id 写（跨代相同 id/text 不共用身份）
+  // [W9⑥-B1 返工] folderId 对 residual 取语境捕获的原图域（不取 gesture.row.folderId
+  // 现值——跨图/换代同 id 时该行属于他图/新代，不是捕获时的原 owner 图域）
+  const folderId =
+    gesture.command === 'add'
+      ? session.folderId
+      : ctx?.source === 'residual' && ctx.folderId !== undefined ? ctx.folderId : gesture.row.folderId
   const generation = ctx?.source === 'residual' && ctx.sessionGeneration !== undefined ? ctx.sessionGeneration : session.sessionGeneration
   const epochAtFreeze = ctx?.source === 'residual' && ctx.epochAtCapture !== undefined ? ctx.epochAtCapture : session.invalidationEpoch
   const workspaceId = ctx?.source === 'residual' && ctx.workspaceId !== undefined ? ctx.workspaceId : currentReaderHistoryWorkspaceId()

@@ -30,6 +30,9 @@ export interface NoteWriteSourceContext {
   epochAtCapture?: number
   /** 捕获时工作区（residual 比对——已切工作区不代旧工作区发写） */
   workspaceId?: string
+  /** [W9⑥-B1 返工] 捕获时图域（residual 冻结 folderId 的来源——不取执行时
+   *  gesture.row.folderId 现值：跨图/换代同 id 时行属于他图/新代，不是原 owner） */
+  folderId?: string
 }
 
 let current: NoteWriteSourceContext | null = null

@@ -16,10 +16,11 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  setupEdgeScope, teardownEdgeScope, dbEdge, dbNamesMeta, entryData, snap, requestIds, storeEdges,
+  api, setupEdgeScope, teardownEdgeScope, dbEdge, dbNamesMeta, dbNoteRows, entryData, snap, requestIds, storeEdges,
   undoStackDepth, holdMain, releaseMain, forwardSubmits, reverseSubmits, runKeyboard, show, showOther,
   FOLDER, FOLDER_B, storeLineTypeNames
 } from './w9-edge-scope-fixture'
+import { ApiClientError } from '../../../src/renderer/api/client'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { LineageEditTools } from '../../../src/renderer/features/lineage/LineageEditTools'
@@ -192,4 +193,22 @@ it('迟到旧夹回执：切图后释放——新活动夹字节不动；原夹�
   expect(await runKeyboard('undo')).toBe(false) // 换图后 W8 键盘对本图顶=归属拒绝零写
   expect(storeLineTypeNames()).toEqual(before)
   expect(snap().future).toHaveLength(0)
+})
+
+it('B2 扩面：drain ok 但前序 CONFLICT 丢弃（conflictTouched/needsReload）未和解零提交（line-type-names）', async () => {
+  // 前序 B8 写（无语境笔记动作=既有暂存链）在执行体 drain 内被 CONFLICT 拒绝丢弃
+  // →drain 返回 ok:true+conflictTouched:true，needsReload 置位——排空不放行
+  api.lineage.upsertFloatingNote.mockRejectedValueOnce(new ApiClientError('CONFLICT', '条件写冲突', 'conditional-write-conflict'))
+  useLineageStore.getState().addFloatingNote(10, 10, '冲突牺牲品') // 无语境=B8 入暂存
+  expect(useLineageStore.getState().queue).toHaveLength(1)
+  const input = await openRename(LINE_TYPE_COLORS[0]!)
+  await act(async () => setInput(input, '扩面行名'))
+  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+  await save() // 串行于行名执行体链任务之后——终态判据
+  expect(forwardSubmits()).toHaveLength(0) // 未和解零提交（红：现状直接 submit line-type-names）
+  expect(snap()).toMatchObject({ version: 0, past: [] }) // 零移栈
+  expect(useLineageStore.getState().needsReload).toBe(true) // 待重读位未被吞
+  expect(useLineageStore.getState().lastWriteError).not.toBeNull() // 明确拒绝面
+  expect(dbNamesMeta(FOLDER)).toBeNull() // meta 行零写（整组六行未落）
+  expect(dbNoteRows().some((n) => n.content === '冲突牺牲品')).toBe(false) // 牺牲品零 B8 落库（CONFLICT 拒绝未成行）
 })

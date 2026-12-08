@@ -227,6 +227,7 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
     pageVisible: deps.pageVisible,
     chainTask,
     drain: () => wq.drain(),
+    reconcile: () => runReconcile('save'), // [W9 返工 B2] 复合执行体链尾和解=flush 尾同一端口
     settleIoPhase
   })
   const recorder = createSessionRecorder({ get, set: hostSet<Parameters<SessionRecorderDeps['set']>[0]> })

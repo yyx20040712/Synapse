@@ -21,8 +21,9 @@ import {
   api, setupEdgeScope, teardownEdgeScope, dbNode, dbEdge, storeNodes, storeEdges,
   seedFramePaper, seedFrameNode, seedEdge, seedViaEdge, bypassSql, snap, requestIds,
   forwardSubmits, reverseSubmits, undoStackDepth, holdMain, releaseMain, runKeyboard,
-  show
+  show, graphPayload
 } from './w9-edge-scope-fixture'
+import { ApiClientError } from '../../../src/renderer/api/client'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import type { LineageNode } from '../../../src/shared/models/lineage'
@@ -149,4 +150,36 @@ it('移夹/永久删 paper→相应过期命令拒绝：不复活不造行；pap
   expect(dbNode('n-a')).not.toBeNull() // 首窗零删除写不变
   expect(dbEdge('e-surv')).toBeNull() // FK 级联随 n-c 撤走（预置面——非命令写）
   expect(snap().past).toEqual([])
+})
+
+it('B2 冲突待重读门：drain ok 但前序 CONFLICT 丢弃（conflictTouched/needsReload）未和解零提交零移栈', async () => {
+  // 前序 B8 写（无语境笔记动作=既有暂存链）在执行体 drain 内被 CONFLICT 拒绝丢弃
+  // →drain 返回 ok:true+conflictTouched:true，needsReload 置位——排空不放行
+  api.lineage.upsertFloatingNote.mockRejectedValueOnce(new ApiClientError('CONFLICT', '条件写冲突', 'conditional-write-conflict'))
+  useLineageStore.getState().addFloatingNote(10, 10, '冲突牺牲品') // 无语境=B8 入暂存
+  expect(useLineageStore.getState().queue).toHaveLength(1)
+  useLineageStore.getState().removeNode('n-a')
+  await save() // 串行于删节点执行体链任务之后——终态判据
+  expect(forwardSubmits()).toHaveLength(0) // 未和解零提交（红：现状直接 submit remove-node）
+  expect(snap()).toMatchObject({ version: 0, past: [] }) // 零移栈
+  expect(useLineageStore.getState().needsReload).toBe(true) // 待重读位未被吞
+  expect(useLineageStore.getState().lastWriteError).not.toBeNull() // 明确拒绝面
+  expect(dbNode('n-a')).not.toBeNull() // 库行不动（提交被拒——零删除写）
+})
+
+it('B2 冲突待重读经链尾和解 applied 后放行：整组删除照常且回显取权威值', async () => {
+  api.lineage.upsertFloatingNote.mockRejectedValueOnce(new ApiClientError('CONFLICT', '条件写冲突', 'conditional-write-conflict'))
+  useLineageStore.getState().addFloatingNote(10, 10, '冲突牺牲品')
+  const graphSpy = vi.fn(async () => ({ ok: true as const, data: graphPayload() }))
+  api.lineage.graph.mockImplementation(graphSpy) // 链尾和解=权威 keyed 读（applyKeyed 清位）
+  useLineageStore.getState().removeNode('n-a')
+  await save()
+  expect(graphSpy).toHaveBeenCalled() // 和解发生（待重读门先于提交）
+  expect(forwardSubmits()).toHaveLength(1) // 和解 applied→准入/epoch 复核→放行
+  expect(forwardSubmits()[0]).toMatchObject({ command: 'remove-node' })
+  expect(dbNode('n-a')).toBeNull() // 整组删除照常
+  expect(dbEdge('e-casc')).toBeNull()
+  expect(dbEdge('e-surv')!.via).toBeUndefined()
+  expect(snap()).toMatchObject({ version: 1, past: [{ command: 'remove-node' }] })
+  expect(useLineageStore.getState().needsReload).toBe(false) // 权威应用清位
 })

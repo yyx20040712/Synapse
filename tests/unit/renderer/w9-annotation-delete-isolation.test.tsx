@@ -41,6 +41,7 @@ import type { TopicHistorySnapshot, TopicHistoryUnit } from '../../../src/shared
 import type { TopicHistorySubmitResponseData } from '../../../src/renderer/shared/history/topic-history-client'
 import { listCommentAssociationUnitIds } from '../../../src/renderer/features/reader/interact/annotation-comment-reconcile'
 import { dispatchCommentSave, dispatchCommentTextReconcile } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
+import { resetRetainedTopicAnnotationDeletesForTests } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
 import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 
@@ -98,6 +99,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete (window as unknown as Record<string, unknown>).api
+  resetRetainedTopicAnnotationDeletesForTests() // [B3] 结果未知保留面为进程级单槽
   resetReaderReverseForTests()
   resetTabLanes()
   teardownW4IsolationFixture()
@@ -163,7 +165,7 @@ describe('W9③ 独立删除隔离回执', () => {
     expect(toastSpy).toHaveBeenCalled()
   })
 
-  it('结果未知（双传输失败）：保原号两次同号尝试、墓碑不打、草稿回填', async () => {
+  it('结果未知（双传输失败）：保原号两次同号尝试、墓碑不打；未知≠明确失败——草稿不回补、prepared 保留待原号核账', async () => {
     const row = insertAnnotation('A')
     seedStoreRow(row)
     saveAnnotationDraft(row.id, '未落库草稿', false)
@@ -172,9 +174,47 @@ describe('W9③ 独立删除隔离回执', () => {
     expect(submitCalls).toEqual([1, 1])
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
     expect(isAnnotationWriteLive(row.id, annotationWriteGen(row.id))).toBe(true)
-    expect(peekAnnotationDraft(row.id)).toMatchObject({ comment: '未落库草稿' })
+    // [W9③-B3 返工] 结果未知不是写失败：不走明确失败补偿——草稿不回补（保原号
+    // 待核账，不让下一次手势以新号重发普通删除），行仍呈现等待终态
+    expect(peekAnnotationDraft(row.id)).toBeNull()
     expect(useReaderStore.getState().tabs[paperId]?.annotations).toHaveLength(1)
     expect(toastSpy).toHaveBeenCalled()
+  })
+
+  it('B3 已提交且回执丢失→第二次用户删除仍原号核账：零第二写零重复单元', async () => {
+    const row = insertAnnotation('A')
+    seedStoreRow(row)
+    // 首发：main 真实提交（删行+记栈）后响应丢失；同号重试亦丢失——结果未知
+    // （丢失窗=首流程两尝试；其后网络恢复，第二次用户删除的原号核账能收到共享原终态）
+    const bridge = window.apiHistoryIsolation!
+    const innerSubmit = bridge.submit.bind(bridge)
+    let lostResponses = 0
+    window.apiHistoryIsolation = {
+      ...bridge,
+      submit: async (req) => {
+        if (req.request.requestId === 1 && lostResponses < 2) {
+          lostResponses += 1
+          await innerSubmit(req) // main 侧照常记账：首到=提交，重到=共享原终态（零再执行）
+          throw new Error('response lost') // 回执丢失（未达 renderer）
+        }
+        return innerSubmit(req)
+      }
+    }
+    await menuDelete(row)
+    expect(submitCalls).toEqual([1, 1])
+    expect(repos.annotations.findById(row.id)).toBeNull() // main 侧已真实删除
+    expect(coordinator.getSnapshot(generation).past).toHaveLength(1) // 恰一条删除单元
+    expect(isAnnotationWriteLive(row.id, annotationWriteGen(row.id))).toBe(true) // 墓碑未打（等终态）
+    expect(useReaderStore.getState().tabs[paperId]?.annotations).toHaveLength(1) // 行仍呈现（不误报失败完成）
+    // 第二次用户删除：复用原号核账（同号同载荷）——共享原终态，不分配新号不二次落库
+    await menuDelete(row)
+    expect(submitCalls, '重试只重用原请求号').toEqual([1, 1, 1])
+    expect(coordinator.getSnapshot(generation).past).toHaveLength(1) // 零重复单元
+    expect(repos.annotations.listByPaper(paperId)).toHaveLength(0) // 零第二写（无重建行）
+    // 共享 committed 终态→成功面照常（墓碑/移行/置 U）
+    expect(isAnnotationWriteLive(row.id, annotationWriteGen(row.id))).toBe(false)
+    expect(useReaderStore.getState().tabs[paperId]?.annotations).toHaveLength(0)
+    expect(useReaderStore.getState().tabs[paperId]?.unfinalized).toBe(true)
   })
 
   it('W8 双方向：undo 重建真实新 id 回显（旧 id 消失）、redo 删除重建 id', async () => {

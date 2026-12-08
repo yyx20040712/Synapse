@@ -43,6 +43,7 @@ import { seedFolder, seedPaper } from '../../utils/lineage-history-db'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
+import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
 import { lineageRegistry, type LineageSession } from '../../../src/renderer/features/lineage/lineage-session-registry'
@@ -157,6 +158,18 @@ export function seedEdge(id: string, from: string, to: string): void {
 /** 破坏性种子旁路（测试预置条件非运行时写点——移夹/永久删 paper 的直写面） */
 export function bypassSql(sql: string, params: unknown[] = []): void {
   db.prepare(sql).run(...params)
+}
+/** [W9 返工 B2] 权威图响应（api.lineage.graph 桩的 applyKeyed 输入——链尾和解
+ *  单飞读的服务器真值；activeFolder 的图域行集） */
+export function graphPayload(): LineageGraphRes {
+  const graph = repos.lineage.listGraph()
+  return {
+    nodes: graph.nodes.map((n) => structuredClone(n)),
+    edges: graph.edges.map((e) => structuredClone(e)),
+    floatingNotes: repos.floatingNotes.listAll().map((n) => structuredClone(n)),
+    paperMetrics: {}, pubNos: {}, tagNames: {},
+    lineTypeNames: repos.lineage.getLineTypeNames(lineageRegistry.activeFolder())
+  }
 }
 /** [W9⑥] 笔记行种子（直写 repo——读图投影经 show() 再水化） */
 export function seedNote(id: string, content: string, x = 30, y = 40, folderId = FOLDER): void {

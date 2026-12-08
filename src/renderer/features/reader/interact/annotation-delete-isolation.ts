@@ -38,7 +38,10 @@ import {
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import {
+  peekRetainedTopicAnnotationDelete,
   prepareTopicAnnotationDelete,
+  releaseRetainedTopicAnnotationDelete,
+  retainUnknownTopicAnnotationDelete,
   submitPreparedTopicAnnotationDelete,
   type PreparedTopicAnnotationDelete
 } from '../../../shared/history/topic-annotation-delete-client'
@@ -85,25 +88,41 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
   if (commentIsolationWriteActive()) abandonCommentCloseout(a.id)
   // [W9③] 隔离档边界段冻结原篇/实例/整行 expected 并分配请求号（占号即冻结，
   // 同 W2/W4 先例）；常规档零意图。无实例身份 fail-closed 零意图零分配。
+  // [W9③-B3 返工] 结果未知的保留意图：同目标删除只重用原请求号核账（同号同
+  // 载荷——已提交共享原终态，未到达则本次执行），不分配新号；tab 实例或工作区
+  // 已换代=旧请求随边界失效——释放保留意图走全新冻结（boundary/W7d 面承接）。
   let prepared: PreparedTopicAnnotationDelete | null = null
   let frozenInstanceId: string | undefined
   if (commentIsolationWriteActive()) {
     frozenInstanceId = useReaderStore.getState().tabs[a.paperId]?.instanceId
     if (frozenInstanceId === undefined) return
-    const preparedResult = await prepareTopicAnnotationDelete({
-      workspaceId: currentReaderHistoryWorkspaceId(),
-      paperId: a.paperId,
-      annotationId: a.id,
-      row: deleted,
-      originInstance: frozenInstanceId
-    })
-    if (!preparedResult.done) {
-      if (snapshot !== null) saveAnnotationDraft(a.id, snapshot.comment, snapshot.failed)
-      useReaderStore.getState().markTabDirty(a.paperId)
-      showToast(DELETE_FAILED, 'error')
-      return
+    const retained = peekRetainedTopicAnnotationDelete(a.id)
+    // 保留意图恒为正向 submit 信封（prepare 构造）——unit 成员判别后取来源实例
+    const retainedOrigin =
+      retained !== null && 'unit' in retained.request.request ? retained.request.request.originInstance : undefined
+    const reusable =
+      retained !== null &&
+      frozenInstanceId === retainedOrigin &&
+      currentReaderHistoryWorkspaceId() === retained.session.workspaceId
+    if (!reusable && retained !== null) releaseRetainedTopicAnnotationDelete(a.id)
+    if (reusable && retained !== null) {
+      prepared = retained
+    } else {
+      const preparedResult = await prepareTopicAnnotationDelete({
+        workspaceId: currentReaderHistoryWorkspaceId(),
+        paperId: a.paperId,
+        annotationId: a.id,
+        row: deleted,
+        originInstance: frozenInstanceId
+      })
+      if (!preparedResult.done) {
+        if (snapshot !== null) saveAnnotationDraft(a.id, snapshot.comment, snapshot.failed)
+        useReaderStore.getState().markTabDirty(a.paperId)
+        showToast(DELETE_FAILED, 'error')
+        return
+      }
+      prepared = preparedResult.prepared
     }
-    prepared = preparedResult.prepared
   }
   await enqueueTabTask(a.paperId, async () => {
     setBusy(true)
@@ -116,7 +135,19 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
           throw new ApiClientError('CONFLICT', '标签页实例已过期')
         }
         const outcome = await submitPreparedTopicAnnotationDelete(prepared)
-        if (!outcome.done) throw new ApiClientError('CONFLICT', outcome.detail ?? DELETE_FAILED)
+        if (!outcome.done) {
+          // [W9③-B3 返工] 结果未知单列终态：保留原号 prepared（同目标重试只原号
+          // 核账），不走明确失败补偿（不回补草稿、不置 dirty、不释放）——统一状态
+          // 机「已派发→传输丢失：保原号、冻结值、代际和 owner；确证终态后释放」
+          if (outcome.reason === 'unknown') {
+            retainUnknownTopicAnnotationDelete(a.id, prepared)
+            showToast('删除结果未知——按原请求核账，请重试删除以确认', 'error')
+            return
+          }
+          releaseRetainedTopicAnnotationDelete(a.id) // 明确终态：释放保留意图
+          throw new ApiClientError('CONFLICT', outcome.detail ?? DELETE_FAILED)
+        }
+        releaseRetainedTopicAnnotationDelete(a.id) // committed：终态确证释放
         // R7：删除成功打墓碑——save 拒入/take 恒 null/写全判废
         markAnnotationDeleted(a.id)
         // 删除回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 id 定位）

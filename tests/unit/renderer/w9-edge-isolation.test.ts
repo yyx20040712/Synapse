@@ -13,9 +13,10 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  api, setupEdgeScope, teardownEdgeScope, dbEdge, snap, requestIds, storeEdges,
+  api, setupEdgeScope, teardownEdgeScope, dbEdge, dbNoteRows, snap, requestIds, storeEdges,
   undoStackDepth, holdMain, releaseMain, failSubmitPreMain, forwardSubmits, reverseSubmits, runKeyboard, show
 } from './w9-edge-scope-fixture'
+import { ApiClientError } from '../../../src/renderer/api/client'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 
 beforeEach(async () => {
@@ -150,4 +151,21 @@ it('传输失败未抵 main：保留意图同号核账重试恰一次成功', as
   const row = dbEdge(drawn.ok ? drawn.id : '')
   expect(row).not.toBeNull() // 原冻结载荷 edgeId 落库（保留意图复用）
   expect(dbEdge(retry.ok ? retry.id : '')).toBeNull()
+})
+
+it('B2 扩面：drain ok 但前序 CONFLICT 丢弃（conflictTouched/needsReload）未和解零提交（edge-draw）', async () => {
+  // 前序 B8 写（无语境笔记动作=既有暂存链）在执行体 drain 内被 CONFLICT 拒绝丢弃
+  // →drain 返回 ok:true+conflictTouched:true，needsReload 置位——排空不放行
+  api.lineage.upsertFloatingNote.mockRejectedValueOnce(new ApiClientError('CONFLICT', '条件写冲突', 'conditional-write-conflict'))
+  useLineageStore.getState().addFloatingNote(10, 10, '冲突牺牲品') // 无语境=B8 入暂存
+  expect(useLineageStore.getState().queue).toHaveLength(1)
+  const drawn = useLineageStore.getState().drawEdge('n-a', 'n-b', DRAW[0])
+  expect(drawn).toMatchObject({ ok: true }) // 接纳照常（门在派发段，不在薄壳）
+  await save() // 串行于画边执行体链任务之后——终态判据
+  expect(forwardSubmits()).toHaveLength(0) // 未和解零提交（红：现状直接 submit edge-draw）
+  expect(snap()).toMatchObject({ version: 0, past: [] }) // 零移栈
+  expect(useLineageStore.getState().needsReload).toBe(true) // 待重读位未被吞（未假和解）
+  expect(useLineageStore.getState().lastWriteError).not.toBeNull() // 明确拒绝面（不吞不静默重试）
+  expect(dbEdge(drawn.ok ? drawn.id : '')).toBeNull() // 边行零写
+  expect(dbNoteRows().some((n) => n.content === '冲突牺牲品')).toBe(false) // 牺牲品零 B8 落库（CONFLICT 拒绝未成行）
 })

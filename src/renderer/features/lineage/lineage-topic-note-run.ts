@@ -26,7 +26,10 @@ import { showToast } from '../../shared/ui/toast-store'
 import { publishNoteCreateFact } from './note-create-write-receipt'
 import { applyTopicNoteEcho } from './lineage-topic-note-echo'
 import { writeFailure } from './lineage-write-failure'
+import { lineageTopicDrainGate } from './lineage-topic-drain-gate'
 import { currentNoteWriteSource } from './lineage-note-draft-identity'
+import type { DrainOutcome } from './lineage-write-queue'
+import type { ReconcileOutcome } from './lineage-write-conflicts'
 import type { LineageSession, SessionPatch } from './lineage-session-registry'
 import {
   prepareTopicNoteIntent,
@@ -55,7 +58,10 @@ export interface TopicNoteLaneDeps {
   isActive(): boolean
   pageVisible(): boolean
   chainTask<T>(task: () => Promise<T>): Promise<T>
-  drain(): Promise<{ ok: boolean }>
+  /** [W9 返工 B2] 完整 DrainOutcome（ok/conflictTouched/conflictMessage）——排空不放行 */
+  drain(): Promise<DrainOutcome>
+  /** [W9 返工 B2] 链尾和解端口（conflictTouched/needsReload 时的既有和解，同 flush 尾） */
+  reconcile?(): Promise<ReconcileOutcome>
   settleIoPhase(): void
 }
 
@@ -74,9 +80,11 @@ const optimisticRow = (folderId: string, x: number, y: number, content: string):
 export function runTopicNoteIntent(input: { deps: TopicNoteLaneDeps; owner: TopicNoteOwnerGate; gesture: TopicNoteGesture; intent: FrozenTopicNoteIntent }): boolean {
   const { deps, owner, gesture, intent } = input
   if (!topicHistoryIsolationActive()) return false
-  const s = deps.get()
-  const folderId = s.folderId
-  const generation = s.sessionGeneration
+  // [W9⑥-B1 返工] 准入与意图键按**捕获身份**复核（intent 冻结值）：residual=原
+  // 编辑会话（图域/会话代），user=手势会话（freeze 与当前一致）。不以执行时
+  // deps.get() 现值替代捕获身份——跨图/换代同 id 时当前会话不是原 owner
+  const folderId = intent.folderId
+  const generation = intent.generation
   const identity = intent.payload.kind === 'floating-note-add' ? { ...intent.payload, noteId: '(add-intent)' } : intent.payload
   const intentKey = JSON.stringify([intent.workspaceId, folderId, generation, 'floating-note', identity])
   if (owner.sameFlight(intentKey)) return true
@@ -111,7 +119,13 @@ export function runTopicNoteIntent(input: { deps: TopicNoteLaneDeps; owner: Topi
           return false
         }
         if (!admission(deps, folderId, generation) || (!internal && !deps.pageVisible())) return false
-        if (!(await deps.drain()).ok) return false
+        const drained = await deps.drain()
+        if (!drained.ok) return false
+        // [W9 返工 B2] 图域冲突待重读门（图族单源=lineage-topic-drain-gate）：
+        // 排空不放行——先经既有链尾和解，applied 才可继续；未 applied=明确拒绝
+        // 零提交（不吞不静默重试）。和解后的身份/epoch 复核由下方既有
+        // admission/epoch 拦承担（同图族写前终检）
+        if (!(await lineageTopicDrainGate(deps, drained, (message) => writeFailed(deps, message)))) return false
         if (!admission(deps, folderId, generation) || (!internal && !deps.pageVisible())) return false
         const dispatched = retained !== null && retained.request !== undefined
         if (!dispatched && epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return false

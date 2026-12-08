@@ -16,14 +16,16 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  setupEdgeScope, teardownEdgeScope, dbNote, entryData, snap, requestIds, storeNotes,
+  api, setupEdgeScope, teardownEdgeScope, dbNote, dbNoteRows, entryData, snap, requestIds, storeNotes,
   undoStackDepth, holdMain, releaseMain, forwardSubmits, reverseSubmits, runKeyboard, show, showOther,
   seedNote, FOLDER, FOLDER_B
 } from './w9-edge-scope-fixture'
+import { ApiClientError } from '../../../src/renderer/api/client'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
-import { stashRestoreDraft, fireLineageNoteIdleCommit } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { noteDraftSnapshot, stashRestoreDraft, fireLineageNoteIdleCommit } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { settleNoteDraftResidual } from '../../../src/renderer/features/lineage/lineage-note-draft-settle'
 import { subscribeNoteCreateFact, type NoteCreateFact } from '../../../src/renderer/features/lineage/note-create-write-receipt'
 import { runWithNoteWriteSource } from '../../../src/renderer/features/lineage/lineage-note-draft-identity'
@@ -277,4 +279,89 @@ it('切图扣住回执：原 owner 会话只回显一次；新活动夹字节不
   expect(await runKeyboard('undo')).toBe(false) // 换图后 W8 键盘对本图顶=归属拒绝零写
   expect(dbNote('fn-h')).toMatchObject({ content: '迟到回显正文' })
   expect(snap().future).toHaveLength(0)
+})
+
+/** [B1 返工红证共用] 编辑草稿→flushing 窗卸载保留快照（真实身份捕获——同②路径）；
+ *  返回捕获时的快照文本。 */
+async function captureResidualDraft(noteId: string, text: string): Promise<void> {
+  seedNote(noteId, '起点')
+  await redraw()
+  const note = host.querySelector<HTMLElement>(`.tl-note[data-note-id="${noteId}"]`)!
+  await act(async () => { note.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })) })
+  const ta = host.querySelector<HTMLTextAreaElement>('.tl-note-input')!
+  await typeText(ta, text)
+  const actualPath = '../../../src/renderer/features/lineage/lineage-note-draft'
+  const actualDraft = (await vi.importActual(actualPath)) as { fireLineageNoteCommit(): void }
+  await act(async () => {
+    useLineageStore.setState({ flushing: true })
+    actualDraft.fireLineageNoteCommit() // flushing 窗收口 no-op——卸载清理保留快照
+  })
+  await act(async () => { root.unmount() })
+  await act(async () => { useLineageStore.setState({ flushing: false }) })
+}
+
+const b8NoteIpcCalls = (): number => (api.lineage.upsertFloatingNote as ReturnType<typeof vi.fn>).mock.calls.length
+
+it('B1 跨图同 ID：原 owner 笔记失踪后他图同 id 不得承接残稿（保快照零写、不落 B8、不改选新图）', async () => {
+  const b8Before = b8NoteIpcCalls() // 夹具 api 桩为模块级——计Delta（前例恢复重放的 B8 写不计）
+  await captureResidualDraft('fn-r1', '跨图残留正文')
+  // 原图目标失踪（他径已把该笔记移出原会话）＋乙图恰有同 id 笔记（DB 行随移）
+  const entryA = lineageRegistry.entry(FOLDER)!
+  lineageRegistry.writeEntry(entryA, { floatingNotes: entryA.data.floatingNotes.filter((n) => n.id !== 'fn-r1') })
+  seedNote('fn-r1', '乙图同 id 笔记', 30, 40, FOLDER_B)
+  await act(async () => { showOther() })
+  lineageRegistry.writeEntry(lineageRegistry.entry(FOLDER_B)!, {
+    floatingNotes: [{ id: 'fn-r1', folderId: FOLDER_B, x: 30, y: 40, content: '乙图同 id 笔记', createdAt: 't', updatedAt: 't' }]
+  })
+  expect(entryData(FOLDER_B).floatingNotes.some((n) => n.id === 'fn-r1')).toBe(true)
+  const settled = await settleNoteDraftResidual()
+  expect(settled).toBe(false) // 拒绝：不写他图
+  expect(noteDraftSnapshot()).toMatchObject({ noteId: 'fn-r1', text: '跨图残留正文' }) // 快照保留（再水化可见，不静默丢）
+  expect(forwardSubmits()).toHaveLength(0) // 零 W1
+  expect(b8NoteIpcCalls()).toBe(b8Before) // 不落 B8（不借同 id 新图写）
+  expect(undoStackDepth()).toBe(0) // 零 B8 recorder 项
+  expect(entryData(FOLDER_B).floatingNotes.find((n) => n.id === 'fn-r1')).toMatchObject({ content: '乙图同 id 笔记' })
+  expect(dbNote('fn-r1')).toMatchObject({ folderId: FOLDER_B, content: '乙图同 id 笔记' }) // 乙夹 DB 行字节不动
+})
+
+it('B1 换代同 ID：replace 新代后旧代残稿不得写入新代同 id 笔记（保快照零写——跨代不共用身份）', async () => {
+  const b8Before = b8NoteIpcCalls()
+  await captureResidualDraft('fn-r2', '换代残留正文')
+  const oldGen = entryData(FOLDER).sessionGeneration
+  // registry.replace=恢复替换/换代路径：旧 entry 标死、同夹建新代且恰有同 id 笔记
+  lineageRegistry.replace(FOLDER, {
+    status: 'ready', folderId: FOLDER, nodes: [], edges: [], lineTypeNames: useLineageStore.getState().lineTypeNames,
+    floatingNotes: [{ id: 'fn-r2', folderId: FOLDER, x: 30, y: 40, content: '新代同 id 笔记', createdAt: 't', updatedAt: 't' }]
+  })
+  expect(entryData(FOLDER).sessionGeneration).toBe(oldGen + 1)
+  const settled = await settleNoteDraftResidual()
+  expect(settled).toBe(false)
+  expect(noteDraftSnapshot()).toMatchObject({ noteId: 'fn-r2', text: '换代残留正文' }) // 快照保留
+  expect(forwardSubmits()).toHaveLength(0) // 零 W1（新代同 id 不是原 owner）
+  expect(b8NoteIpcCalls()).toBe(b8Before) // 不落 B8
+  expect(undoStackDepth()).toBe(0)
+  expect(entryData(FOLDER).floatingNotes.find((n) => n.id === 'fn-r2')).toMatchObject({ content: '新代同 id 笔记' })
+  expect(dbNote('fn-r2')).toMatchObject({ content: '起点' }) // DB 行字节不动
+})
+
+it('B2 扩面：drain ok 但前序 CONFLICT 丢弃（conflictTouched/needsReload）未和解零提交（floating-note-edit）', async () => {
+  seedNote('fn-g2', '门前面目')
+  await redraw()
+  // 前序 B8 写（无语境笔记动作=既有暂存链）在执行体 drain 内被 CONFLICT 拒绝丢弃
+  // →drain 返回 ok:true+conflictTouched:true，needsReload 置位——排空不放行
+  api.lineage.upsertFloatingNote.mockRejectedValueOnce(new ApiClientError('CONFLICT', '条件写冲突', 'conditional-write-conflict'))
+  useLineageStore.getState().addFloatingNote(10, 10, '冲突牺牲品') // 无语境=B8 入暂存
+  expect(useLineageStore.getState().queue).toHaveLength(1)
+  const note = host.querySelector<HTMLElement>('.tl-note[data-note-id="fn-g2"]')!
+  await act(async () => { note.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })) })
+  const ta = host.querySelector<HTMLTextAreaElement>('.tl-note-input')!
+  await typeText(ta, '扩面正文')
+  await act(async () => { ta.blur() })
+  await save() // 串行于笔记执行体链任务之后——终态判据
+  expect(forwardSubmits()).toHaveLength(0) // 未和解零提交（红：现状直接 submit floating-note-edit）
+  expect(dbNote('fn-g2')).toMatchObject({ content: '门前面目' }) // 库行字节不动（undo 顶也未产生）
+  expect(snap()).toMatchObject({ version: 0, past: [] }) // 零移栈
+  expect(useLineageStore.getState().needsReload).toBe(true) // 待重读位未被吞
+  expect(useLineageStore.getState().lastWriteError).not.toBeNull() // 明确拒绝面
+  expect(dbNoteRows().some((n) => n.content === '冲突牺牲品')).toBe(false) // 牺牲品零 B8 落库（CONFLICT 拒绝未成行）
 })

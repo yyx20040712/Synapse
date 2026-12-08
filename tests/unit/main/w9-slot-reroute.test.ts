@@ -299,4 +299,18 @@ describe('W9⑦ 拖放重排合约（复合项往返面）', () => {
     expect(version()).toBe(base)
     expect(repos.lineageHistory.getNode('nB')).not.toBeNull()
   })
+
+  it('W1 返工：expectedViaEdges 重复边 ID=schema 拒零 SQL（畸形载荷不经集合核对重复写/delta）', async () => {
+    // 载荷含全部实际应清边＋额外重复某条（长度检查曾可穿过——Map.size 对比集合、
+    // 原数组生成 deltas——同一边被写多次并进逆向 changes）
+    const duplicated = [E_IN, E_DIR, E_IN]
+    const dupRequest = rerouteRequest(reroutePayload(['n2', 'n0', 'n3', 'n1'], 'drag-dup', S0, duplicated), 'u-dup')
+    expect(() => topicHistoryRequestSchema.parse(dupRequest)).toThrow() // schema 唯一性拒（⑧同型守卫）
+    // 零 SQL：拒绝面不落任何写（两应清边 via 原样、slots 不动、栈/版本不动）
+    expect(edgeRow('e-in').via).toEqual([{ x: 1, y: 1 }])
+    expect(edgeRow('e-direct').via).toEqual([{ x: 2, y: 2 }])
+    expect(frozenSlots()).toEqual(S0)
+    expect(version()).toBe(0)
+    expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
+  })
 })

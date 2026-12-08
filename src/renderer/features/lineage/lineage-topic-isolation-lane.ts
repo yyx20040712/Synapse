@@ -55,9 +55,11 @@ import {
 import { runTopicRemoveNodeIntent, type TopicRemoveNodeOwnerGate } from './lineage-topic-remove-node-run'
 import { applyTopicReverseEcho } from './lineage-topic-reverse-echo'
 import { admissionFor } from './lineage-topic-node-echo'
+import { lineageTopicDrainGate } from './lineage-topic-drain-gate'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
 import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
 import type { DrainOutcome } from './lineage-write-queue'
+import type { ReconcileOutcome } from './lineage-write-conflicts'
 import type { LineageSession, SessionPatch } from './lineage-session-registry'
 
 export interface LineageTopicIsolationDeps {
@@ -68,6 +70,9 @@ export interface LineageTopicIsolationDeps {
   pageVisible(): boolean
   chainTask<T>(task: () => Promise<T>): Promise<T>
   drain(): Promise<DrainOutcome>
+  /** [W9 返工 B2] 链尾和解端口（宿主=runReconcile 同 flush 尾单源）——复合执行体
+   *  遇 conflictTouched/needsReload 时的既有链尾和解（reconcileAtTail 同型） */
+  reconcile?(): Promise<ReconcileOutcome>
   settleIoPhase(): void
 }
 
@@ -295,7 +300,16 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
 
       try {
         return await deps.chainTask(async () => {
-          if (!(await deps.drain()).ok) return false
+          const drained = await deps.drain()
+          if (!drained.ok) return false
+          // [W9 返工 B2] 图域冲突待重读门（图族单源=lineage-topic-drain-gate，
+          // 逆向核心与正向执行体同门）：排空不放行——先经既有链尾和解，applied
+          // 才可继续；未 applied=明确拒绝零派发（不吞不静默重试）。和解后的
+          // 身份/epoch 复核由下方既有 admission/epoch 拦承担。
+          if (!(await lineageTopicDrainGate(deps, drained, (message) => {
+            write(writeFailure(message, historyWriteErrorSource(direction)))
+            showToast(message, 'error')
+          }))) return false
           // 真实 submit 前才登记 pending；drain 或切图拒绝不遗留旧栈顶。
           if (!admissionFor(deps, folderId, generation, true)) return false
           // W7b/R6 事务前准入＋W7 返工 F1：epoch 拦截只作用于**从未派发**的

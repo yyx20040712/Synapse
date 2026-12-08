@@ -29,7 +29,35 @@ export interface PreparedTopicAnnotationDelete {
 
 export type TopicAnnotationDeleteOutcome =
   | { done: true; status: 'committed'; unit?: TopicHistoryUnit; committedVersion?: number }
-  | { done: false; reason: TopicHistoryFailureReason; detail?: string }
+  // reason='unknown'（[W9③-B3 返工]）：双 transport 失败=结果未知，不是明确失败
+  // ——保原号（prepared 经 retainUnknown 保留），后续同目标删除只重用原请求核账
+  | { done: false; reason: TopicHistoryFailureReason | 'unknown'; detail?: string }
+
+/**
+ * [W9③-B3 返工] 结果未知的原号保留面（按标注 id 单槽）。统一状态机「已派发→
+ * 传输丢失：客户端为结果未知，不是写失败——保原号、冻结值、代际和 owner；同号
+ * 向原会话核账；确证终态后释放」。unknown 终态保留 prepared；后续同目标删除
+ * 只重用原请求（同号同载荷核账——已提交则共享原终态零二次落库），明确终态后
+ * 释放。tab 实例/工作区已换代时不复用（旧请求随边界失效——释放走全新冻结）。
+ */
+const retainedUnknown = new Map<string, PreparedTopicAnnotationDelete>()
+
+export function retainUnknownTopicAnnotationDelete(annotationId: string, prepared: PreparedTopicAnnotationDelete): void {
+  retainedUnknown.set(annotationId, prepared)
+}
+
+export function peekRetainedTopicAnnotationDelete(annotationId: string): PreparedTopicAnnotationDelete | null {
+  return retainedUnknown.get(annotationId) ?? null
+}
+
+export function releaseRetainedTopicAnnotationDelete(annotationId: string): void {
+  retainedUnknown.delete(annotationId)
+}
+
+/** 测试复位（进程级单槽——各测试件 afterEach 清） */
+export function resetRetainedTopicAnnotationDeletesForTests(): void {
+  retainedUnknown.clear()
+}
 
 /**
  * 分配请求号即冻结独立删除载荷（expected=冻结整行——删除发起前的实读快照）；
@@ -86,7 +114,10 @@ export async function submitPreparedTopicAnnotationDelete(
     try {
       response = await unwrap(api().submit(prepared.request))
     } catch {
-      return { done: false, reason: 'failed' }
+      // [W9③-B3 返工] 双 transport 失败=结果未知（单列终态）——不折成普通 failed
+      // （原缺陷：折入 failed 后 flow 走明确失败补偿且回补草稿释放 prepared，
+      // 下一次手势以新号重发普通删除，破坏结果未知保原号核账）
+      return { done: false, reason: 'unknown' }
     }
   }
   await observeAndRefresh(prepared.session, response).catch(() => undefined)

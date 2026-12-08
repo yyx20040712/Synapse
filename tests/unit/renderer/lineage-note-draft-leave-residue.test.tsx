@@ -386,10 +386,12 @@ describe('B 无挂载句柄的残留 × 收口各面（出口=内部 settle 写�
 
   it('B8 残留属非活动会话（按笔记找到所属会话）：出口落回原会话，不写活动图', async () => {
     useLineageStore.setState({ floatingNotes: [makeNote()] })
+    // [W9⑥-B1 返工对齐] 快照在编辑图（主图）活动时置位=真实桥接捕获时序——
+    // 身份随捕获指向主图；随后切图，出口按捕获身份落回原会话
+    setNoteDraftSnapshot({ noteId: 'fn-e', text: '跨图残留' })
     act(() => { useLineageStore.getState().setFolder(OTHER) }) // 活动图=f-b；主图会话缓存
     await settle(40)
     expect(state().folderId).toBe(OTHER)
-    setNoteDraftSnapshot({ noteId: 'fn-e', text: '跨图残留' })
     const stillDirty = await runQuitFlush()
     expect(noteIpc()).toEqual([['fn-e', MAIN, '跨图残留']])
     expect(lineageRegistry.entry(MAIN)!.data.floatingNotes[0]!.content).toBe('跨图残留')

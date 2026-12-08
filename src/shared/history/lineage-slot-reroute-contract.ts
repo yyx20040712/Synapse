@@ -61,6 +61,12 @@ export const lineageSlotRerouteIntentSchema = z
     if (!memberSet.has(p.nodeId)) {
       ctx.addIssue({ code: 'custom', path: ['nodeId'], message: 'nodeId（实际被拖卡）不在月组成员中' })
     }
+    // [W9 返工 W1] 应清 via 边唯一性（⑧同型守卫）：重复边 id 经 Map.size 集合核对
+    // 穿透后按原数组生成 deltas——同一边重复写并进逆向 changes；一次 unit 每实体至多一项
+    const viaIds = p.expectedViaEdges.map((e) => e.id)
+    if (new Set(viaIds).size !== viaIds.length) {
+      ctx.addIssue({ code: 'custom', path: ['expectedViaEdges'], message: 'expectedViaEdges 成员重复' })
+    }
   })
 export type LineageSlotRerouteIntent = z.infer<typeof lineageSlotRerouteIntentSchema>
 

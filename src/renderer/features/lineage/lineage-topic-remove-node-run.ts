@@ -26,6 +26,9 @@ import {
   type FrozenTopicRemoveNodeIntent
 } from './lineage-topic-remove-node-intent'
 import { writeFailure } from './lineage-write-failure'
+import { lineageTopicDrainGate } from './lineage-topic-drain-gate'
+import type { DrainOutcome } from './lineage-write-queue'
+import type { ReconcileOutcome } from './lineage-write-conflicts'
 import type { LineageSession, SessionPatch } from './lineage-session-registry'
 
 /** lane.removeNode owner 门面（同图单 owner 槽在 lane 闭包——经本门面占用/查询） */
@@ -47,7 +50,10 @@ export interface TopicRemoveNodeLaneDeps {
   isActive(): boolean
   pageVisible(): boolean
   chainTask<T>(task: () => Promise<T>): Promise<T>
-  drain(): Promise<{ ok: boolean }>
+  /** [W9 返工 B2] 完整 DrainOutcome（ok/conflictTouched/conflictMessage）——排空不放行 */
+  drain(): Promise<DrainOutcome>
+  /** [W9 返工 B2] 链尾和解端口（conflictTouched/needsReload 时的既有和解，同 flush 尾） */
+  reconcile?(): Promise<ReconcileOutcome>
   settleIoPhase(): void
 }
 
@@ -97,7 +103,13 @@ export function runTopicRemoveNodeIntent(input: { deps: TopicRemoveNodeLaneDeps;
           return false
         }
         if (!admission(deps, folderId, generation)) return false
-        if (!(await deps.drain()).ok) return false
+        const drained = await deps.drain()
+        if (!drained.ok) return false
+        // [W9 返工 B2] 图域冲突待重读门（图族单源=lineage-topic-drain-gate）：
+        // 排空不放行——先经既有链尾和解，applied 才可继续；未 applied=明确拒绝
+        // 零提交（不吞不静默重试）。和解后的身份/epoch 复核由下方既有
+        // admission/epoch 拦承担（同图族写前终检）
+        if (!(await lineageTopicDrainGate(deps, drained, (message) => writeFailed(deps, message)))) return false
         if (!admission(deps, folderId, generation)) return false
         const dispatched = retained !== null && retained.request !== undefined
         if (!dispatched && epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return false

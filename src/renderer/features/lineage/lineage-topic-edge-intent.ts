@@ -36,6 +36,9 @@ import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-his
 import { showToast } from '../../shared/ui/toast-store'
 import { applyTopicEdgeEcho } from './lineage-topic-edge-echo'
 import { writeFailure } from './lineage-write-failure'
+import { lineageTopicDrainGate } from './lineage-topic-drain-gate'
+import type { DrainOutcome } from './lineage-write-queue'
+import type { ReconcileOutcome } from './lineage-write-conflicts'
 import type { LineageSession, SessionPatch } from './lineage-session-registry'
 
 /** 命令层手势原参（lineage-edit-commands 薄传——冻结在 lane.edge 薄壳完成）。
@@ -140,7 +143,10 @@ export interface TopicEdgeLaneDeps {
   isActive(): boolean
   pageVisible(): boolean
   chainTask<T>(task: () => Promise<T>): Promise<T>
-  drain(): Promise<{ ok: boolean }>
+  /** [W9 返工 B2] 完整 DrainOutcome（ok/conflictTouched/conflictMessage）——排空不放行 */
+  drain(): Promise<DrainOutcome>
+  /** [W9 返工 B2] 链尾和解端口（conflictTouched/needsReload 时的既有和解，同 flush 尾） */
+  reconcile?(): Promise<ReconcileOutcome>
   settleIoPhase(): void
 }
 
@@ -178,7 +184,13 @@ export function runTopicEdgeIntent(input: { deps: TopicEdgeLaneDeps; owner: Topi
           return false
         }
         if (!admission(deps, folderId, generation, false) || !deps.pageVisible()) return false
-        if (!(await deps.drain()).ok) return false
+        const drained = await deps.drain()
+        if (!drained.ok) return false
+        // [W9 返工 B2] 图域冲突待重读门（图族单源=lineage-topic-drain-gate）：
+        // 排空不放行——先经既有链尾和解，applied 才可继续；未 applied=明确拒绝
+        // 零提交（不吞不静默重试）。和解后的身份/epoch 复核由下方既有
+        // admission/epoch 拦承担（同图族写前终检）
+        if (!(await lineageTopicDrainGate(deps, drained, (message) => writeFailed(deps, message)))) return false
         if (!admission(deps, folderId, generation, false) || !deps.pageVisible()) return false
         const dispatched = retained !== null && retained.request !== undefined
         if (!dispatched && epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return false

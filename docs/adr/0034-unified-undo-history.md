@@ -134,7 +134,8 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     单元的撤销回到实读行而不是冻结值。每次成功且实际改变业务值的自动保存恰一
     条 W1 单元；失败、无变化、重复回执零条；B8 操作层记账（recordCommentEdit/
     touchCommentEditAfter）在隔离档对 comment 目标停用，局部文字栈保留供本地
-    Ctrl+Z；总评继续走原 notes 写路径，零 W1 单元。
+    Ctrl+Z；总评在隔离档经 `paper-note-save` 正向命令与总评严格分支和解接入
+    （W9①，见决策 13）。
     失焦因果边界：编辑退出（blur、显式退出、切目标、选择模式关闭、卸载）在同步
     段冻结课题代次、篇、批注身份、编辑代际、修订与结束值，并为该修订取得篇链位
     置（tab-write-lane）；意图任务排在在途写之后执行，执行时比较实际回显与冻结
@@ -312,9 +313,9 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     （lineage-topic-edge-echo：create=服务器行在场/remove=按 id 缺席不选替代
     物/update=after 行），沿用准入/epoch/定稿边界三道门；成功后定位对边族=只
     结算不导航（边无既裁定位面，不发明新视觉反馈）。只停五个子型
-    editUnit(command) 的 B8 pushHistory（⑤线型色与行名仍走原路，绘制/换端载
-    荷中的 dashed/color 只随实际值保留）；接纳反馈不冒称落库成功（无成功
-    toast，失败写错误面）。
+    editUnit(command) 的 B8 pushHistory（线型色与行名自 W9⑤ 起各为独立 strict
+    正向命令并停其 push——见决策 16；绘制/换端载荷中的 dashed/color 只随实际
+    值保留）；接纳反馈不冒称落库成功（无成功 toast，失败写错误面）。
 
 16. W9⑤ 在既有 W1/W8 隔离组合中接线脉络图颜色/行名载荷族（两路分开）：既有边
     线形/颜色（`edge-style`）与色行名整批替换（`line-type-names`）各一个 strict
@@ -354,11 +355,18 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     **来源区分不按函数名分类**（残稿/恢复/重读安全分派的关键）：写点显式携带
     来源语境（`lineage-note-draft-identity` 单源）——user 创建/编辑/拖动/菜单删
     除入隔离链；卸载残稿交接（settleNoteDraftResidual）按**捕获时**原会话身份
-    结算（至多按原意图一次；身份缺席或来源为恢复重放落回既有 B8 交接）；
-    W7c 恢复重放建笔记走既有 B8 链（原业务写发生，不生成第二条 W1 用户记录/
-    旧代定位）；纯读图/再水化/重绘零业务项。快照给恢复层仍投影原 schema
-    （`recovery/schemas` 不改），运行时草稿身份随快照同生共死、跨代相同
-    id/text 不共用身份。接纳段（owner 检查后同步段）乐观应用图投影并推进
+    结算（至多按原意图一次；身份缺席或来源为恢复重放落回既有 B8 交接）。
+    〔W9 返工 B1〕owner 按**完整捕获身份**唯一锁定：workspace/folderId/
+    sessionGeneration/epoch 全等且原笔记仍在场的原会话是唯一交接目标——失配
+    （原会话已 replace 换代、结构代已推进、工作区已切或原笔记已不在，含他图/
+    新代恰有同 id 笔记）=保快照零写，不落 B8、不改选活动图/他图/新代的同 id
+    笔记；执行体准入与意图键按 intent 冻结的捕获身份复核（folderId/会话代取
+    语境捕获值，不以执行时活动会话替代）。W7c 恢复重放建笔记走既有 B8 链
+    （原业务写发生，不生成第二条 W1 用户记录/旧代定位）；纯读图/再水化/重绘
+    零业务项。快照给恢复层仍投影原 schema〔W9 返工 B2 扩面〕笔记执行体消费完整 drain 结果：conflictTouched/needsReload
+    先经链尾和解 applied 才提交，未 applied 明确拒绝零提交（图族门，见决策 18）。
+    （`recovery/schemas` 不改），运行时
+    草稿身份随快照同生共死、跨代相同 id/text 不共用身份。接纳段（owner 检查后同步段）乐观应用图投影并推进
     editRevision、创建同步认领原动作引用——提交回执不再加一同一修订，只有真实
     成功 id/链终态可喂 P2 创建复焦（隔离链事实 chainId 与 B8 链计数空间隔离，
     防同号 chain-settled 冒领）；owner 槽被在途意图占用时笔记提交**等前驱**
@@ -394,7 +402,11 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     markSettled 门闩零派发——传输丢失不闩，保留意图原号核账重试沿 retained），
     连拖=不同 dragId 独立意图、owner 在途占用时等前驱重入派发（A→B→C 两个已
     接纳落位按真实提交顺序分别撤）；落位写=内部 settle 写（免用户三闸与
-    pageVisible——同 B8 settleEdit 语义，quit/切图落位不丢）；回显一次应用全部
+    pageVisible——同 B8 settleEdit 语义，quit/切图落位不丢）。
+    〔W9 返工 B2，主控裁定扩面至同构图族——④⑤⑥正向执行体与 runReverse 逆向核心同门，单源=lineage-topic-drain-gate〕执行体消费完整 drain 结果：ok 但本次有拒绝型丢弃（conflictTouched）
+    或持久 needsReload 位时先经既有链尾和解（reconcileAtTail 同型），权威重读
+    applied 且准入/epoch 复核通过才提交；未 applied=明确拒绝零提交零移栈
+    （不以排空放行，不吞不静默重试）。回显一次应用全部
     touched（服务器行整行替换、lineageOrder 重排），W8 逆向回显按载荷 nodeId
     同图定位实际拖卡（locate 判读 slot-reroute-result）。只停已接拖放落位的
     `editUnit('applyObstacleReroute')` B8 push 与旧 patch/edge 队列串（隔离档
@@ -427,16 +439,20 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     检查后同步乐观投影（节点+级联边移除、存留边 via 清——editRevision 随接
     纳段前进，提交回执不加一同一修订；拒绝后乐观投影不回滚=④⑤⑥⑦同族边界，
     权威值随图和解重读）；意图键=nodeId、owner 在途占用=busy 拒（菜单手势同
-    ④）；回显按三集合端态一次应用（removedEdges 按 id 移除、删除后不选替代
-    物）；W8 逆向回显按载荷 nodeId 定位——恢复的原节点在场才定位，不存在不
-    假选邻居。只停已接删除手势的 `editUnit('removeNode')` B8 push 与旧
-    remove-node+后续 upsert 双路（隔离档冻结路由），B8 路径逐位不变；W8 开放
-    集增 remove-node 两方向；文献、PDF、批注、星标全程原样（执行体只触
-    lineage_nodes/lineage_edges 两表）。行数预算配套：topic-isolation-surface
-    图域正向成员构造迁出 `lineage-surface-members.ts`（主件 419→347≤420）、
-    W3 move 正向动作体自 lane 迁 `lineage-topic-move-run.ts`、touched 回显分
-    派迁 `lineage-topic-reverse-echo.ts`（计划 §6「forward 与 touched 回显分
-    件，不复制 per-graph owner」——lane 484→445）。
+    ④）。〔W9 返工 B2，主控裁定扩面至同构图族——④⑤⑥正向执行体与 runReverse 逆向核心同门，单源=lineage-topic-drain-gate〕执行体消费完整 drain 结果：ok 但本次有拒绝型丢弃
+    （conflictTouched）或持久 needsReload 位时先经既有链尾和解（reconcileAtTail
+    同型），权威重读 applied 且准入/epoch 复核通过才提交；未 applied=明确拒绝
+    零提交零移栈（不以排空放行，不吞不静默重试）。回显按三集合端态一次应用
+    （removedEdges 按 id 移除、删除后不选替代物）；W8 逆向回显按载荷 nodeId 定位
+    ——恢复的原节点在场才定位，不存在不假选邻居。只停已接删除手势的
+    `editUnit('removeNode')` B8 push 与旧 remove-node+后续 upsert 双路（隔离档
+    冻结路由），B8 路径逐位不变；W8 开放集增 remove-node 两方向；文献、PDF、
+    批注、星标全程原样（执行体只触 lineage_nodes/lineage_edges 两表）。行数
+    预算配套：topic-isolation-surface 图域正向成员构造迁出
+    `lineage-surface-members.ts`、W3 move 正向动作体自 lane 迁
+    `lineage-topic-move-run.ts`、touched 回显分派迁 `lineage-topic-reverse-echo.ts`
+    （计划 §6「forward 与 touched 回显分件，不复制 per-graph owner」——易过期
+    的过程行数不登记，以质量门实测为准）。
 
 ## 生命周期
 
