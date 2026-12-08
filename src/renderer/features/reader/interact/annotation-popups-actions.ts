@@ -3,12 +3,15 @@
  *
  * ── 行为层（B4-A R1：写经 per-tab lane 串行链——§4.3「busy 等待、值复判与删除
  *   补偿迁移到链任务结果，不另建第二条直接 API 写路」）──
- * - autosaveComment（文本单元写）/deleteAnnotation：liveness
+ * - autosaveComment（文本单元写）：liveness
  *   预判→**单次入链**→链任务内运行时复判（排队期间目标已删→判废零写；值已由
  *   前序写落库→lastPersisted+store 现值双证短路返回 true）。busy=链任务体置位/
  *   复位（旧 busyFlightRef 等待窗由 lane 排队替代——W-A 正/反向与 busy-1/2/A6/R2
  *   观测终态不变）。单层入链契约：autosaveComment 由文本控制器在链外调用
  *   （timer/blur/flush 普通写），自身入链一次。
+ * - [W9③] deleteAnnotation 流程主体（confirm/草稿收口/隔离 strict 正向
+ *   reader/annotation-delete/常规 IPC＋B8 push/删除失败补偿/冻结门）迁驻
+ *   annotation-delete-isolation.ts——本件只留薄委托，接口面与调用点零变化。
  * - [B4-A 回炉 R5] 裸写体 autosaveCommentRaw/writeCommentRaw（文本 undo/redo 的
  *   预 flush/反向写）：**不自行入链**——控制器把 history 命令做成复合链任务（起步
  *   即入链占位），任务体内直调本件裸写体；任务体内再入链=循环等待。反向写沿
@@ -25,11 +28,6 @@
  *   不等空闲直接显式保存」必被自身写回推进 revision，finalize 永远清不了灰点。
  * - 迟到回显寻址（§2.5 #19）：update/remove 写标注归属的原 tab（store 按
  *   paperId/标注 id 寻址），不读 activeId——await 窗内切 tab 时回执仍归原篇。
- * - 冻结门（deleteAnnotation 用户命令入口）：全局 quit 门 + 目标 tab
- *   关闭在途门（tab-closing-gate，§2.5 #2「命令通过 gate」）；autosave/raw 不闸
- *   （单元/收口驱动，非用户命令入口）。
- * - 删除：成功即该标注文本 target 代际失效（§4.2）+push delete 项。删除失败
- *   补偿（③）与墓碑/代际守卫原样保留。
  * - [F-CLOSERETRY-01] 重试身份随写（writeTask 末位可选 attempt）：挂载期普通写/裸预写
  *   派发时绑定原 K 与所写值，按原回显回报结果（W3 等值清随身份——不清被重挂替换的
  *   新条目）；已卸载失败草稿的关闭重试经本件 autosaveComment→篇链→writeTask 同一写体
@@ -48,11 +46,9 @@ import { showToast } from '../../../shared/ui/Toast'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import {
   endCommentEditSession,
-  pushUndo,
   recordCommentEdit,
   touchCommentEditAfter
 } from '../state/annotation-undo'
-import { invalidateAnnotationText } from '../state/reader-history-commands'
 import { annotationWriteExpectation } from '../state/annotation-write-expected'
 import { currentReaderAuthorityEpoch, currentReaderHistoryBackend, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import {
@@ -63,31 +59,27 @@ import {
 import { useReaderStore } from '../state/reader.store'
 import {
   annotationWriteGen,
-  discardAnnotationDraft,
-  isAnnotationWriteLive,
-  markAnnotationDeleted,
-  saveAnnotationDraft,
-  takeAnnotationDraft
+  isAnnotationWriteLive
 } from './annotation-draft-registry'
 import { detachedWriteVoided, settleDraftWriteAttempt, type DraftWriteAttempt } from './annotation-draft-retry'
 import {
-  abandonCommentCloseout,
   commentIsolationWriteActive,
   dispatchCommentSave,
   dispatchCommentTextReconcile,
   submitCommentSaveRaw,
   type CommentIntentArgs
 } from './annotation-comment-isolation'
-import { quitWriteBlocked } from '../../../app/quit-closing-gate'
-import { tabWriteBlocked } from '../state/tab-closing-gate'
 import type { Annotation } from '@shared/models/annotation'
 import { recordTextOrdinaryEcho } from '../../../shared/history/text-history-echo'
+import {
+  beforeSnapshot,
+  deleteAnnotationFlow,
+  storeAnnotationComment
+} from './annotation-delete-isolation'
 
 const UPDATE_FAILED = '标注保存失败'
 /** [B4-A 回炉三 B] 文本 undo/redo 反向写失败（总评宿主 ReaderNotesPanel 同形文案） */
 const REVERSE_WRITE_FAILED = '标注保存失败，撤销/重做未生效'
-const DELETE_FAILED = '标注删除失败'
-const DELETE_CONFIRM = '删除这条标注？'
 
 /** busy 族动作（AnnotationPopups JSX 接线消费） */
 export interface AnnotationPopupActions {
@@ -126,17 +118,6 @@ export function useAnnotationPopupActions(args: {
 
   // 最近一次成功落盘面（链任务运行时值复判第一证——undo 第二写源在场）
   const lastPersistedRef = useRef<{ id: string; comment: string } | null>(null)
-
-  /** store 现值（undo 链=弹层族外第二写源——查无=不命中走真实写链） */
-  function storeAnnotationComment(a: Annotation): string | null {
-    const annotations = useReaderStore.getState().tabs?.[a.paperId]?.annotations
-    return annotations?.find((x) => x.id === a.id)?.comment ?? null
-  }
-
-  /** 本次写前的标注现值（comment-edit 的 before——同标注多会话各取各的基线） */
-  function beforeSnapshot(a: Annotation): Annotation {
-    return { ...a, comment: storeAnnotationComment(a) ?? a.comment }
-  }
 
   /** reader 反向写必须携带确证历史端态；off 保留旧 undefined 端口兼容。 */
   function reverseExpectedRow(
@@ -372,50 +353,12 @@ export function useAnnotationPopupActions(args: {
     return writeTask(a, comment, gen, 'touch', context)
   }
 
-  /** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。 */
-  async function deleteAnnotation(a: Annotation): Promise<void> {
-    if (quitWriteBlocked() || tabWriteBlocked(a.paperId)) return
-    if (busy || !window.confirm(DELETE_CONFIRM)) return
-    // ③出表前快照：api 失败分支回填恢复面（编辑器挂载期草稿在控制器自持→null 零回填面）
-    const snapshot = takeAnnotationDraft(a.id)
-    // delete 项载荷=删除前的标注现值（含本编辑会话已落库的批注——undo 重建不丢）；
-    // 须先于 store 移除取（移除后 store 现值查无，会回退到挂载时的陈旧对象）
-    const deleted = beforeSnapshot(a)
-    // 删除发起即收口：草稿出注册表+写代际自增（此后到达的在途写判废）；
-    // [W4] 隔离档同步清除修订终态记录（显式放弃释放高亮前置）
-    discardAnnotationDraft(a.id)
-    if (commentIsolationWriteActive()) abandonCommentCloseout(a.id)
-    await enqueueTabTask(a.paperId, async () => {
-      setBusy(true)
-      try {
-        await unwrap(api.reader.deleteAnnotation({
-          annotationId: a.id,
-          expected: annotationWriteExpectation(a.paperId, a.id, deleted)
-        }))
-        // R7：删除成功打墓碑——save 拒入/take 恒 null/写全判废
-        markAnnotationDeleted(a.id)
-        // 删除回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 id 定位）
-        useReaderStore.getState().removeAnnotation(a.id)
-        pushUndo(a.paperId, { kind: 'delete', annotation: deleted })
-        // [B4-A R2 §2.5 #2] 操作单元成功提交（delete）=新编辑事件：U=1
-        useReaderStore.getState().markTabUnfinalized(a.paperId)
-        // 删除使该标注文本 target 代际失效（§4.2——旧文本 past/future 不再可撤）
-        invalidateAnnotationText(a.paperId, a.id)
-        useReaderStore.getState().clearTabDirty(a.paperId)
-        closeEditing()
-        closeMenu()
-        onChanged()
-      } catch (e) {
-        // ③删除失败补偿：快照回填（仅墓碑未打路径——恢复面不丢）
-        if (snapshot !== null) {
-          saveAnnotationDraft(a.id, snapshot.comment, snapshot.failed)
-        }
-        useReaderStore.getState().markTabDirty(a.paperId)
-        showToast(e instanceof ApiClientError ? e.message : DELETE_FAILED, 'error')
-      } finally {
-        setBusy(false)
-      }
-    })
+  /** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。
+   *  [W9③] 流程主体（gates/草稿收口/隔离 strict 正向 reader/annotation-delete/
+   *  常规 IPC＋B8 push/删除失败补偿）驻 annotation-delete-isolation.ts——hook
+   *  只留薄委托；B8 delete push 只在常规档发出（隔离档 W1 单元单源）。 */
+  function deleteAnnotation(a: Annotation): Promise<void> {
+    return deleteAnnotationFlow({ annotation: a, busy, setBusy, closeEditing, closeMenu, onChanged })
   }
 
   return {

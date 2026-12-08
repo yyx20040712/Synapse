@@ -1,0 +1,107 @@
+/**
+ * W9③ 隔离课题历史的批注独立删除客户端（冻结/判读分件——plan §6 预算行「批注
+ * 删除分新件」）。请求号沿 W2/W4 先例在边界 prepare 段分配，重试键=请求号+冻结
+ * 载荷（同号同载荷共享一次执行及终态）；响应观察与连续确认复用 topic-history-
+ * client 单源。正向载荷携带冻结整行 expected（main 事务内严格比对非空实读行、
+ * 删后核缺席）；响应只判终态——回显/墓碑/代际失效由调用面按原实例处理。
+ */
+import type { Annotation } from '../../../shared/models/annotation'
+import type { TopicHistoryIpcUnit } from '../../../shared/history/topic-isolation-surface'
+import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../shared/history/topic-contract'
+import { unwrap } from '../../api/client'
+import {
+  acknowledgeReady,
+  allocateTopicHistoryRequestId,
+  api,
+  ensureTopicHistorySession,
+  failure,
+  observeAndRefresh,
+  type TopicHistoryClientState,
+  type TopicHistoryFailureReason,
+  type TopicHistorySubmitResponseData
+} from './topic-history-client'
+
+export interface PreparedTopicAnnotationDelete {
+  session: TopicHistoryClientState
+  request: { generation: string; request: TopicHistoryRequest }
+  unitId: string
+}
+
+export type TopicAnnotationDeleteOutcome =
+  | { done: true; status: 'committed'; unit?: TopicHistoryUnit; committedVersion?: number }
+  | { done: false; reason: TopicHistoryFailureReason; detail?: string }
+
+/**
+ * 分配请求号即冻结独立删除载荷（expected=冻结整行——删除发起前的实读快照）；
+ * 后续同号重试必须复用返回请求。
+ */
+export async function prepareTopicAnnotationDelete(input: {
+  workspaceId: string
+  paperId: string
+  annotationId: string
+  /** 冻结整行 expected（W9③ 矩阵③——main 事务内核指纹，updatedAt 独立刷新不参与）。 */
+  row: Annotation
+  /** W7d/R3-补编：意图创建时绑定的来源实例（TabState.instanceId；strict 必填）。 */
+  originInstance: string
+}): Promise<{ done: true; prepared: PreparedTopicAnnotationDelete } | { done: false; reason: TopicHistoryFailureReason }> {
+  const session = await ensureTopicHistorySession()
+  if (session.workspaceId !== input.workspaceId) return failure('stale')
+  const requestId = allocateTopicHistoryRequestId(session)
+  const unit: TopicHistoryIpcUnit = {
+    unitId: crypto.randomUUID(),
+    domain: 'reader',
+    scopeId: [input.paperId],
+    command: 'annotation-delete',
+    forward: {
+      kind: 'annotation-delete',
+      workspaceId: input.workspaceId,
+      paperId: input.paperId,
+      annotationId: input.annotationId,
+      annotation: structuredClone(input.row)
+    },
+    inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+  }
+  return {
+    done: true,
+    prepared: {
+      session,
+      request: { generation: session.generation, request: { requestId, unit, originInstance: input.originInstance } },
+      unitId: unit.unitId
+    }
+  }
+}
+
+/**
+ * 提交已准备的独立删除；传输失败沿 W1 惯例（按 ID 核账）同号同载荷重试一次——
+ * 先次已执行则共享终态（只结算一次），未到达则本次执行；两次均传输失败=结果
+ * 未知（保原号，不伪记终态）。
+ */
+export async function submitPreparedTopicAnnotationDelete(
+  prepared: PreparedTopicAnnotationDelete
+): Promise<TopicAnnotationDeleteOutcome> {
+  let response: TopicHistorySubmitResponseData
+  try {
+    response = await unwrap(api().submit(prepared.request))
+  } catch {
+    try {
+      response = await unwrap(api().submit(prepared.request))
+    } catch {
+      return { done: false, reason: 'failed' }
+    }
+  }
+  await observeAndRefresh(prepared.session, response).catch(() => undefined)
+  if (response.currentGeneration !== prepared.session.generation) return failure('stale')
+  await acknowledgeReady(prepared.session).catch(() => false)
+  if (response.status === 'committed') {
+    return {
+      done: true,
+      status: 'committed',
+      ...(response.settledUnit === undefined ? {} : { unit: response.settledUnit }),
+      ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion })
+    }
+  }
+  const reason: TopicHistoryFailureReason =
+    response.status === 'stale' || response.status === 'cancelled' ? 'stale' :
+    response.status === 'rejected' ? 'rejected' : 'failed'
+  return { done: false, reason, ...(response.reason === undefined ? {} : { detail: response.reason }) }
+}

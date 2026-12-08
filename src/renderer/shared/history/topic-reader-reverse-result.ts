@@ -28,6 +28,7 @@ import {
   type TopicHistorySubmitResponseData
 } from './topic-history-client'
 import { peekTopicFinalizeBoundary } from './topic-finalize-boundary'
+import { annotationDeleteReverseApply } from './topic-annotation-delete-reverse'
 import type { PreparedTopicHistoryReverse } from './topic-reader-request'
 
 export type TopicHistoryReverseApply =
@@ -105,6 +106,17 @@ export async function submitPreparedTopicHistoryReverseDetailed(
       ? noteChange.data.before ?? { ...noteChange.data.after, contentMd: '' }
       : noteChange.data.after
     return detailed({ type: 'note', note })
+  }
+  // W9③：独立删除单元的逆向判读（undo=重建真实新 id 回显行、redo=删除重建 id）
+  // ——分件 topic-annotation-delete-reverse，非删除单元落回下方既有出口。
+  if (settled !== undefined && settled.command === 'annotation-delete') {
+    return detailed(await annotationDeleteReverseApply({
+      unit: settled,
+      response,
+      direction,
+      snapshot,
+      generation: prepared.session.generation
+    }))
   }
   if (direction === 'undo') {
     const id = removeIdFromUnit(prepared.selected)

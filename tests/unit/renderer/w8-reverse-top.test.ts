@@ -124,16 +124,28 @@ it('空顶与离代直接返回，失败读零占号', async () => {
   expect(next.prepared.request.request.requestId).toBe(2)
 })
 
-it('未开放命令（独立删除/W9）直接返回空', async () => {
+it('未开放合成命令直接返回空；W9③ 独立删除开放后真实载荷入顶可读', async () => {
   await createOn(paperId, 'top-a')
   await createOn(paperId, 'top-b')
   const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
   if (!undo.done) throw new Error('undo 准备失败')
   await submitPreparedTopicHistoryReverse(undo.prepared)
-  injectSyntheticTop({ unitId: 'syn-del', domain: 'reader', scopeId: [paperId], command: 'annotation-delete' }, 'past-tail')
+  // [W9③ 主控裁决 3（A2）] 原以独立 annotation-delete 代表「未开放」负控；该命令自 W9③ 起入开放集，负控换仍不开放的合成命令承载——scope/域强度不挪。
+  injectSyntheticTop({ unitId: 'syn-closed', domain: 'reader', scopeId: [paperId], command: 'synthetic-unopened-cmd' }, 'past-tail')
   expect(await readTopicReverseTop('undo')).toEqual({ done: false, reason: 'empty' })
-  // [W8/S2 主控裁决 A] 图域 node-move 自 S2 起入开放集——原「图域 empty」两行断言删除；
-  // 开放后的保护面（读顶描述符、错图拒绝/归属前置门）由 w8-lineage-history-scope.test.ts 承载。
+  // 开放后正向：真实删除有效载荷（冻结整行 forward＋重建 undo）入顶可读、描述符完整
+  const row = { ...createInput('真实删除载荷'), id: 'anno-real-payload', paperId, createdAt: '2026-12-08T00:00:00.000Z', updatedAt: '2026-12-08T00:00:00.000Z' }
+  injectSyntheticTop({
+    unitId: 'syn-del-real', domain: 'reader', scopeId: [paperId], command: 'annotation-delete',
+    forward: { kind: 'annotation-delete', workspaceId: 'default', paperId, annotationId: row.id, annotation: row },
+    inverse: { undo: { kind: 'annotation-create', workspaceId: 'default', paperId, input: createInput('真实删除载荷'), annotation: null }, redo: {} }
+  } as unknown as { unitId: string; domain: 'reader' | 'lineage'; scopeId: string[]; command: string }, 'past-tail')
+  const opened = await readTopicReverseTop('undo')
+  expect(opened.done).toBe(true)
+  if (!opened.done) return
+  expect(opened.top.selected.unitId).toBe('syn-del-real')
+  expect(opened.top.selected.command).toBe('annotation-delete')
+  expect(opened.top.version).toBe(3)
 })
 
 it('冻结后栈推进，描述符仍为旧 id/版本', async () => {

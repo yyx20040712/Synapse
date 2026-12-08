@@ -1,7 +1,8 @@
 /**
  * W2 隔离验收：显式隔离构建 + 临时 SYNAPSE_USER_DATA。真实标题入口打开 PDF，
- * 真实划选工具条按钮新增批注；受控入口驱动逆向。断言真实提示、SQLite 行、
- * 隔离代际栈和无重复本地业务 push。
+ * 真实划选工具条按钮新增批注；受控入口驱动逆向；W9③ 追加真实菜单删除确认、
+ * 按键重建实字定位与 SQLite 新旧 ID 比对（win32 1024×768：点击前滚动锚定）。
+ * 断言真实提示、SQLite 行、隔离代际栈和无重复本地业务 push。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
@@ -67,9 +68,8 @@ async function topicStack(win: Page): Promise<{ version: number; past: number; f
   })
 }
 
-test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', async () => {
-  guardHistoryCase()
-  const userData = await mkdtemp(join(tmpdir(), 'synapse-w2-isolation-'))
+/** 共同前置：隔离根完成建库迁移＋种子 PDF 文献（两例同一夹具单源）。 */
+async function launchWithSeededPaper(userData: string, title: string): Promise<ElectronApplication> {
   // 首跳也走隔离根：避免常规 out 启动，同时让真实应用完成建库迁移。
   const migrationApp = await launchIsolation(userData)
   const migrationWindow = await migrationApp.firstWindow()
@@ -81,20 +81,40 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
   const abs = join(userData, 'files', ...fileRef.split('/'))
   mkdirSync(dirname(abs), { recursive: true })
   writeFileSync(abs, bytes)
-  await seedPaperRow(userData, fileRef, sha, 'W2 隔离真实批注文献', PAPER_ID)
+  await seedPaperRow(userData, fileRef, sha, title, PAPER_ID)
+  return launchIsolation(userData)
+}
 
-  const app = await launchIsolation(userData)
+/** 真实划选＋工具条高亮（点击前滚动锚定——CI 窄视口）。 */
+async function highlightKnownText(win: Page): Promise<void> {
+  const line = win.getByText(PDF_KNOWN_TEXT).first()
+  await expect(line).toBeVisible({ timeout: 20_000 })
+  await line.scrollIntoViewIfNeeded()
+  await line.selectText()
+  await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
+  await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
+}
+
+/** 受控逆向入口（真实 W8 共享执行体；win=已打开隔离首窗）。 */
+async function driveReverse(win: Page, direction: 'undo' | 'redo'): Promise<void> {
+  await win.evaluate(async ({ paperId, direction }) => {
+    const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
+    if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
+    if (!await (direction === 'undo' ? commands.undo(paperId) : commands.redo(paperId))) {
+      throw new Error(direction === 'undo' ? 'W2 隔离撤销失败' : 'W2 隔离重做失败')
+    }
+  }, { paperId: PAPER_ID, direction })
+}
+
+test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w2-isolation-'))
+  const app = await launchWithSeededPaper(userData, 'W2 隔离真实批注文献')
   const win = await app.firstWindow()
   try {
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByText('W2 隔离真实批注文献').first().dblclick()
-
-    const line = win.getByText(PDF_KNOWN_TEXT).first()
-    await expect(line).toBeVisible({ timeout: 20_000 })
-    await line.scrollIntoViewIfNeeded()
-    await line.selectText()
-    await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
-    await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
+    await highlightKnownText(win)
 
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
     const rowsAfterCreate = await annotationRows(userData)
@@ -106,20 +126,12 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
     await expect(win.getByTitle('撤销')).toBeDisabled({ timeout: 5_000 })
     expect(await topicStack(win)).toEqual({ version: 1, past: 1, future: 0 })
 
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('W2 隔离撤销失败')
-    }, PAPER_ID)
+    await driveReverse(win, 'undo')
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 2, past: 0, future: 1 })
 
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
-      if (!await commands.redo(paperId)) throw new Error('W2 隔离重做失败')
-    }, PAPER_ID)
+    await driveReverse(win, 'redo')
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
     const rebuilt = await annotationRows(userData)
     expect(rebuilt).toHaveLength(1)
@@ -127,14 +139,56 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
     expect(rebuilt[0]?.id).not.toBe(firstId)
     expect(await topicStack(win)).toEqual({ version: 3, past: 1, future: 0 })
 
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('W2 隔离撤销失败')
-    }, PAPER_ID)
+    await driveReverse(win, 'undo')
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 4, past: 0, future: 1 })
+  } finally {
+    await app.close()
+  }
+})
+
+test('W9③ 独立删除真实菜单确认、按键重建实字定位与 SQLite 新旧 ID 比对', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w9-del-'))
+  const app = await launchWithSeededPaper(userData, 'W9 删除重建文献')
+  const win = await app.firstWindow()
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText('W9 删除重建文献').first().dblclick()
+    await highlightKnownText(win)
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    const firstId = (await annotationRows(userData))[0]?.id
+    expect(firstId).not.toBeUndefined()
+
+    // 真实菜单删除（window.confirm 页内确认替换——原生模态不占前台；菜单点击链真实）
+    await win.evaluate(() => { (window as unknown as { confirm: (m?: string) => boolean }).confirm = () => true })
+    const rect = win.getByTestId('annotation-rect').first()
+    await expect(rect).toBeVisible({ timeout: 10_000 })
+    await rect.click()
+    const menu = win.getByTestId('annotation-menu')
+    await expect(menu).toBeVisible({ timeout: 5_000 })
+    await menu.getByRole('button', { name: '删除' }).click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRows(userData)).toHaveLength(0)
+    expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
+
+    // 受控 undo=重建：真实新 UUID 行回显＋定位锚按新 id 在场（旧 id 不复活）
+    await driveReverse(win, 'undo')
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    const rebuilt = await annotationRows(userData)
+    expect(rebuilt).toHaveLength(1)
+    expect(rebuilt[0]?.id).not.toBe(firstId)
+    expect(rebuilt[0]?.quote_text).toBe(PDF_KNOWN_TEXT)
+    await expect(win.locator(`[data-testid="annotation-rect"][data-annotation-id="${rebuilt[0]?.id}"]`)).toBeVisible({ timeout: 10_000 })
+    expect(win.locator(`[data-testid="annotation-rect"][data-annotation-id="${firstId}"]`)).toHaveCount(0)
+    expect(await topicStack(win)).toEqual({ version: 3, past: 1, future: 1 })
+
+    // redo=删除重建 id：严格期望最新重建行
+    await driveReverse(win, 'redo')
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRows(userData)).toHaveLength(0)
+    expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 0 })
   } finally {
     await app.close()
   }

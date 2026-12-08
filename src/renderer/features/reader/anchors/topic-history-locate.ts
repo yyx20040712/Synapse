@@ -37,8 +37,10 @@ function anchorOf(row: Annotation): OpenPaperAnchor {
 /**
  * Q4 双向表→定位目标（不导航；返回 null=零定位：scope 非单项、行与篇不一致、
  * 上下文不允许显示）。upsert 行=既有判读验证过的权威行（重做重建=新 UUID 行、
- * W4 撤/重=before/after 行）——传其现 id；remove=撤销删除实际批注，锚取冻结
- * selected.inverse.undo（删前行），annotationId 不传。
+ * W4 撤/重=before/after 行、W9③ 撤独立删除=重建实回显行）——传其现 id；
+ * remove=撤销删除（W2）或重做独立删除（W9③）实际批注——锚取**本方向删前行**
+ * （W2=create 单元 inverse.undo 的冻结删前行；W9③=删除单元 forward 的重建回
+ * 显行），annotationId 不传（不闪已删 rect）。
  */
 export function readerHistoryLocateTarget(
   apply: TopicHistoryReverseApply,
@@ -56,6 +58,12 @@ export function readerHistoryLocateTarget(
     const row = apply.annotation
     if (row.paperId !== paperId) return null
     return { paperId, anchor: { ...anchorOf(row), annotationId: row.id } }
+  }
+  // W9③ 重做独立删除：锚取 forward（=严格期望的最新重建行，即本方向删前行）
+  if (selected.command === 'annotation-delete') {
+    const deleted = readerAnnotationDeleteChangeSchema.safeParse(selected.forward)
+    if (!deleted.success || deleted.data.paperId !== paperId) return { paperId, anchor: null }
+    return { paperId, anchor: anchorOf(deleted.data.annotation) }
   }
   const deleted = readerAnnotationDeleteChangeSchema.safeParse(selected.inverse.undo)
   if (!deleted.success || deleted.data.paperId !== paperId) return { paperId, anchor: null }

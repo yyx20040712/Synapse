@@ -33,6 +33,10 @@ import {
   submitPreparedTopicAnnotationCreate,
   prepareTopicHistoryReverse
 } from '../../../src/renderer/shared/history/topic-history-client'
+import {
+  prepareTopicAnnotationDelete,
+  submitPreparedTopicAnnotationDelete
+} from '../../../src/renderer/shared/history/topic-annotation-delete-client'
 import { bumpReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import { enqueueTabTask } from '../../../src/renderer/shared/tab-write-lane'
 import { dispatchCommentSave } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
@@ -209,12 +213,14 @@ it('② 同步中同篇重开或换代：0 分配 0 逆写', async () => {
   expect(repos.annotations.countByPaper(topPaper)).toBe(1)
 })
 
-it('② scope 非单项与未开放命令零逆写；W2 指名不符仍 empty', async () => {
+it('② scope 非单项与未开放合成命令零逆写；W2 指名不符仍 empty', async () => {
   seedTabs({ paper: topPaper, instanceId: 'tab-q' }, { paper: paperId, instanceId: tabInstanceId })
   await createOn(topPaper, 'tab-q')
   replacePastTop({ domain: 'reader', command: 'annotation-create', scopeId: [topPaper, 'extra'] })
   expect(await runKeyboard('undo')).toBe(false)
-  replacePastTop({ domain: 'reader', command: 'annotation-delete', scopeId: [topPaper] })
+  // [W9③ 主控裁决 3（A2）] 原以 annotation-delete 代表「未开放」负控；该命令自 W9③ 起入开放集，
+  // 负控换仍不开放的合成命令承载；畸形同名（载荷空壳）由 main 游标/载荷门拒绝——零 SQL 强度不挪（下例）。
+  replacePastTop({ domain: 'reader', command: 'synthetic-unopened-cmd', scopeId: [topPaper] })
   expect(await runKeyboard('undo')).toBe(false)
   replacePastTop({ domain: 'lineage', command: 'node-move', scopeId: ['folder-x'] })
   expect(await runKeyboard('undo')).toBe(false)
@@ -223,6 +229,31 @@ it('② scope 非单项与未开放命令零逆写；W2 指名不符仍 empty', 
   snapshotHook = null
   const named = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: tabInstanceId })
   expect(named).toEqual({ done: false, reason: 'empty' })
+})
+
+it('②补 W9③ 开放后正向与畸形同名仍拒：真实删除载荷按键重建新行；空壳载荷 main 拒零写', async () => {
+  seedTabs({ paper: topPaper, instanceId: 'tab-q' })
+  const created = await createOn(topPaper, 'tab-q')
+  // 真实独立删除入栈（W9③ 正向客户端；直接调用无流程 store 同步——按真实流程同形移行）
+  const prepared = await prepareTopicAnnotationDelete({ workspaceId: 'default', paperId: topPaper, annotationId: created, row: dbRow(created), originInstance: 'tab-q' })
+  if (!prepared.done) throw new Error('delete 准备失败')
+  expect((await submitPreparedTopicAnnotationDelete(prepared.prepared)).done).toBe(true)
+  expect(repos.annotations.countByPaper(topPaper)).toBe(0)
+  const tabNow = useReaderStore.getState().tabs[topPaper]!
+  useReaderStore.setState({ tabs: { ...useReaderStore.getState().tabs, [topPaper]: { ...tabNow, annotations: tabNow.annotations.filter((item) => item.id !== created) } } })
+  // W8 键盘反向：独立删除单元 undo=重建（真实新 id；undo=重建 apply 真实新 id 行回显原 tab）
+  expect(await runKeyboard('undo')).toBe(true)
+  const rebuilt = repos.annotations.listByPaper(topPaper)
+  expect(rebuilt).toHaveLength(1)
+  expect(rebuilt[0]!.id).not.toBe(created)
+  expect(useReaderStore.getState().tabs[topPaper]!.annotations.map((row) => row.id)).toEqual([rebuilt[0]!.id])
+  const versionAfterUndo = coordinator.getSnapshot(generation).version
+  // 畸形同名（空壳载荷）仍拒：经 main 游标/载荷门拒绝，零 SQL、栈版本不动
+  replacePastTop({ domain: 'reader', command: 'annotation-delete', scopeId: [topPaper] })
+  expect(await runKeyboard('undo')).toBe(false)
+  expect(reverseSubmits.length).toBeGreaterThan(0)
+  expect(repos.annotations.countByPaper(topPaper)).toBe(1)
+  expect(coordinator.getSnapshot(generation).version).toBe(versionAfterUndo)
 })
 
 it('③ 篇链等候中 epoch 推进：未派发意图按原号取消，零逆写零移栈', async () => {

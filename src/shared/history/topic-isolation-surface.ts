@@ -9,6 +9,7 @@ import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import {
   readerAnnotationCreateDraftSchema,
   readerAnnotationCommentSaveDraftSchema,
+  readerAnnotationDeleteChangeSchema,
   readerNoteSaveDraftSchema
 } from './reader-topic-contract'
 import { topicEntityDepsSchema } from './topic-entity-deps'
@@ -46,6 +47,12 @@ export const topicHistoryUnitSchema = z
  */
 const topicForwardUnitBaseSchema = topicHistoryUnitSchema.omit({ sourceInstance: true })
 
+/** reader 正向请求共用 pending 逆side形状（真实逆side由 main 结算面按实读重建）。 */
+const topicPendingInverseSchema = z.object({
+  undo: z.object({ kind: z.literal('pending') }).strict(),
+  redo: z.object({ kind: z.literal('pending') }).strict()
+}).strict()
+
 export const topicHistoryRequestSchema = z.union([
   z.object({
     requestId: z.number().int().min(1),
@@ -69,10 +76,7 @@ export const topicHistoryRequestSchema = z.union([
         command: z.literal('annotation-create'),
         scopeId: z.tuple([z.string().min(1)]),
         forward: readerAnnotationCreateDraftSchema,
-        inverse: z.object({
-          undo: z.object({ kind: z.literal('pending') }).strict(),
-          redo: z.object({ kind: z.literal('pending') }).strict()
-        }).strict()
+        inverse: topicPendingInverseSchema
       }).strict()
     })
     .strict(),
@@ -85,10 +89,7 @@ export const topicHistoryRequestSchema = z.union([
         command: z.literal('annotation-comment-save'),
         scopeId: z.tuple([z.string().min(1)]),
         forward: readerAnnotationCommentSaveDraftSchema,
-        inverse: z.object({
-          undo: z.object({ kind: z.literal('pending') }).strict(),
-          redo: z.object({ kind: z.literal('pending') }).strict()
-        }).strict()
+        inverse: topicPendingInverseSchema
       }).strict()
     })
     .strict(),
@@ -103,10 +104,19 @@ export const topicHistoryRequestSchema = z.union([
         command: z.literal('paper-note-save'),
         scopeId: z.tuple([z.string().min(1)]),
         forward: readerNoteSaveDraftSchema,
-        inverse: z.object({
-          undo: z.object({ kind: z.literal('pending') }).strict(),
-          redo: z.object({ kind: z.literal('pending') }).strict()
-        }).strict()
+        inverse: topicPendingInverseSchema
+      }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().min(1),
+      // W9③：独立批注删除正向（A2 批准 strict 成员）——冻结整行 expected 随载荷
+      //（main 事务内严格比对非空实读行、删后核缺席）；来源实例=原打开篇 tab 实例。
+      originInstance: z.string().min(1),
+      unit: topicForwardUnitBaseSchema.extend({
+        domain: z.literal('reader'), command: z.literal('annotation-delete'),
+        scopeId: z.tuple([z.string().min(1)]), forward: readerAnnotationDeleteChangeSchema, inverse: topicPendingInverseSchema
       }).strict()
     })
     .strict(),

@@ -245,6 +245,26 @@ export function annotationDeleteInTransaction<T>(
   return write()
 }
 
+/**
+ * W9③ 独立删除严格同步体（矩阵③行——不可用裸幂等 `{ok:true}` 当实删）：
+ * expected 必须携带非空整行，事务内实读行存在且整行指纹一致（updatedAt 独立
+ * 刷新不参与）才执行写体；删除后核缺席由写体自证。外层事务由 W1 协调器持有。
+ */
+export function annotationDeleteStrictInTransaction<T>(
+  deps: ReaderConditionalWriteDeps,
+  expected: ReaderAnnotationExpectation,
+  requestAnnotationId: string,
+  write: (current: Annotation) => T
+): T {
+  requireRequestIdentity(expected.annotationId, requestAnnotationId)
+  if (expected.row === null) {
+    conflict('HISTORY_INVALID', '独立删除 expected 必须携带整行')
+  }
+  const current = requireAnnotation(deps, expected, true)
+  if (current === null) conflict('HISTORY_MISSING', '条件写目标标注已缺席')
+  return write(current)
+}
+
 /** 删除：expected 可声明命中或缺席；缺席匹配保持幂等 ack。 */
 export function guardAnnotationDelete<T>(
   deps: ReaderConditionalWriteDeps,

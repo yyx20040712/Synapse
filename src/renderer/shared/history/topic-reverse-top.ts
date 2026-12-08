@@ -5,7 +5,7 @@
  * 或同份 snapshot.future.at(0) 读一项——不反查全栈、不按焦点 tab 猜领域。
  * 空顶、离代、未开放命令直接返回失败：不分配请求号、不发业务写，本件没有
  * 第二份可写历史。reader/lineage 开放命令集随波次扩展（S2 增 node-move；
- * 独立 annotation-delete 是 W9，不入集——顶保留，不跳过）。
+ * W9③ 开放独立 annotation-delete 两方向——负控面换合成命令承载）。
  */
 import type { TopicHistoryUnit } from '../../../shared/history/topic-contract'
 import {
@@ -16,10 +16,16 @@ import {
   type TopicHistoryFailureReason
 } from './topic-history-client'
 
-/** W8 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4、
- *  paper-note-save=W9① 总评两方向；lineage：node-move=W3——S2 图域键盘入口开放）。
- *  独立 annotation-delete 是 W9，不入集。 */
-const OPEN_REVERSE_COMMANDS = new Set(['annotation-create', 'annotation-comment-save', 'paper-note-save', 'node-move'])
+/** W8/W9 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4、
+ *  paper-note-save=W9① 总评两方向、annotation-delete=W9③ 独立删除两方向；lineage：
+ *  node-move=W3——S2 图域键盘入口开放）。 */
+const OPEN_REVERSE_COMMANDS = new Set([
+  'annotation-create',
+  'annotation-comment-save',
+  'paper-note-save',
+  'annotation-delete',
+  'node-move'
+])
 
 export interface FrozenReverseTop {
   session: TopicHistoryClientState

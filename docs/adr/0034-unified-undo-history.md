@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -258,6 +258,34 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     威基线（按方向重锚）与显示值采纳——不塞 tab.annotations、不捏造批注锚，
     定位=原篇篇级 anchor:null；新草稿在场只更新基线不覆盖输入。常规构建与显
     式 off 零装配零行为变化；B8 本地文本栈（FIFO/rebase/回显台账）保留。
+
+14. W9③ 在既有 W1/W2–W8 隔离组合中接线独立批注删除（可逆动作）与重建改指。
+    隔离档真实菜单删除（confirm、草稿出表、代际自增、放弃收口原样）经
+    `reader/annotation-delete` strict 正向命令：载荷携带冻结整行 expected，
+    main 侧在 W1 外层事务内严格比对非空实读行（annotationDeleteStrictInTran
+    saction——不可用裸幂等 ack 当实删）、删除、删后核缺席；结算 forward=实读
+    删前行、inverse.undo=重建载荷（冻结业务行的 input 投影＋无回显）、
+    inverse.redo=forward，deps 两向=paper+annotation+comment。undo=从冻结业
+    务行 insert 重建（新 UUID/新 createdAt、业务值保留；insert 后 findById 核
+    真实行，核读失败整事务回滚零残留）；redo=再删除严格期望最新重建行。凡重
+    建（本片撤删与 W2 重做重建同路）都用 relatedUnitsFor→类型化改指器
+    （reader-topic-annotation-remap：reference/comment-save/create/delete 四
+    类载荷三侧＋内嵌实读行＋deps）→replaceUnits 同提交改指两侧；重建的新
+    id/createdAt 取实回显、各历史前后业务值（含锚/正文）保留，旧 UUID 在两侧
+    新可执行载荷中消失。renderer 成功面只停 B8 `pushUndo(kind delete)` 一处
+    （W1 单元单源），墓碑/草稿/代际失效/置 U 原样；明确失败回补仍属原代的草
+    稿留页可重试，结果未知保原号（同号同载荷重试一次，不伪记终态）。删除成
+    功即清除该注解的局部和解关联与重挂资格镜像
+    （clearCommentAssociationsForAnnotation）——旧文本目标的遗留关联/资格不
+    以旧 UUID 重挂（迟到的局部回执与旧 grant 失去 renderer 派发源）；main 侧
+    旧 id 载荷经重建改指与和解判读（unrelated）及版本门失效。W8 对
+    annotation-delete 开放双方向读顶与逆写：undo apply=重建实回显行（真实新
+    id；回执滞后窗按当前权威行判读，已重删实体判 none 不复活）、redo
+    apply=remove 重建 id；定位按方向取本方向删前行锚（W9③ 重做取 forward 重
+    建回显行、W2 撤新增取 inverse.undo 冻结行），annotationId 不传不闪已删
+    rect。批注删除≠文献删除：不调用 papers/folders 永久删除、不触碰
+    `.trash`/paper 行，W7a 拒绝键仍按 deps 整项清除删除单元。常规构建与显式
+    off 零装配零行为变化（B8 原删除路径逐位保留）。
 
 ## 生命周期
 

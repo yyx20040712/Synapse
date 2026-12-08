@@ -162,6 +162,16 @@ export function clearCommentAssociationsBeforeBoundary(boundary: {
   }
 }
 
+/**
+ * [W9③] 旧文本目标删除后失效：清除该注解的关联表条目（含完全抵消移栈持有的
+ * 重挂锚与原载荷）——删除成功后遗留关联/重挂资格不得以旧 UUID 重挂（迟到的
+ * 局部回执与旧 grant 由此失去 renderer 侧派发源；main 侧由重建改指与版本/
+ * 判读门兜底）。删除失败路径不调用（草稿可重试，关联保留）。
+ */
+export function clearCommentAssociationsForAnnotation(annotationId: string): void {
+  associationsByAnnotation.delete(annotationId)
+}
+
 /** 只读测试面：当前登记的全部关联 unitId（reset 锚同先例——生产代码不调用）。 */
 export function listCommentAssociationUnitIds(): string[] {
   const ids: string[] = []

@@ -1,0 +1,157 @@
+/**
+ * [F-VISFB-15]③ 删除流程域件（W9③ 自 annotation-popups-actions 迁出——函数与
+ * 注释随代码迁移；hook 只留薄委托）。
+ *
+ * ── 行为层 ──
+ * - deleteAnnotationFlow（deleteAnnotation 用户命令入口主体）：全局 quit 门 +
+ *   目标 tab 关闭在途门（tab-closing-gate，§2.5 #2「命令通过 gate」）+ busy/
+ *   confirm → 出表前草稿快照 → delete 项载荷=删除前的标注现值 → 删除发起即收口
+ *   （草稿出注册表+写代际自增——此后到达的在途写判废）→ 占原篇链。两分支：
+ *   [W9③ 隔离档] strict 正向 reader/annotation-delete——边界段冻结原篇/实例/
+ *   整行 expected 并分配请求号（无实例身份 fail-closed 零意图零分配，同 W4 口
+ *   径），任务体提交前复核 tab 实例、同号同载荷重试一次（结果未知保原号不伪记
+ *   终态）；成功面只停 B8 pushUndo(kind delete)（W1 单元单源），墓碑/移行/旧文
+ *   本 target 失效/置 U/清 dirty 原样；明确失败走既有补偿（草稿回填+dirty+
+ *   toast，留页可重试）。[常规档] 原条件写 IPC＋B8 push 逐位保留。
+ * - storeAnnotationComment/beforeSnapshot：标注现值读面单源（hook 的 writeTask/
+ *   commentHistoryContext 经 import 复用）。
+ */
+import { api, unwrap, ApiClientError } from '../../../api/client'
+import { showToast } from '../../../shared/ui/Toast'
+import { enqueueTabTask } from '../../../shared/tab-write-lane'
+import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import { cancelTopicHistoryRequest } from '../../../shared/history/topic-history-client'
+import { pushUndo } from '../state/annotation-undo'
+import { invalidateAnnotationText } from '../state/reader-history-commands'
+import { annotationWriteExpectation } from '../state/annotation-write-expected'
+import { useReaderStore } from '../state/reader.store'
+import {
+  discardAnnotationDraft,
+  markAnnotationDeleted,
+  saveAnnotationDraft,
+  takeAnnotationDraft
+} from './annotation-draft-registry'
+import {
+  abandonCommentCloseout,
+  commentIsolationWriteActive
+} from './annotation-comment-isolation'
+import { quitWriteBlocked } from '../../../app/quit-closing-gate'
+import { tabWriteBlocked } from '../state/tab-closing-gate'
+import {
+  prepareTopicAnnotationDelete,
+  submitPreparedTopicAnnotationDelete,
+  type PreparedTopicAnnotationDelete
+} from '../../../shared/history/topic-annotation-delete-client'
+import { clearCommentAssociationsForAnnotation } from './annotation-comment-reconcile'
+import type { Annotation } from '@shared/models/annotation'
+
+const DELETE_FAILED = '标注删除失败'
+const DELETE_CONFIRM = '删除这条标注？'
+
+/** store 现值（undo 链=弹层族外第二写源——查无=不命中走真实写链） */
+export function storeAnnotationComment(a: Annotation): string | null {
+  const annotations = useReaderStore.getState().tabs?.[a.paperId]?.annotations
+  return annotations?.find((x) => x.id === a.id)?.comment ?? null
+}
+
+/** 本次写前的标注现值（comment-edit 的 before——同标注多会话各取各的基线） */
+export function beforeSnapshot(a: Annotation): Annotation {
+  return { ...a, comment: storeAnnotationComment(a) ?? a.comment }
+}
+
+export interface AnnotationDeleteFlowArgs {
+  /** 菜单/编辑器弹层目标（用户命令入口）。 */
+  annotation: Annotation
+  busy: boolean
+  setBusy: (v: boolean) => void
+  closeEditing: () => void
+  closeMenu: () => void
+  onChanged: () => void
+}
+
+/** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。 */
+export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Promise<void> {
+  const { annotation: a, busy, setBusy, closeEditing, closeMenu, onChanged } = args
+  if (quitWriteBlocked() || tabWriteBlocked(a.paperId)) return
+  if (busy || !window.confirm(DELETE_CONFIRM)) return
+  // ③出表前快照：api 失败分支回填恢复面（编辑器挂载期草稿在控制器自持→null 零回填面）
+  const snapshot = takeAnnotationDraft(a.id)
+  // delete 项载荷=删除前的标注现值（含本编辑会话已落库的批注——undo 重建不丢）；
+  // 须先于 store 移除取（移除后 store 现值查无，会回退到挂载时的陈旧对象）
+  const deleted = beforeSnapshot(a)
+  // 删除发起即收口：草稿出注册表+写代际自增（此后到达的在途写判废）；
+  // [W4] 隔离档同步清除修订终态记录（显式放弃释放高亮前置）
+  discardAnnotationDraft(a.id)
+  if (commentIsolationWriteActive()) abandonCommentCloseout(a.id)
+  // [W9③] 隔离档边界段冻结原篇/实例/整行 expected 并分配请求号（占号即冻结，
+  // 同 W2/W4 先例）；常规档零意图。无实例身份 fail-closed 零意图零分配。
+  let prepared: PreparedTopicAnnotationDelete | null = null
+  let frozenInstanceId: string | undefined
+  if (commentIsolationWriteActive()) {
+    frozenInstanceId = useReaderStore.getState().tabs[a.paperId]?.instanceId
+    if (frozenInstanceId === undefined) return
+    const preparedResult = await prepareTopicAnnotationDelete({
+      workspaceId: currentReaderHistoryWorkspaceId(),
+      paperId: a.paperId,
+      annotationId: a.id,
+      row: deleted,
+      originInstance: frozenInstanceId
+    })
+    if (!preparedResult.done) {
+      if (snapshot !== null) saveAnnotationDraft(a.id, snapshot.comment, snapshot.failed)
+      useReaderStore.getState().markTabDirty(a.paperId)
+      showToast(DELETE_FAILED, 'error')
+      return
+    }
+    prepared = preparedResult.prepared
+  }
+  await enqueueTabTask(a.paperId, async () => {
+    setBusy(true)
+    try {
+      if (prepared !== null) {
+        // 提交前复核：排队期间 tab 已关闭重开（实例变）→按原冻结载荷登记已取消
+        // 终态零写，明确失败走既有补偿（留页可重试）
+        if (useReaderStore.getState().tabs[a.paperId]?.instanceId !== frozenInstanceId) {
+          await cancelTopicHistoryRequest(prepared).catch(() => undefined)
+          throw new ApiClientError('CONFLICT', '标签页实例已过期')
+        }
+        const outcome = await submitPreparedTopicAnnotationDelete(prepared)
+        if (!outcome.done) throw new ApiClientError('CONFLICT', outcome.detail ?? DELETE_FAILED)
+        // R7：删除成功打墓碑——save 拒入/take 恒 null/写全判废
+        markAnnotationDeleted(a.id)
+        // 删除回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 id 定位）
+        useReaderStore.getState().removeAnnotation(a.id)
+        // [W9③] 只停 pushUndo(kind delete)（W1 单元单源）；墓碑/草稿/操作层
+        // 其它入口原样保留
+      } else {
+        await unwrap(api.reader.deleteAnnotation({
+          annotationId: a.id,
+          expected: annotationWriteExpectation(a.paperId, a.id, deleted)
+        }))
+        markAnnotationDeleted(a.id)
+        useReaderStore.getState().removeAnnotation(a.id)
+        pushUndo(a.paperId, { kind: 'delete', annotation: deleted })
+      }
+      // [B4-A R2 §2.5 #2] 操作单元成功提交（delete）=新编辑事件：U=1
+      useReaderStore.getState().markTabUnfinalized(a.paperId)
+      // 删除使该标注文本 target 代际失效（§4.2——旧文本 past/future 不再可撤）
+      invalidateAnnotationText(a.paperId, a.id)
+      // [W9③] 旧文本目标删除后失效：局部和解关联/重挂资格随旧 id 清除——遗留
+      // 关联/资格不得以旧 UUID 重挂（annotation-comment-reconcile 单源）
+      clearCommentAssociationsForAnnotation(a.id)
+      useReaderStore.getState().clearTabDirty(a.paperId)
+      closeEditing()
+      closeMenu()
+      onChanged()
+    } catch (e) {
+      // ③删除失败补偿：快照回填（仅墓碑未打路径——恢复面不丢）
+      if (snapshot !== null) {
+        saveAnnotationDraft(a.id, snapshot.comment, snapshot.failed)
+      }
+      useReaderStore.getState().markTabDirty(a.paperId)
+      showToast(e instanceof ApiClientError ? e.message : DELETE_FAILED, 'error')
+    } finally {
+      setBusy(false)
+    }
+  })
+}

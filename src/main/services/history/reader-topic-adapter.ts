@@ -3,27 +3,22 @@
  * repo 写体由 reader-write-guard 单源提供，事务边界由 W1 协调器持有。
  * W9①：主件只分派——W4 comment 执行体迁 reader-topic-annotation-save，总评
  * paper-note-save 执行体驻 reader-topic-note。
+ * W9③：独立删除执行体驻 reader-topic-delete；类型化改指器（含 create/delete
+ * 结算单元）迁 reader-topic-annotation-remap——主件只分派与 W2 create 往返。
  */
 import {
   readerAnnotationCreateChangeSchema,
-  readerAnnotationCreateEchoSchema,
   readerAnnotationCreateDraftSchema,
-  readerAnnotationDeleteChangeSchema,
-  readerAnnotationCommentRestoreSchema
+  readerAnnotationCreateEchoSchema,
+  readerAnnotationDeleteChangeSchema
 } from '../../../shared/history/reader-topic-contract'
 import type {
-  TopicHistoryChange,
   TopicHistoryDomainAdapter,
   TopicHistoryDomainInput,
   TopicHistoryDomainResult,
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
-import {
-  repointAnnotationDeps,
-  singleKindKey,
-  type TopicEntityKey
-} from '../../../shared/history/topic-entity-deps'
-import type { Annotation } from '../../../shared/models/annotation'
+import { singleKindKey, type TopicEntityKey } from '../../../shared/history/topic-entity-deps'
 import type { Repos } from '../../db/repos'
 import {
   ReaderExpectationError,
@@ -33,6 +28,8 @@ import {
 } from '../reader-write-guard'
 import { executeCommentSave } from './reader-topic-annotation-save'
 import { executeNoteSave } from './reader-topic-note'
+import { executeAnnotationDelete } from './reader-topic-delete'
+import { dependencyUnitsForRebuild } from './reader-topic-annotation-remap'
 
 function parseCreate(value: unknown) {
   const parsed = readerAnnotationCreateDraftSchema.safeParse(value)
@@ -42,90 +39,6 @@ function parseCreate(value: unknown) {
 function parseDelete(value: unknown) {
   const parsed = readerAnnotationDeleteChangeSchema.safeParse(value)
   return parsed.success ? parsed.data : null
-}
-
-function referenceId(value: unknown): string | null {
-  if (typeof value !== 'object' || value === null) return null
-  const record = value as { kind?: unknown; annotationId?: unknown }
-  return record.kind === 'annotation-reference' && typeof record.annotationId === 'string'
-    ? record.annotationId
-    : null
-}
-
-function mapReference(value: unknown, fromId: string, toId: string): TopicHistoryChange {
-  if (referenceId(value) !== fromId) return value as TopicHistoryChange
-  const record = value as { kind: 'annotation-reference'; annotationId: string } & Record<string, unknown>
-  return { ...record, annotationId: toId }
-}
-
-/** W4 comment 保存载荷的重建身份重映射（沿 W2 依赖重映射语义）：annotationId
- *  与内嵌整行改指新 UUID；重建再生字段（createdAt 等指纹保护字段）取重建回显
- *  行，comment/updatedAt 保留原载荷语义——撤销/重做严格整行门按重建行通过。 */
-function remapCommentSaveUnit(unit: TopicHistoryUnit, fromId: string, toId: string, rebuilt: Annotation): TopicHistoryUnit {
-  const remapRow = (row: Annotation): Annotation =>
-    row.id === fromId ? { ...rebuilt, comment: row.comment, updatedAt: row.updatedAt } : row
-  const remapChange = (value: unknown): TopicHistoryChange => {
-    const parsed = readerAnnotationCommentRestoreSchema.safeParse(value)
-    if (!parsed.success || parsed.data.annotationId !== fromId) return value as TopicHistoryChange
-    const change = parsed.data
-    return {
-      ...change,
-      annotationId: toId,
-      before: remapRow(change.before),
-      after: remapRow(change.after)
-    }
-  }
-  return {
-    ...unit,
-    forward: remapChange(unit.forward),
-    inverse: { undo: remapChange(unit.inverse.undo), redo: remapChange(unit.inverse.redo) }
-  }
-}
-
-function referencesAnnotation(value: unknown, fromId: string): boolean {
-  if (referenceId(value) === fromId) return true
-  const parsed = readerAnnotationCommentRestoreSchema.safeParse(value)
-  return parsed.success && parsed.data.annotationId === fromId
-}
-
-/** 重建批注时改写同篇关联单元：annotation-reference 类型化 ID 与 W4 comment
- *  保存单元的完整载荷（annotationId+内嵌整行）一律改指新 UUID；rebuilt=重建
- *  回显行（comment 单元的再生字段单源）。 */
-/** W2/W4 依赖键改指：重建批注时相关单元的 entityDeps 与载荷同步替换两侧
- *  （annotation/comment 键改指新 UUID；paper/复合键语义不变）。 */
-function withRepointedDeps(unit: TopicHistoryUnit, fromId: string, toId: string): TopicHistoryUnit {
-  if (unit.entityDeps === undefined) return unit
-  return { ...unit, entityDeps: repointAnnotationDeps(unit.entityDeps, fromId, toId) }
-}
-
-function dependencyUnits(
-  relatedUnits: readonly TopicHistoryUnit[],
-  paperId: string,
-  fromId: string,
-  toId: string,
-  rebuilt?: Annotation
-): TopicHistoryUnit[] {
-  return relatedUnits
-    .filter((unit) =>
-      unit.domain === 'reader' &&
-      unit.scopeId[0] === paperId &&
-      (unit.command === 'annotation-reference' || unit.command === 'annotation-comment-save') &&
-      (referencesAnnotation(unit.forward, fromId) ||
-        referencesAnnotation(unit.inverse.undo, fromId) ||
-        referencesAnnotation(unit.inverse.redo, fromId))
-    )
-    .map((unit) =>
-      unit.command === 'annotation-comment-save' && rebuilt !== undefined
-        ? withRepointedDeps(remapCommentSaveUnit(unit, fromId, toId, rebuilt), fromId, toId)
-        : withRepointedDeps({
-            ...unit,
-            forward: mapReference(unit.forward, fromId, toId),
-            inverse: {
-              undo: mapReference(unit.inverse.undo, fromId, toId),
-              redo: mapReference(unit.inverse.redo, fromId, toId)
-            }
-          }, fromId, toId)
-    )
 }
 
 /** W2/W4 结算单元的实体依赖键（G/R1）：事务内实读/回显身份重建，不信任
@@ -169,7 +82,8 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
         selected.domain !== 'reader' ||
         (selected.command !== 'annotation-create' &&
           selected.command !== 'annotation-comment-save' &&
-          selected.command !== 'paper-note-save') ||
+          selected.command !== 'paper-note-save' &&
+          selected.command !== 'annotation-delete') ||
         (input.direction !== 'forward' && input.command !== input.direction)
       ) {
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
@@ -183,6 +97,9 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
       }
       if (selected.command === 'paper-note-save') {
         return executeNoteSave(deps, repos, input, selected, paperId)
+      }
+      if (selected.command === 'annotation-delete') {
+        return executeAnnotationDelete(deps, repos, input, selected, paperId)
       }
 
       if (input.direction === 'forward') {
@@ -279,7 +196,7 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
           committedWrite: {
             actualWrite: { unitId: selected.unitId, domain: 'reader', change: { annotationId: echo.id } },
             settlementUnit: committedCreate(selected, echo),
-            dependencyUnits: dependencyUnits(input.relatedUnits, change.paperId, change.annotation.id, echo.id, echo)
+            dependencyUnits: dependencyUnitsForRebuild(input.relatedUnits, change.paperId, change.annotation.id, echo.id, echo)
           }
         }
       } catch (error) {
