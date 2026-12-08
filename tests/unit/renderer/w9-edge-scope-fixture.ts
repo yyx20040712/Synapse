@@ -149,6 +149,15 @@ export function seedFrameNode(id: string, paperId: string, title: string, slot: 
 export function seedViaEdge(id: string, from: string, to: string, via: Array<{ x: number; y: number }>): void {
   repos.lineageHistory.putEdgeExact({ ...repos.lineage.upsertEdge({ id, fromNode: from, toNode: to, label: `边${id}` }), via })
 }
+// ── [W9⑧] 删节点级联面（追加导出——④⑤⑥⑦消费面零改动）──
+/** 无 via 边种子（级联边预置——直写 repo，读图投影经 show() 再水化） */
+export function seedEdge(id: string, from: string, to: string): void {
+  repos.lineage.upsertEdge({ id, fromNode: from, toNode: to, label: `边${id}` })
+}
+/** 破坏性种子旁路（测试预置条件非运行时写点——移夹/永久删 paper 的直写面） */
+export function bypassSql(sql: string, params: unknown[] = []): void {
+  db.prepare(sql).run(...params)
+}
 /** [W9⑥] 笔记行种子（直写 repo——读图投影经 show() 再水化） */
 export function seedNote(id: string, content: string, x = 30, y = 40, folderId = FOLDER): void {
   repos.floatingNotes.upsert({ id, folderId, x, y, content })

@@ -37,6 +37,7 @@ import type { EditUnit } from './lineage-session-ops'
 import { frameViaClearEdges, removeNodeWatches } from './lineage-history-commands'
 import { materializeEdgeInput } from './lineage-write-actions'
 import type { TopicEdgeGesture } from './lineage-topic-edge-intent'
+import type { TopicRemoveNodeGesture } from './lineage-topic-remove-node-intent'
 
 /** [F-VISFB-66 §C.3] 画线建边结果枚举（查重单点=store 层） */
 export type DrawEdgeResult = { ok: true; id: string } | { ok: false; reason: 'duplicate' | 'busy' }
@@ -65,6 +66,13 @@ export interface EditCommandsDeps {
    * LineTypeMenu UI 面零写（不经本钩子）。
    */
   isolatedLineTypeNames?(names: string[]): boolean | undefined
+  /**
+   * [W9⑧] 删节点级联隔离路由钩子：undefined=隔离未装配（落回既有 B8 路径）；
+   * true=已接纳入链（手势终结——recorder push 与旧 remove-node+后续 upsert 双
+   * 路同停）；false=闸拒绝/busy（不尝试 B8 兜底）。三集合冻结在 lane.removeNode
+   * 薄壳完成（removeNodeCascadeSets 同一纯函数单源），本层只传手势原参。
+   */
+  isolatedRemoveNode?(gesture: TopicRemoveNodeGesture): boolean | undefined
   get(): EditCommandHost
   enqueue(action: WriteAction): void
   /** 同步编辑单元边界（gate 拒绝返回 false——零副作用） */
@@ -278,6 +286,10 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
       // manual 边 via 并入同一撤销单元清除（触亡边先经乐观级联移除——无载荷
       // 可清）；异帧/穿框边保留 via
       const n = get().nodes.find((x) => x.id === id)
+      // [W9⑧] 隔离路由：行在场才冻结（缺行沿既有 B8 路径——enqueue 后由 main
+      // 侧拒绝，不改变常规语义，同④ removeEdge 缺行先例）；接纳=true 即返回
+      // （B8 recorder push 与旧 remove-node+后续 upsert 双路同停——不得标可撤）
+      if (n !== undefined && deps.isolatedRemoveNode?.({ nodeId: id, row: n }) !== undefined) return
       // [F-LANEGRID-01 B3 §6.4] 登记序=§5.2 #9：存留边 via→相关边→节点（undo
       // 逆序写即=节点先恢复→相关边按原数组序→存留边原 via）
       const frame = new Set(

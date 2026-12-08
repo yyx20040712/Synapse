@@ -299,6 +299,13 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       if (!topicHistoryIsolationActive()) return undefined
       if (get().flushing || deps.dragPending() || frozen()) return false
       return topicIsolation.names(names)
+    },
+    // [W9⑧] 删节点级联隔离路由（闸拒绝=false——不尝试 B8 兜底；三集合在
+    // lane.removeNode 薄壳按手势时会话冻结——B8 removeNodeCascadeSets 同源）
+    isolatedRemoveNode(gesture) {
+      if (!topicHistoryIsolationActive()) return undefined
+      if (get().flushing || deps.dragPending() || frozen()) return false
+      return topicIsolation.removeNode(gesture)
     }
   })
   // [W9⑥] 悬浮笔记三子型隔离路由（闸拒绝=false——不尝试 B8 兜底；undefined=

@@ -20,7 +20,8 @@ import {
  *  paper-note-save=W9① 总评两方向、annotation-delete=W9③ 独立删除两方向；lineage：
  *  node-move=W3——S2 图域键盘入口开放；W9④ 独立边编辑五子型两方向；W9⑤ 既有边
  *  线形/颜色与色行名两方向；W9⑥ 悬浮笔记建/改正文坐标/删三子型两方向；W9⑦ 拖放
- *  重排（独立 reorder——非 W3 node-move）两方向）。 */
+ *  重排（独立 reorder——非 W3 node-move）两方向；W9⑧ 删节点级联复合项两方向
+ *  ——undo 定位恢复的原节点、redo 再删）。 */
 const OPEN_REVERSE_COMMANDS = new Set([
   'annotation-create',
   'annotation-comment-save',
@@ -37,7 +38,8 @@ const OPEN_REVERSE_COMMANDS = new Set([
   'floating-note-add',
   'floating-note-edit',
   'floating-note-remove',
-  'slot-reroute'
+  'slot-reroute',
+  'remove-node'
 ])
 
 export interface FrozenReverseTop {

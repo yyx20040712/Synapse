@@ -1,114 +1,38 @@
 /**
  * W2 隔离课题历史传输契约。只允许显式隔离构建暴露；常规构建不注册、不上
  * preload 桥。请求载荷复用 W1 topic 类型，zod 只描述可跨进程传输的形状。
+ * 图域（lineage）正向成员构造自本件迁出 lineage-surface-members（W9⑧——
+ * 主件只组合 union，成员/载荷单源分文件；本件保留 reader 成员、和解、逆向
+ * 与定稿信封）。
  */
 import { z } from 'zod'
 import { annotationSchema } from '../models/annotation'
 import { noteSchema } from '../models/note'
-import {
-  lineageEdgeDeleteSchema,
-  lineageEdgeDrawSchema,
-  lineageEdgeLabelSchema,
-  lineageEdgeReconnectSchema,
-  lineageEdgeViaSchema
-} from './lineage-edge-contract'
-import { lineageEdgeStyleSchema, lineTypeNamesIntentSchema } from './lineage-style-contract'
-import { lineageSlotRerouteIntentSchema } from './lineage-slot-reroute-contract'
-import {
-  floatingNoteAddSchema,
-  floatingNoteEditSchema,
-  floatingNoteRemoveSchema
-} from './lineage-floating-note-contract'
-import { lineageNodeMoveSchema } from './lineage-topic-contract'
+import { LINEAGE_GRAPH_FORWARD_MEMBERS } from './lineage-surface-members'
 import {
   readerAnnotationCreateDraftSchema,
   readerAnnotationCommentSaveDraftSchema,
   readerAnnotationDeleteChangeSchema,
   readerNoteSaveDraftSchema
 } from './reader-topic-contract'
-import { topicEntityDepsSchema } from './topic-entity-deps'
 import type {
   TopicScopeBoundaryRequest,
   TopicScopeBoundaryResponse
 } from './topic-scope-boundary'
 import type { Result } from '../app-error'
 import type { TopicHistoryRequest } from './topic-contract'
+// W9⑧：单元/信封基座自本件迁 topic-forward-unit-base（surface 与
+// lineage-surface-members 双方引用的独立基座件——本件公开 API 经再导出逐位保留）
+import { topicForwardUnitBaseSchema, topicHistoryUnitSchema, topicPendingInverseSchema } from './topic-forward-unit-base'
 
-export const topicHistoryChangeSchema = z.record(z.string(), z.unknown())
-export const topicHistoryUnitSchema = z
-  .object({
-    unitId: z.string().min(1),
-    domain: z.enum(['reader', 'lineage']),
-    scopeId: z.array(z.string()).min(1),
-    command: z.string().min(1),
-    forward: topicHistoryChangeSchema,
-    inverse: z
-      .object({
-        undo: topicHistoryChangeSchema,
-        redo: topicHistoryChangeSchema
-      })
-      .strict(),
-    // G/R1：实体依赖键与 G/R3 来源实例身份——strict 往返不丢字段，未知形状拒绝
-    entityDeps: topicEntityDepsSchema.optional(),
-    sourceInstance: z.string().min(1).optional()
-  })
-  .strict()
-
-/**
- * W7 返工 F4：正向 draft 单元 schema——**排除** sourceInstance 字段（来源身份
- * 只能由 main 以已校验的信封 originInstance 登记结算单元；请求不可携带第二身
- * 份字段，携带即 strict 拒绝）。omit 后该键对 strict 解析成为未知键。
- */
-const topicForwardUnitBaseSchema = topicHistoryUnitSchema.omit({ sourceInstance: true })
-
-/** reader 正向请求共用 pending 逆side形状（真实逆side由 main 结算面按实读重建）。 */
-const topicPendingInverseSchema = z.object({
-  undo: z.object({ kind: z.literal('pending') }).strict(),
-  redo: z.object({ kind: z.literal('pending') }).strict()
-}).strict()
-
-/**
- * W9④/⑤ 图域正向请求成员构造器（A2 批准 strict 成员；载荷 schema 单源在
- * lineage-edge-contract（④边编辑族）与 lineage-style-contract（⑤颜色/行名族）
- * ——本件只组合信封，泛型保成员输出具体型，不复制形状）。
- */
-const lineageGraphForwardMember = <F extends z.ZodTypeAny>(
-  command:
-    | 'edge-draw'
-    | 'edge-label'
-    | 'edge-via'
-    | 'edge-reconnect'
-    | 'edge-delete'
-    | 'edge-style'
-    | 'line-type-names'
-    | 'floating-note-add'
-    | 'floating-note-edit'
-    | 'floating-note-remove'
-    | 'slot-reroute',
-  forward: F
-) =>
-  z.object({
-    requestId: z.number().int().min(1),
-    originInstance: z.string().min(1),
-    unit: topicForwardUnitBaseSchema.extend({
-      domain: z.literal('lineage'), command: z.literal(command),
-      scopeId: z.tuple([z.string().min(1)]), forward, inverse: topicPendingInverseSchema
-    }).strict()
-  }).strict()
+export { topicHistoryChangeSchema, topicHistoryUnitSchema } from './topic-forward-unit-base'
 
 export const topicHistoryRequestSchema = z.union([
-  z.object({
-    requestId: z.number().int().min(1),
-    // W7c/R3-补编：lineage 正向的来源实例身份必填（=发起图会话 sessionGeneration
-    // 的字符串形——意图创建时绑定、冻结载荷携带；缺省拒绝。main 结算面据此登记
-    // 单元 sourceInstance，恢复替换边界按来源实例等值匹配清除）
-    originInstance: z.string().min(1),
-    unit: topicForwardUnitBaseSchema.extend({
-      domain: z.literal('lineage'), command: z.literal('node-move'),
-      scopeId: z.tuple([z.string().min(1)]), forward: lineageNodeMoveSchema,
-      inverse: z.object({ undo: lineageNodeMoveSchema, redo: lineageNodeMoveSchema }).strict()
-    }).strict()
-  }).strict(),
+  // W3/W9④-⑧：lineage 图域正向成员全集（node-move＋边编辑五子型＋颜色/行名
+  // ＋悬浮笔记三子型＋slot-reroute＋remove-node——信封与载荷单源在
+  // lineage-surface-members 及各 lineage-*-contract 分文件；来源实例=图会话
+  // 身份、pending 逆side=main 结算面重建，构造器头注同口径）
+  ...LINEAGE_GRAPH_FORWARD_MEMBERS,
   z
     .object({
       requestId: z.number().int().min(1),
@@ -163,31 +87,6 @@ export const topicHistoryRequestSchema = z.union([
       }).strict()
     })
     .strict(),
-  // W9④：独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边——A2 批准
-  // strict 成员；载荷 strict 子成员分文件 lineage-edge-contract）。来源实例=
-  // 图会话身份（同 node-move 口径）；pending 逆side=main 结算面从实际行重建。
-  lineageGraphForwardMember('edge-draw', lineageEdgeDrawSchema),
-  lineageGraphForwardMember('edge-label', lineageEdgeLabelSchema),
-  lineageGraphForwardMember('edge-via', lineageEdgeViaSchema),
-  lineageGraphForwardMember('edge-reconnect', lineageEdgeReconnectSchema),
-  lineageGraphForwardMember('edge-delete', lineageEdgeDeleteSchema),
-  // W9⑤：既有边线形/颜色（只允 dashed/color 变动——复用④边服务/指纹）与色
-  // 行名整批替换（恰六/trim/空名归一；A2 批准 strict 成员；载荷单源在
-  // lineage-style-contract）。来源实例=图会话身份（同④口径）。
-  lineageGraphForwardMember('edge-style', lineageEdgeStyleSchema),
-  lineageGraphForwardMember('line-type-names', lineTypeNamesIntentSchema),
-  // W9⑥：悬浮笔记三子型（建/改正文坐标/删——A2 批准 strict 成员；载荷单源在
-  // lineage-floating-note-contract：add 无 expected=期望缺席（UUID 意图捕获一
-  // 次），edit/remove expected=冻结业务形状（去时间戳）。来源实例=图会话身份
-  // （同④口径）；pending 逆side=main 结算面从实际行重建。
-  lineageGraphForwardMember('floating-note-add', floatingNoteAddSchema),
-  lineageGraphForwardMember('floating-note-edit', floatingNoteEditSchema),
-  lineageGraphForwardMember('floating-note-remove', floatingNoteRemoveSchema),
-  // W9⑦：拖放重排（月组槽位全序重排复合项——A2 批准 strict 成员；载荷单源在
-  // lineage-slot-reroute-contract：整月组冻结原 slot+新序+应清 via 边两端完整
-  // 值，main 集合与每行核对后按有效 delta 一次写）。来源实例=图会话身份（同④
-  // 口径）；pending 逆side=main 结算面从实际行合成规范 delta 组。
-  lineageGraphForwardMember('slot-reroute', lineageSlotRerouteIntentSchema),
   z
     .object({
       requestId: z.number().int().min(1),

@@ -18,6 +18,7 @@ import {
 } from './helpers/w8-history-fixture'
 // [W8 返工 r1 非阻断收口] 错图键的独立证据面：完整单元比对＋低号无登记终态（见该件头注）。
 import { fullSnapshot, lowNumberUnregistered } from './helpers/w8-topic-bridge-audit'
+import { runRemoveNodeJourney } from './w9-remove-node-journey'
 
 const PAPER_A = 'w8-scope-paper-a'
 /** W9⑥：原图 floating_notes 行实读（活库子进程单源 liveDbScript；按正文查） */
@@ -429,6 +430,38 @@ test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比 
     expect(snapEnd.past.map((u) => u.command)).toEqual(['node-move', 'slot-reroute']) // 两族单元同栈分立
     expect((await slotOf(TITLES[2]!)).x).toBe(30) // W3 位移不被拖放撤重吞并
     expect(snapEnd.future).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
+// [W9⑧] 删节点级联复合项：真实节点右键菜单「删除节点」入隔离链（旅程体在兄弟
+// helper w9-remove-node-journey——本例只装配种子并发起，⑥⑦例零改动）。独立夹
+// 三卡同年月＋甲→乙级联边＋乙→丙存留 via 边；SQLite 三集合端态与键盘撤重对称、
+// 文献行全程原样、恢复的原节点实字定位。
+test('W9⑧ 删节点级联：真实节点菜单入链、SQLite 三集合同步、键盘撤重与恢复原节点', async () => {
+  guardHistoryCase()
+  const TITLES = ['W9 删除甲卡', 'W9 删除乙卡', 'W9 删除丙卡'] as [string, string, string]
+  const R_PAPERS = ['w9-rm-p1', 'w9-rm-p2', 'w9-rm-p3']
+  const { app, win, userData } = await setupStage(async (u) => {
+    await seedTwoGraphs(u, false)
+    // ⑧专属独立夹（混入 FOLDER_A 会与 W8 甲卡互扰——⑦独立夹同理由）
+    for (let i = 0; i < 3; i += 1) {
+      await seedPaperPdf(u, R_PAPERS[i]!, `W9 删除文献${'一二三'[i]}`, `${PDF_KNOWN_TEXT} D${i}`)
+    }
+    await seedGraph(u, {
+      folders: [{ id: 'w9-folder-rm', name: 'W9 删除图' }],
+      nodes: R_PAPERS.map((paperId, i) => ({ paperId, title: TITLES[i]!, year: 2026, month: null, slot: i, folderId: 'w9-folder-rm' })),
+      edges: [
+        { from: R_PAPERS[0]!, to: R_PAPERS[1]!, label: 'W9 删除级联边', kind: 'manual' as const },
+        { from: R_PAPERS[1]!, to: R_PAPERS[2]!, label: 'W9 删除存留边', kind: 'manual' as const }
+      ]
+    })
+    // seed-lineage 无 via 面——活库单源直写预置（测试预置条件，非运行时写点）
+    await liveDbScript(u, 'run', 'UPDATE lineage_edges SET via = ? WHERE label = ?', ['[{"x":3,"y":3}]', 'W9 删除存留边'])
+  })
+  try {
+    await runRemoveNodeJourney(win, userData, TITLES)
   } finally {
     await app.close()
   }

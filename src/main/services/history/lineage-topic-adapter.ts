@@ -11,6 +11,7 @@ import type { Repos } from '../../db/repos'
 import { createLineageService } from '../lineage/lineage.service'
 import { executeLineageEdgeCommand } from './lineage-topic-edge'
 import { executeLineageFloatingNoteCommand } from './lineage-topic-floating-note'
+import { executeLineageRemoveNodeCommand } from './lineage-topic-remove-node'
 import { executeLineageSlotRerouteCommand } from './lineage-topic-slot-reroute'
 import { executeLineageStyleCommand } from './lineage-topic-style'
 
@@ -24,10 +25,11 @@ export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspace
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
       }
       if (selected.command !== 'node-move') {
-        // W9④/⑤/⑥/⑦：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
+        // W9④/⑤/⑥/⑦/⑧：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
         // 字段/未知命令由执行体 strict 拒绝）；⑤颜色/行名族驻 lineage-topic-style，
         // ⑥悬浮笔记族驻 lineage-topic-floating-note，⑦拖放重排驻
-        // lineage-topic-slot-reroute（同族分派不加新域）
+        // lineage-topic-slot-reroute，⑧删节点级联驻 lineage-topic-remove-node
+        // （同族分派不加新域）
         if (selected.command === 'edge-style' || selected.command === 'line-type-names') {
           return executeLineageStyleCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
         }
@@ -36,6 +38,10 @@ export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspace
         }
         if (selected.command === 'slot-reroute') {
           return executeLineageSlotRerouteCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
+        }
+        if (selected.command === 'remove-node') {
+          // W9⑧：删节点级联复合项（节点+级联边+同帧存留 via 三集合整组一次写）
+          return executeLineageRemoveNodeCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
         }
         return executeLineageEdgeCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
       }

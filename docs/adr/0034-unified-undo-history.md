@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入；2026-12-09 增补 W9⑤ 颜色/行名载荷族（既有边线形/颜色与色行名）接入、W9⑥ 悬浮笔记载荷族（建/改正文坐标/删与残稿来源区分）接入。 同日增补 W9⑦ 拖放重排（月组槽位复合项）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入；2026-12-09 增补 W9⑤ 颜色/行名载荷族（既有边线形/颜色与色行名）接入、W9⑥ 悬浮笔记载荷族（建/改正文坐标/删与残稿来源区分）接入。 同日增补 W9⑦ 拖放重排（月组槽位复合项）接入、W9⑧ 删节点级联复合项接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -400,6 +400,43 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     `editUnit('applyObstacleReroute')` B8 push 与旧 patch/edge 队列串（隔离档
     冻结路由），B8 路径与 W3 位移逐位不变；W8 开放集增 slot-reroute 两方向
     （`topic-reverse-top.ts`）。
+
+19. W9⑧ 在既有 W1/W8 隔离组合中接线删节点级联复合项（独立 `remove-node` 命令
+    ——非 B8 `editUnit('removeNode')` 的 push 面，载荷单源分文件
+    `lineage-remove-node-contract.ts`）：冻结=commands.removeNode 在行在场时
+    经 `isolatedRemoveNode` 钩子传手势原参，lane.removeNode 薄壳按手势时会话
+    构造三个**不重叠**集合——节点本身、任一端点触 N 的全部级联边、同帧（年月
+    组不含 N）存留 manual via 边（三集合与 B8 removeNodeWatches 同一纯函数
+    单源 `removeNodeCascadeSets`——捕获面非执行面）；冻结形状不符（status 非
+    ready/节点缺席）=null 落回既有 B8 路径（同④ removeEdge 缺行先例，不改常
+    规语义）。main 在 W1 外层事务内**实读邻接闭包重验**（不信任 renderer 枚
+    举、不接收任意最终图）：节点在场且属本图、frame 与手势一致、INV-88（文
+    献存在且当前 paper→folder——移夹/永久删 paper 后拒绝）、级联集与存留集
+    **集合与每行**均对才可写；期间新边/迁夹/成员少多=整组拒绝零写零移栈（拒
+    绝不标可撤）。写序=「存留边 E→E′（via 清，既有 upsertEdge 边守卫同源）→
+    级联边 E→∅（**显式逐边删＋删后核缺席——禁只靠 FK CASCADE 判成功**：探针
+    graph-atomic-closure ⑧ A 相实证 CASCADE 删除集调用方不可枚举、删事件照落）
+    →N→∅（删后核缺席）」；第二步失败=抛错整组回滚（runner 对非 committed 结
+    果 abort 事务）。逆向=remove-node-apply 规范 delta 组（存留/级联/节点序）
+    经既有 history-unit 同体（嵌套 unit()=savepoint——探针 A 相实证外层单
+    COMMIT；undo 反序=节点先恢复→级联边→存留边原 via；恢复时戳/归属图/一文
+    献一节点/无环守卫逐字同源——同篇已有另一节点拒复活）。结算 forward=
+    remove-node-result（nodes/edges=本方向在场 touched 行、removedEdges=本方
+    向缺席级联 id——echo 判读单源）；deps=两端 graph/节点/绑定 paper/边/有向
+    pair（事务内事实实读合成，不信 renderer 指定值）。renderer 接纳段=owner
+    检查后同步乐观投影（节点+级联边移除、存留边 via 清——editRevision 随接
+    纳段前进，提交回执不加一同一修订；拒绝后乐观投影不回滚=④⑤⑥⑦同族边界，
+    权威值随图和解重读）；意图键=nodeId、owner 在途占用=busy 拒（菜单手势同
+    ④）；回显按三集合端态一次应用（removedEdges 按 id 移除、删除后不选替代
+    物）；W8 逆向回显按载荷 nodeId 定位——恢复的原节点在场才定位，不存在不
+    假选邻居。只停已接删除手势的 `editUnit('removeNode')` B8 push 与旧
+    remove-node+后续 upsert 双路（隔离档冻结路由），B8 路径逐位不变；W8 开放
+    集增 remove-node 两方向；文献、PDF、批注、星标全程原样（执行体只触
+    lineage_nodes/lineage_edges 两表）。行数预算配套：topic-isolation-surface
+    图域正向成员构造迁出 `lineage-surface-members.ts`（主件 419→347≤420）、
+    W3 move 正向动作体自 lane 迁 `lineage-topic-move-run.ts`、touched 回显分
+    派迁 `lineage-topic-reverse-echo.ts`（计划 §6「forward 与 touched 回显分
+    件，不复制 per-graph owner」——lane 484→445）。
 
 ## 生命周期
 

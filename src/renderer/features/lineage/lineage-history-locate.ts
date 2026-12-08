@@ -13,6 +13,7 @@
  */
 import { lineageNodeMoveSchema } from '@shared/history/lineage-topic-contract'
 import { slotRerouteResultSchema } from '@shared/history/lineage-slot-reroute-contract'
+import { removeNodeResultSchema } from '@shared/history/lineage-remove-node-contract'
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import type { LineageGraphIdentity } from './lineage-session-model'
 import { lineageRegistry } from './lineage-session-registry'
@@ -58,13 +59,17 @@ export function captureVisibleGraphIdentity(): LineageGraphIdentity | undefined 
 }
 
 /** 结算单元→目标图与节点（settledUnit.forward 实际本次终态；提取 folderId,nodeId）。
- *  [W9⑦] 拖放重排单元按载荷 nodeId=实际被拖卡定位（同图定位实际拖卡，不猜邻居）。 */
+ *  [W9⑦] 拖放重排单元按载荷 nodeId=实际被拖卡定位（同图定位实际拖卡，不猜邻居）。
+ *  [W9⑧] 删节点级联单元按载荷 nodeId 定位——恢复的原节点在场才定位（notify 的
+ *  在场判读承担），不存在不假选邻居。 */
 function targetOfSettledUnit(settledUnit: TopicHistoryUnit | undefined): { folderId: string; nodeId: string } | null {
   if (settledUnit === undefined) return null
   const move = lineageNodeMoveSchema.safeParse(settledUnit.forward)
   if (move.success) return { folderId: move.data.folderId, nodeId: move.data.nodeId }
   const reroute = slotRerouteResultSchema.safeParse(settledUnit.forward)
-  return reroute.success ? { folderId: reroute.data.folderId, nodeId: reroute.data.nodeId } : null
+  if (reroute.success) return { folderId: reroute.data.folderId, nodeId: reroute.data.nodeId }
+  const removed = removeNodeResultSchema.safeParse(settledUnit.forward)
+  return removed.success ? { folderId: removed.data.folderId, nodeId: removed.data.nodeId } : null
 }
 
 /** 卡选择器 id 转义（Chromium=CSS.escape；无 CSS 命名空间的测试环境回退

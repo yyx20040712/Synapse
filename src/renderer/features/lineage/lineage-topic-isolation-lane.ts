@@ -17,9 +17,7 @@
  */
 import {
   prepareTopicHistoryUnitReverse,
-  prepareTopicNodeMove,
   submitPreparedTopicHistoryUnitReverse,
-  submitPreparedTopicNodeMove,
   topicHistoryIsolationActive,
   type FrozenTopicNodeMove,
   type PreparedTopicHistoryUnitReverse
@@ -27,7 +25,6 @@ import {
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import { showToast } from '../../shared/ui/toast-store'
 import { notifyLineageHistorySettled } from './lineage-history-locate'
-import { applyTopicEdgeEcho } from './lineage-topic-edge-echo'
 import {
   freezeTopicEdgeIntent,
   runTopicEdgeIntent,
@@ -41,18 +38,23 @@ import {
   type FrozenTopicLineNamesIntent,
   type TopicLineNamesOwnerGate
 } from './lineage-topic-line-names-intent'
-import { applyTopicLineNamesEcho } from './lineage-topic-line-names-echo'
 import { freezeTopicNoteIntent, type FrozenTopicNoteIntent, type TopicNoteGesture } from './lineage-topic-note-intent'
 import { runTopicNoteIntent, type TopicNoteOwnerGate } from './lineage-topic-note-run'
-import { applyTopicNoteEcho } from './lineage-topic-note-echo'
+import { runTopicNodeMove, type TopicMoveOwnerGate } from './lineage-topic-move-run'
 import {
   freezeTopicSlotRerouteIntent,
   type FrozenTopicSlotRerouteIntent,
   type SlotRerouteGesture
 } from './lineage-topic-slot-intent'
 import { runTopicSlotRerouteIntent, slotRerouteIntentKey, type TopicSlotRerouteOwnerGate } from './lineage-topic-slot-run'
-import { applyTopicSlotRerouteEcho } from './lineage-topic-slot-echo'
-import { admissionFor, applyTopicNodeEcho } from './lineage-topic-node-echo'
+import {
+  freezeTopicRemoveNodeIntent,
+  type FrozenTopicRemoveNodeIntent,
+  type TopicRemoveNodeGesture
+} from './lineage-topic-remove-node-intent'
+import { runTopicRemoveNodeIntent, type TopicRemoveNodeOwnerGate } from './lineage-topic-remove-node-run'
+import { applyTopicReverseEcho } from './lineage-topic-reverse-echo'
+import { admissionFor } from './lineage-topic-node-echo'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
 import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
 import type { DrainOutcome } from './lineage-write-queue'
@@ -85,6 +87,10 @@ export interface LineageTopicIsolationLane {
   /** [W9⑦] 冻结意图入链（内部 settle 写——免用户三闸与 pageVisible；owner/等
    *  前驱/接纳段在执行体）。 */
   reroute(intent: FrozenTopicSlotRerouteIntent): boolean
+    /** [W9⑧] 删节点级联正向入口（真实节点菜单手势——冻结三集合→既有链位→owner
+     *  同槽）。离页/busy=拒绝 false；冻结形状不符=undefined（调用方落回既有 B8
+     *  ——同④ removeEdge 缺行先例）。 */
+    removeNode(gesture: TopicRemoveNodeGesture): boolean | undefined
   history(direction: LineageHistoryDirection): Promise<boolean>
   /** [W8/S2] 键盘形：prepared 已按冻结顶构造（归属门已过）；unknownTopicCommand/flight 仍为原图唯一 owner。 */
   historyFromTop(prepared: PreparedTopicHistoryUnitReverse, epochAtFreeze: number): Promise<boolean>
@@ -105,6 +111,7 @@ type UnknownTopicCommand =
   | { kind: 'names'; key: string; prepared: FrozenTopicLineNamesIntent; epochAtFreeze?: number }
   | { kind: 'note'; key: string; prepared: FrozenTopicNoteIntent; epochAtFreeze?: number }
   | { kind: 'reroute'; key: string; prepared: FrozenTopicSlotRerouteIntent; epochAtFreeze?: number }
+  | { kind: 'remove-node'; key: string; prepared: FrozenTopicRemoveNodeIntent; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -174,6 +181,25 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
     setFlight: (key, running) => { topicCommandFlight = { key, running } },
     clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
   }
+  // [W9⑧ 拆件申报] W3 位移 owner 门面（同槽类型视图；动作体在 lineage-topic-move-run）
+  const moveOwner: TopicMoveOwnerGate = {
+    blocked,
+    sameFlight,
+    retainedPrepared: (key) =>
+      unknownTopicCommand?.kind === 'move' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
+    retainedEpoch: (key) =>
+      unknownTopicCommand?.kind === 'move' && unknownTopicCommand.key === key ? unknownTopicCommand.epochAtFreeze : undefined,
+    beginUnknown: (key, prepared, epochAtFreeze) => {
+      if (unknownTopicCommand === null) {
+        unknownTopicCommand = { kind: 'move', key, prepared, epochAtFreeze }
+        return true
+      }
+      return unknownTopicCommand.key === key
+    },
+    clearUnknown: () => { unknownTopicCommand = null },
+    setFlight: (key, running) => { topicCommandFlight = { key, running } },
+    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
+  }
   // [W9⑦] 拖放重排 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位；
   // markSettled=同手势（dragId）终态门闩（lane.reroute 短路——重复 finish 零派发）
   let settledRerouteKey: string | null = null
@@ -192,6 +218,23 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
     },
     clearUnknown: () => { unknownTopicCommand = null },
     markSettled: (key) => { settledRerouteKey = key },
+    setFlight: (key, running) => { topicCommandFlight = { key, running } },
+    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
+  }
+  // [W9⑧] 删节点级联 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位
+  const removeNodeOwner: TopicRemoveNodeOwnerGate = {
+    blocked,
+    sameFlight,
+    retainedPrepared: (key) =>
+      unknownTopicCommand?.kind === 'remove-node' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
+    beginUnknown: (key, prepared, epochAtFreeze) => {
+      if (unknownTopicCommand === null) {
+        unknownTopicCommand = { kind: 'remove-node', key, prepared, epochAtFreeze }
+        return true
+      }
+      return unknownTopicCommand.key === key
+    },
+    clearUnknown: () => { unknownTopicCommand = null },
     setFlight: (key, running) => { topicCommandFlight = { key, running } },
     clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
   }
@@ -276,16 +319,10 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
             return false
           }
           // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
-          // [W9④/⑤/⑥] 回显按已验子型分派：node-move 走既有判读，边族走类型化边回
-          // 显（删除后不选替代物——edge/remove 端态缺席），色行名走本件整组六行
-          // 回显（无既裁定位面——色板关闭不为定位强行打开编辑器），悬浮笔记走
-          // 类型化笔记回显（逆向 bumpRevision=权威外部变化；同族无既裁定位面——
-          // 只结算，不选代理不开编辑框）。
-          const echoed = applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
-            applyTopicEdgeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
-            applyTopicLineNamesEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
-            applyTopicNoteEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true) ||
-            applyTopicSlotRerouteEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true)
+          // [W9⑧ 拆件申报] 回显按已验子型分派单源=lineage-topic-reverse-echo
+          // （node-move/边族/色行名/悬浮笔记/拖放重排/删节点级联——逆向
+          // bumpRevision=权威外部变化；同族无既裁定位面只结算不导航）。
+          const echoed = applyTopicReverseEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true)
           // [W8/S4] 合法回显完成后的提交后定位（资格与可见性核验在 locate 件——
           // 仅当前可见同图/代际/epoch/节点仍匹配；只结算不导航的场景静默跳过）。
           if (echoed) notifyLineageHistorySettled(outcome.response, generation, epochAtFreeze)
@@ -351,91 +388,21 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       return runTopicSlotRerouteIntent({ deps, owner: rerouteOwner, intent })
     },
 
-    move(node, x, y) {
+    /** [W9⑧] 删节点级联正向（手势原参→冻结→既有链位）。离页=拒绝（busy 语义
+     *  ——同 edge 薄壳：接纳反馈不冒称落库成功）；冻结形状不符=undefined（调
+     *  用方落回既有 B8——同④ removeEdge 缺行先例）。 */
+    removeNode(gesture: TopicRemoveNodeGesture): boolean | undefined {
       if (!topicHistoryIsolationActive()) return false
-      if (!deps.pageVisible()) return true
-      // F-UNDOHIST-02：同代刷新可改变当前坐标；同目标重试仍复用完整冻结请求。
-      const intentKey = JSON.stringify([
-        currentReaderHistoryWorkspaceId(), get().folderId, get().sessionGeneration,
-        node.id, x, y
-      ])
-      if (blocked(intentKey) || sameFlight(intentKey)) return true
-      const retained = sameUnknown(intentKey) && unknownTopicCommand?.kind === 'move'
-        ? unknownTopicCommand.prepared
-        : null
-      const generation = get().sessionGeneration
-      const folderId = get().folderId
-      // W7b/R6：意图冻结时捕获目标图结构失效代（真实派发紧前复核）。
-      const epochAtFreeze = retained === null
-        ? get().invalidationEpoch
-        : (unknownTopicCommand?.kind === 'move' ? unknownTopicCommand.epochAtFreeze : undefined)
-      // 坐标与 session 在入链前冻结；链入口同步占位，让现有 save 等待位移。
-      // W7c/R3-补编：正向意图携带来源图会话身份（strict 必填——恢复替换边界据
-      // 它等值匹配清除旧会话单元；身份入冻结对象，重试沿原冻结件不换身份）。
-      const preparation = retained === null
-        ? prepareTopicNodeMove({
-            kind: 'node-move', workspaceId: currentReaderHistoryWorkspaceId(),
-            folderId, nodeId: node.id,
-            before: { x: node.x, y: node.y }, after: { x, y }
-          }, String(generation))
-        : Promise.resolve({ done: true as const, prepared: retained })
+      if (!deps.pageVisible()) return false
+      const intent = freezeTopicRemoveNodeIntent(gesture, get())
+      if (intent === null) return undefined
+      return runTopicRemoveNodeIntent({ deps, owner: removeNodeOwner, intent })
+    },
 
-      const execute = async (): Promise<boolean> => {
-        try {
-          return await deps.chainTask(async () => {
-            const prepared = await preparation
-            if (!prepared.done) {
-              write(writeFailure('课题历史会话已变化', 'save'))
-              showToast('课题历史会话已变化', 'error')
-              return false
-            }
-            if (!admissionFor(deps, folderId, generation, false)) return false
-            if (!deps.pageVisible()) return false
-            if (!(await deps.drain()).ok) return false
-            if (!admissionFor(deps, folderId, generation, false)) return false
-            if (!deps.pageVisible()) return false
-            // W7b/R6 事务前准入＋W7 返工 F1：epoch 拦截只作用于**从未派发**的
-            // 新意图（结构失效已推进→不派发不分配请求号，零写零账目缺口；新
-            // 意图捕获新代不受影响）。已派发回执未知的保留意图走同号同载荷核
-            // 账（重试=提交原号查终态并 ack/reclaim），捕获 epoch 只由回显段
-            // 跳过旧 UI 上下文，不拦核账提交。
-            const dispatched = retained !== null && retained.request !== undefined
-            if (!dispatched && epochAtFreeze !== undefined && get().invalidationEpoch !== epochAtFreeze) return false
-            if (unknownTopicCommand === null) {
-              unknownTopicCommand = { kind: 'move', key: intentKey, prepared: prepared.prepared, epochAtFreeze }
-            } else if (unknownTopicCommand.key !== intentKey) return false
-            write({ saveStatus: 'saving' })
-            const outcome = await submitPreparedTopicNodeMove(prepared.prepared)
-            unknownTopicCommand = null
-            if (!outcome.done) {
-              const message = outcome.detail ?? outcome.reason
-              write(writeFailure(message, 'save'))
-              showToast(message, 'error')
-              return false
-            }
-            if (outcome.response.status === 'committed') {
-              applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
-            }
-            return true
-          }).then((applied) => {
-            deps.settleIoPhase()
-            return applied
-          }).catch((error: unknown) => {
-            write(writeFailure(String(error), 'save'))
-            showToast(String(error), 'error')
-            deps.settleIoPhase()
-            return false
-          })
-        } catch {
-          return false
-        }
-      }
-      const running = execute().finally(() => {
-        if (topicCommandFlight?.key === intentKey) topicCommandFlight = null
-      })
-      topicCommandFlight = { key: intentKey, running }
-      void running
-      return true
+    /** [W9⑧ 拆件申报] W3 位移薄壳——动作体迁 lineage-topic-move-run（行为逐位
+     *  一致；同槽 owner=moveOwner 门面）。离页=静默丢弃 true（原语义保留）。 */
+    move(node, x, y) {
+      return runTopicNodeMove({ deps, owner: moveOwner, node, x, y })
     },
 
     async history(direction) {

@@ -68,6 +68,28 @@ export function relatedEdges(edges: readonly LineageEdge[], nodeId: string): Lin
 }
 
 /**
+ * [W9⑧ 集合单源] removeNode 三集合（§5.2 #9 顺序的集合定义——B8 登记序与
+ * W1 冻结载荷共用一份）：related=任一端点触 N 的全部边（级联删除集）；surviving=
+ * 端点落在同帧（年月组、不含 N）且携 via、**且不触达 N** 的边（via 清除集）；
+ * frameIds=同帧存留节点 id（surviving 的帧域）。三集合不重叠（surviving 已减
+ * related——同一实体至多属一集合）。
+ */
+export function removeNodeCascadeSets(
+  nodes: readonly LineageNode[],
+  edges: readonly LineageEdge[],
+  id: string
+): { frameIds: Set<string>; related: LineageEdge[]; surviving: LineageEdge[] } {
+  const n = nodes.find((x) => x.id === id)
+  const frameIds = new Set(
+    n === undefined ? [] : nodes.filter((x) => x.year === n.year && x.month === n.month && x.id !== id).map((x) => x.id)
+  )
+  const related = relatedEdges(edges, id)
+  const relatedIds = new Set(related.map((e) => e.id))
+  const surviving = frameIds.size === 0 ? [] : frameViaClearEdges(edges, frameIds).filter((e) => !relatedIds.has(e.id))
+  return { frameIds, related, surviving }
+}
+
+/**
  * §5.2 #9 removeNode 登记序：存留边（via 清）→相关边（E→null）→节点。
  * 存留边=端点落在变化帧且携 via、**且不触达被删节点**的边——触达者随节点级联
  * 删除，只按相关边登记一次（同一实体在一次 unit 内至多一项——重复登记会使
@@ -78,13 +100,7 @@ export function removeNodeWatches(
   edges: readonly LineageEdge[],
   id: string
 ): WatchSpec[] {
-  const n = nodes.find((x) => x.id === id)
-  const frameIds = new Set(
-    n === undefined ? [] : nodes.filter((x) => x.year === n.year && x.month === n.month && x.id !== id).map((x) => x.id)
-  )
-  const related = relatedEdges(edges, id)
-  const relatedIds = new Set(related.map((e) => e.id))
-  const surviving = frameIds.size === 0 ? [] : frameViaClearEdges(edges, frameIds).filter((e) => !relatedIds.has(e.id))
+  const { related, surviving } = removeNodeCascadeSets(nodes, edges, id)
   return [
     ...surviving.map((e) => ({ kind: 'edge' as const, id: e.id })),
     ...related.map((e) => ({ kind: 'edge' as const, id: e.id })),
