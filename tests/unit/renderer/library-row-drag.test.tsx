@@ -43,6 +43,8 @@ import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useLibraryDnd, PAPER_DRAG_MIME } from '../../../src/renderer/features/library/library-dnd.store'
 import { useImportBusyStore } from '../../../src/renderer/shared/import-busy.store'
+import { makeTab } from '../../utils/factories'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -436,5 +438,51 @@ describe('F-UIRES-01 U4 busy 双重校验+上升沿取消（§2.5）', () => {
       bar!.dispatchEvent(dragEvent('dragover', ['Files']))
     })
     expect(bar?.classList.contains('lib-dropzone-dragging'), '文件拖入触发导入辉光').toBe(true)
+  })
+})
+
+describe('F-STRUCTGATE-01 移动门接线（菜单/行 drop/容器 drop 三口经共享命令单点实读门）', () => {
+  afterEach(() => { useReaderStore.setState({ tabs: {}, order: [], activeId: null }) })
+  const gateU = (on: boolean): void => useReaderStore.setState({ tabs: { p1: makeTab('p1', { unfinalized: on }) }, order: ['p1'], activeId: 'p1' })
+  function clickBtn(scope: string | null, text: string): void {
+    const base = scope === null ? host! : host!.querySelector(scope)!
+    const el = [...base.querySelectorAll('button')].find((b) => b.textContent?.includes(text))
+    if (!(el instanceof HTMLButtonElement)) throw new Error(`按钮缺失：${text}`)
+    act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+  }
+  async function menuToSub(): Promise<void> {
+    act(() => { row('移动甲文献')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    await settle()
+    clickBtn(null, '移动到文件夹')
+    await settle()
+  }
+  it('菜单口：U 在拦（零 IPC/选中不动/提示恰一）；菜单照常关', async () => {
+    gateU(true)
+    await render()
+    await menuToSub()
+    clickBtn('[data-testid="paper-move-sub"]', '方法工具箱')
+    await settle()
+    expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledTimes(1)
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再移动文献', 'info')
+    expect(useLibraryStore.getState().selectedId, '目标归属/选中不动').toBeNull()
+    expect(host?.querySelector('[data-testid="paper-row-menu"]'), '菜单照常关').toBeNull()
+  })
+  it('两 DnD 口拦：行 drop 与容器 drop（候选在场）均零 IPC、拖拽照常结束', async () => {
+    gateU(true)
+    await render()
+    act(() => { row('移动甲文献')!.dispatchEvent(dragEvent('dragstart', [])) })
+    act(() => { navRow('方法工具箱')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME])) })
+    await act(async () => { navRow('方法工具箱')!.dispatchEvent(dragEvent('drop', [PAPER_DRAG_MIME])) })
+    await settle()
+    expect(stubApi.papers.moveFolder, '行 drop 拦').not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再移动文献', 'info')
+    expect(useLibraryDnd.getState().drag, '拖拽已结束不保留（ghost 随 drag 清）').toBeNull()
+    act(() => { row('移动甲文献')!.dispatchEvent(dragEvent('dragstart', [])) })
+    act(() => { navRow('方法工具箱')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME])) })
+    await act(async () => { host?.querySelector('nav.lib-fnav')!.dispatchEvent(dragEvent('drop', [PAPER_DRAG_MIME])) })
+    await settle()
+    expect(stubApi.papers.moveFolder, '容器 drop（候选在场）拦').not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledTimes(2)
   })
 })

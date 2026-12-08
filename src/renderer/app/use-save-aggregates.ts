@@ -14,14 +14,17 @@
  *
  * ── 接口层 ──
  * - export function useSaveAggregates(): SaveAggregates
+ * - export function readSaveAggregates(): SaveAggregates（[F-STRUCTGATE-01]
+ *   只读即时入口——与 hook 共用同一布尔合成）
  *
  * ── 架构层 ──
  * - app 组合根件：可引各域 facade（tab-dirty/lineage.store hooks——App 同层
  *   先例）；hook 无条件调用（Rules of Hooks——app-quit-dirty 回归锁）。
  */
-import { useTabAutosaveSignals, useTabUnfinalizedAggregate } from '../features/reader/state/tab-dirty'
+import { useTabAutosaveSignals, useTabUnfinalizedAggregate, readTabAutosaveSignals, readTabUnfinalizedAggregate } from '../features/reader/state/tab-dirty'
 import { useLineageDirty, useLineageUnfinalized } from '../features/lineage/lineage.store'
-import { useNoteDraftPending } from '../features/lineage/lineage-note-draft'
+import { useNoteDraftPending, noteDraftPending } from '../features/lineage/lineage-note-draft'
+import { lineageRegistry } from '../features/lineage/lineage-session-registry'
 
 export interface SaveAggregates {
   /** 退出拦截上报（IO 单源——U 不入） */
@@ -44,6 +47,22 @@ export function useSaveAggregates(): SaveAggregates {
     quitDirty: annoDirty || notePending || lineageDirty || noteDraft,
     readerUnfinalized,
     lineageUnfinalized,
+    lineagePending: lineageDirty
+  }
+}
+
+// [F-STRUCTGATE-01] 只读即时聚合：移动门在首个业务动作、任何 await/IPC 之前
+// getState 读现态——不用上一次 render/拖拽开始时的布尔；与 useSaveAggregates
+// 共用同一布尔合成（本文件单源）。只读查询：lineage 直接用 registry 既有
+// ioDirty()/unfinalizedAny()（不 ensure、不生成会话），不拿退出时会收口写入的
+// runQuitFlush 代替只读查询。
+export function readSaveAggregates(): SaveAggregates {
+  const { annoDirty, notePending } = readTabAutosaveSignals()
+  const lineageDirty = lineageRegistry.ioDirty()
+  return {
+    quitDirty: annoDirty || notePending || lineageDirty || noteDraftPending(),
+    readerUnfinalized: readTabUnfinalizedAggregate(),
+    lineageUnfinalized: lineageRegistry.unfinalizedAny(),
     lineagePending: lineageDirty
   }
 }

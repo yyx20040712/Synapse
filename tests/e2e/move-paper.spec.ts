@@ -1,8 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { dirname, join } from 'node:path'
+import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
+import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
 
 /**
  * [F-FOLDER-02·F/S1] move-paper e2e —— 移动事务序（design §3.4 终裁）：
@@ -158,5 +161,66 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
 
   // 收尾复位 dirty（S1 注入的 quit-dirty 信号会触发退出拦截——app.close 挂起）
   await win.evaluate(() => window.api.system.setQuitDirty({ dirty: false, lineagePending: false }))
+  await app.close()
+})
+
+test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程）→显式保存→重发成功', async () => {
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-sg01-move-'))
+  await bootstrapMigrations(userData)
+  // 真实 PDF+既有批注种子（comment 编辑落库而 U 在——reader-history-snapshot 同旅程）
+  const bytes = createTinyPdf(`P7BA-MARK ${PDF_KNOWN_TEXT}`)
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
+  const abs = join(userData, 'files', ...fileRef.split('/'))
+  mkdirSync(dirname(abs), { recursive: true })
+  await writeFile(abs, bytes)
+  await seedPaperRow(userData, fileRef, sha, '移动门旅程文献', 'e2e-sg01-paper')
+  await seedAnnotation(userData, {
+    id: 'e2e-sg01-anno', paperId: 'e2e-sg01-paper', page: 0, kind: 'highlight', color: 'yellow',
+    quoteText: 'P7BA-MARK', prefixText: '', suffixText: '', startOffset: 0, endOffset: 9, comment: '初始正文'
+  })
+  const app = await launch(userData)
+  const win = await app.firstWindow()
+  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  const f2 = await win.evaluate(async () => {
+    const r = await window.api.folders.create({ name: '门后目标夹' })
+    return r.ok ? r.data.id : ''
+  })
+  expect(f2).not.toBe('')
+  // 生成「已落库但 U 在」的编辑：批注 comment 保存回执已保存（落库），tab 未定稿
+  await win.getByText('移动门旅程文献').first().dblclick()
+  await expect(win.getByText('P7BA-MARK').first()).toBeVisible({ timeout: 20_000 })
+  await win.getByTestId('annotation-rect').first().click()
+  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+  const textarea = win.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' })
+  await textarea.fill('落库未定稿正文')
+  await expect(win.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 10_000 })
+  await textarea.press('Escape')
+  // 回库菜单移夹：被拦——一次提示、零移动、旧归属实读不变
+  await win.getByRole('button', { name: '文献库' }).click()
+  const row = win.locator('.lib-row', { hasText: '移动门旅程文献' })
+  await row.click({ button: 'right' })
+  await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
+  await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
+  await expect(win.getByText('请先定稿保存，再移动文献')).toBeVisible({ timeout: 10_000 })
+  await expect(win.getByTestId('paper-row-menu')).toHaveCount(0)
+  const folderOf = async (): Promise<string> =>
+    ((await liveDbScript(userData, 'get', 'SELECT folder_id FROM papers WHERE id = ?', ['e2e-sg01-paper'])) as { folder_id: string }).folder_id
+  expect(await folderOf(), '旧归属实读：未移动').toBe('__main__')
+  // 用户显式保存（reader 唯一显式保存入口）清 U；仍不自动移动
+  await win.getByRole('button', { name: '阅读器', exact: true }).click()
+  const save = win.getByTestId('reader-toolbar-save')
+  await save.click()
+  await expect(save).toHaveAttribute('aria-label', '已保存', { timeout: 10_000 })
+  expect(await folderOf(), '定稿后不自动续办').toBe('__main__')
+  // 重发：成功——新夹显示论文实字
+  await win.getByRole('button', { name: '文献库' }).click()
+  await row.click({ button: 'right' })
+  await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
+  await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
+  await expect(win.getByText('请先定稿保存，再移动文献')).toHaveCount(0)
+  expect(await folderOf()).toBe(f2)
+  await win.locator('.lib-fn-row', { hasText: '门后目标夹' }).click()
+  await expect(win.locator('.lib-row', { hasText: '移动门旅程文献' })).toBeVisible({ timeout: 10_000 })
   await app.close()
 })

@@ -1,10 +1,15 @@
 /**
- * [F-UIRES-01 批 A U4] paper-move —— 文献移动收口（菜单移动/拖放共用链，
- * §2.3/R12/R13）。moveFolder 既有通道（INV-88：节点随归属+同值幂等+跨图边拒）。
- * [F-ALIGN-01 D5 2026-10-04] toFolderId 收窄 string——「移出」路径
+ * [F-UIRES-01 批 A U4→F-STRUCTGATE-01] paper-move —— 文献移动收口（菜单移动/
+ * 拖放共用链，§2.3/R12/R13）。moveFolder 既有通道（INV-88：节点随归属+同值幂等+
+ * 跨图边拒）。[F-ALIGN-01 D5 2026-10-04] toFolderId 收窄 string——「移出」路径
  * 全域退役（null 移出入口消亡，INV-NEW-2）。
  *
  * ── 行为层 ──
+ * - [F-STRUCTGATE-01] 前置保存门：首个业务动作、任何 await/IPC 之前同步只读
+ *   判定 structuralWriteBlocked()（W7b 同族公式——app 门件单源，INV-91 renderer
+ *   侧前置检查）。被拦=一次 info 提示「请先定稿保存，再移动文献」、零 IPC、
+ *   零列表重载、零改选；不自动 flush/保存/定稿，不排队不记目标；用户经原入口
+ *   显式定稿后须重新发起。main 侧 lineagePending 互斥（CONFLICT）独立兜底不动。
  * - 成功：await library.load() 重载后判收尾两分支——行离开当前视图→
  *   selectPaper(null)（选中清空+抽屉清空同源——抽屉由 selectedId 驱动）；
  *   仍在→保持选中
@@ -15,16 +20,27 @@
  * - export async function movePaperToFolder(paperId, toFolderId: string): Promise<void>
  *
  * ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
- * - 本域 store 直取（library feature 内——消费方 LibraryPage/FolderNav）
+ * - 本域 store 直取（library feature 内——消费方 LibraryPage/FolderNav）；
+ *   feature→app 薄 import 门件（lineage-finalize-ui 先例），不反向引
+ *   reader/notes/lineage 内部
  */
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/Toast'
+import { structuralWriteBlocked } from '../../app/structural-write-gate'
 import { useLibraryStore } from './library.store'
 
 /** 意外异常（非 ApiClientError）时的兜底中文消息 */
 const MOVE_PAPER_FAILED = '移动文献失败'
 
+/** [F-STRUCTGATE-01] 移动前置保存门文案（被拦只提示一次——不自动保存/定稿） */
+const MOVE_FINALIZE_REQUIRED = '请先定稿保存，再移动文献'
+
 export async function movePaperToFolder(paperId: string, toFolderId: string): Promise<void> {
+  // [F-STRUCTGATE-01] 前置保存门：任何 await/IPC 之前同步只读现态判定
+  if (structuralWriteBlocked()) {
+    showToast(MOVE_FINALIZE_REQUIRED, 'info')
+    return
+  }
   try {
     await unwrap(api.papers.moveFolder({ paperId, toFolderId }))
   } catch (e) {

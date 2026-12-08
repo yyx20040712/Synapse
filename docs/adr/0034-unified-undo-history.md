@@ -347,7 +347,11 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
   即零账目缺口）；提交后仅跳过旧 UI 上下文/关联，不重发 SQL、不构造 W1 快
   照代次；一次全局版本前进不否决未触及项下一次新意图。F4 跨切片格：W7a 删
   除→拒绝表登记→导入含该实体行快照→防复活（skippedRevive）与拒绝表均生
-  效、冻结 redo 仍拒零写。文献移动的前置保存门仍由 F-STRUCTGATE-01 跟踪。
+  效、冻结 redo 仍拒零写。文献移动的前置保存门已随 F-STRUCTGATE-01 落地
+  renderer 侧：`paper-move.movePaperToFolder` 在任何 await/IPC 前经
+  `structural-write-gate` 同步只读检（与 W7b 快照门同一公式——B8∨W6
+  verdict），被拦一次提示、零移动 IPC、不自动保存，显式定稿后重新发起；
+  main 侧 lineagePending 互斥（INV-91）不动。
 - 课题切换：B8/off 档清史仍在切换准备段内（原序=prepare 清史→release→
   switch→reload）；隔离档（W6 形态 A）清史移到 switch 成功后、reload 前
   （afterSwitch 注入），失败窗（确认取消/准备失败/switch 抛错/门拦）零失

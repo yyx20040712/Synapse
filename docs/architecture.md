@@ -403,12 +403,18 @@ loadPayload（applyRecoverySession 内 registry.replace 真实换代）→regist
 discardLoadedSession 与弃会话 replace（registry.replace 通用方法）不挂清除。
 
 快照导入前置门与竞态防线（W7b，F-UNDOHIST-02；R5/R6 裁决落地）前置门
-部分随隔离档行为变化：App 组合根导入前置谓词复合「旧 B8 阻断条件
-（quitDirty/两域 U/篇链待写）|| `topicSwitchGateVerdict()!=='pass'`」——
-常规构建与显式 off 经 switch-gate 单点短路零变化（W6 门件复用：第零级空
-课题豁免→busy→blocked）；SnapshotImportButton 次序与文案零改，被拦=零
-importFromFile 零文件对话框（INV-07）、仅一次「请先定稿保存，再导入快照」
-不自动定稿。互斥口径（R5）：不新增互斥门、`topic-snapshot-admission.ts`
+部分随隔离档行为变化：跨域结构写前置门公式随 F-STRUCTGATE-01 收敛为
+`structural-write-gate.ts` 单点（`structuralWriteBlocked`=B8（quitDirty/
+两域 U/任一打开篇 laneDepth>0）∨ `topicSwitchGateVerdict()!=='pass'`——
+同步只读现态、不 toast、不结算任何轴），App 组合根快照导入与
+`paper-move.movePaperToFolder`（菜单/行 drop/容器 drop 共用链——INV-91
+renderer 侧移动前置门）共用同一公式——常规构建与显式 off 经 switch-gate
+单点短路零变化（W6 门件复用：第零级空课题豁免→busy→blocked）；
+SnapshotImportButton 次序与文案零改，快照侧被拦=零 importFromFile 零文件
+对话框（INV-07）、仅一次「请先定稿保存，再导入快照」不自动定稿；移动侧
+被拦=一次「请先定稿保存，再移动文献」提示、零移动 IPC、零列表重载、零
+改选，不自动保存，显式定稿后须重新发起（main 侧 lineagePending 互斥独立
+兜底不动）。互斥口径（R5）：不新增互斥门、`topic-snapshot-admission.ts`
 不创建——导入期间不保证整体互斥，正确性由同进程同步 SQLite 事务串行＋事
 务内端态裁决＋INV-132 防复活承担。应用面对 W1 协调器零接触（F-UNDOTEST-01①
 现状锁）：applied 非 noop 双播沿 folders→lineage（noop 先返零双播零版本动

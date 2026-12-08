@@ -18,6 +18,8 @@
  * ── 接口层 ──
  * - export function useTabUnfinalizedAggregate(): boolean
  * - export interface TabDirtySignalPair / useTabAutosaveSignals()
+ * - export function readTabAutosaveSignals() / readTabUnfinalizedAggregate()
+ *   （[F-STRUCTGATE-01] 非订阅即时读——与 hook 同式合成）
  * - export function switchTabFlushFirst(targetId): void
  *
  * ── 架构层 ──
@@ -42,10 +44,18 @@ import { finalizeInFlight } from './reader-save-coordinator'
 import { opHistoryInFlight } from './reader-history-commands'
 import { redoDepth, stackDepth } from './annotation-undo'
 
+// [F-STRUCTGATE-01] 打开 tab 键集三谓词（hook 订阅投影与移动门 getState 即时读
+// 同源合成——单源不双写；hook 订阅面/顺序零改）
+type ReaderSnap = ReturnType<typeof useReaderStore.getState>
+type NotesSnap = ReturnType<typeof useNotesStore.getState>
+const annoDirtyOf = (s: ReaderSnap): boolean => s.order.some((id) => s.tabs[id]?.dirty === true)
+const readerUOf = (s: ReaderSnap): boolean => s.order.some((id) => s.tabs[id]?.unfinalized === true)
+const notePendingOf = (d: NotesSnap['noteByPaper'][string] | undefined): boolean => d?.pending === true
+
 /** [B4-A R2 §10.1] rail 阅读器角标输入：任一已打开 tab unfinalized → true
  *  （订阅 order+tabs 投影——布尔特化，值不变零重渲） */
 export function useTabUnfinalizedAggregate(): boolean {
-  return useReaderStore((s) => s.order.some((id) => s.tabs[id]?.unfinalized === true))
+  return useReaderStore(readerUOf)
 }
 
 // [T3-U1] useTabOpenCount（已打开 tab 数，响应式）——原消费方=状态条自动保存槽的「可写面
@@ -68,16 +78,34 @@ export interface TabDirtySignalPair {
 
 export function useTabAutosaveSignals(): TabDirtySignalPair {
   const tabIds = useReaderStore((s) => s.order)
-  const annoDirty = useReaderStore((s) => s.order.some((id) => s.tabs[id]?.dirty === true))
+  const annoDirty = useReaderStore(annoDirtyOf)
   const pendingByTab = useNotesStore(
     useShallow((s) => {
       const out: Record<string, boolean> = {}
-      for (const id of tabIds) out[id] = s.noteByPaper[id]?.pending === true
+      for (const id of tabIds) out[id] = notePendingOf(s.noteByPaper[id])
       return out
     })
   )
   const notePending = tabIds.some((id) => pendingByTab[id] === true)
   return { annoDirty, notePending }
+}
+
+// [F-STRUCTGATE-01] 非订阅即时读（与上方 hook 同式合成——use-save-aggregates 的
+// readSaveAggregates 与移动门在首个业务动作、任何 await/IPC 之前 getState 读现态，
+// 不消费上一次 render 的布尔；不订阅不重渲，零行为副作用）：
+/** 打开 tab 键集 IO 双源（getState 快照直读） */
+export function readTabAutosaveSignals(): TabDirtySignalPair {
+  const reader = useReaderStore.getState()
+  const notes = useNotesStore.getState()
+  return {
+    annoDirty: annoDirtyOf(reader),
+    notePending: reader.order.some((id) => notePendingOf(notes.noteByPaper[id]))
+  }
+}
+
+/** 打开 tab 键集 U OR（getState 快照直读） */
+export function readTabUnfinalizedAggregate(): boolean {
+  return readerUOf(useReaderStore.getState())
 }
 
 /**
