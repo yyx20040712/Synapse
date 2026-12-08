@@ -12,6 +12,7 @@ import {
   lineageEdgeReconnectSchema,
   lineageEdgeViaSchema
 } from './lineage-edge-contract'
+import { lineageEdgeStyleSchema, lineTypeNamesIntentSchema } from './lineage-style-contract'
 import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import {
   readerAnnotationCreateDraftSchema,
@@ -61,11 +62,19 @@ const topicPendingInverseSchema = z.object({
 }).strict()
 
 /**
- * W9④ 独立边编辑正向请求成员构造器（A2 批准 strict 成员；载荷 schema 单源在
- * lineage-edge-contract——本件只组合信封，泛型保成员输出具体型，不复制形状）。
+ * W9④/⑤ 图域正向请求成员构造器（A2 批准 strict 成员；载荷 schema 单源在
+ * lineage-edge-contract（④边编辑族）与 lineage-style-contract（⑤颜色/行名族）
+ * ——本件只组合信封，泛型保成员输出具体型，不复制形状）。
  */
-const lineageEdgeForwardMember = <F extends z.ZodTypeAny>(
-  command: 'edge-draw' | 'edge-label' | 'edge-via' | 'edge-reconnect' | 'edge-delete',
+const lineageGraphForwardMember = <F extends z.ZodTypeAny>(
+  command:
+    | 'edge-draw'
+    | 'edge-label'
+    | 'edge-via'
+    | 'edge-reconnect'
+    | 'edge-delete'
+    | 'edge-style'
+    | 'line-type-names',
   forward: F
 ) =>
   z.object({
@@ -147,11 +156,16 @@ export const topicHistoryRequestSchema = z.union([
   // W9④：独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边——A2 批准
   // strict 成员；载荷 strict 子成员分文件 lineage-edge-contract）。来源实例=
   // 图会话身份（同 node-move 口径）；pending 逆side=main 结算面从实际行重建。
-  lineageEdgeForwardMember('edge-draw', lineageEdgeDrawSchema),
-  lineageEdgeForwardMember('edge-label', lineageEdgeLabelSchema),
-  lineageEdgeForwardMember('edge-via', lineageEdgeViaSchema),
-  lineageEdgeForwardMember('edge-reconnect', lineageEdgeReconnectSchema),
-  lineageEdgeForwardMember('edge-delete', lineageEdgeDeleteSchema),
+  lineageGraphForwardMember('edge-draw', lineageEdgeDrawSchema),
+  lineageGraphForwardMember('edge-label', lineageEdgeLabelSchema),
+  lineageGraphForwardMember('edge-via', lineageEdgeViaSchema),
+  lineageGraphForwardMember('edge-reconnect', lineageEdgeReconnectSchema),
+  lineageGraphForwardMember('edge-delete', lineageEdgeDeleteSchema),
+  // W9⑤：既有边线形/颜色（只允 dashed/color 变动——复用④边服务/指纹）与色
+  // 行名整批替换（恰六/trim/空名归一；A2 批准 strict 成员；载荷单源在
+  // lineage-style-contract）。来源实例=图会话身份（同④口径）。
+  lineageGraphForwardMember('edge-style', lineageEdgeStyleSchema),
+  lineageGraphForwardMember('line-type-names', lineTypeNamesIntentSchema),
   z
     .object({
       requestId: z.number().int().min(1),

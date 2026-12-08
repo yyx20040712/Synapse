@@ -58,6 +58,13 @@ export interface EditCommandsDeps {
    * 一次。
    */
   isolatedEdge?(gesture: TopicEdgeGesture): boolean | undefined
+  /**
+   * [W9⑤] 色行名整批隔离路由钩子：undefined=隔离未装配（落回既有 B8 路径）；
+   * true=已接纳入链；false=闸拒绝/busy（不尝试 B8 兜底）。六行 before 在
+   * lane.names 薄壳按手势时会话冻结（不读执行时的活动夹）；空名/未改/锁期在
+   * LineTypeMenu UI 面零写（不经本钩子）。
+   */
+  isolatedLineTypeNames?(names: string[]): boolean | undefined
   get(): EditCommandHost
   enqueue(action: WriteAction): void
   /** 同步编辑单元边界（gate 拒绝返回 false——零副作用） */
@@ -207,6 +214,9 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
 
     applyEdgeLineStyle(edgeId, dashed, color) {
       const e = mustEdge(get().edges, edgeId)
+      // [W9⑤] 既有边线形/颜色隔离路由（只允 dashed/color 变动——冻结行随手势
+      // 捕获，id 全载荷 upsert 语义由 main 从实际行保持）；undefined=落回 B8
+      if (deps.isolatedEdge?.({ command: 'style', edgeId, row: e, dashed, color }) !== undefined) return
       // id 全载荷：from/to/label/via 读现值（防半更新清字段——A8 含 via）；
       // dashed/color 成对置；[F-VISFB-66] 物化扩面同 editManualEdgeLabel
       editUnit('applyEdgeLineStyle', (u) => {
@@ -252,8 +262,11 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
     },
 
     saveLineTypeNames(names) {
-      // [B4 L1 D2 §5.4] 属当前 folder 会话：历史项绑定会话 folderId；IPC 请求的
-      // folderId 由写路径单一适配函数注入（lineage-write-actions）
+      // [W9⑤] 色行名整批隔离路由：undefined=隔离未装配落回既有 B8 路径（逐位
+      // 不变）；false=闸拒绝零写。[B4 L1 D2 §5.4] B8 路径仍属当前 folder 会话：
+      // 历史项绑定会话 folderId；IPC 请求的 folderId 由写路径单一适配函数注入
+      // （lineage-write-actions）
+      if (deps.isolatedLineTypeNames?.(names) !== undefined) return
       editUnit('saveLineTypeNames', (u) => {
         u.watchLineTypeNames()
         enqueue({ kind: 'upsert-line-type-names', input: names })

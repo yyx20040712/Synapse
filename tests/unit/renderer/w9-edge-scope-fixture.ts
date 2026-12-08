@@ -35,7 +35,7 @@ import { createTopicHistoryCoordinator } from '../../../src/main/services/histor
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
-import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { lineageRegistry, type LineageSession } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
@@ -44,6 +44,7 @@ import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineag
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
 export const FOLDER = 'folder-edge'
+export const FOLDER_B = 'folder-edge-b'
 export type SubmitRecord = { requestId: number; command?: string; direction?: 'undo' | 'redo'; originInstance?: string }
 
 let root = ''
@@ -65,6 +66,7 @@ export async function setupEdgeScope(): Promise<void> {
   db = openDatabase(join(root, 'test.db'))
   migrate(db)
   seedFolder(db, FOLDER, '边族图')
+  seedFolder(db, FOLDER_B, '边族图乙')
   seedPaper(db, 'pa', FOLDER)
   seedPaper(db, 'pb', FOLDER)
   repos = createRepos(db)
@@ -115,15 +117,26 @@ export function teardownEdgeScope(): void {
 }
 
 export const dbEdge = (id: string): LineageEdge | null => repos.lineageHistory.getEdge(id)
+/** [W9⑤] 色行名 meta 行实读（键=lineTypeNamesKey(folderId) 同字面量） */
+export const dbNamesMeta = (folderId: string): string[] | null => {
+  const row = db.prepare('SELECT value FROM lineage_graph_meta WHERE key = ?').get(`lineTypeNames:${folderId}`) as { value: string } | undefined
+  return row === undefined ? null : (JSON.parse(row.value) as string[])
+}
+/** [W9⑤] registry 会话数据读口（迟到回执写入原夹会话的断言面） */
+export const entryData = (folderId: string): LineageSession =>
+  lineageRegistry.entry(folderId)!.data
 export const snap = (): ReturnType<typeof coordinator.getSnapshot> => coordinator.getSnapshot(generation)
 export const requestIds = (): number[] => submitCalls.map((c) => c.requestId)
 export const storeEdges = (): LineageEdge[] => useLineageStore.getState().edges
+export const storeLineTypeNames = (): string[] => useLineageStore.getState().lineTypeNames
 export const undoStackDepth = (): number => useLineageStore.getState().undoStack.length
 export const holdMain = (): void => { holdSubmit = true }
 export const releaseMain = (): void => { holdSubmit = false; releaseSubmit!() }
 export const failSubmitPreMain = (ids: number[]): void => { failPreMainIds = ids }
 
-/** 激活 folder 并把该图当前库态植入为 ready 活动会话（nodes+edges 投影）。 */
+/** 激活 folder 并把该图当前库态植入为 ready 活动会话（nodes+edges 投影）。
+ *  [W9⑤] lineTypeNames 投影同步植入（与会话 entry 默认六行一致——真实宿主
+ *  LineageEditTools 由 store 投影构造整批载荷，expected=entry 手势值）。 */
 export function show(): void {
   lineageRegistry.activate(FOLDER)
   const nodes = repos.lineage.listGraph().nodes.filter((n) => n.folderId === FOLDER)
@@ -132,7 +145,19 @@ export function show(): void {
     nodes: nodes.map((n) => structuredClone(n)) as LineageNode[], edges: edges.map((e) => structuredClone(e)),
     folderId: FOLDER, status: 'ready', queue: [], undoStack: [], redoStack: [], saveStatus: 'clean',
     lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null, unfinalized: false,
-    editRevision: 0, needsReload: false, restoredAwaitingCommand: false
+    editRevision: 0, needsReload: false, restoredAwaitingCommand: false,
+    lineTypeNames: repos.lineage.getLineTypeNames(FOLDER)
+  })
+}
+
+/** [W9⑤] 第二夹（迟到旧夹回执/换图拒绝面的他图）：激活并植入空图 ready 会话。 */
+export function showOther(): void {
+  lineageRegistry.activate(FOLDER_B)
+  useLineageStore.setState({
+    nodes: [], edges: [], folderId: FOLDER_B, status: 'ready', queue: [], undoStack: [], redoStack: [],
+    saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null,
+    unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false,
+    lineTypeNames: repos.lineage.getLineTypeNames(FOLDER_B)
   })
 }
 

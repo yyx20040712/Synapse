@@ -9,6 +9,7 @@ import type { TopicHistoryDomainAdapter, TopicHistoryDomainInput, TopicHistoryDo
 import type { Repos } from '../../db/repos'
 import { createLineageService } from '../lineage/lineage.service'
 import { executeLineageEdgeCommand } from './lineage-topic-edge'
+import { executeLineageStyleCommand } from './lineage-topic-style'
 
 export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspaceId(): string }): TopicHistoryDomainAdapter {
   return {
@@ -20,8 +21,12 @@ export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspace
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
       }
       if (selected.command !== 'node-move') {
-        // W9④：独立边编辑载荷族分派（每子型只消费该手势的字段和实体形状——
-        // 非本片字段/未知命令由执行体 strict 拒绝）
+        // W9④/⑤：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
+        // 字段/未知命令由执行体 strict 拒绝）；⑤颜色/行名族驻 lineage-topic-style
+        // （同族分派不加新域）
+        if (selected.command === 'edge-style' || selected.command === 'line-type-names') {
+          return executeLineageStyleCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
+        }
         return executeLineageEdgeCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
       }
       const source = input.direction === 'undo' ? selected.inverse.undo

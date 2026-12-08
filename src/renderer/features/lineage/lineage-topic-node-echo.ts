@@ -27,6 +27,34 @@ export function admissionFor(deps: TopicNodeEchoDeps, folderId: string, generati
     (!requireActive || (deps.isActive() && deps.pageVisible()))
 }
 
+/**
+ * [W9⑤ 抽取——Rule of Three] 回显三道门单源（node/edge/line-names 三判读件共
+ * 用；原 node 件内联判定迁移至此，行为逐位一致，注释随迁）：本图同代准入 →
+ * 结构失效 epoch 未推进（W7b/R6——旧回执跳过旧 UI 上下文，权威值随图和解重
+ * 读）→ 定稿边界前且投影已推进的提交回执不回写（W5r1 审核 #2——不覆新投影）。
+ * 非本图/非本代/过期=零回显不反改业务。
+ */
+export function topicEchoAdmitted(
+  deps: TopicNodeEchoDeps,
+  folderId: string,
+  generation: number,
+  committedVersion: number | undefined,
+  /** 意图冻结时的目标图 invalidationEpoch；已推进=冻结前旧回执跳过目标图回显。 */
+  epochAtFreeze: number | undefined
+): boolean {
+  if (!admissionFor(deps, folderId, generation, false)) return false
+  if (epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return false
+  if (committedVersion !== undefined) {
+    const session = peekTopicHistorySession()
+    const boundary = session !== null ? peekTopicFinalizeBoundary(session.generation) : null
+    const projection = session?.projection.snapshot ?? null
+    if (boundary !== null && committedVersion <= boundary.sealedVersion && projection !== null && projection.version > committedVersion) {
+      return false
+    }
+  }
+  return true
+}
+
 function topicNodeMoveEcho(unit: TopicHistoryUnit | undefined): LineageNodeMove | null {
   if (unit === undefined) return null
   const parsed = lineageNodeMoveSchema.safeParse(unit.forward)
@@ -43,21 +71,8 @@ export function applyTopicNodeEcho(
   epochAtFreeze?: number
 ): boolean {
   const echo = topicNodeMoveEcho(unit)
-  if (echo === null || !admissionFor(deps, folderId, generation, false)) return false
-  // W7b/R6：结构失效已推进（如快照导入改写坐标）=冻结前的旧回执跳过旧 UI 上
-  // 下文（权威值随图和解重读；不重发 SQL、不构造 W1 快照代次）。
-  if (epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return false
-  // W5r1（审核 #2）：定稿边界前的提交回执且投影已推进=该单元已被定稿过期——
-  // 坐标已在库且可能被后续编辑覆盖，不回写旧坐标覆盖新投影（边界后/无更晚投
-  // 影照常回显）。
-  if (committedVersion !== undefined) {
-    const session = peekTopicHistorySession()
-    const boundary = session !== null ? peekTopicFinalizeBoundary(session.generation) : null
-    const projection = session?.projection.snapshot ?? null
-    if (boundary !== null && committedVersion <= boundary.sealedVersion && projection !== null && projection.version > committedVersion) {
-      return false
-    }
-  }
+  // 三道门单源=topicEchoAdmitted（W9⑤ 抽取——本件原内联判定迁移，行为逐位一致）
+  if (echo === null || !topicEchoAdmitted(deps, folderId, generation, committedVersion, epochAtFreeze)) return false
   deps.write((s) => ({
     nodes: s.nodes.map((item) => item.id === echo.nodeId
       ? { ...item, x: echo.after.x, y: echo.after.y }

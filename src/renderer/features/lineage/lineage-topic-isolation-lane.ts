@@ -35,6 +35,13 @@ import {
   type TopicEdgeGesture,
   type TopicEdgeOwnerGate
 } from './lineage-topic-edge-intent'
+import {
+  freezeTopicLineNamesIntent,
+  runTopicLineNamesIntent,
+  type FrozenTopicLineNamesIntent,
+  type TopicLineNamesOwnerGate
+} from './lineage-topic-line-names-intent'
+import { applyTopicLineNamesEcho } from './lineage-topic-line-names-echo'
 import { admissionFor, applyTopicNodeEcho } from './lineage-topic-node-echo'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
 import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
@@ -56,6 +63,8 @@ export interface LineageTopicIsolationLane {
   move(node: { id: string; x: number | null; y: number | null }, x: number, y: number): boolean
   /** [W9④] 独立边编辑五子型正向入口（冻结→既有链位→owner 同槽；执行体在 intent 件）。 */
   edge(gesture: TopicEdgeGesture): boolean
+  /** [W9⑤] 色行名整批正向入口（六行 after=手势值；before 在 freeze 按手势时会话冻结）。 */
+  names(names: string[]): boolean
   history(direction: LineageHistoryDirection): Promise<boolean>
   /** [W8/S2] 键盘形：prepared 已按冻结顶构造（归属门已过）；unknownTopicCommand/flight 仍为原图唯一 owner。 */
   historyFromTop(prepared: PreparedTopicHistoryUnitReverse, epochAtFreeze: number): Promise<boolean>
@@ -73,6 +82,7 @@ type UnknownTopicCommand =
   | { kind: 'move'; key: string; prepared: FrozenTopicNodeMove; epochAtFreeze?: number }
   | { kind: 'reverse'; key: string; prepared: PreparedTopicHistoryUnitReverse; epochAtFreeze?: number }
   | { kind: 'edge'; key: string; prepared: FrozenTopicEdgeIntent; epochAtFreeze?: number }
+  | { kind: 'names'; key: string; prepared: FrozenTopicLineNamesIntent; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -98,6 +108,24 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
     beginUnknown: (key, prepared, epochAtFreeze) => {
       if (unknownTopicCommand === null) {
         unknownTopicCommand = { kind: 'edge', key, prepared, epochAtFreeze }
+        return true
+      }
+      return unknownTopicCommand.key === key
+    },
+    clearUnknown: () => { unknownTopicCommand = null },
+    setFlight: (key, running) => { topicCommandFlight = { key, running } },
+    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
+  }
+  // [W9⑤] 色行名 owner 门面：同一 per-graph 单槽（unknownTopicCommand/flight）
+  // 的类型视图——不另造一套槽位
+  const namesOwner: TopicLineNamesOwnerGate = {
+    blocked,
+    sameFlight,
+    retainedPrepared: (key) =>
+      unknownTopicCommand?.kind === 'names' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
+    beginUnknown: (key, prepared, epochAtFreeze) => {
+      if (unknownTopicCommand === null) {
+        unknownTopicCommand = { kind: 'names', key, prepared, epochAtFreeze }
         return true
       }
       return unknownTopicCommand.key === key
@@ -187,10 +215,12 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
             return false
           }
           // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
-          // [W9④] 回显按已验子型分派：node-move 走既有判读，边族走类型化边回显
-          //（删除后不选替代物——edge/remove 端态缺席）。
+          // [W9④/⑤] 回显按已验子型分派：node-move 走既有判读，边族走类型化边回
+          // 显（删除后不选替代物——edge/remove 端态缺席），色行名走本件整组六行
+          // 回显（无既裁定位面——色板关闭不为定位强行打开编辑器）。
           const echoed = applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
-            applyTopicEdgeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
+            applyTopicEdgeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
+            applyTopicLineNamesEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze)
           // [W8/S4] 合法回显完成后的提交后定位（资格与可见性核验在 locate 件——
           // 仅当前可见同图/代际/epoch/节点仍匹配；只结算不导航的场景静默跳过）。
           if (echoed) notifyLineageHistorySettled(outcome.response, generation, epochAtFreeze)
@@ -222,6 +252,14 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       if (!topicHistoryIsolationActive()) return false
       if (!deps.pageVisible()) return false
       return runTopicEdgeIntent({ deps, owner: edgeOwner, intent: freezeTopicEdgeIntent(gesture, get()) })
+    },
+
+    /** [W9⑤] 色行名整批正向（六行 after→冻结→既有链位）。离页=拒绝（busy 语义
+     *  ——同 edge 薄壳：接纳反馈不冒称落库成功）。 */
+    names(names: string[]): boolean {
+      if (!topicHistoryIsolationActive()) return false
+      if (!deps.pageVisible()) return false
+      return runTopicLineNamesIntent({ deps, owner: namesOwner, intent: freezeTopicLineNamesIntent(names, get()) })
     },
 
     move(node, x, y) {

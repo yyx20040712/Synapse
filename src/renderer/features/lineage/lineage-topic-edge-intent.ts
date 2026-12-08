@@ -14,6 +14,7 @@
  * 只处理「已过闸手势」的入链与 owner。
  */
 import type { LineageAnchor, LineageEdge, LineageViaPoint } from '@shared/models/lineage'
+import type { LineageEdgeStylePayload } from '@shared/history/lineage-style-contract'
 import {
   lineageEdgeStateOf,
   type LineageEdgeIntentPayload,
@@ -37,17 +38,21 @@ import { applyTopicEdgeEcho } from './lineage-topic-edge-echo'
 import { writeFailure } from './lineage-write-failure'
 import type { LineageSession, SessionPatch } from './lineage-session-registry'
 
-/** 命令层手势原参（lineage-edit-commands 薄传——冻结在 lane.edge 薄壳完成） */
+/** 命令层手势原参（lineage-edit-commands 薄传——冻结在 lane.edge 薄壳完成）。
+ *  [W9⑤] style 臂=既有边线形/颜色应用（applyEdgeLineStyle——dashed/color 成对
+ *  置，冻结行随手势捕获；载荷 strict 子型在 lineage-style-contract） */
 export type TopicEdgeGesture =
   | { command: 'draw'; edgeId: string; from: string; to: string; payload: { dashed: boolean; color: string; label: string; fromAnchor: LineageAnchor | null; toAnchor: LineageAnchor | null } }
   | { command: 'label'; edgeId: string; row: LineageEdge; label: string }
+  | { command: 'style'; edgeId: string; row: LineageEdge; dashed: boolean; color: string }
   | { command: 'via'; edgeId: string; row: LineageEdge; via: LineageViaPoint[] | null }
   | { command: 'reconnect'; edgeId: string; row: LineageEdge; next: { end: 'from' | 'to'; anchor: LineageAnchor; node: string } }
   | { command: 'delete'; edgeId: string; row: LineageEdge }
 
-/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代） */
+/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代）。
+ *  [W9⑤] 载荷并集扩入 edge-style（lineage-style-contract 子型——④五子型行为零变） */
 export interface FrozenTopicEdgeIntent {
-  payload: LineageEdgeIntentPayload
+  payload: LineageEdgeIntentPayload | LineageEdgeStylePayload
   epochAtFreeze: number
   generation: number
   folderId: string
@@ -61,12 +66,14 @@ export function freezeTopicEdgeIntent(gesture: TopicEdgeGesture, session: Lineag
   const folderId = session.folderId
   const generation = session.sessionGeneration
   const common = { workspaceId: currentReaderHistoryWorkspaceId(), folderId, edgeId: gesture.edgeId }
-  const payload: LineageEdgeIntentPayload =
+  const payload: LineageEdgeIntentPayload | LineageEdgeStylePayload =
     gesture.command === 'draw'
       ? { kind: 'edge-draw', ...common, fromNode: gesture.from, toNode: gesture.to, label: gesture.payload.label, dashed: gesture.payload.dashed, color: gesture.payload.color, fromAnchor: gesture.payload.fromAnchor, toAnchor: gesture.payload.toAnchor }
       : gesture.command === 'label'
         ? { kind: 'edge-label', ...common, expected: expectedOf(gesture.row), label: gesture.label }
-        : gesture.command === 'via'
+        : gesture.command === 'style'
+          ? { kind: 'edge-style', ...common, expected: expectedOf(gesture.row), dashed: gesture.dashed, color: gesture.color }
+          : gesture.command === 'via'
           ? { kind: 'edge-via', ...common, expected: expectedOf(gesture.row), via: gesture.via }
           : gesture.command === 'reconnect'
             ? { kind: 'edge-reconnect', ...common, expected: expectedOf(gesture.row), end: gesture.next.end, node: gesture.next.node, anchor: gesture.next.anchor }

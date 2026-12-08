@@ -13,11 +13,9 @@ import {
   lineageEdgeExecutableSchema,
   type LineageEdgeExecutable
 } from '@shared/history/lineage-edge-contract'
-import { peekTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
-import { peekTopicHistorySession } from '../../shared/history/topic-history-client'
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import type { LineageEdge } from '@shared/models/lineage'
-import { admissionFor, type TopicNodeEchoDeps } from './lineage-topic-node-echo'
+import { topicEchoAdmitted, type TopicNodeEchoDeps } from './lineage-topic-node-echo'
 
 /** 结算单元→边端态载荷（非本族单元=null——node-move 等由各自判读件消费）。 */
 export function edgeEchoOf(unit: TopicHistoryUnit | undefined): LineageEdgeExecutable | null {
@@ -48,19 +46,9 @@ export function applyTopicEdgeEcho(
 ): boolean {
   const echo = edgeEchoOf(unit)
   if (echo === null) return false
-  if (!admissionFor(deps, folderId, generation, false)) return false
-  // W7b/R6：结构失效已推进（快照导入/和解改写图）=不回写旧 UI 上下文。
-  if (epochAtFreeze !== undefined && deps.get().invalidationEpoch !== epochAtFreeze) return false
-  // W5r1（审核 #2）：定稿边界前的提交回执且投影已推进=单元已被定稿过期——不回
-  // 写旧行覆盖新投影（边界后/无更晚投影照常回显）。
-  if (committedVersion !== undefined) {
-    const session = peekTopicHistorySession()
-    const boundary = session !== null ? peekTopicFinalizeBoundary(session.generation) : null
-    const projection = session?.projection.snapshot ?? null
-    if (boundary !== null && committedVersion <= boundary.sealedVersion && projection !== null && projection.version > committedVersion) {
-      return false
-    }
-  }
+  // 三道门单源=topicEchoAdmitted（W9⑤ 抽取——本件原内联判定迁移，行为逐位一
+  // 致：准入/epoch/定稿边界，node 回显同构）
+  if (!topicEchoAdmitted(deps, folderId, generation, committedVersion, epochAtFreeze)) return false
   const { edgeId, edge } = edgeEchoTarget(echo)
   deps.write((s) => ({
     // 删除=按 id 移除（不选替代物）；在场=整行替换；新边=插入（画边提交回显）

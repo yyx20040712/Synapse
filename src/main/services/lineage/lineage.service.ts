@@ -30,13 +30,13 @@
  * lineage-u8-linetype.test.ts、lineage-assemble.test.ts（主图键契约）。
  */
 import {
-  LINE_TYPE_DEFAULT_NAME,
   lineTypeNamesSchema,
   type LineTypeNames,
   type LineageEdge,
   type LineageEdgeUpsert,
   type LineageNode
 } from '../../../shared/models/lineage'
+import { normalizeLineTypeNamesPayload } from '../../../shared/history/lineage-style-contract'
 import type { LineageNodeUpsert } from '../../../shared/models/lineage'
 import type { LineageRepo } from '../../db/repos/lineage.repo'
 import { DomainError } from '../shared/domain-error'
@@ -116,15 +116,14 @@ export function createLineageService(deps: LineageServiceDeps): LineageService {
 
     upsertLineTypeNames(folderId: string, names: LineTypeNames): LineTypeNames {
       // 恰 6 行校验（lineTypeNamesSchema 单源——IPC 面同规则先拦，service 面
-      // 直调路径同守）；空名 trim 后归一「待命名」（写边界单源）
+      // 直调路径同守）；空名 trim 后归一「待命名」（归一单源=shared/history/
+      // lineage-style-contract normalizeLineTypeNamesPayload——W9⑤ 载荷比较
+      // 与本写边界共用一份）
       const check = lineTypeNamesSchema.safeParse(names)
       if (!check.success) {
         throw new LineageDomainError('INVALID_REQUEST', '线型色行名必须恰为 6 行')
       }
-      const normalized = check.data.map((n) => {
-        const t = n.trim()
-        return t === '' ? LINE_TYPE_DEFAULT_NAME : t
-      })
+      const normalized = normalizeLineTypeNamesPayload(check.data)
       deps.repo.setLineTypeNames(folderId, normalized)
       return deps.repo.getLineTypeNames(folderId)
     },

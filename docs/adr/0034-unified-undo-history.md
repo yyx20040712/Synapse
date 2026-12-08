@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入；2026-12-09 增补 W9⑤ 颜色/行名载荷族（既有边线形/颜色与色行名）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -315,6 +315,32 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     editUnit(command) 的 B8 pushHistory（⑤线型色与行名仍走原路，绘制/换端载
     荷中的 dashed/color 只随实际值保留）；接纳反馈不冒称落库成功（无成功
     toast，失败写错误面）。
+
+16. W9⑤ 在既有 W1/W8 隔离组合中接线脉络图颜色/行名载荷族（两路分开）：既有边
+    线形/颜色（`edge-style`）与色行名整批替换（`line-type-names`）各一个 strict
+    正向命令成员（载荷单源分文件 `lineage-style-contract.ts`；只选工具色
+    pickLineColor 是视图态始终零项，不入 W1）。edge-style：expected=冻结业务
+    形状（复用④ lineageEdgeStateSchema 单源），main 事务内实读实际行——
+    missing 拒绝（不变 upsert 新建）、语义比对不符即拒、只允 dashed/color 变动
+    （其余字段从实际行保持，strict 未知键拒绝），落笔复用④既有 service 守卫；
+    逆向=④ edge-update 全行时序形同体（executeLineageEdgeReverse 同族分派，
+    指纹/最终图守卫/恢复时戳在既有 history-unit）；旧边已保存的 label 不追改。
+    line-type-names：expected/names=本夹六行 before/after（数组序=行 index，
+    固定色身份=LINE_TYPE_COLORS 同位序；捕获时冻结六行，不读执行时的活动夹），
+    main 按归一业务值比较（normalizeLineTypeNamesPayload 单源——恰六/trim/空
+    名归一=lineage.service 写边界共用一份）、缺配置时是该夹的默认六行；写面复
+    用 upsertLineTypeNames 整批替换，不是普通 folders.rename；逆向比本夹当前
+    整组六行→写另一端（undo 核 after 写 before、redo 核 before 写 after）；
+    deps=graph(folderId)+graph-meta 实键（lineTypeNamesKey）——W7a 删夹足迹按
+    同键整项清除、拒恢复旧 meta。renderer 冻结在命令层＋lane 薄壳完成（owner
+    槽=同一 per-graph 单槽的类型视图，不另造一套；行名执行体独立件不 import ④
+    动作开关/私有件）；回显三道门抽单源 topicEchoAdmitted（node/edge/names 三
+    判读件共用——Rule of Three），色行名回显=整组六行服务器归一值；定位对两
+    族=只结算不导航（色板关闭不为定位强行打开编辑器，不发明新视觉反馈）。只
+    停这两个 editUnit 的 B8 pushHistory；组词中 Enter/blur 不收片段、
+    compositionend 补提交或正常 Enter/blur 一次、Esc/锁/空/未改=零写（既有
+    LineTypeMenu UI 面逐位保留）；切图/被卸载的旧 blur 不得写新夹（锁期丢弃＋
+    冻结身份绑定＋回显按发起 entry 写入——不投影非活动会话）。
 
 ## 生命周期
 

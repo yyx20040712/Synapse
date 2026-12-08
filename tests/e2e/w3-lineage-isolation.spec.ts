@@ -4,6 +4,7 @@
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
+import { runW9GraphStyleJourney } from './w9-graph-style-journey'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -241,4 +242,9 @@ test('W9④ 隔离真实边编辑删除与双击加点（菜单实字＋SQLite �
   } finally {
     await app.close()
   }
+})
+
+test('W9⑤ 隔离边线形/颜色与色行名（菜单真字＋lineTypeNames 行＋栈版本）', async () => {
+  guardHistoryCase()
+  await runW9GraphStyleJourney()
 })
