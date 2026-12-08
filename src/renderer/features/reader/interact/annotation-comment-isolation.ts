@@ -47,6 +47,7 @@ import {
 } from '../../../shared/history/reader-history-backend'
 import {
   cancelTopicHistoryRequest,
+  readAuthorityRow,
   topicHistoryIsolationActive
 } from '../../../shared/history/topic-history-client'
 import {
@@ -177,8 +178,10 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
     return { kind: 'result', result: { ok: true, row: saved } }
   }
   if (outcome.done && outcome.status === 'no_change') {
-    // 值已在库（同值确认）：零新单元零写；回显行取 store 现值
-    const echoRow = storeAnnotationRow(annotation.paperId, annotation.id)
+    // 值已在库（同值确认）：零新单元零写。[W9② 矩阵④] 回显行取 main 权威行通道
+    // 实读行（readAuthorityRow——只读重拉零写零历史）：界面基线过时时不得以旧
+    // store 行证明真实锚；权威行不可得（读失败/目标已不在）回退 store 现值不造行
+    const echoRow = await readAuthorityRow(annotation.paperId, annotation.id) ?? storeAnnotationRow(annotation.paperId, annotation.id)
     if (echoRow !== null) applyCommentEcho(args, echoRow, comment)
     return { kind: 'result', result: { ok: true, row: echoRow } }
   }

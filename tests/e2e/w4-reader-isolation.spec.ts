@@ -262,3 +262,106 @@ test('W9 隔离总评真实全文笔记输入落库，撤销/重做按 W8 键推
     await app.close()
   }
 })
+
+// W9②：批注文字真实失焦收口＋切篇往返晚回显旅程。真实输入 blur 后立刻切篇再切
+// 回：原 tab 实字保持（回显按篇寻址不串篇）、关联高亮等待文字收口（comment-save
+// 先于第二段 annotation-create）、零重复单元（切篇往返不二次结算同一收口）、
+// 独立 SQLite 行与 W1 栈逐项可核。
+const W9_ANNO_COMMENT = 'W9② 切篇晚回显批注'
+const PAPER_A_ID = 'w9-anno-paper-a'
+const PAPER_A_TITLE = 'W9② 切篇批注文献甲'
+const PAPER_B_ID = 'w9-anno-paper-b'
+const PAPER_B_TITLE = 'W9② 切篇批注文献乙'
+
+async function annotationRowsOf(
+  userData: string,
+  paperId: string
+): Promise<Array<{ id: string; comment: string; quote_text: string }>> {
+  return await liveDbScript(
+    userData, 'all',
+    'SELECT id, comment, quote_text FROM annotations WHERE paper_id = ? ORDER BY created_at',
+    [paperId]
+  ) as Array<{ id: string; comment: string; quote_text: string }>
+}
+
+test('W9② 隔离批注文字失焦收口后切篇往返：原 tab 实字保持、关联高亮有序、零重复单元', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w9-anno-isolation-'))
+  const migrationApp = await launchIsolation(userData)
+  const migrationWindow = await migrationApp.firstWindow()
+  await expect(migrationWindow.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await migrationApp.close()
+
+  for (const [paperId, title, marker] of [
+    [PAPER_A_ID, PAPER_A_TITLE, 'W9 ANNO A'],
+    [PAPER_B_ID, PAPER_B_TITLE, 'W9 ANNO B']
+  ] as const) {
+    // 独立 marker 文本：工厂默认文本逐字节相同→同 sha 触发 papers 唯一约束
+    const bytes = createTinyPdf(`${marker} ${PDF_KNOWN_TEXT}`)
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
+    const abs = join(userData, 'files', ...fileRef.split('/'))
+    mkdirSync(dirname(abs), { recursive: true })
+    writeFileSync(abs, bytes)
+    await seedPaperRow(userData, fileRef, sha, title, paperId)
+  }
+
+  const app = await launchIsolation(userData)
+  const win = await app.firstWindow()
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText(PAPER_A_TITLE).first().dblclick()
+    const line = win.getByText(PDF_KNOWN_TEXT).first()
+    await expect(line).toBeVisible({ timeout: 20_000 })
+    await line.scrollIntoViewIfNeeded()
+
+    // 第一段高亮，随后真实输入 + 真实 DOM blur（文字收口派发）
+    await line.selectText()
+    await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
+    await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    await win.getByTestId('annotation-rect').first().click()
+    await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+    const editor = win.getByTestId('annotation-editor')
+    await expect(editor).toBeVisible()
+    const ta = editor.getByRole('textbox', { name: '批注内容' })
+    await ta.fill(W9_ANNO_COMMENT)
+    await ta.blur()
+
+    // blur 后立刻切篇（晚回显窗）：文献库 → 打开乙篇
+    await win.getByRole('button', { name: '文献库' }).click()
+    await win.getByText(PAPER_B_TITLE).first().dblclick()
+    await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+    // 切回甲篇：原 tab 收到回显，实字可见
+    await win.getByRole('tab').filter({ hasText: PAPER_A_TITLE }).click()
+    await expect(win.getByTestId('annotation-rect').first()).toBeVisible({ timeout: 10_000 })
+    await expect(
+      win.locator(`[data-testid="annotation-rect"][title="${W9_ANNO_COMMENT}"]`)
+    ).toHaveCount(1)
+
+    // 关联高亮：等待面把第二段高亮排在文字收口之后（顺序实证）
+    await line.scrollIntoViewIfNeeded()
+    await line.selectText()
+    await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
+    await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
+    await expect(win.getByText('标注 2 条')).toBeVisible({ timeout: 10_000 })
+
+    // 零重复单元：恰三条命令、版本 3（切篇往返未二次结算同一收口）
+    expect(await topicStack(win)).toEqual({
+      version: 3,
+      commands: ['annotation-create', 'annotation-comment-save', 'annotation-create']
+    })
+    // 独立 SQLite 行：甲篇两行（首行=批注文字、次行=第二段高亮空文），乙篇零行
+    const rowsA = await annotationRowsOf(userData, PAPER_A_ID)
+    expect(rowsA).toHaveLength(2)
+    expect(rowsA[0]?.comment).toBe(W9_ANNO_COMMENT)
+    expect(rowsA[1]?.comment).toBe('')
+    expect(await annotationRowsOf(userData, PAPER_B_ID)).toHaveLength(0)
+    // 原篇实字保持：批注色块 title 渲染真实批注内容
+    await expect(
+      win.locator(`[data-testid="annotation-rect"][title="${W9_ANNO_COMMENT}"]`)
+    ).toHaveAttribute('title', W9_ANNO_COMMENT)
+  } finally {
+    await app.close()
+  }
+})
