@@ -154,8 +154,12 @@ test('对端改名卷首导双播已加载图＋同卷重放零事件＋self_rei
     expect(await probe.read()).toEqual(mainFirst) // 拒收零库副作用、零广播
     expect(await readBroadcastOrder(win)).toEqual(['folders', 'lineage'])
   } finally {
-    if (disarmRenderer !== null) await disarmRenderer() // 成对退订
-    if (probe !== null) await probe.disarm() // finally 恢复原方法
-    await app.close()
+    // 清理链互不阻断：逐项 try/catch 收集，仅记录不上抛——finally 内上抛会遮
+    // 蔽 try 体的原始断言失败（审查返工：前序清理失败不得挡后序清理与关窗）。
+    const cleanupErrors: string[] = []
+    if (disarmRenderer !== null) { try { await disarmRenderer() } catch (e) { cleanupErrors.push(`disarmRenderer: ${String(e)}`) } }
+    if (probe !== null) { try { await probe.disarm() } catch (e) { cleanupErrors.push(`probe.disarm: ${String(e)}`) } }
+    try { await app.close() } catch (e) { cleanupErrors.push(`app.close: ${String(e)}`) }
+    if (cleanupErrors.length > 0) console.error('清理链错误（不遮蔽断言结果）:', cleanupErrors.join('；'))
   }
 })
