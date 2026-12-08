@@ -280,7 +280,7 @@ flush 内部传递，在途失败回执仍作为该次句柄终态，不在同�
 （`HISTORY_ISOLATION_BUILD`＋`SYNAPSE_USER_DATA`＋非打包＋rollout 非 `off`）装配：
 main 协调器唯一持有 W1 权威历史（past/future/版本/代际/请求账本），IPC 面仅
 start/submit/snapshot/acknowledge/cancel 五通道（`src/shared/history/topic-
-isolation-surface.ts`）。按构建档与入口分清三个保存面：常规构建与逐篇保存
+isolation-surface.ts`）。W9① 总评（全文笔记）普通写在隔离档经 paper-note-save 正向命令落库（载荷冻结正文与物理 expected；main 沿 notes.save 同一严格条件写体，同值与缺行空文 no_change 零项零造行，首写撤销=更新同 ID 空行），局部 Ctrl+Z/重做逆写独走原裸写体并派发总评目标的局部和解；详见 ADR-0034 决策 13。按构建档与入口分清三个保存面：常规构建与逐篇保存
 （reader 各入口=本篇 finalizeTab、图页保存钮=单图 finalize）遵循 ADR-0032 的
 「显式保存清 redo/U、undo 保留」，本波零改动；逐篇正向提交的自然清 future
 仍由 W1 pushForward 承担；隔离档独有的课题全局定稿（`finalize-topic`）只经
@@ -484,7 +484,7 @@ owner 原号核账、反向遇未决安全拒绝（零写/栈不动/不重发/�
 无 `TOPIC_HISTORY_COMMITTED_ZERO_WRITE` 标记」触发一次（判读单源
 `topic-locate-eligibility.ts`，去重键=(generation,requestId)）；reader 沿
 locateAnchor 单入口（INV-20）按篇与锚点跨页定位（`OpenPaperAnchor` 增
-startOffset 并经 openFromBus 透传，闩锁按同一请求单次消费）；图侧本图幂等
+startOffset 并经 openFromBus 透传，闩锁按同一请求单次消费）；总评单元（W9①）的回显经 reader/notes 组合端口回喂 notes 权威基线与显示值采纳——不塞 tab.annotations、新草稿在场只更新基线不覆盖输入，定位=原篇篇级 `anchor:null`（不捏造批注锚）；图侧本图幂等
 选中（focusSet add＋selectedNodeId 双置位）＋仅越界滚动 `.timeline`
 （`ensure-node-visible.ts`，与选中独立可关，INV-34）；被定稿覆盖的迟到回执
 经 `topic-finalize-boundary` 判读只结算不导航。W4 零写移栈与真写的 reason

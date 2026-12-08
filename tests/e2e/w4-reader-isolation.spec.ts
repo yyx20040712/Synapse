@@ -176,3 +176,89 @@ test('W4 隔离真实失焦保存批注文字后立即画高亮，顺序与文�
     await app.close()
   }
 })
+
+// W9①：总评（全文笔记）普通写入 W1。真实全文笔记输入与实字、真实 DOM blur
+// 收口、独立 SQLite notes 行核读、每次实际保存恰一条 paper-note-save 单元
+// （相邻两次保存两项）、W8 键撤销/重做按真实顶推进且回显采纳到可见正文。
+const NOTE_TEXT_A = 'W9 总评实字甲'
+const NOTE_TEXT_B = 'W9 总评实字乙'
+
+async function noteRows(userData: string): Promise<Array<{ paper_id: string; content_md: string }>> {
+  return await liveDbScript(
+    userData, 'all',
+    'SELECT paper_id, content_md FROM notes WHERE paper_id = ?',
+    [PAPER_ID]
+  ) as Array<{ paper_id: string; content_md: string }>
+}
+
+test('W9 隔离总评真实全文笔记输入落库，撤销/重做按 W8 键推进且实字可见', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w9-note-isolation-'))
+  const migrationApp = await launchIsolation(userData)
+  const migrationWindow = await migrationApp.firstWindow()
+  await expect(migrationWindow.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await migrationApp.close()
+
+  const bytes = createTinyPdf()
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
+  const abs = join(userData, 'files', ...fileRef.split('/'))
+  mkdirSync(dirname(abs), { recursive: true })
+  writeFileSync(abs, bytes)
+  await seedPaperRow(userData, fileRef, sha, 'W9 隔离总评文献', PAPER_ID)
+
+  const app = await launchIsolation(userData)
+  const win = await app.firstWindow()
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText('W9 隔离总评文献').first().dblclick()
+    await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+    // 打开右栏研究面板笔记页签（总评层宿主=ReaderNotesPanel）
+    await win.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
+    const panel = win.getByTestId('reader-notes-panel')
+    await expect(panel).toBeVisible()
+
+    // 缺行起步首写：真实输入 + 真实 blur 收口 → 恰一条单元、实字落库
+    const body = panel.getByLabel('笔记正文')
+    await body.fill(NOTE_TEXT_A)
+    await body.blur()
+    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    expect(await topicStack(win)).toEqual({ version: 1, commands: ['paper-note-save'] })
+    expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_A }])
+
+    // 相邻两次自动保存 A→B 也两项（真实 blur 各一次收口）
+    await body.fill(NOTE_TEXT_B)
+    await body.blur()
+    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    expect(await topicStack(win)).toEqual({
+      version: 2,
+      commands: ['paper-note-save', 'paper-note-save']
+    })
+    expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_B }])
+
+    // W8 键撤销：SQLite 回前值、可见正文采纳已落库反向值、不产生批注面
+    await win.evaluate(async (paperId) => {
+      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
+      if (commands === undefined) throw new Error('隔离逆向入口缺失')
+      if (!await commands.undo(paperId)) throw new Error('W9 隔离撤销总评失败')
+    }, PAPER_ID)
+    expect(await topicStack(win)).toEqual({ version: 3, commands: ['paper-note-save'] })
+    expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_A }])
+    await expect(body).toHaveValue(NOTE_TEXT_A, { timeout: 10_000 })
+
+    // 重做对称：写回 B、实字可见
+    await win.evaluate(async (paperId) => {
+      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
+      if (commands === undefined) throw new Error('隔离逆向入口缺失')
+      if (!await commands.redo(paperId)) throw new Error('W9 隔离重做总评失败')
+    }, PAPER_ID)
+    expect(await topicStack(win)).toEqual({
+      version: 4,
+      commands: ['paper-note-save', 'paper-note-save']
+    })
+    expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_B }])
+    await expect(body).toHaveValue(NOTE_TEXT_B, { timeout: 10_000 })
+  } finally {
+    await app.close()
+  }
+})

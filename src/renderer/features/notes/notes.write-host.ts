@@ -22,11 +22,14 @@
  *   经 deps 按引用注入，本件不持第二份（notes.persistence 同约）；对 notes.store
  *   仅 type-only import（零运行时环）。
  */
-import { noteAuthority, noteAuthorityAtCurrentEpoch, noteAuthorityWriteBlocked, noteHistoryCommandContext } from './notes-authority'
+import { noteAuthority, noteAuthorityAtCurrentEpoch, noteAuthorityWriteBlocked, noteHistoryCommandContext, recordNoteAuthorityEcho } from './notes-authority'
+import { dispatchNoteTextReconcile } from './notes-topic-reconcile'
+import { installNoteReverseEchoPort } from '../../shared/history/note-topic-ports'
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import { createNotesPersistence, type NotesDispatchCtx, type NotesDispatchResult } from './notes.persistence'
-import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
+import { normalizeTextRawWriteResult, type RawWriteStartTicket, type TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 import type { TextRawWriteResult } from '../../shared/history/text-history-command-context'
+import type { Note } from '@shared/models/note'
 import type { NoteDraft, NotesStore } from './notes.store'
 
 /** 写宿主消费的宿主 store 切片（宿主 store 的子集——薄壳注入零耦合） */
@@ -76,6 +79,22 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
   // [回炉 B5] 本件裸写在途记账（captureRawWriteStart 等值清排除可能改写基线的
   // 裸写前驱——普通在途经 persistence.inflightOf 排除）
   const rawInflight = new Map<string, Promise<TextRawWriteResult>>()
+  // W9①：W8 逆向对 Note 的回显口（组合端口装配时一次安装）——权威基线按方向
+  // 重锚（物理写成功回显是历史端态唯一更新点的同型）；新草稿在场只更新基线不
+  // 覆盖输入，无草稿条目或显示值已同文零行为
+  installNoteReverseEchoPort((note, direction) => {
+    recordNoteAuthorityEcho(note, direction)
+    const entry = get().noteByPaper[note.paperId]
+    if (entry !== undefined && entry.pending !== true && entry.contentMd !== note.contentMd) {
+      adoptPersisted(note.paperId, note.contentMd)
+    }
+  })
+  // 已落库值采纳（控制器采纳/回显口共用——不按新编辑打点）
+  const adoptPersisted = (paperId: string, contentMd: string): void => {
+    pendingEdit.delete(paperId)
+    touchedFields.delete(paperId)
+    setDraft(paperId, { contentMd, saving: false, pending: false, saveFailed: false })
+  }
   const persistence = createNotesPersistence({
     readPayload: (paperId) => {
       const draft = get().noteByPaper[paperId]
@@ -238,6 +257,18 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return { ok: false, row: null }
       clearTimer(paperId)
       const result = await persistence.writeValueRaw(paperId, value, commandContext)
+      // W9①：局部逆写成功后派发总评目标的局部文本和解（零 SQL 写，协调器栈内
+      // 结算——目标寻址=reversedFrom 命中的关联后值；失败保留现状待下次再核）
+      const normalized = normalizeTextRawWriteResult(result)
+      const reversedFrom = commandContext?.unitIds?.find((unit) => unit.unitId === commandContext.selectedUnitId)?.afterText
+      if (normalized.ok && normalized.row !== null && commandContext !== undefined && reversedFrom !== undefined) {
+        dispatchNoteTextReconcile({
+          paperId,
+          direction: commandContext.direction,
+          reversedFrom,
+          actualEndRow: normalized.row as Note
+        })
+      }
       // 失败：草稿与未保存标记不动（反向值不本地应用）。有待写草稿（在途窗内新输入）
       // 才置错误态——错误态的重试（定稿/关闭预 flush）须有物可写；无待写时置位=重试
       // 恒 no-op，失败改由宿主 toast 呈现
@@ -245,10 +276,6 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       return result.ok ? { ok: true, row: result.row } : { ok: false, row: null }
     },
 
-    adoptPersisted(paperId, contentMd) {
-      pendingEdit.delete(paperId)
-      touchedFields.delete(paperId)
-      setDraft(paperId, { contentMd, saving: false, pending: false, saveFailed: false })
-    }
+    adoptPersisted
   }
 }

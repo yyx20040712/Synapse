@@ -31,6 +31,7 @@ import {
   type TopicHistoryReverseDetailedResult
 } from '../../../shared/history/topic-history-client'
 import { commitCoveredByFinalizeBoundary } from '../../../shared/history/topic-finalize-boundary'
+import { echoNoteReverseWrite } from '../../../shared/history/note-topic-ports'
 import type { FrozenReverseTop } from '../../../shared/history/topic-reverse-top'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { dispatchReaderHistoryLocate, readerHistoryLocateTarget } from '../anchors/topic-history-locate'
@@ -129,6 +130,16 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   if (tab === undefined) return true
   const apply = outcome.apply
   if (apply.type === 'none') return true
+  // W9①：总评回显不塞 tab.annotations——经组合端口回喂 notes 权威基线与显示
+  //（新草稿在场只更新基线不覆盖输入）
+  if (apply.type === 'note') {
+    echoNoteReverseWrite(apply.note, direction)
+    if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
+      const target = readerHistoryLocateTarget(apply, frozen.selected)
+      if (target !== null) dispatchReaderHistoryLocate(target)
+    }
+    return true
+  }
   const next =
     apply.type === 'remove'
       ? tab.annotations.filter((item) => item.id !== apply.id)

@@ -13,7 +13,8 @@ import {
   db,
   repos,
   coordinator,
-  type W4IsolationKnobs
+  type W4IsolationKnobs,
+  type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { act } from 'react'
@@ -43,6 +44,44 @@ export interface BoundaryCall {
 
 export let boundaryCalls: BoundaryCall[] = []
 export let faultRef: { current: boolean } = { current: false }
+
+// [W9① 观察面] W1 通道注入/观察旋钮（模块级、每用例 setup 重置；号=用例内从 1
+// 连续分配——总评写为该用例首个请求时即号 1）。sticky=硬失败（delete 影子化=
+// 每次到达都判失败，真硬失败路径被真实走过）；gate=提交闸（冻结期在途等价面）。
+const failIds = new Set<number>()
+;(failIds as unknown as { delete: (v: number) => boolean }).delete = () => false
+let gate: W4SubmitGate | null = null
+const submitCalls: number[] = []
+const submitCommands: string[] = []
+
+export const lifecycleKnobs = {
+  /** 硬失败注入：该号每次到达都传输失败（粘性——delete 已影子化）。 */
+  armStickyFailure(requestId: number): void {
+    failIds.add(requestId)
+  },
+  /** 清硬失败（清空集合——delete 影子仅在 id 在场时生效）。 */
+  clearStickyFailure(): void {
+    failIds.clear()
+  },
+  /** 提交闸：该号到达即挂起（冻结期在途等价面——release 放行）。 */
+  armGate(requestId: number): void {
+    gate = { requestId, release: () => undefined, armed: false }
+  },
+  /** 放行闸内请求。 */
+  releaseGate(): void {
+    gate?.release()
+    gate = null
+  },
+  gateArmed(): boolean {
+    return gate?.armed === true
+  },
+  submittedCommands(): string[] {
+    return [...submitCommands]
+  },
+  submittedCalls(): number[] {
+    return [...submitCalls]
+  }
+}
 
 export let root: Root | null = null
 export let host: HTMLDivElement | null = null
@@ -98,14 +137,19 @@ export const noteResult = (paperIdArg: string, contentMd: string) => ({
 })
 
 export async function setupLifecycleFixture(notesMocks: NotesMocks): Promise<void> {
-  const submitCalls: number[] = []
-  const submitCommands: string[] = []
+  // [W9① 主控裁决：观察/注入点迁移] 隔离档总评落库自 paper-note-save 起经 W1
+  // 通道——注入面同步迁移到本件模块级旋钮（lifecycleKnobs：粘性失败集＋提交
+  // 闸门），每用例 setup 清场。
+  failIds.clear()
+  gate = null
+  submitCalls.length = 0
+  submitCommands.length = 0
   const knobs: W4IsolationKnobs = {
     workspaceRef: { current: 'default' },
     submitCalls: () => submitCalls,
     submitCommands: () => submitCommands,
-    submitGate: () => null,
-    failRequestIds: () => new Set<number>()
+    submitGate: () => gate,
+    failRequestIds: () => failIds
   }
   setupW4IsolationFixture(knobs)
   seedPaper(db, 'p-2')

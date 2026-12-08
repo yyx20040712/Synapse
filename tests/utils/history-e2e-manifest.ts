@@ -1,5 +1,7 @@
 /**
- * 历史 e2e（W2–W8，42 例）的单一选择清单（t4a-replan §A / ③-A）。
+ * 历史 e2e（W2–W8）的单一选择清单（t4a-replan §A / ③-A）。用例总数随各片
+ * 演进（W9 起在已登记 spec 内加例），不在此固定计数——以 manifest 登记的
+ * 组档/spec 与 runner 实际执行数为准。
  *
  * 只登记「组 → 构建档 → spec 相对路径」：isolation=编入隔离功能的构建；
  * regular=未编入该功能的负向构建（不等于 rollout 一律 off）。文件选择

@@ -16,9 +16,10 @@ import {
   type TopicHistoryFailureReason
 } from './topic-history-client'
 
-/** W8 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4；
- *  lineage：node-move=W3——S2 图域键盘入口开放）。独立 annotation-delete 是 W9，不入集。 */
-const OPEN_REVERSE_COMMANDS = new Set(['annotation-create', 'annotation-comment-save', 'node-move'])
+/** W8 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4、
+ *  paper-note-save=W9① 总评两方向；lineage：node-move=W3——S2 图域键盘入口开放）。
+ *  独立 annotation-delete 是 W9，不入集。 */
+const OPEN_REVERSE_COMMANDS = new Set(['annotation-create', 'annotation-comment-save', 'paper-note-save', 'node-move'])
 
 export interface FrozenReverseTop {
   session: TopicHistoryClientState

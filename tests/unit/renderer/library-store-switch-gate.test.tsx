@@ -32,6 +32,7 @@ import {
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { installNoteTopicBridge } from '../../../src/renderer/shared/history/note-topic-ports'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
   installW5FinalizeTestHooks,
@@ -49,9 +50,17 @@ import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../..
 
 const generation = 'w6-lib-store:1'
 let bridgeVersion = 0
+/** [W9① 观察面] W1 paper-note-save 冻结载荷捕获（真实落库证据单源）。 */
+interface NoteForwardCapture {
+  paperId: string
+  contentMd: string
+  expectedRow: unknown
+}
+let noteForwards: NoteForwardCapture[] = []
 
 function installBridge(): void {
   bridgeVersion = 0
+  noteForwards = []
   const snapshotOf = (version: number) =>
     topicHistorySnapshotSchema.parse({
       status: 'active', generation, version, past: [], future: [],
@@ -59,8 +68,41 @@ function installBridge(): void {
     })
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
-    submit: async (req: { request: { requestId: number } }) => {
+    submit: async (req: { request: { requestId: number; unit?: { unitId: string; command: string; forward?: Record<string, unknown> } } }) => {
       bridgeVersion += 1
+      // [W9① 主控裁决：观察/注入点迁移] 总评落库走 W1 paper-note-save——桥按
+      // 真实 coordinator 合约回 committed＋settledUnit（回显行=载荷 after 同源），
+      // 冻结载荷捕获为「真实落库证据」断言单源；其余命令维持通用 committed。
+      const unit = req.request.unit
+      if (unit?.command === 'paper-note-save') {
+        const forward = unit.forward as { workspaceId: string; paperId: string; contentMd: string; expectedRow: unknown }
+        noteForwards.push({ paperId: forward.paperId, contentMd: forward.contentMd, expectedRow: forward.expectedRow })
+        const baseline = forward.expectedRow as { id: string; createdAt: string } | null
+        const echo = {
+          id: baseline?.id ?? 'n-w6lib',
+          paperId: forward.paperId,
+          contentMd: forward.contentMd,
+          createdAt: baseline?.createdAt ?? 't0',
+          updatedAt: 't2'
+        }
+        const restore = (expected: unknown, row: unknown) => ({
+          kind: 'paper-note-restore', workspaceId: forward.workspaceId, paperId: forward.paperId,
+          noteId: echo.id, expected, row
+        })
+        const undoRow = baseline ?? { ...echo, contentMd: '' }
+        return {
+          ok: true as const,
+          data: topicHistoryResponseSchema.parse({
+            generation, requestId: req.request.requestId, status: 'committed', committedVersion: bridgeVersion,
+            currentGeneration: generation, currentVersion: bridgeVersion,
+            settledUnit: {
+              unitId: unit.unitId, domain: 'reader', scopeId: [forward.paperId], command: 'paper-note-save',
+              forward: { kind: 'paper-note-save', workspaceId: forward.workspaceId, paperId: forward.paperId, before: baseline, after: echo },
+              inverse: { undo: restore(echo, undoRow), redo: restore(undoRow, echo) }
+            }
+          })
+        }
+      }
       return {
         ok: true as const,
         data: topicHistoryResponseSchema.parse({
@@ -139,6 +181,9 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  // [W9①] reader→notes 组合端口装桥（总评 W1 正向信封 originInstance 来源——
+  // 与生产 installTopicHistoryIsolationCommands 同一查表面）
+  installNoteTopicBridge({ tabInstanceIdOf: (paperId) => useReaderStore.getState().tabs[paperId]?.instanceId })
   installW5FinalizeTestHooks()
   // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab
   useReaderStore.setState((s) => ({
@@ -219,9 +264,14 @@ describe('W6a 真实 store 夹具：定稿后放行与同值路径（验收 #5/#
 
 
 describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替代真实入口）', () => {
-  it('真实落库且 IO clean 后点异夹仍被拦：notes 严查写真实落库（save 携最新值）+pending 清零（独立查态）→click→query 等价+零 load+toast', async () => {
-    // 真实写路径：notes load→edit→prepare 同源 flushAllNow 落库（library.store 域内
-    // 独立查态面=pending 标记清零+save 载荷断言），随后真实入口点击被拦
+  it('真实落库且 IO clean 后点异夹仍被拦：W1 严查写冻结携最新值与 expected+pending 清零（独立查态）→click→query 等价+零 load+toast', async () => {
+    // 真实写路径（[W9①] 隔离档总评落库经 W1 paper-note-save）：notes load→edit
+    // →flushAllNow→W1 冻结载荷携最新正文与严查 expected、回显时戳被消费（IO
+    // clean）；api.notes.save 零调用（零降级）。随后真实入口点击被拦
+    useReaderStore.setState((s) => ({
+      tabs: { ...s.tabs, 'p-w6lib': makeTab('p-w6lib', { instanceId: 'i1' } as never) },
+      order: [...s.order, 'p-w6lib']
+    }))
     stubApi.notes.get.mockResolvedValue({
       ok: true as const,
       data: { id: 'n-w6lib', paperId: 'p-w6lib', contentMd: '基线', createdAt: 't0', updatedAt: 't1' }
@@ -229,14 +279,19 @@ describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替
     await useNotesStore.getState().load('p-w6lib')
     useNotesStore.getState().edit('p-w6lib', { contentMd: 'W6 真实落库值' })
     expect(useNotesStore.getState().noteByPaper['p-w6lib']?.pending, '前提：编辑后待写').toBe(true)
-    stubApi.notes.save.mockResolvedValue({
-      ok: true as const,
-      data: { id: 'n-w6lib', paperId: 'p-w6lib', contentMd: 'W6 真实落库值', createdAt: 't0', updatedAt: 't1' }
-    })
     await useNotesStore.getState().flushAllNow()
-    expect(stubApi.notes.save, '真实落库证据：严查写携最新值').toHaveBeenCalledWith(
-      expect.objectContaining({ paperId: 'p-w6lib', contentMd: 'W6 真实落库值' })
-    )
+    expect(noteForwards, '真实落库证据：W1 冻结携最新值＋严查 expected（基线整行）').toEqual([
+      {
+        paperId: 'p-w6lib',
+        contentMd: 'W6 真实落库值',
+        expectedRow: { id: 'n-w6lib', paperId: 'p-w6lib', contentMd: '基线', createdAt: 't0', updatedAt: 't1' }
+      }
+    ])
+    expect(stubApi.notes.save, '零降级：api.notes.save 零调用').not.toHaveBeenCalled()
+    expect(
+      useNotesStore.getState().noteByPaper['p-w6lib']?.savedAt,
+      '回显消费：savedAt=settledUnit 回显行 updatedAt（真实回执）'
+    ).toBe('t2')
     expect(useNotesStore.getState().noteByPaper['p-w6lib']?.pending, '独立查态：IO clean（pending 清）').toBe(false)
     useLibraryStore.setState({ query: { sort: 'added_desc', offset: 9, limit: 50 } })
     const queryBefore = useLibraryStore.getState().query

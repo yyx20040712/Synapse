@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -114,9 +114,9 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     不扫描越过栈顶；已派发未决意图同向领取在途执行或按原号核账，仅无同向候选且
     存在反向未决时整键拒绝；被定稿覆盖的迟到回执只结算原会话，不派发定位。
 
-12. W4 只在既有 W1/W2/W3 隔离组合中接线批注 comment 的保存与失焦因果；总评、
-    脉络悬浮笔记不在本条范围，全局快捷键与图链动作的接线由 W8 兑现（本条原
-    排除句就此废止），常规构建保持 B8 行为。W8 隔离档下输入框外 Ctrl+Z 与
+12. W4 只在既有 W1/W2/W3 隔离组合中接线批注 comment 的保存与失焦因果；脉络
+    悬浮笔记不在本条范围（总评的接入见决策 13 W9① 增补条），全局快捷键与图
+    链动作的接线由 W8 兑现（本条原排除句就此废止），常规构建保持 B8 行为。W8 隔离档下输入框外 Ctrl+Z 与
     重做双键（Ctrl+Shift+Z/Ctrl+Y）经 App 级唯一 keymap 注册派发至课题唯一业务
     历史，输入框内保留本地撤销重做；所有业务视图非编辑区均可发起，reader 顶
     成功结算后可跨页定位（沿 INV-20 单入口 locateAnchor），图顶仅限当前可见
@@ -230,6 +230,34 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
    窗 reload 后旧代随 main newSession 换代失效；再次切换仍经同门——当前
    课题无可定稿对象（第零级豁免）时直接放行，否则须先定稿。W5r1 互斥（topicFinalizeBusy 拒并发＋
    prepareInFlight 包装）留在 prepare 外层包住两档。
+
+13. W9① 只在既有 W1/W2–W8 隔离组合中接线总评（全文笔记）的普通写正向与局部
+    文本撤销和解。隔离档总评全部自动保存路径（1.5 秒空闲、blur/卸载收口、逐
+    篇与全局定稿 flush、history 命令预 flush）经 paper-note-save 正向命令：载
+    荷冻结 contentMd 与物理 expected（null 只表示初始缺行，空行以整行表达），
+    main 侧沿 notes.save 同一严格条件写体（reader-write-guard 抽取的
+    noteUpsertInTransaction 单源，notes.service expected 路径同批复用）在 W1
+    外层事务内核课题/篇/物理 expected 并实读 before，按业务正文判变更（同值
+    no_change；初始缺行且目标空文=零业务变化，不为定稿/自动保存造行造项），
+    写后实读 Note 回显，deps=paper+实际 noteId。首写撤销=更新同 ID 为空行（不
+    是 notes.remove，ID 不变），redo 以该空物理行作 expected（指纹剔除
+    updatedAt）；重叠端态零写移栈沿 W8/R11 zero-write-settled 标记。局部
+    Ctrl+Z/重做逆写独走原裸写体（api.notes.save 严格整行条件写，不入 W1 正
+    向），成功后派发原 text-local-reconcile 的总评严格分支（reader 判定端口
+    分件 judgeNoteUnit；单元前值=before ?? 同 ID 空行——在场空物理行与原逻辑
+    空基线在同 id 上可比），协调器零 SQL 栈结算语义与 W4 同源：完全抵消移栈
+    ＋重挂锚入资格表、部分抵消改指 after 侧与两方向 expected、局部 redo 原位
+    重挂。renderer 收口句柄与篇级等待表沿 W4 同型驻 notes-topic-write（键=
+    课题:篇:tab 实例），高亮（W2 失焦因果）与 W5 全局收口经共享等候口
+    （renderer/shared/history/note-topic-ports）追加等待总评收口终态——先失
+    败后点击不放行，同篇成功替代修订放行；等待中新输入留 P（含同字新修订）。
+    无变化与写回分型：no_change 按只读权威行校验当前修订，不捏造 Note/时戳消
+    P；缺行且无业务输入只确认零业务写、保后来 P、不调用真写回调。丢回执沿 W1
+    惯例同号同载荷核账重试一次；transport 失败零降级普通 IPC。W8 对
+    paper-note-save 开放双方向读顶与逆写：Note 回显经组合端口回喂 notes 权
+    威基线（按方向重锚）与显示值采纳——不塞 tab.annotations、不捏造批注锚，
+    定位=原篇篇级 anchor:null；新草稿在场只更新基线不覆盖输入。常规构建与显
+    式 off 零装配零行为变化；B8 本地文本栈（FIFO/rebase/回显台账）保留。
 
 ## 生命周期
 
@@ -364,7 +392,7 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 行为基线登记在三域现有实现的 characterization 测试中。第二批扩展 reader
 四个写入口的 strict expected，把操作层与文本层迁到共享 registry，并在 App
 组合根接入 folders/lineage 结构事件。快照导入前置检查使用现有 App
-保存聚合与 reader 待写状态。W1 隔离协议新增 `src/shared/history/topic-contract.ts`、main 协调器和 renderer 只读投影。W2 新增共享隔离传输契约、reader 领域适配器、隔离 preload/client 和受控逆向入口；IPC 装配在 `src/main/ipc/topic-isolation.ts`。W3 新增 lineage 单节点载荷、领域适配器、图链正向入口、受控图逆向入口和显式隔离 e2e 入口。W4 新增 comment 保存载荷、局部和解命令与响应扩展（`src/shared/history/`）、reader 适配器 comment 分支、局部文本和解判定端口、批注 comment 隔离写域件（收口句柄、篇级等待表、关联表）与 W4 显式隔离 e2e 入口；`annotation-comment-save` 只对 reader 域 comment 目标生效。装配只由隔离组合根启用，B8 生产入口、工具栏 undo/redo 和共享 registry 契约不变。F-UNDOHIST-02 继续跟踪 lineage 复合写和 library 迁移。
+保存聚合与 reader 待写状态。W1 隔离协议新增 `src/shared/history/topic-contract.ts`、main 协调器和 renderer 只读投影。W2 新增共享隔离传输契约、reader 领域适配器、隔离 preload/client 和受控逆向入口；IPC 装配在 `src/main/ipc/topic-isolation.ts`。W3 新增 lineage 单节点载荷、领域适配器、图链正向入口、受控图逆向入口和显式隔离 e2e 入口。W4 新增 comment 保存载荷、局部和解命令与响应扩展（`src/shared/history/`）、reader 适配器 comment 分支、局部文本和解判定端口、批注 comment 隔离写域件（收口句柄、篇级等待表、关联表）与 W4 显式隔离 e2e 入口；`annotation-comment-save` 只对 reader 域 comment 目标生效。装配只由隔离组合根启用，B8 生产入口、工具栏 undo/redo 和共享 registry 契约不变。W9① 新增总评保存/恢复载荷（reader-topic-contract）、总评领域执行件（reader-topic-note）、迁移出的 W4 执行体（reader-topic-annotation-save）、总评和解判定分件（reader-note-reconcile-judge）、总评隔离写/和解域件（notes-topic-write/notes-topic-reconcile）、reader/notes 组合端口（note-topic-ports，组合根装配 tab 实例口、收口等候口与 Note 回显口）与严格 union 的 paper-note-save 成员及和解 noteId 分支；adapter 主件只分派（W4 执行体连注释迁出，签名与行为零变化）。F-UNDOHIST-02 继续跟踪 lineage 复合写和 library 迁移。
 
 后续 library 的用户补裁（2026-11-28，不在第一批实施范围内）：
 
@@ -386,8 +414,10 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
 - `tests/unit/main/reader-comment-save.test.ts` 用真实 SQLite 锁定 W4 comment 保存 A→B→C 粒度、补写结算取事务内实读行、no_change 零单元、行缺席拒绝、逆写严格整行与非 reader 域拒绝。
 - `tests/unit/main/w7-topic-snapshot-characterization.test.ts`（F-UNDOTEST-01① 增量现状锁：真实双签名库＋生产 adapter——卷业务差异/applied 非 noop/updated·deleted 计数、导入对 W1 代际/版本/两侧/原请求终态零接触、同卷二次 noop）、`tests/unit/renderer/w7-topic-snapshot-interleavings.test.ts`（四时点格 A–D＋noop/拒收/双播对照格，R6 红转绿）、`tests/unit/main/w7-topic-snapshot-crosscut.test.ts`（C main admit 排队变体＋F4 跨切片格）、`tests/unit/renderer/w7-snapshot-gate-isolation.test.tsx`＋`w7-snapshot-gate-regular.test.tsx`（App 组合根前门复合谓词两档矩阵）；e2e=`tests/e2e/w7-snapshot-isolation.spec.ts`（b 旅程＋四格核心路径受控注入）与 `w7-lifecycle-regular.spec.ts` 常规快照旅程。
 - `tests/unit/main/topic-history-reconcile.test.ts` 用真实 SQLite 锁定局部和解完全抵消移栈（可执行顶后移+重挂锚）、端态等于后值零变化、部分抵消改指（全局重做写实际端态）、future 侧拒绝、原位重挂（邻接锚+future 保留+同号重试只插一次）、版本门与两域联验。
-- `tests/unit/renderer/w4-comment-isolation.test.ts`、`w4-comment-isolation-rework.test.ts`、`w4-comment-isolation-selection.test.ts`（共享夹具 `tests/utils/w4-isolation-fixture.ts`）锁定隔离档 comment 全部自动保存路径恰一条单元、意图排在在途写后补写、旧写失败冻结值落库、丢回执同号核账、快照换代判废、收口句柄复用、篇级等待表、局部撤销移栈与重挂、取消/放弃与业务失败凭据分流、终态后放弃资格复核与同号重试不重发取消、派发后回显按 tab 实例、常规档 blur 不接新面与总评零 W1 单元。
-- `node scripts/run-history-e2e.mjs --group w4` 是 W4 显式 opt-in 入口；真实编辑器失焦后真实画高亮，断言真实文本、写入顺序和无重复业务 push。
+- `tests/unit/renderer/w4-comment-isolation.test.ts`、`w4-comment-isolation-rework.test.ts`、`w4-comment-isolation-selection.test.ts`（共享夹具 `tests/utils/w4-isolation-fixture.ts`）锁定隔离档 comment 全部自动保存路径恰一条
+- `tests/unit/main/w9-paper-note.test.ts`（真实迁移 SQLite＋生产 adapter＋协调器）锁定总评缺行/在场空行起步首写、首写撤销=更新同 ID 空行、redo 以空物理行作 expected、A→B/B→C 相邻两项、中插图节点 X 撤序 C→B/X/B→A 与重做对称、同值与缺行空文 no_change 零项零造行、旁路改行/外部真删拒绝、局部和解完全/部分抵消与原位重挂、重叠端态零写移栈、同号重发共享终态、deps=paper+note 与传输 schema 单目标 note 和解。
+- `tests/unit/renderer/w9-paper-note-isolation.test.tsx`（同夹具）锁定隔离真入口每实际保存恰一条单元（零 api.notes.save 降级）、同篇收口/无 blur 卸载收口在途时高亮等待且失败立即停高亮、他篇先提交、扣回执新修订留 P、迟到权威读不覆正文、空定稿零造行、局部逆写恰一次＋和解完全抵消、W8 撤销 Note 回显（权威重锚/不塞 tab.annotations/新草稿不覆盖/anchor:null 定位）；w4-comment-isolation 的「总评零 W1」已按 A2 改为显式 off 负锚。单元、意图排在在途写后补写、旧写失败冻结值落库、丢回执同号核账、快照换代判废、收口句柄复用、篇级等待表、局部撤销移栈与重挂、取消/放弃与业务失败凭据分流、终态后放弃资格复核与同号重试不重发取消、派发后回显按 tab 实例、常规档 blur 不接新面与总评零 W1 单元。
+- `node scripts/run-history-e2e.mjs --group w4` 是 W4/W9① 显式 opt-in 入口；真实编辑器失焦后真实画高亮，断言真实文本、写入顺序和无重复业务 push；W9① 例在登记 spec 内加真实全文笔记输入、实字落库、独立 SQLite 行与 W8 键撤销/重做回读（清单头注不携带固定用例总数）。
 - `tests/unit/renderer/w3-history-client.test.ts`、`w3-node-isolation.test.ts`、`w3-node-reverse-guard.test.ts`、`w3-rework-races.test.ts`、`w3-page-admission.test.tsx` 和 `w3-two-domain-order.test.ts` 锁定提交前请求号分配、图链冻结、同图未知意图重试与互斥、页面准入、原会话迟到回显、方向错误反馈和两域权威顺序。
 - `node scripts/run-history-e2e.mjs --group w3` 用真实批注、真实图卡 `data-node-id` 和现有 `moveNode` 验证持久化坐标、撤销/重做、批注留存和课题栈。
 - `tests/unit/renderer/history-characterization.test.ts` 锁定预写时序、

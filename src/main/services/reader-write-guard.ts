@@ -49,6 +49,11 @@ function sameNote(expected: Note, current: Note): boolean {
   )
 }
 
+/** 总评指纹语义比对（updatedAt 独立刷新不参与；W9① 和解判定共用同一单源）。 */
+export function sameNoteFingerprint(left: Note, right: Note): boolean {
+  return sameNote(left, right)
+}
+
 function requireWorkspace(deps: ReaderConditionalWriteDeps, expectedWorkspaceId: string): void {
   if (deps.currentWorkspaceId === undefined) {
     conflict('HISTORY_DEPENDENCY_MISSING', '条件写缺少当前课题装配')
@@ -252,6 +257,22 @@ export function guardAnnotationDelete<T>(
   )
 }
 
+/**
+ * 总评 upsert 同步体（W9① 抽取）：外层事务由调用方持有——原 notes.save 严格
+ * 条件写（guardNoteUpsert）与 W1 paper-note-save 领域执行共用同一检查：请求
+ * 身份、workspace/paper 门、物理 expected 端态核对。
+ */
+export function noteUpsertInTransaction<T>(
+  deps: ReaderConditionalWriteDeps,
+  expected: ReaderNoteExpectation,
+  requestPaperId: string,
+  write: () => T
+): T {
+  requireRequestIdentity(expected.paperId, requestPaperId)
+  requireNote(deps, expected)
+  return write()
+}
+
 /** 总评 upsert：expected 命中或声明缺行；查询与写同事务。 */
 export function guardNoteUpsert<T>(
   deps: ReaderConditionalWriteDeps,
@@ -259,9 +280,7 @@ export function guardNoteUpsert<T>(
   requestPaperId: string,
   write: () => T
 ): T {
-  requireRequestIdentity(expected.paperId, requestPaperId)
-  return deps.repos.withTransaction(() => {
-    requireNote(deps, expected)
-    return write()
-  })
+  return deps.repos.withTransaction(() =>
+    noteUpsertInTransaction(deps, expected, requestPaperId, write)
+  )
 }

@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { annotationInputSchema, annotationSchema } from '../models/annotation'
+import { noteSchema } from '../models/note'
 
 export const readerAnnotationCreateDraftSchema = z
   .object({
@@ -69,3 +70,30 @@ export type ReaderAnnotationCommentSaveChange = z.infer<typeof readerAnnotationC
 /** 传输形态与 SaveChange 同形；独立命名让 undo/redo 侧的读取语义显式。 */
 export const readerAnnotationCommentRestoreSchema = readerAnnotationCommentSaveChangeSchema
 export type ReaderAnnotationCommentRestore = z.infer<typeof readerAnnotationCommentRestoreSchema>
+
+/** W9① 总评保存冻结载荷（每次实际保存恰一条单元）：contentMd=冻结正文；
+ *  expectedRow=冻结段物理 expected（null 只表示「初始缺行」，空行以整行表达）；
+ *  事务内核对沿 notes.save 同一严格条件写体，不用 W4 comment 的补写语义。 */
+export const readerNoteSaveDraftSchema = z.object({
+  kind: z.literal('paper-note-save'), workspaceId: z.string().min(1), paperId: z.string().min(1),
+  contentMd: z.string(), expectedRow: noteSchema.nullable()
+}).strict()
+export type ReaderNoteSaveDraft = z.infer<typeof readerNoteSaveDraftSchema>
+
+/** W9① 已提交态的总评保存变更：before=事务内实读 before（null=初始缺行），
+ *  after=写后实读 Note（upsert 回显）。首写撤销=更新同 ID 为空行（不是
+ *  notes.remove），逆写两端由 readerNoteRestoreSchema 严格携带。 */
+export const readerNoteSaveChangeSchema = z.object({
+  kind: z.literal('paper-note-save'), workspaceId: z.string().min(1), paperId: z.string().min(1),
+  before: noteSchema.nullable(), after: noteSchema
+}).strict()
+export type ReaderNoteSaveChange = z.infer<typeof readerNoteSaveChangeSchema>
+
+/** W9① 总评逆写载荷（撤销/重做共用）：expected=该方向期望当前端态（严格指纹，
+ *  updatedAt 不参与）；row=写回目标行（首写撤销=row 为同 ID 空行——物理行保持
+ *  存在，redo 以该空物理行作 expected）。 */
+export const readerNoteRestoreSchema = z.object({
+  kind: z.literal('paper-note-restore'), workspaceId: z.string().min(1), paperId: z.string().min(1),
+  noteId: z.string().min(1), expected: noteSchema, row: noteSchema
+}).strict()
+export type ReaderNoteRestore = z.infer<typeof readerNoteRestoreSchema>

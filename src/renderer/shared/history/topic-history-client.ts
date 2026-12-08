@@ -64,13 +64,14 @@ import type {
 // 函数级引用，运行期无初始化环）。仅新调用（reader 共享执行体）经 detailed 出口
 // 取定位资格与 settledUnit/validated apply。
 import { submitPreparedTopicHistoryReverseDetailed } from './topic-reader-reverse-result'
+import type { TopicHistoryReverseApply } from './topic-reader-reverse-result'
 
 export type TopicHistoryFailureReason = 'unavailable' | 'empty' | 'busy' | 'rejected' | 'failed' | 'stale'
 export type TopicAnnotationCreateOutcome =
   | { done: true; annotation: Annotation | null }
   | { done: false; reason: TopicHistoryFailureReason; detail?: string }
 export type TopicHistoryOpOutcome =
-  | { done: true; apply: { type: 'none' } | { type: 'remove'; id: string } | { type: 'upsert'; annotation: Annotation } }
+  | { done: true; apply: TopicHistoryReverseApply }
   | { done: false; reason: TopicHistoryFailureReason; detail?: string }
 export type TopicHistoryUnitOutcome =
   | { done: true; response: SubmitResponse }

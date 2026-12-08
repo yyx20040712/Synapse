@@ -1,10 +1,10 @@
 /**
  * W4 局部文本和解的标准化判定端口（裁决 1）：比较判定驻 reader 域，协调器只
- * 接收判定并执行栈结算。指纹语义剔除 updatedAt 类易变字段——否则完全抵消被
- * 误判为部分抵消。判定输入的单元一律取自栈内已结算单元（forward 为提交态
- * change 载荷）；部分抵消按 replaceUnits 语义返回改指后的完整单元：forward 与
- * inverse.redo 的 after、inverse.undo 的 before 同指实际端态（全局重做写实际
- * 端态，撤销写回前值不受影响）。
+ * 接收判定并执行栈结算。指纹剔除 updatedAt 类易变字段；单元一律取自栈内已
+ * 结算单元（forward=提交态 change），部分抵消按 replaceUnits 返回改指后完整
+ * 单元（after 侧与 undo 期望当前端态同指实际端态，撤销写回前值不受影响）。
+ * W9①：总评目标沿同端口增严格分支（reader-note-reconcile-judge 分件）——
+ * 原批注请求路径零变化。
  */
 import { annotationSchema } from '../../../shared/models/annotation'
 import {
@@ -17,6 +17,7 @@ import type {
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
 import { sameAnnotationFingerprint } from '../reader-write-guard'
+import { judgeNoteUnit } from './reader-note-reconcile-judge'
 
 function parseUnitChange(unit: TopicHistoryUnit): ReaderAnnotationCommentSaveChange | null {
   const parsed = readerAnnotationCommentRestoreSchema.safeParse(unit.forward)
@@ -48,6 +49,9 @@ function repointUnit(
 
 export function createReaderTextReconcileJudge(): TextLocalReconcileJudge {
   return ({ relatedUnit, actualEndRow }) => {
+    // W9① 总评分支先行（非总评目标返回 null 落回原批注判读）
+    const noteJudged = judgeNoteUnit(relatedUnit, actualEndRow)
+    if (noteJudged !== null) return noteJudged
     if (relatedUnit.command !== 'annotation-comment-save') return { kind: 'unrelated' }
     const change = parseUnitChange(relatedUnit)
     if (change === null) return { kind: 'unrelated' }

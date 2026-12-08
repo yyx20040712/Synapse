@@ -49,7 +49,8 @@ import { api, unwrap } from '../../api/client'
 import { enqueueTabTask } from '../../shared/tab-write-lane'
 import type { Note } from '@shared/models/note'
 import { noteAuthorityWriteBlocked, noteWriteExpectation, recordNoteAuthorityEcho } from './notes-authority'
-import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
+import { beginNoteTopicIntent, noteTopicWriteActive, writeNoteViaTopic } from './notes-topic-write'
+import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import type { HistoryScope } from '../../shared/history/history-types'
 import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../shared/history/text-history-echo'
@@ -141,11 +142,12 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       return { ok: false, content, row: null, echoUnits: [] }
     }
     try {
-      const saved = await unwrap(api.notes.save({
-        paperId,
-        contentMd: content,
-        expected
-      }))
+      // W9①：隔离档普通落库经 W1 paper-note-save（同值/缺行空文 noop 折叠为 no_change；
+      // null=缺行空文零业务写确认——保后来 P、不调真写回调、不捏造 Note/时戳，见 notes-topic-write）
+      const saved = noteTopicWriteActive() && expected !== undefined
+        ? await writeNoteViaTopic({ workspaceId: expected.workspaceId, paperId, content, expectedRow: expected.row })
+        : await unwrap(api.notes.save({ paperId, contentMd: content, expected }))
+      if (saved === null) { ports.onStaleSettled?.(paperId, ctx); return { ok: true, content, row: null, echoUnits: [] } }
       if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch) {
         // [回炉 B2] 过期回执：错误/P/savedAt/视图不动（in-flight 复位在本笔落定钩子）
         ports.onFailed(paperId, ctx)
@@ -193,13 +195,20 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     // （本笔排队在某命令回显之后），expected 取该已因果确认的回显行——普通写基线
     // 随 lane 序因果推进，不重读服务器、不把权威读当回显
     const echoAtDispatch = lastEchoRow.get(paperId)
+    // W9①：隔离档派发段登记篇级收口句柄（同步段）——verdict 随链任务终态落权威记录
+    const intent = noteTopicWriteActive()
+      ? beginNoteTopicIntent({ workspaceId: currentReaderHistoryWorkspaceId(), paperId, content: draft.contentMd })
+      : null
     const flight = enqueueTabTask(paperId, () => {
       const confirmed = lastEchoRow.get(paperId)
       const effective = expected === undefined || confirmed === undefined || confirmed === echoAtDispatch
         ? expected
         : { ...expected, row: confirmed }
       return write(paperId, draft.contentMd, ctx, effective)
-    })
+    }).then(
+      (result) => { intent?.settle(result.ok); return result },
+      (error: unknown) => { intent?.settle(false); throw error }
+    )
     inflight.set(paperId, flight)
     const release = (): void => {
       // 同篇并发在途时只清自己（map 已指向新笔则保留——flush 按最新在途收敛）

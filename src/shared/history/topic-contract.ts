@@ -59,14 +59,17 @@ export interface TopicHistoryReverseRequest {
   originInstance?: string
 }
 
-/** W4 局部文本撤销的和解命令：零 SQL 写，结算本体在协调器栈内执行。 */
+/** W4 局部文本撤销的和解命令：零 SQL 写，结算本体在协调器栈内执行。
+ *  W9①：目标分型扩总评——annotationId（批注目标）与 noteId（总评目标）恰居其
+ *  一（IPC strict 按 noteSchema/annotationSchema 分成员拒绝混填/缺填）。 */
 export interface TopicHistoryReconcileRequest {
   requestId: number
   reconcile: {
     kind: 'text-local-reconcile'
     workspaceId: string
     paperId: string
-    annotationId: string
+    annotationId?: string
+    noteId?: string
     relatedUnitId: string
     source: 'local-undo' | 'local-redo'
     actualEndRow: unknown

@@ -29,6 +29,7 @@
  */
 import { allDraftFlushHandles, hasPendingAnnotationDrafts, type AnnotationDraftFlush } from '../interact/annotation-draft-registry'
 import { waitForPaperCommentCloseouts } from '../interact/annotation-comment-isolation'
+import { hasRegisteredPaperCloseoutWaits, waitForPaperCloseoutWaits } from '../../../shared/history/note-topic-ports'
 import { laneDrain } from '../../../shared/tab-write-lane'
 import { flushNotesForTab, tabFlushError, tabNotePending } from './reader-close-tab'
 import { useReaderStore } from './reader.store'
@@ -120,6 +121,16 @@ export async function readerTabCloseoutVerdict(input: {
     tabInstanceId: input.tabInstanceId
   }).catch(() => 'failed' as const)
   if (verdict !== 'ok') return 'failed'
+  // [W9①] 同篇总评收口句柄同待遇（notes 侧登记经共享等候口）——失败总评不静默
+  // 定稿；零登记（notes 域未装配）=可等面为空，跳过且不新增微任务界
+  if (hasRegisteredPaperCloseoutWaits()) {
+    const noteVerdict = await waitForPaperCloseoutWaits({
+      workspaceId: input.workspaceId,
+      paperId: input.paperId,
+      tabInstanceId: input.tabInstanceId
+    }).catch(() => 'failed' as const)
+    if (noteVerdict !== 'ok') return 'failed'
+  }
   // 卸载残留（已尝试未落盘/恢复携带）草稿——手持无主失败草稿不静默丢
   if (hasPendingAnnotationDrafts()) return 'failed'
   return 'ok'

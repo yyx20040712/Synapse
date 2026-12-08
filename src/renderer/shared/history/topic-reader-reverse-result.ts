@@ -11,8 +11,9 @@
  */
 import { isLocateEligibleCommit } from './topic-locate-eligibility'
 import type { TopicHistoryUnit } from '../../../shared/history/topic-contract'
-import { readerAnnotationCommentSaveChangeSchema } from '../../../shared/history/reader-topic-contract'
+import { readerAnnotationCommentSaveChangeSchema, readerNoteSaveChangeSchema } from '../../../shared/history/reader-topic-contract'
 import type { Annotation } from '../../../shared/models/annotation'
+import type { Note } from '../../../shared/models/note'
 import { unwrap } from '../../api/client'
 import {
   acknowledgeReady,
@@ -33,6 +34,8 @@ export type TopicHistoryReverseApply =
   | { type: 'none' }
   | { type: 'remove'; id: string }
   | { type: 'upsert'; annotation: Annotation }
+  /** W9①：总评单元回显行（不塞 tab.annotations——消费面经 Note 回显口）。 */
+  | { type: 'note'; note: Note }
 
 /** reader 逆向提交的完整事实（done:false 折叠形态与既有 failure 单源同形）。 */
 export type TopicHistoryReverseDetailedResult =
@@ -86,6 +89,22 @@ export async function submitPreparedTopicHistoryReverseDetailed(
     const change = readerAnnotationCommentSaveChangeSchema.safeParse(commentUnit.forward)
     if (!change.success) return failure('stale')
     return detailed({ type: 'upsert', annotation: direction === 'undo' ? change.data.before : change.data.after })
+  }
+  // W9①：总评单元的逆向按结算载荷取回显行——undo 取前值侧（初始缺行单元的
+  // before=null 以同 ID 空行承载＝首写撤销后的物理行语义；updatedAt 指纹不参与，
+  // 占位值不参与任何端态比对）；redo 取提交后行（事务内实读回显）。
+  const noteUnit = settled !== undefined && settled.command === 'paper-note-save'
+    ? settled
+    : (direction === 'undo'
+        ? snapshot?.future.find((candidate) => candidate.unitId === prepared.selected.unitId && candidate.command === 'paper-note-save')
+        : snapshot?.past.find((candidate) => candidate.unitId === prepared.selected.unitId && candidate.command === 'paper-note-save'))
+  if (noteUnit !== undefined) {
+    const noteChange = readerNoteSaveChangeSchema.safeParse(noteUnit.forward)
+    if (!noteChange.success) return failure('stale')
+    const note = direction === 'undo'
+      ? noteChange.data.before ?? { ...noteChange.data.after, contentMd: '' }
+      : noteChange.data.after
+    return detailed({ type: 'note', note })
   }
   if (direction === 'undo') {
     const id = removeIdFromUnit(prepared.selected)

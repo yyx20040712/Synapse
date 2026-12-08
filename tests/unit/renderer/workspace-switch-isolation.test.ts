@@ -39,6 +39,7 @@ import {
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { installNoteTopicBridge } from '../../../src/renderer/shared/history/note-topic-ports'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
   installW5FinalizeTestHooks,
@@ -49,9 +50,17 @@ import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../..
 
 const generation = 'w6-ws-switch-iso:1'
 let bridgeVersion = 0
+/** [W9① 观察面] W1 paper-note-save 冻结载荷捕获（真实落库证据单源）。 */
+interface NoteForwardCapture {
+  paperId: string
+  contentMd: string
+  expectedRow: unknown
+}
+let noteForwards: NoteForwardCapture[] = []
 
 function installBridge(): void {
   bridgeVersion = 0
+  noteForwards = []
   const snapshotOf = (version: number) =>
     topicHistorySnapshotSchema.parse({
       status: 'active', generation, version, past: [], future: [],
@@ -59,8 +68,41 @@ function installBridge(): void {
     })
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
-    submit: async (req: { request: { requestId: number } }) => {
+    submit: async (req: { request: { requestId: number; unit?: { unitId: string; command: string; forward?: Record<string, unknown> } } }) => {
       bridgeVersion += 1
+      // [W9① 主控裁决：观察/注入点迁移] 总评落库走 W1 paper-note-save——桥按
+      // 真实 coordinator 合约回 committed＋settledUnit（回显行=载荷 after 同源），
+      // 冻结载荷捕获为「真实落库证据」断言单源；其余命令维持通用 committed。
+      const unit = req.request.unit
+      if (unit?.command === 'paper-note-save') {
+        const forward = unit.forward as { workspaceId: string; paperId: string; contentMd: string; expectedRow: unknown }
+        noteForwards.push({ paperId: forward.paperId, contentMd: forward.contentMd, expectedRow: forward.expectedRow })
+        const baseline = forward.expectedRow as { id: string; createdAt: string } | null
+        const echo = {
+          id: baseline?.id ?? 'n-p-iso',
+          paperId: forward.paperId,
+          contentMd: forward.contentMd,
+          createdAt: baseline?.createdAt ?? 't0',
+          updatedAt: 't2'
+        }
+        const restore = (expected: unknown, row: unknown) => ({
+          kind: 'paper-note-restore', workspaceId: forward.workspaceId, paperId: forward.paperId,
+          noteId: echo.id, expected, row
+        })
+        const undoRow = baseline ?? { ...echo, contentMd: '' }
+        return {
+          ok: true as const,
+          data: topicHistoryResponseSchema.parse({
+            generation, requestId: req.request.requestId, status: 'committed', committedVersion: bridgeVersion,
+            currentGeneration: generation, currentVersion: bridgeVersion,
+            settledUnit: {
+              unitId: unit.unitId, domain: 'reader', scopeId: [forward.paperId], command: 'paper-note-save',
+              forward: { kind: 'paper-note-save', workspaceId: forward.workspaceId, paperId: forward.paperId, before: baseline, after: echo },
+              inverse: { undo: restore(echo, undoRow), redo: restore(undoRow, echo) }
+            }
+          })
+        }
+      }
       return {
         ok: true as const,
         data: topicHistoryResponseSchema.parse({
@@ -102,6 +144,8 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  // [W9①] reader→notes 组合端口装桥（originInstance 来源——生产同表面）
+  installNoteTopicBridge({ tabInstanceIdOf: (paperId) => useReaderStore.getState().tabs[paperId]?.instanceId })
   installW5FinalizeTestHooks()
 })
 
@@ -119,7 +163,7 @@ describe('W6c 隔离档 prepare（验收 #6——F1 形态 A：清史跳过、fl
     // reader 面真实在途证据：tab+U+未定稿标记（清史若执行会全部归零——零调用则原样保留）
     const anno = makeAnnotation('批注')
     useReaderStore.setState({
-      tabs: { 'p-iso': makeTab('p-iso', { annotations: [anno] }) },
+      tabs: { 'p-iso': makeTab('p-iso', { annotations: [anno], instanceId: 'i1' }) },
       order: ['p-iso'],
       activeId: 'p-iso'
     })
@@ -132,19 +176,19 @@ describe('W6c 隔离档 prepare（验收 #6——F1 形态 A：清史跳过、fl
     })
     await useNotesStore.getState().load('p-iso')
     useNotesStore.getState().edit('p-iso', { contentMd: '隔离档切换前最新值' })
-    mocks.notesSave.mockResolvedValueOnce({
-      ok: true as const,
-      data: { id: 'n-p-iso', paperId: 'p-iso', contentMd: '隔离档切换前最新值', createdAt: 't0', updatedAt: 't1' }
-    })
     // lineage 实际待写→lane save 正道执行
     useLineageStore.setState({ saveStatus: 'dirty', queue: [{ kind: 'remove-edge', id: 'e-iso' }] })
     const saveSpy = vi.spyOn(lineageRegistry.lane('__main__'), 'save')
     await expect(prepareWorkspaceSwitch()).resolves.toBe(true)
-    // 有 reader tab 在场时 notes 严查写携 expected 条件载荷（W-P2 既有语义）
-    // ——断言面=flush 落库携最新值（objectContaining）
-    expect(mocks.notesSave).toHaveBeenCalledWith(
-      expect.objectContaining({ paperId: 'p-iso', contentMd: '隔离档切换前最新值' })
-    )
+    // [W9①] 断言面=W1 冻结载荷携最新值＋严查 expected（基线整行）＋零降级
+    expect(noteForwards).toEqual([
+      {
+        paperId: 'p-iso',
+        contentMd: '隔离档切换前最新值',
+        expectedRow: { id: 'n-p-iso', paperId: 'p-iso', contentMd: '基线', createdAt: 't0', updatedAt: 't1' }
+      }
+    ])
+    expect(mocks.notesSave, '零降级：api.notes.save 零调用').not.toHaveBeenCalled()
     expect(saveSpy).toHaveBeenCalledTimes(1)
     saveSpy.mockRestore()
     // 清史两行零调用（状态级证明——close/resetWorkspace 若执行则 tab/U/registry 全清）

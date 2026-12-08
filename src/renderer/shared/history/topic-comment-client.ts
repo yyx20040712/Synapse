@@ -7,6 +7,7 @@ import {
   readerAnnotationCommentSaveChangeSchema
 } from '../../../shared/history/reader-topic-contract'
 import type { Annotation } from '../../../shared/models/annotation'
+import type { Note } from '../../../shared/models/note'
 import {
   topicHistorySnapshotSchema,
   type TopicHistoryIpcReconcileOutcome,
@@ -129,15 +130,17 @@ function toIpcOutcome(outcome: TopicHistoryReconcileOutcome): TopicHistoryIpcRec
 /**
  * 提交局部文本和解命令（走协调器 commandQueue，零 SQL 写）。期望版本取提交
  * 时刻的权威投影版本；版本冲突刷新快照后以新请求号重试一次（幂等：移栈结果
- * 由协调器按单元现状裁决，重挂同号只插一次）。
+ * 由协调器按单元现状裁决，重挂同号只插一次）。W9①：目标分型扩总评——
+ * annotationId（批注）与 noteId（总评）恰居其一，缺填/双填拒绝。
  */
 export async function submitTopicTextLocalReconcile(input: {
   workspaceId: string
   paperId: string
-  annotationId: string
+  annotationId?: string
+  noteId?: string
   relatedUnitId: string
   source: 'local-undo' | 'local-redo'
-  actualEndRow: Annotation
+  actualEndRow: Annotation | Note
   remount?: {
     anchor: { side: 'past'; predecessorUnitId: string | null }
     unit: TopicHistoryUnit
@@ -145,6 +148,9 @@ export async function submitTopicTextLocalReconcile(input: {
 }): Promise<TopicTextReconcileOutcome> {
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return { done: false, reason: 'stale' }
+  if ((input.annotationId === undefined) === (input.noteId === undefined)) {
+    return { done: false, reason: 'rejected', detail: 'reconcile-target-ambiguous' }
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const snapshot = session.projection.snapshot
     const expectedHistoryVersion = snapshot?.version ?? 0
@@ -155,7 +161,9 @@ export async function submitTopicTextLocalReconcile(input: {
         kind: 'text-local-reconcile',
         workspaceId: input.workspaceId,
         paperId: input.paperId,
-        annotationId: input.annotationId,
+        ...(input.annotationId !== undefined
+          ? { annotationId: input.annotationId }
+          : { noteId: input.noteId ?? '' }),
         relatedUnitId: input.relatedUnitId,
         source: input.source,
         actualEndRow: structuredClone(input.actualEndRow),

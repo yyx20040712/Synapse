@@ -32,7 +32,7 @@ import {
 } from '../../utils/w4-isolation-fixture'
 import { topicHistoryResponseSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
+import { configureReaderHistoryBackend, currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import {
   dispatchCommentSave,
   dispatchCommentTextReconcile,
@@ -420,22 +420,30 @@ describe('W4 隔离批注 comment 写', () => {
     expect(await waitForPaperCommentCloseouts({ workspaceId: 'default', paperId, tabInstanceId })).toBe('ok')
   })
 
-  it('总评写路径零 W1 单元：notes 派发只走原写通道', async () => {
-    // 隔离档下总评控制器不带 blurIntent/dispatch：notes 持久化经 api.notes.save
-    const notesSave = vi.fn(async () => ({ ok: true as const, data: { id: 'n-1', paperId, contentMd: '笔记', createdAt: 'c', updatedAt: 'u' } }))
-    makeApiStub({ notes: { save: notesSave } })
-    const { createNotesPersistence } = await import('../../../src/renderer/features/notes/notes.persistence')
-    const persistence = createNotesPersistence({
-      readPayload: () => ({ contentMd: '笔记' }),
-      captureCtx: () => ({ seqAtDispatch: 1, authorityEpochAtDispatch: currentReaderAuthorityEpoch() }),
-      onDispatch: () => undefined,
-      onSettled: () => undefined,
-      onFailed: () => undefined,
-      onSettledContent: () => undefined
-    })
-    await persistence.dispatch(paperId)
-    expect(notesSave).toHaveBeenCalledTimes(1)
-    expect(submitCalls).toEqual([])
-    expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
+  it('总评写路径零 W1 单元：显式 off 档 notes 派发只走原写通道（负锚）', async () => {
+    // [W9① 主控裁决 A2] 原「隔离档总评零 W1 单元」前提已失效——隔离档总评普通
+    // 写自 W9① 起经 paper-note-save 入 W1（真入口每实际保存恰一项由
+    // w9-paper-note-isolation.test.tsx 承载）。本条保为「显式 off/常规档」负锚：
+    // off 档总评派发仍直走 api.notes.save、零 W1 单元零提交。
+    configureReaderHistoryBackend('off')
+    try {
+      const notesSave = vi.fn(async () => ({ ok: true as const, data: { id: 'n-1', paperId, contentMd: '笔记', createdAt: 'c', updatedAt: 'u' } }))
+      makeApiStub({ notes: { save: notesSave } })
+      const { createNotesPersistence } = await import('../../../src/renderer/features/notes/notes.persistence')
+      const persistence = createNotesPersistence({
+        readPayload: () => ({ contentMd: '笔记' }),
+        captureCtx: () => ({ seqAtDispatch: 1, authorityEpochAtDispatch: currentReaderAuthorityEpoch() }),
+        onDispatch: () => undefined,
+        onSettled: () => undefined,
+        onFailed: () => undefined,
+        onSettledContent: () => undefined
+      })
+      await persistence.dispatch(paperId)
+      expect(notesSave).toHaveBeenCalledTimes(1)
+      expect(submitCalls).toEqual([])
+      expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
+    } finally {
+      configureReaderHistoryBackend('reader')
+    }
   })
 })

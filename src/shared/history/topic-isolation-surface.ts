@@ -4,8 +4,13 @@
  */
 import { z } from 'zod'
 import { annotationSchema } from '../models/annotation'
+import { noteSchema } from '../models/note'
 import { lineageNodeMoveSchema } from './lineage-topic-contract'
-import { readerAnnotationCreateDraftSchema, readerAnnotationCommentSaveDraftSchema } from './reader-topic-contract'
+import {
+  readerAnnotationCreateDraftSchema,
+  readerAnnotationCommentSaveDraftSchema,
+  readerNoteSaveDraftSchema
+} from './reader-topic-contract'
 import { topicEntityDepsSchema } from './topic-entity-deps'
 import type {
   TopicScopeBoundaryRequest,
@@ -90,6 +95,24 @@ export const topicHistoryRequestSchema = z.union([
   z
     .object({
       requestId: z.number().int().min(1),
+      // W9①：总评普通写经 W1（每次实际保存恰一条单元）；来源实例=原打开篇的
+      // tab 实例（同 W4 口径——无受控写身份零意图零分配）。
+      originInstance: z.string().min(1),
+      unit: topicForwardUnitBaseSchema.extend({
+        domain: z.literal('reader'),
+        command: z.literal('paper-note-save'),
+        scopeId: z.tuple([z.string().min(1)]),
+        forward: readerNoteSaveDraftSchema,
+        inverse: z.object({
+          undo: z.object({ kind: z.literal('pending') }).strict(),
+          redo: z.object({ kind: z.literal('pending') }).strict()
+        }).strict()
+      }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().min(1),
       reconcile: z
         .object({
           kind: z.literal('text-local-reconcile'),
@@ -99,6 +122,34 @@ export const topicHistoryRequestSchema = z.union([
           relatedUnitId: z.string().min(1),
           source: z.enum(['local-undo', 'local-redo']),
           actualEndRow: annotationSchema,
+          expectedHistoryVersion: z.number().int().min(0),
+          remount: z
+            .object({
+              anchor: z
+                .object({ side: z.literal('past'), predecessorUnitId: z.string().min(1).nullable() })
+                .strict(),
+              unit: topicHistoryUnitSchema
+            })
+            .strict()
+            .optional()
+        })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().min(1),
+      // W9①：总评目标的局部文本和解（A2 批准的原 text-local-reconcile 严格分支
+      // ——不新建协议；noteId 与 annotationId 两成员互斥，strict 拒绝伪填）。
+      reconcile: z
+        .object({
+          kind: z.literal('text-local-reconcile'),
+          workspaceId: z.string().min(1),
+          paperId: z.string().min(1),
+          noteId: z.string().min(1),
+          relatedUnitId: z.string().min(1),
+          source: z.enum(['local-undo', 'local-redo']),
+          actualEndRow: noteSchema,
           expectedHistoryVersion: z.number().int().min(0),
           remount: z
             .object({

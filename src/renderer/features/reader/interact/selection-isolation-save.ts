@@ -20,6 +20,7 @@ import {
   submitPreparedTopicAnnotationCreate,
   type PreparedTopicAnnotationCreate
 } from '../../../shared/history/topic-history-client'
+import { hasRegisteredPaperCloseoutWaits, waitForPaperCloseoutWaits } from '../../../shared/history/note-topic-ports'
 import { waitForPaperCommentCloseouts } from './annotation-comment-isolation'
 import type { Annotation, AnnotationInput } from '@shared/models/annotation'
 import type { PendingSelection } from './selection-evaluate'
@@ -53,6 +54,17 @@ export async function saveSelectionViaTopicHistory(args: SelectionIsolationSaveA
     tabInstanceId: instanceId
   })
   if (closeout !== 'ok') return { kind: 'aborted' }
+  // [W9①] 同篇总评收口句柄同待遇（notes 侧登记经共享等候口）：前驱失败保草稿
+  // 与选区，高亮零派发；他篇收口不在本键等待面。零登记（notes 域未装配）=
+  // 可等面为空——跳过且不新增微任务界（迟到回显链的原时序零变化）
+  if (hasRegisteredPaperCloseoutWaits()) {
+    const noteCloseout = await waitForPaperCloseoutWaits({
+      workspaceId,
+      paperId,
+      tabInstanceId: instanceId
+    })
+    if (noteCloseout !== 'ok') return { kind: 'aborted' }
+  }
   const selectionAbandoned = (): boolean => pendingRef.current !== selectionIntent ||
     useReaderStore.getState().tabs[paperId]?.instanceId !== instanceId
   if (selectionAbandoned()) return { kind: 'aborted' }

@@ -1,6 +1,6 @@
 /**
- * 历史 e2e（W2–W8，42 例）的统一启用守卫与选择判定（t4a-replan §A / ③-A；§B
- * / ③-B 协议切换）。
+ * 历史 e2e（W2–W8）的统一启用守卫与选择判定（t4a-replan §A / ③-A；§B
+ * / ③-B 协议切换）。用例总数随各片在已登记 spec 内加例而演进，不在头注固定。
  *
  * 每个历史 test 体首条调用 guardHistoryCase()（早于建 userData、选包、launch）：
  * - 选择环境两全无 → skip（平时跑测试不意外启动历史用例）；
@@ -171,7 +171,7 @@ function repoRelativeSpec(file: string): string {
   return relative(process.cwd(), file).split('\\').join('/')
 }
 
-/** 历史 test 体首条守卫（42 例统一；早于建 userData、选包、launch）。 */
+/** 历史 test 体首条守卫（全部历史用例统一；早于建 userData、选包、launch）。 */
 export function guardHistoryCase(): void {
   const info = test.info()
   let activeCell: HistoryCell | null

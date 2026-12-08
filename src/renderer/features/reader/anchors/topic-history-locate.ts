@@ -47,6 +47,11 @@ export function readerHistoryLocateTarget(
   const paperId = selected.scopeId[0]
   if (selected.scopeId.length !== 1 || typeof paperId !== 'string' || paperId === '') return null
   if (apply.type === 'none') return null
+  // W9①：总评按原篇篇级定位（anchor:null——不捏造批注锚，不塞批注身份）
+  if (apply.type === 'note') {
+    if (apply.note.paperId !== paperId) return null
+    return { paperId, anchor: null }
+  }
   if (apply.type === 'upsert') {
     const row = apply.annotation
     if (row.paperId !== paperId) return null

@@ -1,15 +1,15 @@
 /**
  * W2 reader 批注新增领域适配器。只在隔离课题历史构建中装配；条件写检查与
  * repo 写体由 reader-write-guard 单源提供，事务边界由 W1 协调器持有。
+ * W9①：主件只分派——W4 comment 执行体迁 reader-topic-annotation-save，总评
+ * paper-note-save 执行体驻 reader-topic-note。
  */
 import {
   readerAnnotationCreateChangeSchema,
   readerAnnotationCreateEchoSchema,
   readerAnnotationCreateDraftSchema,
   readerAnnotationDeleteChangeSchema,
-  readerAnnotationCommentRestoreSchema,
-  readerAnnotationCommentSaveDraftSchema,
-  type ReaderAnnotationCommentSaveChange
+  readerAnnotationCommentRestoreSchema
 } from '../../../shared/history/reader-topic-contract'
 import type {
   TopicHistoryChange,
@@ -25,16 +25,14 @@ import {
 } from '../../../shared/history/topic-entity-deps'
 import type { Annotation } from '../../../shared/models/annotation'
 import type { Repos } from '../../db/repos'
-import { type ZeroWriteCommittedResult } from './topic-history-write-fact'
 import {
   ReaderExpectationError,
-  classifyAnnotationRestoreInTransaction,
-  annotationCommentRestoreInTransaction,
-  annotationCommentSaveInTransaction,
   annotationCreateInTransaction,
   annotationDeleteInTransaction,
   type ReaderConditionalWriteDeps
 } from '../reader-write-guard'
+import { executeCommentSave } from './reader-topic-annotation-save'
+import { executeNoteSave } from './reader-topic-note'
 
 function parseCreate(value: unknown) {
   const parsed = readerAnnotationCreateDraftSchema.safeParse(value)
@@ -159,174 +157,6 @@ function committedCreate(
   }
 }
 
-/** W4 comment 保存提交结算（裁决 4）：undo/redo 均携带严格整行 expected——
- *  undo 期望当前端态=提交后行、写回提交前实读行；redo 对称。 */
-function commentSaveSettlement(
-  selected: TopicHistoryUnit,
-  workspaceId: string,
-  paperId: string,
-  annotationId: string,
-  before: Annotation,
-  after: Annotation
-): TopicHistoryUnit {
-  const forward: ReaderAnnotationCommentSaveChange = {
-    kind: 'annotation-comment-save',
-    workspaceId,
-    paperId,
-    annotationId,
-    before,
-    after
-  }
-  return {
-    ...selected,
-    entityDeps: ownEntityDeps([
-      singleKindKey('paper', paperId),
-      singleKindKey('annotation', annotationId),
-      singleKindKey('comment', annotationId)
-    ]),
-    forward,
-    inverse: {
-      undo: { ...forward, before: after, after: before },
-      redo: forward
-    }
-  }
-}
-
-function parseCommentSaveChange(value: unknown): ReaderAnnotationCommentSaveChange | null {
-  const parsed = readerAnnotationCommentRestoreSchema.safeParse(value)
-  return parsed.success ? parsed.data : null
-}
-
-/** W4 comment 保存与逆写的领域执行：正向补写端态门=事务内实读行；撤销/重做
- *  写回前值/重写新值均带严格整行 expected；同一实读行同时充当结算 before/after。 */
-function executeCommentSave(
-  deps: ReaderConditionalWriteDeps,
-  repos: ReaderConditionalWriteDeps['repos'],
-  input: TopicHistoryDomainInput,
-  selected: TopicHistoryUnit,
-  paperId: string
-): TopicHistoryDomainResult {
-  /** comment 等于目标值时零写返回 noop（无业务变化零单元）。 */
-  const writeComment = (current: Annotation, comment: string): { noop: boolean; row: Annotation } => {
-    if (current.comment === comment) return { noop: true, row: current }
-    const saved = repos.annotations.update({ ...current, comment, updatedAt: new Date().toISOString() })
-    if (saved === null) throw new ReaderExpectationError('CONFLICT', 'comment 写回缺失', 'HISTORY_MISSING')
-    return { noop: false, row: saved }
-  }
-
-  if (input.direction === 'forward') {
-    const parsed = readerAnnotationCommentSaveDraftSchema.safeParse(selected.forward)
-    if (!parsed.success || parsed.data.paperId !== paperId) {
-      return { kind: 'rejected', reason: 'unit-payload-conflict' }
-    }
-    const change = parsed.data
-    if (deps.currentWorkspaceId === undefined || deps.currentWorkspaceId() !== change.workspaceId) {
-      return { kind: 'rejected', reason: 'workspace-stale' }
-    }
-    try {
-      const outcome = annotationCommentSaveInTransaction(
-        deps,
-        {
-          workspaceId: change.workspaceId,
-          paperId: change.paperId,
-          annotationId: change.annotationId,
-          comment: change.after.comment
-        },
-        (current) => writeComment(current, change.after.comment)
-      )
-      if (outcome.result.noop) return { kind: 'noop', reason: 'unchanged' }
-      return {
-        kind: 'committed',
-        committedWrite: {
-          actualWrite: {
-            unitId: selected.unitId,
-            domain: 'reader',
-            change: { annotationId: change.annotationId, comment: outcome.result.row.comment }
-          },
-          settlementUnit: commentSaveSettlement(
-            selected,
-            change.workspaceId,
-            paperId,
-            change.annotationId,
-            outcome.current,
-            outcome.result.row
-          )
-        }
-      }
-    } catch (error) {
-      if (!(error instanceof ReaderExpectationError)) throw error
-      return { kind: 'rejected', reason: 'conditional-write-conflict' }
-    }
-  }
-
-  const change = parseCommentSaveChange(input.direction === 'undo' ? selected.inverse.undo : selected.inverse.redo)
-  if (change === null || change.paperId !== paperId) {
-    return { kind: 'rejected', reason: 'unit-payload-conflict' }
-  }
-  if (deps.currentWorkspaceId === undefined || deps.currentWorkspaceId() !== change.workspaceId) {
-    return { kind: 'rejected', reason: 'workspace-stale' }
-  }
-  try {
-    // 主控裁决（重叠端态）：执行前先分类——当前端态已等于该方向写目标行时零写
-    // 结算并移栈，不留陈旧可执行项
-    const classified = classifyAnnotationRestoreInTransaction(
-      deps,
-      {
-        workspaceId: change.workspaceId,
-        paperId: change.paperId,
-        annotationId: change.annotationId,
-        row: change.before
-      },
-      change.after,
-      change.annotationId
-    )
-    if (classified.kind === 'settle') {
-      // [W8/R11 主控裁决] 已达端态零写移栈：带 zeroWrite 标记返回（main 内部事实——
-      // runner 据此以共享常量登记 reason；真写分支维持缺省）。移栈/版本/载荷行为
-      // 不变（w4-comment-isolation-rework 既有合约不动）。
-      const settled: ZeroWriteCommittedResult = {
-        kind: 'committed',
-        committedWrite: {
-          actualWrite: {
-            unitId: selected.unitId,
-            domain: 'reader',
-            change: { annotationId: change.annotationId, comment: classified.current.comment }
-          },
-          settlementUnit: selected
-        },
-        zeroWrite: true
-      }
-      return settled
-    }
-    const result = annotationCommentRestoreInTransaction(
-      deps,
-      {
-        workspaceId: change.workspaceId,
-        paperId: change.paperId,
-        annotationId: change.annotationId,
-        row: change.before
-      },
-      change.annotationId,
-      (current) => writeComment(current, change.after.comment)
-    )
-    if (result.noop) return { kind: 'noop', reason: 'unchanged' }
-    return {
-      kind: 'committed',
-      committedWrite: {
-        actualWrite: {
-          unitId: selected.unitId,
-          domain: 'reader',
-          change: { annotationId: change.annotationId, comment: result.row.comment }
-        },
-        settlementUnit: selected
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof ReaderExpectationError)) throw error
-    return { kind: 'rejected', reason: 'conditional-write-conflict' }
-  }
-}
-
 export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): TopicHistoryDomainAdapter {
   const { repos, currentWorkspaceId } = deps
   return {
@@ -337,7 +167,9 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
       if (
         selected === null ||
         selected.domain !== 'reader' ||
-        (selected.command !== 'annotation-create' && selected.command !== 'annotation-comment-save') ||
+        (selected.command !== 'annotation-create' &&
+          selected.command !== 'annotation-comment-save' &&
+          selected.command !== 'paper-note-save') ||
         (input.direction !== 'forward' && input.command !== input.direction)
       ) {
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
@@ -348,6 +180,9 @@ export function createReaderTopicAdapter(deps: ReaderConditionalWriteDeps): Topi
       }
       if (selected.command === 'annotation-comment-save') {
         return executeCommentSave(deps, repos, input, selected, paperId)
+      }
+      if (selected.command === 'paper-note-save') {
+        return executeNoteSave(deps, repos, input, selected, paperId)
       }
 
       if (input.direction === 'forward') {
