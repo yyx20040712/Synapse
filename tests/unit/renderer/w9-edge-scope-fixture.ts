@@ -130,6 +130,25 @@ export const dbEdge = (id: string): LineageEdge | null => repos.lineageHistory.g
 /** [W9⑥] 悬浮笔记行实读（history repo 同读口——W1 单元结算面同源） */
 export const dbNote = (id: string): FloatingNote | null => repos.lineageHistory.getFloatingNote(id)
 export const dbNoteRows = (): FloatingNote[] => repos.floatingNotes.listAll()
+// ── [W9⑦] 拖放重排面（追加导出——④⑤⑥消费面零改动）──
+/** 节点行实读（history repo 同读口——slot 断言与结算面同源） */
+export const dbNode = (id: string): LineageNode | null => repos.lineageHistory.getNode(id)
+export const storeNodes = (): LineageNode[] => useLineageStore.getState().nodes
+/** 追加文献行（重排帧第三卡专用——一文献一节点守卫需独立 paper） */
+export function seedFramePaper(id: string, folderId = FOLDER): void {
+  db.prepare(
+    `INSERT INTO papers (id, file_ref, sha256, title, added_at, updated_at, folder_id)
+     VALUES (?, ?, ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)`
+  ).run(id, `f/${id}.pdf`, `sha-${id}`, `文献${id}`, folderId)
+}
+/** 重排帧节点种子（直写 repo——读图投影经 show() 再水化） */
+export function seedFrameNode(id: string, paperId: string, title: string, slot: number, folderId = FOLDER): void {
+  repos.lineage.upsertNode({ id, paperId, title, year: 2026, month: 1, slot, folderId, x: null, y: null })
+}
+/** 带 via 边种子（upsert 后 putEdgeExact 直写 via——w9-edge M 件同型预置） */
+export function seedViaEdge(id: string, from: string, to: string, via: Array<{ x: number; y: number }>): void {
+  repos.lineageHistory.putEdgeExact({ ...repos.lineage.upsertEdge({ id, fromNode: from, toNode: to, label: `边${id}` }), via })
+}
 /** [W9⑥] 笔记行种子（直写 repo——读图投影经 show() 再水化） */
 export function seedNote(id: string, content: string, x = 30, y = 40, folderId = FOLDER): void {
   repos.floatingNotes.upsert({ id, folderId, x, y, content })

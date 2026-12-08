@@ -45,6 +45,13 @@ import { applyTopicLineNamesEcho } from './lineage-topic-line-names-echo'
 import { freezeTopicNoteIntent, type FrozenTopicNoteIntent, type TopicNoteGesture } from './lineage-topic-note-intent'
 import { runTopicNoteIntent, type TopicNoteOwnerGate } from './lineage-topic-note-run'
 import { applyTopicNoteEcho } from './lineage-topic-note-echo'
+import {
+  freezeTopicSlotRerouteIntent,
+  type FrozenTopicSlotRerouteIntent,
+  type SlotRerouteGesture
+} from './lineage-topic-slot-intent'
+import { runTopicSlotRerouteIntent, slotRerouteIntentKey, type TopicSlotRerouteOwnerGate } from './lineage-topic-slot-run'
+import { applyTopicSlotRerouteEcho } from './lineage-topic-slot-echo'
 import { admissionFor, applyTopicNodeEcho } from './lineage-topic-node-echo'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
 import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
@@ -72,6 +79,12 @@ export interface LineageTopicIsolationLane {
    *  槽；接纳段在 intent 件 owner 检查后同步乐观投影+P2 动作引用认领；residual
    *  内部收口写免 pageVisible）。 */
   note(gesture: TopicNoteGesture): boolean
+  /** [W9⑦] 拖放落位冻结（store 在 dragEnd 唤醒等待者之前同步调用——原 entry
+   *  值；null=隔离未装配/冻结形状不符，落回既有 B8 settleEdit 路径）。 */
+  freezeReroute(gesture: SlotRerouteGesture): FrozenTopicSlotRerouteIntent | null
+  /** [W9⑦] 冻结意图入链（内部 settle 写——免用户三闸与 pageVisible；owner/等
+   *  前驱/接纳段在执行体）。 */
+  reroute(intent: FrozenTopicSlotRerouteIntent): boolean
   history(direction: LineageHistoryDirection): Promise<boolean>
   /** [W8/S2] 键盘形：prepared 已按冻结顶构造（归属门已过）；unknownTopicCommand/flight 仍为原图唯一 owner。 */
   historyFromTop(prepared: PreparedTopicHistoryUnitReverse, epochAtFreeze: number): Promise<boolean>
@@ -91,6 +104,7 @@ type UnknownTopicCommand =
   | { kind: 'edge'; key: string; prepared: FrozenTopicEdgeIntent; epochAtFreeze?: number }
   | { kind: 'names'; key: string; prepared: FrozenTopicLineNamesIntent; epochAtFreeze?: number }
   | { kind: 'note'; key: string; prepared: FrozenTopicNoteIntent; epochAtFreeze?: number }
+  | { kind: 'reroute'; key: string; prepared: FrozenTopicSlotRerouteIntent; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -157,6 +171,27 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       return unknownTopicCommand.key === key
     },
     clearUnknown: () => { unknownTopicCommand = null },
+    setFlight: (key, running) => { topicCommandFlight = { key, running } },
+    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
+  }
+  // [W9⑦] 拖放重排 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位；
+  // markSettled=同手势（dragId）终态门闩（lane.reroute 短路——重复 finish 零派发）
+  let settledRerouteKey: string | null = null
+  const rerouteOwner: TopicSlotRerouteOwnerGate = {
+    blocked,
+    sameFlight,
+    currentFlight: () => topicCommandFlight?.running ?? null,
+    retainedPrepared: (key) =>
+      unknownTopicCommand?.kind === 'reroute' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
+    beginUnknown: (key, prepared, epochAtFreeze) => {
+      if (unknownTopicCommand === null) {
+        unknownTopicCommand = { kind: 'reroute', key, prepared, epochAtFreeze }
+        return true
+      }
+      return unknownTopicCommand.key === key
+    },
+    clearUnknown: () => { unknownTopicCommand = null },
+    markSettled: (key) => { settledRerouteKey = key },
     setFlight: (key, running) => { topicCommandFlight = { key, running } },
     clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
   }
@@ -249,7 +284,8 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
           const echoed = applyTopicNodeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
             applyTopicEdgeEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
             applyTopicLineNamesEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze) ||
-            applyTopicNoteEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true)
+            applyTopicNoteEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true) ||
+            applyTopicSlotRerouteEcho(deps, outcome.response.settledUnit, folderId, generation, outcome.response.committedVersion, epochAtFreeze, true)
           // [W8/S4] 合法回显完成后的提交后定位（资格与可见性核验在 locate 件——
           // 仅当前可见同图/代际/epoch/节点仍匹配；只结算不导航的场景静默跳过）。
           if (echoed) notifyLineageHistorySettled(outcome.response, generation, epochAtFreeze)
@@ -297,6 +333,22 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
     note(gesture: TopicNoteGesture): boolean {
       if (!topicHistoryIsolationActive()) return false
       return runTopicNoteIntent({ deps, owner: noteOwner, gesture, intent: freezeTopicNoteIntent(gesture, get()) })
+    },
+
+    /** [W9⑦] 拖放落位冻结：从本会话（原 entry）数据同步冻结——隔离未装配=
+     *  null（落回既有 B8）；形状不符=null（同④ removeEdge 缺行先例）。 */
+    freezeReroute(gesture: SlotRerouteGesture): FrozenTopicSlotRerouteIntent | null {
+      if (!topicHistoryIsolationActive()) return null
+      return freezeTopicSlotRerouteIntent(gesture, get())
+    },
+
+    /** [W9⑦] 冻结意图入链（内部 settle 写）。同手势（dragId）终态门闩短路——
+     *  重复 finish 零派发零写；连拖=不同 dragId 各自入链。 */
+    reroute(intent: FrozenTopicSlotRerouteIntent): boolean {
+      if (!topicHistoryIsolationActive()) return false
+      const s = get()
+      if (settledRerouteKey !== null && settledRerouteKey === slotRerouteIntentKey(intent, s)) return true
+      return runTopicSlotRerouteIntent({ deps, owner: rerouteOwner, intent })
     },
 
     move(node, x, y) {

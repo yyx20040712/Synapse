@@ -2,6 +2,7 @@
  * W3 仅隔离构建装配；事务由 W1 持有，沿用现行 patchNode 合并与归一。
  * W9④：主件只分派——独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边）
  * 执行体驻 lineage-topic-edge；node-move 原分支保留（W3 键面不迁移）。
+ * W9⑦：拖放重排（月组槽位复合项）执行体驻 lineage-topic-slot-reroute。
  */
 import { lineageNodeMoveSchema } from '../../../shared/history/lineage-topic-contract'
 import { singleKindKey } from '../../../shared/history/topic-entity-deps'
@@ -10,6 +11,7 @@ import type { Repos } from '../../db/repos'
 import { createLineageService } from '../lineage/lineage.service'
 import { executeLineageEdgeCommand } from './lineage-topic-edge'
 import { executeLineageFloatingNoteCommand } from './lineage-topic-floating-note'
+import { executeLineageSlotRerouteCommand } from './lineage-topic-slot-reroute'
 import { executeLineageStyleCommand } from './lineage-topic-style'
 
 export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspaceId(): string }): TopicHistoryDomainAdapter {
@@ -22,14 +24,18 @@ export function createLineageTopicAdapter(deps: { repos: Repos; currentWorkspace
         return { kind: 'rejected', reason: 'domain-scope-conflict' }
       }
       if (selected.command !== 'node-move') {
-        // W9④/⑤/⑥：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
+        // W9④/⑤/⑥/⑦：图域载荷族分派（每子型只消费该手势的字段和实体形状——非本片
         // 字段/未知命令由执行体 strict 拒绝）；⑤颜色/行名族驻 lineage-topic-style，
-        // ⑥悬浮笔记族驻 lineage-topic-floating-note（同族分派不加新域）
+        // ⑥悬浮笔记族驻 lineage-topic-floating-note，⑦拖放重排驻
+        // lineage-topic-slot-reroute（同族分派不加新域）
         if (selected.command === 'edge-style' || selected.command === 'line-type-names') {
           return executeLineageStyleCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
         }
         if (selected.command === 'floating-note-add' || selected.command === 'floating-note-edit' || selected.command === 'floating-note-remove') {
           return executeLineageFloatingNoteCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
+        }
+        if (selected.command === 'slot-reroute') {
+          return executeLineageSlotRerouteCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
         }
         return executeLineageEdgeCommand({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }, input, selected)
       }

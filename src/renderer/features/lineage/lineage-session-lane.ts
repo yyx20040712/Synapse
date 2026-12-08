@@ -74,6 +74,7 @@ import { reconcileAtTail } from './lineage-reconcile-tail'
 import { createIdleScheduler } from './lineage-idle-scheduler'
 import { topicHistoryIsolationActive, type PreparedTopicHistoryUnitReverse } from '../../shared/history/topic-history-client'
 import { createLineageTopicIsolationLane } from './lineage-topic-isolation-lane'
+import type { FrozenTopicSlotRerouteIntent, SlotRerouteGesture } from './lineage-topic-slot-intent'
 import { reanchorHistory, type EntityEcho } from './lineage-history-commands'
 import { isLineageBusy, type LineageGraphIdentity } from './lineage-session-model'
 import { writeFailure, type LineageWriteErrorSource } from './lineage-write-failure'
@@ -118,6 +119,11 @@ export interface SessionLane {
   /** [回炉 W-B2·R-B2] 内部 settle 写路径：落位数据写串行入本会话写链、不经用户编辑闸（见实现处头注）；
    *  Promise=是否应用（body 抛错=false）——调用方通常不等待，落库由出口紧随其后的 flush 承担 */
   settleEdit(body: () => void): Promise<boolean>
+  /** [W9⑦] 拖放落位冻结（store 在 dragEnd 唤醒等待者之前同步调用；隔离未装配/
+   *  冻结形状不符=null——调用方落回既有 B8 settleEdit 路径）。 */
+  freezeReroute(gesture: SlotRerouteGesture): FrozenTopicSlotRerouteIntent | null
+  /** [W9⑦] 冻结意图入链（内部 settle 写——免用户三闸；owner/等前驱/接纳段在执行体）。 */
+  reroute(intent: FrozenTopicSlotRerouteIntent): boolean
   /** [回炉 W-B2·D-3] 草稿内容变更沿：活动会话重排 idle timer（草稿属活动图） */
   draftChanged(): void
   historyCommand(direction: LineageHistoryDirection): Promise<boolean>
@@ -322,6 +328,10 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
     enqueue: wq.enqueue,
     editUnit,
     settleEdit,
+    // [W9⑦] 拖放落位：冻结从本会话（原 entry）数据同步取值；入链=内部 settle 写
+    // （免用户三闸——落位不随 quit/切图丢失，B8 settleEdit 同语义）
+    freezeReroute: (gesture) => topicIsolation.freezeReroute(gesture),
+    reroute: (intent) => topicIsolation.reroute(intent),
     async historyCommand(direction) {
       const s = get()
       // [F-VISFB-64] closing gate：undo 逆写=用户动作，入队前冻结（设计 §④）；

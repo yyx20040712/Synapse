@@ -1,6 +1,6 @@
 # ADR-0034 统一撤销历史契约与 reader 装配
 
-日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入；2026-12-09 增补 W9⑤ 颜色/行名载荷族（既有边线形/颜色与色行名）接入、W9⑥ 悬浮笔记载荷族（建/改正文坐标/删与残稿来源区分）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
+日期：2026-11-27；2026-11-29 增补 W1 隔离课题历史协议、W2 阅读器批注新增隔离接线、W3 脉络单节点位移隔离接线和 W4 批注文字失焦因果与局部文本撤销隔离接线；2026-12-08 增补 W9① 总评（全文笔记）隔离正向与局部和解接入、W9③ 独立批注删除（可逆动作＋重建改指）接入、W9④ 独立边编辑载荷族（画边/改标签/设或清 via/换端/独立删边）接入；2026-12-09 增补 W9⑤ 颜色/行名载荷族（既有边线形/颜色与色行名）接入、W9⑥ 悬浮笔记载荷族（建/改正文坐标/删与残稿来源区分）接入。 同日增补 W9⑦ 拖放重排（月组槽位复合项）接入。状态：共享内核、reader 启用、W1 隔离协议、W2 隔离接线、W3 单节点隔离接线和 W4 失焦因果隔离接线已接受。工单：F-UNDOHIST-02（跟踪 lineage 复合写和 library 迁移）。
 
 ## 背景
 
@@ -369,6 +369,37 @@ reader 有操作层与文本值层两套历史；lineage 有 per-folder 命令�
     落回既有 B8（未知调用方不换游标）。输入/合成→idle 保框（组词期不落片段，
     end 重新计时）、失焦/离场按既有 closeEdit 提交实际定案值、空稿 idle 不删
     空稿 blur 才回收（既有 use-note-edit-session 面逐位保留）。
+
+18. W9⑦ 在既有 W1/W8 隔离组合中接线拖放重排复合项（独立 `slot-reroute` 命令——
+    非 W3 node-move(x,y)，载荷单源分文件 `lineage-slot-reroute-contract.ts`）：
+    冻结时点=store.reorderMonthSlots 在落位准入已核、registry.dragEnd 唤醒等待
+    者**之前**——从原 entry 数据同步冻结月组全体成员冻结原 slot（含未变成员=
+    完整性见证）、新序与应清 via 边两端完整值；`dragId`=手势身份（非 nodeId，
+    连拖=独立意图），`nodeId`=实际被拖卡（W8 逆向定位用）；冻结形状不符（status
+    非 ready/被拖卡缺席/order≠成员集）=null 落回既有 B8 settleEdit 路径，不在
+    dragEnd 后的闭包去另一活动会话取 before、也不回 settleEdit 内再 chainTask。
+    main 在 W1 外层事务内重算/核对本夹同年月成员、顺序与变化帧受影响的全部
+    manual via 边——**集合与每行**均对才可写（不信任 renderer 枚举、不接收任
+    意最终图）；按有效 slot delta 写（同值不写）、via 按帧清除（月域语义：端点
+    卡落在变化帧的 manual via 边——月内边+直连边；穿框边/集外月保留），落笔=
+    既有 service 写面（patchNode slot 主权透写/upsertEdge 边守卫同源），回读
+    touched 结算（forward=实际端态服务器行，echo 判读单源）；同值+零清=noop。
+    逆向=slot-reroute-apply 规范 delta 组经既有 history-unit 同体（嵌套 unit()
+    =同一连接 savepoint——探针 graph-atomic-closure ⑦ A 相实证外层单 COMMIT；
+    第二 prepared 写抛错=外层 ROLLBACK 零半提交）；undo 恢复冻结的原 slot/via、
+    redo 按原组操作，**不再跑 UI 清线启发式**。deps=graph、涉及 node/paper、
+    edge/pair 和端点两侧。renderer 接纳段（owner 检查后同步段）按冻结值乐观投
+    影（slots+应清 via——editRevision 随接纳段前进，提交回执不加一同一修订）；
+    意图键=dragId，同一手势重复 finish 不是第二项（在途 sameFlight 共享、终态
+    markSettled 门闩零派发——传输丢失不闩，保留意图原号核账重试沿 retained），
+    连拖=不同 dragId 独立意图、owner 在途占用时等前驱重入派发（A→B→C 两个已
+    接纳落位按真实提交顺序分别撤）；落位写=内部 settle 写（免用户三闸与
+    pageVisible——同 B8 settleEdit 语义，quit/切图落位不丢）；回显一次应用全部
+    touched（服务器行整行替换、lineageOrder 重排），W8 逆向回显按载荷 nodeId
+    同图定位实际拖卡（locate 判读 slot-reroute-result）。只停已接拖放落位的
+    `editUnit('applyObstacleReroute')` B8 push 与旧 patch/edge 队列串（隔离档
+    冻结路由），B8 路径与 W3 位移逐位不变；W8 开放集增 slot-reroute 两方向
+    （`topic-reverse-top.ts`）。
 
 ## 生命周期
 

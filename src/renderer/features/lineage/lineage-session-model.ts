@@ -180,8 +180,9 @@ export interface LineageStore extends EditCommands, NoteOps {
    *  不弹弃改框）→activeFolder 同步切；每图 U/历史/focusSet 驻留；saving 不阻切 */
   setFolder(folderId: string): void
   /** [B4 L2 §9.3] 拖放落位写（身份=拖拽激活时捕获的 folder+generation+drag id）：经内部 settle 写路径
-   *  串行入原会话写链（不经用户编辑闸）；true=已被写链接纳，false=目标会话已失效（丢弃并提示） */
-  reorderMonthSlots(target: LineageDragTarget, nodeIds: string[]): boolean
+   *  串行入原会话写链（不经用户编辑闸）；true=已被写链接纳，false=目标会话已失效（丢弃并提示）。
+   *  [W9⑦] draggedNodeId=实际被拖卡（W8 逆向定位身份透传——隔离档冻结取原 entry 值） */
+  reorderMonthSlots(target: LineageDragTarget, nodeIds: string[], draggedNodeId?: string): boolean
   /** IO 收口（不定稿）：退出握手/课题切换/恢复落定消费面——[F-VISFB-14] 可等待 */
   /** 退出握手走 save() 正道消费，不旁路队列；flushing 中让位早退=调用方收口后查 saveStatus，INV-141 fulfilled≠已落库 */
   save(): Promise<void>

@@ -332,3 +332,104 @@ test('W9⑥ 悬浮笔记：创建/编辑入链、键盘撤重与原图 SQLite �
     await app.close()
   }
 })
+
+// [W9⑦] 拖放重排（独立 reorder——非 W3 node-move）：真实指针链拖放（1024×768
+// 拖前滚动锚定、拖拽时点实测 rect——禁拖前快照）→隔离链恰一条 slot-reroute 单
+// 元＋SQLite slot/via 同步；对比 W3 位移=slot 变而 x/y 保持 null（node-move 路
+// 径零参与）；真实卡题序断言（非几何全绿）；W8 键盘撤重恢复冻结原 slot/via。
+test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比 W3 位移、键盘撤重往返', async () => {
+  guardHistoryCase()
+  const TITLES = ['W9 重排甲卡', 'W9 重排乙卡', 'W9 重排丙卡']
+  const slotOf = async (title: string): Promise<{ slot: number | null; x: number | null; y: number | null }> =>
+    await liveDbScript(userData, 'get', 'SELECT slot, x, y FROM lineage_nodes WHERE title = ?', [title]) as { slot: number | null; x: number | null; y: number | null }
+  const viaRaw = async (): Promise<string | null> =>
+    ((await liveDbScript(userData, 'get', 'SELECT via FROM lineage_edges WHERE label = ?', ['W9 重排边'])) as { via: string | null } | null)?.via ?? null
+  // [W9⑦ 定位适配] 卡题读用 page.evaluate（locator.evaluateAll 的注入 eval 在
+  // 本 runner×Electron 组合会同步触发主进程 BrowserWindow close——见
+  // /tmp/s7-dbg.log 栈：UtilityScript.evaluate→eval→BrowserWindow.emit('close')；
+  // 同 spec 兄弟例的 page.evaluate 全程安全——回执见 slice7-report §5）。
+  // [主控补完 2026-12-09] 原稿三卡/重排边从未播种（首断言恒空红，失败后
+  // teardown 关窗被误归因为 driver 关闭请求）；三卡入独立夹保 slot 0/1/2
+  // 确定性（若混入 FOLDER_A，W8 甲卡先占 slot0 破坏本例槽位断言）。
+  const frameTitles = async (): Promise<string[]> =>
+    await win.evaluate(() => {
+      const titles = ['W9 重排甲卡', 'W9 重排乙卡', 'W9 重排丙卡']
+      return [...document.querySelectorAll('.month-frame .tl-card')].map(
+        (e) => titles.find((t) => (e.textContent ?? '').includes(t)) ?? ''
+      )
+    })
+  const { app, win, userData } = await setupStage(async (u) => {
+    await seedTwoGraphs(u, false)
+    // ⑦专属独立夹：三卡同年月（month=null 组）＋甲→乙 manual 边（via 面预置）
+    const R_PAPERS = ['w9-reorder-p1', 'w9-reorder-p2', 'w9-reorder-p3']
+    const R_FOLDER = 'w9-folder-r'
+    for (let i = 0; i < 3; i += 1) {
+      await seedPaperPdf(u, R_PAPERS[i]!, `W9 重排文献${'一二三'[i]}`, `${PDF_KNOWN_TEXT} R${i}`)
+    }
+    await seedGraph(u, {
+      folders: [{ id: R_FOLDER, name: 'W9 重排图' }],
+      // slot 显式 0 基（seed-lineage 缺省补号=组内 max+1 的 1 基——隐式会给
+      // 甲=1/乙=2/丙=3，令本例 0 基槽位断言错位；显式传值照用=INV-75 全序）
+      nodes: R_PAPERS.map((paperId, i) => ({ paperId, title: TITLES[i]!, year: 2026, month: null, slot: i, folderId: R_FOLDER })),
+      edges: [{ from: R_PAPERS[0]!, to: R_PAPERS[1]!, label: 'W9 重排边', kind: 'manual' as const }]
+    })
+    // seed-lineage 无 via 面——活库单源直写预置（测试预置条件，非运行时写点）
+    await liveDbScript(u, 'run', 'UPDATE lineage_edges SET via = ? WHERE label = ?', ['[{"x":1,"y":1}]', 'W9 重排边'])
+  })
+  try {
+    await gotoLineage(win)
+    await switchLineageGraph(win, 'w9-folder-r', 'W9 重排图')
+    await win.getByTestId('lineage-mode-edit').click()
+    // 布防卫：初序=种子序
+    await expect.poll(async () => await frameTitles().then((t) => t.join('|')), { timeout: 10_000 }).toBe(`${TITLES[0]!}|${TITLES[1]!}|${TITLES[2]!}`)
+    // 对比 W3 位移：先做一次真实 W3 位移（丙卡 x/y=30,20——W1 node-move 单元、
+    // 会话未定稿），再拖甲乙重排 slot——两族单元同栈可分、互不吞并
+    const nodeC = (await nodeRows(userData, TITLES[2]!))[0]!.id
+    await moveNodeViaHook(win, nodeC, 30, 20)
+    await expect.poll(async () => (await slotOf(TITLES[2]!)).x, { timeout: 10_000 }).toBe(30)
+    await expect((await topicSnapshot(win)).past.at(-1)).toMatchObject({ command: 'node-move', scopeId: ['w9-folder-r'] })
+    // 拖甲（slot0）至乙右半（slot0→1）——拖拽时点实测 rect，无拖前快照
+    const boxOf = async (title: string) => {
+      const card = win.locator('.tl-card[data-node-id]').filter({ hasText: title })
+      await card.scrollIntoViewIfNeeded()
+      const b = await card.boundingBox()
+      if (b === null) throw new Error(`卡不可见：${title}`)
+      return b
+    }
+    const aBox = await boxOf(TITLES[0]!)
+    const bBox = await boxOf(TITLES[1]!)
+    await win.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2)
+    await win.mouse.down()
+    await win.mouse.move(bBox.x + bBox.width * 0.75, bBox.y + bBox.height / 2, { steps: 8 })
+    await expect(win.locator('.drag-slot:not(.cand)')).toHaveText('置 入', { timeout: 5_000 })
+    await win.mouse.up()
+    await expect
+      .poll(async () => await frameTitles(), { timeout: 10_000 })
+      .toEqual([TITLES[1]!, TITLES[0]!, TITLES[2]!]) // 真实卡题序=新序
+    await expect.poll(async () => (await slotOf(TITLES[0]!)).slot, { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => (await slotOf(TITLES[1]!)).slot, { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => viaRaw(), { timeout: 10_000 }).toBe(null) // 变化帧 manual via 整清
+    expect((await slotOf(TITLES[2]!)).slot).toBe(2) // 未变成员同值不写
+    expect((await slotOf(TITLES[0]!)).x).toBe(null) // 对比 W3 位移：slot 重排不产生 x/y
+    expect((await slotOf(TITLES[1]!)).y).toBe(null)
+    expect((await topicSnapshot(win)).past.at(-1)).toMatchObject({ command: 'slot-reroute', domain: 'lineage', scopeId: ['w9-folder-r'] })
+    // 键盘撤=恢复冻结原 slot/via；重做按原组操作（不跑 UI 清线启发式）。
+    // [W9⑦ 续派修复] Z1 与后续键间留一拍 settle 等待：undo 的 observeAndRefresh/
+    // acknowledge 尾链在桥上多走两轮，紧贴的下一键会撞上 owner/游标未释放窗。
+    await win.keyboard.press('Control+z')
+    await expect.poll(async () => (await slotOf(TITLES[0]!)).slot, { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => viaRaw(), { timeout: 10_000 }).toBe('[{"x":1,"y":1}]')
+    await expect.poll(async () => await frameTitles(), { timeout: 10_000 }).toEqual(TITLES)
+    await win.waitForTimeout(1200)
+    await win.keyboard.press('Control+y')
+    await expect.poll(async () => (await slotOf(TITLES[0]!)).slot, { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => viaRaw(), { timeout: 10_000 }).toBe(null)
+    await expect.poll(async () => await frameTitles(), { timeout: 10_000 }).toEqual([TITLES[1]!, TITLES[0]!, TITLES[2]!])
+    const snapEnd = await topicSnapshot(win)
+    expect(snapEnd.past.map((u) => u.command)).toEqual(['node-move', 'slot-reroute']) // 两族单元同栈分立
+    expect((await slotOf(TITLES[2]!)).x).toBe(30) // W3 位移不被拖放撤重吞并
+    expect(snapEnd.future).toEqual([])
+  } finally {
+    await app.close()
+  }
+})

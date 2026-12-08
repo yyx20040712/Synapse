@@ -104,7 +104,7 @@ function mountTimeline(): void {
   document.body.appendChild(hostEl)
   root = createRoot(hostEl)
   act(() => {
-    root?.render(<LineageTimeline nodes={state().nodes} edges={[]} onReorderMonthSlots={(ids, target) => state().reorderMonthSlots(target, ids)} />)
+    root?.render(<LineageTimeline nodes={state().nodes} edges={[]} onReorderMonthSlots={(ids, draggedNodeId, target) => state().reorderMonthSlots(target, ids, draggedNodeId)} />)
   })
 }
 /** 拖卡至态一（激活未松手）：A 由首位移到 B 之后 */

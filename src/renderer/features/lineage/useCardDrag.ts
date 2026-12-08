@@ -51,7 +51,8 @@ export function useCardDrag(args: {
   /** [B4 L2 §9.3] 拖拽写归属身份捕获面（活动会话） */
   folderId: string
   generation: number
-  onReorderMonthSlots?: (nodeIds: string[], target: LineageDragTarget) => void
+  /** [W9⑦] 第二参=实际被拖卡（W8 逆向定位身份透传）。 */
+  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string, target: LineageDragTarget) => void
   /** [B3 §3.5.4] 布局终局 routeEpoch bump（layoutFinishOnce 触发——flight finish 不再直 bump） */
   onRouteRecalc(): void
   /** [B3 §3.5.4] 布局终局回调（layoutFinishOnce 恰一次——宿主 bump layoutEpoch 入 recomputeKey） */
@@ -95,9 +96,9 @@ export function useCardDrag(args: {
       const target = targetRef.current
       if (target !== null) bridgeDragFlight(target, job)
     },
-    onReorderMonthSlots: (nodeIds) => {
+    onReorderMonthSlots: (nodeIds, draggedNodeId) => {
       const target = targetRef.current
-      if (target !== null) argsRef.current.onReorderMonthSlots?.(nodeIds, target)
+      if (target !== null) argsRef.current.onReorderMonthSlots?.(nodeIds, draggedNodeId, target)
     }
   })
   // [B3 §3.5] 屏障订阅+卸载清理（挂载一次——barrier 引用稳定）

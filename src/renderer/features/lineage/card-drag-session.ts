@@ -48,8 +48,9 @@ export function useDragSession(args: {
   onFlightReady(job: FlightJob): void
   /** [B3 §2/§3.5] 布局终局屏障（实例=useCardDrag ref 持有——激活/extend 真变化/flight finish/pointerdown 锁四接线点） */
   barrier: LayoutBarrier
-  /** settle 落定后月组全序写路径（无乐观写——飞行窗禁写） */
-  onReorderMonthSlots?: (nodeIds: string[]) => void
+  /** settle 落定后月组全序写路径（无乐观写——飞行窗禁写）。[W9⑦] 第二参=实际被
+   *  拖卡（W8 逆向定位身份透传——落位冻结须绑实际被拖 nodeId）。 */
+  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string) => void
 }): {
   phase: DragPhase
   slot: DragSlotPreview | null
@@ -242,7 +243,7 @@ export function useDragSession(args: {
           setPhase('idle')
           setSlot(null)
           args.barrier.noteFlightDone() // [B3 §2 迁移 12/§3.5.4] 置 flightDone 并 tryLayoutFinish——routeEpoch bump 移至布局终局（数据写时点不变）
-          if (changed) args.onReorderMonthSlots?.(finalIds)
+          if (changed) args.onReorderMonthSlots?.(finalIds, s.nodeId) // [W9⑦] 携实际被拖 nodeId（dragId 手势身份在 target——二者不混）
         }
       })
       setSlot({ nodeId: s.nodeId, srcKey: s.srcKey, insertIdx: settleIdx, active: false, overFrame: true })

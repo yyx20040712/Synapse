@@ -31,10 +31,12 @@ export interface TimelineCallbacks {
   /** [T3-P8] 月组槽位全序重排写路径（settle 落定后经 Board 接
    *  store.applyObstacleReroute——[F-LANEGRID-01 B3] 复合单元：slot=0..n-1
    *  透写+变化帧 manual 边 via 批清除〔一次拖放=一撤销单元〕；边界实现者定
-   *  =申报）。[F-UIRES-03 C3] 改月回调 prop 随改链退役删除（INV-107）；
+   *  =申报；隔离档路由改经 store.reorderMonthSlots 冻结=W1 slot-reroute）。
+   *  [W9⑦] draggedNodeId=实际被拖卡（定位/冻结身份透传——dragId 仍在 target）。
+   *  [F-UIRES-03 C3] 改月回调 prop 随改链退役删除（INV-107）；
    *  卡双击链（onNodeDblClick）随 v1.7 双击退役删除（全应用唯一保留双击=
    *  详情面板片段条目——B2 终态） */
-  onReorderMonthSlots?: (nodeIds: string[], target: { folderId: string; generation: number; dragId: string }) => void
+  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string, target: { folderId: string; generation: number; dragId: string }) => void
 }
 
 /** [F-VISFB-22 P2 闸②→B5 设计稿 §4.2 第 2 条] 聚焦集派生（自 LineageTimeline 迁驻——[B5] 自三派生收敛为

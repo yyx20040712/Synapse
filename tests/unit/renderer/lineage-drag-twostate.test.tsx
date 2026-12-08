@@ -50,8 +50,8 @@ function mount(nodes: LineageNode[]): void {
       <LineageTimeline
         nodes={nodes}
         edges={[]}
-        onReorderMonthSlots={(ids, target) => {
-          useLineageStore.getState().reorderMonthSlots(target, ids)
+        onReorderMonthSlots={(ids, draggedNodeId, target) => {
+          useLineageStore.getState().reorderMonthSlots(target, ids, draggedNodeId)
         }}
       />
     )

@@ -13,6 +13,7 @@ import {
   lineageEdgeViaSchema
 } from './lineage-edge-contract'
 import { lineageEdgeStyleSchema, lineTypeNamesIntentSchema } from './lineage-style-contract'
+import { lineageSlotRerouteIntentSchema } from './lineage-slot-reroute-contract'
 import {
   floatingNoteAddSchema,
   floatingNoteEditSchema,
@@ -82,7 +83,8 @@ const lineageGraphForwardMember = <F extends z.ZodTypeAny>(
     | 'line-type-names'
     | 'floating-note-add'
     | 'floating-note-edit'
-    | 'floating-note-remove',
+    | 'floating-note-remove'
+    | 'slot-reroute',
   forward: F
 ) =>
   z.object({
@@ -181,6 +183,11 @@ export const topicHistoryRequestSchema = z.union([
   lineageGraphForwardMember('floating-note-add', floatingNoteAddSchema),
   lineageGraphForwardMember('floating-note-edit', floatingNoteEditSchema),
   lineageGraphForwardMember('floating-note-remove', floatingNoteRemoveSchema),
+  // W9⑦：拖放重排（月组槽位全序重排复合项——A2 批准 strict 成员；载荷单源在
+  // lineage-slot-reroute-contract：整月组冻结原 slot+新序+应清 via 边两端完整
+  // 值，main 集合与每行核对后按有效 delta 一次写）。来源实例=图会话身份（同④
+  // 口径）；pending 逆side=main 结算面从实际行合成规范 delta 组。
+  lineageGraphForwardMember('slot-reroute', lineageSlotRerouteIntentSchema),
   z
     .object({
       requestId: z.number().int().min(1),

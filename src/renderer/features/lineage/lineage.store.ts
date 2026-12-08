@@ -263,15 +263,24 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
      *  吞掉，退出握手仍按 clean 回执）。落位写留在暂存，落库由出口紧随其后的 flush 或 idle timer
      *  承担；写失败=error+队首保留，由 IO 查态承接。
      *  身份准入=folderId+generation+drag id（registry.admitDragLanding：就地换代的存活会话按 dragId
-     *  重锚——[回炉 W-B2·实验①]）。返回 true=落位已被会话写链接纳；false=会话已失效（丢弃并提示） */
-    reorderMonthSlots(target: LineageDragTarget, nodeIds) {
+     *  重锚——[回炉 W-B2·实验①]）。返回 true=落位已被会话写链接纳；false=会话已失效（丢弃并提示）
+     *  [W9⑦] 隔离档路由：落位准入已核、dragEnd 唤醒等待者**之前**从原 entry 数据同步冻结
+     *  （月组全体原 slot/新序/应清 via 边两端完整值+dragId 手势身份——不给 dragEnd 后的闭包
+     *  去另一活动会话取 before 的机会，也不回 settleEdit 内再 chainTask）；冻结成功=W1 入链
+     *  （B8 push/旧 patch/edge 串全不再排）；冻结失败=既有 B8 路径逐位不变。 */
+    reorderMonthSlots(target: LineageDragTarget, nodeIds, draggedNodeId?: string) {
       if (!registry.admitDragLanding(target)) {
         showToast('拖拽调整的目标图已不在当前会话，本次落位未写入', 'error')
         return false
       }
-      registry.dragEnd(target.folderId, target.generation, target.dragId) // 数据写前清两态（等待者唤醒）
       const entry = registry.entry(target.folderId)
       if (entry === undefined) return false
+      const intent = entry.lane.freezeReroute({ nodeIds, draggedNodeId: draggedNodeId ?? '', dragId: target.dragId })
+      registry.dragEnd(target.folderId, target.generation, target.dragId) // 数据写前清两态（等待者唤醒）
+      if (intent !== null) {
+        entry.lane.reroute(intent)
+        return true
+      }
       void entry.lane.settleEdit(() => entry.lane.commands.applyObstacleReroute(nodeIds))
       return true
     }
