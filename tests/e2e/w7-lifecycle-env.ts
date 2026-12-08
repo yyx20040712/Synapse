@@ -68,8 +68,10 @@ export async function seedGraph(userData: string, payload: Parameters<typeof see
 }
 
 /** 结构双播顺序探针（删除确认前挂订阅——断言 folders→lineage 顺序；事件面
- *  在 window.apiEvents——preload buildEvents 单源）。 */
-export async function armBroadcastRecorder(win: Page): Promise<void> {
+ *  在 window.apiEvents——preload buildEvents 单源）。
+ *  [F-STRUCTGATE-01 ②] 返回值=成对 disarm（既有调用方忽略返回值零改动；
+ *  meta-year-month 直调 IPC 旅程在 finally 成对退订——不漏订阅到后续阶段）。 */
+export async function armBroadcastRecorder(win: Page): Promise<() => Promise<void>> {
   await win.evaluate(() => {
     const w = window as unknown as Record<string, unknown>
     const order: string[] = []
@@ -78,9 +80,21 @@ export async function armBroadcastRecorder(win: Page): Promise<void> {
     }).apiEvents
     if (events === undefined) throw new Error('apiEvents 桥缺失')
     w.__w7BroadcastOrder = order
-    events.onFoldersChanged(() => order.push('folders'))
-    events.onLineageChanged(() => order.push('lineage'))
+    const offFolders = events.onFoldersChanged(() => order.push('folders'))
+    const offLineage = events.onLineageChanged(() => order.push('lineage'))
+    w.__w7BroadcastDisarm = (): void => {
+      offFolders()
+      offLineage()
+      delete w.__w7BroadcastDisarm
+    }
   })
+  return async (): Promise<void> => {
+    await win.evaluate(() => {
+      const disarm = (window as unknown as { __w7BroadcastDisarm?: () => void }).__w7BroadcastDisarm
+      if (disarm === undefined) throw new Error('双播探针未挂或已退订')
+      disarm()
+    })
+  }
 }
 
 export async function readBroadcastOrder(win: Page): Promise<string[]> {

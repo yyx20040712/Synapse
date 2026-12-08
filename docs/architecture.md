@@ -429,6 +429,13 @@ UI 上下文）与 `lineage-topic-isolation-lane.ts`（目标图回显与该图�
 W1 快照代次。F4 跨切片格锁 W7a 删除→拒绝表→导入含该实体行快照的防复活
 与拒绝表双生效。
 
+library.updateMeta 提交后双播（F-STRUCTGATE-01 ②）：非空补丁在事务内先实读
+papers 行，P=论文可写七列差集（`library-meta-diff` 单源）、N=已有节点年月实变
+组键；仅 (P∨N)∧提交成功在回执前依次双播 folders.changed→lineage.changed——空
+补丁、同值无差异、拒绝与失败零写零广播（通知在事务/finally 之外）。渲染收口：
+抽屉面板沿 catalog 既有失效沿计数 bump reloadKey 重读权威详情（不订
+lineage.changed、不绑 library.load）；同篇编辑窗以开窗基线承载弹窗身份/表单初值/保存 diff，抽屉恒显最新权威详情，关闭、保存、换篇与清选释放基线（INV-187）。
+
 切换定稿门（W6，形态 A）只随隔离档装配：三类用户切换共用单一判定点
 `topicSwitchGateVerdict`（`src/renderer/app/topic-finalize/switch-gate.ts`，
 纯同步谓词）——常规构建与显式 off 在此单点短路（零门装配、原行为零变化）；

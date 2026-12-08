@@ -12,7 +12,10 @@
  *   [F-FOLDER-01] patch.year/month → 同事务同步节点排序键（§3.4：在图文献
  *   跨组迁移 slot=目标组 max+1——normalizeMonthSlot 单源；未入脉络照实无节点
  *   面，patch.month 无落点忽略）；patch.impactFactor → papers.impact_factor
- *   （PATCH_COLS）；S1 队列闸（INV-91）——lineagePending 拒绝
+ *   （PATCH_COLS）；S1 队列闸（INV-91）——lineagePending 拒绝；
+ *   [F-STRUCTGATE-01 ②] 仅 (P∨N)∧提交成功 提交后依次双播 folders.changed→
+ *   lineage.changed（P=论文可写列差集=library-meta-diff 单源、N=已有节点年月
+ *   实变组键；noop/拒绝/失败零写零广播——见 updateMeta 注）
  * - 集合列表：collections.list()（导入面历史只读形状）
  * - [F-FOLDER-01] papers 域：moveFolder（§3.4+W2 终裁事务序——见下方注释）；
  *   [F-UIRES-01 批 B] +delete（§2.4 统一级联契约+事务内重验=零比对直删）；
@@ -46,6 +49,7 @@ import type { ImportGate } from '../import-gate'
 import { DomainError } from './shared/domain-error'
 import type { HistoryDeletePort } from './history/history-delete-boundary'
 import { normalizeMonthSlot, nextSlotInGroup } from './lineage/lineage.write-guards'
+import { diffPaperMetaColumns } from './library-meta-diff'
 
 /**
  * 域错误：service 层业务语义（如"资源不存在"）的载体。
@@ -114,6 +118,10 @@ export interface LibraryServiceDeps {
 export function createLibraryService(deps: LibraryServiceDeps): ApiHandlers['library'] {
   const { papers, collections, lineage } = deps.repos
   const pending = deps.lineagePending ?? (() => false)
+  // [F-STRUCTGATE-01 ②] 双播出口（folderDeps 同源注入——papers/folders service
+  // 同名依赖先例；可选缺省=旧单测装配兼容（事件静默），生产装配恒真值）
+  const sendFoldersChanged = deps.sendFoldersChanged ?? (() => undefined)
+  const sendLineageChanged = deps.sendLineageChanged ?? (() => undefined)
 
   return {
     // 查询已在上游（ipc register）过 zod 校验并补全默认值，此处原样透传；
@@ -152,38 +160,66 @@ export function createLibraryService(deps: LibraryServiceDeps): ApiHandlers['lib
         if (current === null) throw paperNotFound(req.paperId)
         return current
       }
-      const { month, ...rest } = req.patch // rest 含 year（papers 列）+impactFactor 等
+      const month = req.patch.month
       const year = req.patch.year
       const nodeSync = month !== undefined || year !== undefined
-      // 非空 patch：先落库（null = 目标行不存在），再重读聚合详情满足响应契约；
-      // [F-FOLDER-01] 节点排序键同步与 papers 写同事务（§3.4——半写残留零面）
-      const updated = deps.repos.withTransaction(() => {
-        // [回炉码 14/d1-W12] 空 rest（patch 仅 month——papers 表无此列）：不落库
-        // （避免无意义 updated_at 刷新——「空 patch 不落库」语义随 folder 列族
-        // 扩展到列面空集）；存在性经 findById 校验
-        const row =
-          Object.keys(rest).length > 0
-            ? papers.updateMeta(req.paperId, rest)
-            : papers.findById(req.paperId)
+      // [F-STRUCTGATE-01 ②] 变更判据：P=论文可写七列差集（library-meta-diff
+      // 单源——同值/同内容新引用 authors/同 null 均零差异零写）；N=已有节点且
+      // 请求年月实际改变节点组键。仅 (P∨N)∧提交成功 发 F→L 双播；noop 零写零
+      // 时戳零 slot 动零广播。事务回传 {detail, changed}（内部量——IPC 返回形不变）
+      const { detail, changed } = deps.repos.withTransaction(() => {
+        // 先实读存在（findById 的 SELECT 无 impact_factor——IF 真值仅在 patch
+        // 提供时经 listMetricsByIds 另读，缺行≠null）；失败路径在事务内上抛=零半写零广播
+        const row = papers.findById(req.paperId)
         if (row === null) throw paperNotFound(req.paperId)
+        const diff = diffPaperMetaColumns(
+          row,
+          req.patch,
+          req.patch.impactFactor === undefined
+            ? undefined
+            : (papers.listMetricsByIds([req.paperId])[0]?.impactFactor ?? null)
+        )
+        let paperChanged = false
+        if (Object.keys(diff).length > 0) {
+          // 仅实际差异列落库（null=清除、0 是值）；null=目标行不存在（事务内
+          // 防御上抛——并发窗口已被删按 NOT_FOUND 拒）
+          const updated = papers.updateMeta(req.paperId, diff)
+          if (updated === null) throw paperNotFound(req.paperId)
+          paperChanged = true
+        }
+        // 节点排序键同步：判据用原 patch（显式 null 不被 ?? 吞掉）；年月均同
+        // 值则不 upsert、不读全图（noop）；无节点不补建；改题名不改节点题。
+        // [回炉码 14/d1-W12] 仅 month 时 papers 侧零写（「空 patch 不落库」随列族扩展）
+        let nodeChanged = false
         if (nodeSync) {
           const node = lineage.nodeByPaperId(req.paperId)
           if (node !== null) {
             const newYear = year !== undefined ? year : node.year
             const newMonth = month !== undefined ? month : node.month
-            // 全行 upsert（整行语义——LG-03 惯例）+组变归一（slot 缺省走
-            // normalizeMonthSlot：组变=目标图组 max+1 落组末/组不变=保留）
-            const { month: nm, slot } = normalizeMonthSlot(
-              { ...node, id: node.id, year: newYear, month: newMonth, slot: undefined },
-              lineage.listGraph().nodes
-            )
-            lineage.upsertNode({ ...node, year: newYear, month: nm, slot })
+            if (newYear !== node.year || newMonth !== node.month) {
+              // 全行 upsert（整行语义——LG-03 惯例）+组变归一（slot 缺省走
+              // normalizeMonthSlot：组变=目标图组 max+1 落组末/组不变=保留）
+              const { month: nm, slot } = normalizeMonthSlot(
+                { ...node, id: node.id, year: newYear, month: newMonth, slot: undefined },
+                lineage.listGraph().nodes
+              )
+              lineage.upsertNode({ ...node, year: newYear, month: nm, slot })
+              nodeChanged = true
+            }
           }
         }
-        return papers.detailById(req.paperId)
+        // 详情读失败在事务内抛（防部分写已提交后才报失败）；null=并发窗口已删
+        const detail = papers.detailById(req.paperId)
+        if (detail === null) throw paperNotFound(req.paperId)
+        return { detail, changed: paperChanged || nodeChanged }
       })
-      if (updated === null) throw paperNotFound(req.paperId)
-      return updated
+      // 提交成功且确有变更才依次双播（事务/finally 内不发——失败零广播；载荷
+      // 无 paperId，消费面按既有投影失效语义自重读）
+      if (changed) {
+        sendFoldersChanged()
+        sendLineageChanged()
+      }
+      return detail
     },
 
     // 请求体为空对象（voidReqSchema），无参数可用

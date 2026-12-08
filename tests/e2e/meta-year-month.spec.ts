@@ -2,7 +2,8 @@ import { test, expect, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { armBroadcastRecorder, readBroadcastOrder } from './w7-lifecycle-env'
 
 /**
  * [F-FOLDER-02·D/F] meta-year-month e2e —— 元数据编辑全链（MetaEditDialog
@@ -80,4 +81,50 @@ test('改 year/month→节点排序键更新+pubNo 重派生+表格不滞旧', a
   await expect(win.locator('.tl-year-num').first()).toHaveText('2020')
 
   await app.close()
+})
+
+// [F-STRUCTGATE-01 ②] 直调真实 updateMeta 全链旅程（不经弹窗保存/重选/重开
+// 抽屉/切页/手调 load——面板接线与双播消费的本批验收）：真实 preload→IPC→
+// main 同事务写→提交后依次双播 folders→lineage。同时验原列表行与已展开抽屉
+// 标题各自精确为新题（面板沿 catalog 失效计数 bump reloadKey 重读权威详情）。
+test('直调真实 updateMeta 双播：已展开抽屉与列表行各自实字新+双播序 [F,L]', async () => {
+  const NEW = '排序论文甲（直调）'
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-fstructgate-meta-'))
+  await bootstrapMigrations(userData)
+  await seedPaperRow(userData, 'a.pdf', `sha-${P1.id}`, P1.title, P1.id, { year: P1.year })
+  await seedLineageGraph(userData, { nodes: [{ paperId: P1.id, title: P1.title, year: P1.year }] })
+  const app = await launch(userData)
+  const win = await app.firstWindow()
+  let disarm: (() => Promise<void>) | null = null
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText(P1.title).first().click()
+    if ((await win.locator('.lib-drawer').count()) === 0) {
+      await win.locator('.lib-detail-toggle').click()
+    }
+    const drawerTitle = win.locator('.lib-drawer h2.lib-dr-title')
+    await expect(win.locator('.lib-r-title').filter({ hasText: P1.title })).toBeVisible()
+    await expect(drawerTitle).toHaveText(P1.title)
+    // 成对双播记录器先挂（finally 成对 disarm——不漏订阅到收尾阶段）
+    disarm = await armBroadcastRecorder(win)
+    // 直调真实 IPC：只这一笔写，无任何 UI 编辑手势
+    const res = (await win.evaluate(
+      ({ paperId, title }) => window.api.library.updateMeta({ paperId, patch: { title } }),
+      { paperId: P1.id, title: NEW }
+    )) as { ok: boolean }
+    expect(res.ok, '真实 updateMeta 回执成功').toBe(true)
+    // 独立 SQLite 回读新题（活库子进程——运行中 app 经 WAL 共存）
+    const row = (await liveDbScript(userData, 'get', 'SELECT title FROM papers WHERE id = ?', [P1.id])) as { title: string }
+    expect(row.title).toBe(NEW)
+    // 双播恰一且序严格 [F,L]（计数=序数组长度，两标签各恰一）
+    expect(await readBroadcastOrder(win)).toEqual(['folders', 'lineage'])
+    // 原列表行与原抽屉标题各自精确为新题且可见（旧题精确行清零——新题含旧题
+    // 子串，负锚用全等锚防假绿）
+    await expect(win.locator('.lib-r-title').filter({ hasText: NEW })).toBeVisible({ timeout: 10_000 })
+    await expect(drawerTitle).toHaveText(NEW, { timeout: 10_000 })
+    await expect(win.locator('.lib-r-title').filter({ hasText: /^排序论文甲$/ })).toHaveCount(0)
+  } finally {
+    if (disarm !== null) await disarm()
+    await app.close()
+  }
 })

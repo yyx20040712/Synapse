@@ -35,7 +35,7 @@
  *   新件全绿（tests/unit/renderer/）
  */
 import { useEffect, useState } from 'react'
-import type { EnrichStatus } from '@shared/models/paper'
+import type { EnrichStatus, PaperDetail } from '@shared/models/paper'
 import { api, unwrap } from '../../api/client'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { ICON_X } from '../../shared/icons'
@@ -47,6 +47,7 @@ import { DrKeyVals } from './DrKeyVals'
 import { DrMetrics } from './DrMetrics'
 import { DrPaperInfo } from './DrPaperInfo'
 import { MetaEditDialog } from './MetaEditDialog'
+import { useFolderCatalog } from './folder-catalog.store'
 import { useLibraryStore } from './library.store'
 import { usePaperDetailActions } from './usePaperDetailActions'
 
@@ -71,7 +72,12 @@ export function PaperDetailPanel(props: {
   const { paperId } = props
   // 元数据/标签变更后 bump 触发重读（TagEditor onChanged 亦走这里）
   const [reloadKey, setReloadKey] = useState(0)
-  const [editing, setEditing] = useState(false)
+  // [F-STRUCTGATE-01 ② 开窗基线] 编辑窗基线=开窗时详情（非布尔）：同篇编辑期
+  // 弹窗 key/表单初值/diffPatch 比对对象均锚这份基线——外部结构事件重读不重挂
+  // 弹窗、外部对未编辑字段的变更不被旧表单回写；抽屉标题仍显示最新权威详情。
+  // 关闭（含取消）/保存成功释放（见 onClose/onSaved）；换篇/清选释放（见下方
+  // effect）——基线不复用到别篇或重开的弹窗
+  const [editBaseline, setEditBaseline] = useState<PaperDetail | null>(null)
   // F-LIBUI-01 ③：标签变更联动列表刷新（沿 FilterBar onMutated 同一条
   // library.store 刷新链——不造第二套 store 通道）
   const loadLibrary = useLibraryStore((s) => s.load)
@@ -90,6 +96,25 @@ export function PaperDetailPanel(props: {
   useEffect(() => {
     void run()
   }, [run, paperId, reloadKey])
+
+  // [F-STRUCTGATE-01 ②] 外部结构事件接线：catalog 已把 folders.changed 收口为
+  // 失效沿计数（订阅单点在 store——不另挂 preload 监听、不订 lineage.changed、
+  // 不绑 library.load）。有选篇才订阅；计数差→bump reloadKey，详情沿既有
+  // [paperId, reloadKey]→useAsync 链重读权威。effect 早退前无条件声明（rules
+  // of hooks）；换篇/清选/卸载由 effect 清理成对退订。空选不订阅不重读——
+  // 以后展开/选篇仍走首拉，首拉不算事件消费
+  useEffect(() => {
+    if (paperId === null) return undefined
+    return useFolderCatalog.subscribe((next, prev) => {
+      if (next.invalidations !== prev.invalidations) setReloadKey((k) => k + 1)
+    })
+  }, [paperId])
+
+  // 开窗基线只在同篇编辑期存活：换篇/清选即释放（并发同字段无优先级——patch
+  // 只携带用户编辑字段，写序自然结果）
+  useEffect(() => {
+    setEditBaseline(null)
+  }, [paperId])
 
   // P7E-04 拆件：动作逻辑（busy 门+invoke+toast）整体驻 hook，面板只保留按钮
   const { enriching, exporting, runAction } = usePaperDetailActions(detail, () =>
@@ -198,17 +223,17 @@ export function PaperDetailPanel(props: {
         detail={detail}
         enriching={enriching}
         exporting={exporting}
-        onEdit={() => setEditing(true)}
+        onEdit={() => setEditBaseline(detail)}
         runAction={(action) => void runAction(action)}
       />
-      {editing && (
+      {editBaseline !== null && (
         <MetaEditDialog
-          key={detail.updatedAt}
-          open={editing}
-          detail={detail}
-          onClose={() => setEditing(false)}
+          key={editBaseline.updatedAt}
+          open={true}
+          detail={editBaseline}
+          onClose={() => setEditBaseline(null)}
           onSaved={() => {
-            setEditing(false)
+            setEditBaseline(null)
             setReloadKey((k) => k + 1)
             // [F-FOLDER-02·D] F-LIBUI-01 备案缺口修：改题名/期刊等后表格滞旧——
             // onSaved 链统一走 library.list 失效重取（TagEditor onChanged 同一条
