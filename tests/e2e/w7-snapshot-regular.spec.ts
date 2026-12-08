@@ -2,19 +2,17 @@
  * [F-UNDOHIST-02 W7b→W7 返工 F8/F9] 常规快照导入/B8 原门旅程（reader/off 两
  * 档；零隔离面）。锁面：未定稿点导入=B8 原门拦零打开框；显式保存→重点导入
  * 实字（同 id 论文改名 LWW）；同卷二次 noop；全程零隔离桥。卷=独立常规源库
- * 实例真实导出（源库迁移用**本阶段已构建的常规产物** launchRegular——W7 返工
- * F10 同源口径：不依赖默认 out/）。
+ * 实例真实导出（造卷过程已迁出为 ./peer-rename-volume.ts——[F-XIMPE2E-01 P3
+ * 提交C] 机械迁出，注释随迁；本 spec 调用仍传原 launchRegular——默认种子、
+ * 断言、档位零变）。
  */
 import { test, expect } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
-import { mkdtemp } from 'node:fs/promises'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
-import { liveDbScript, seedPaperRow } from './e2e-env'
+import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
+import { liveDbScript } from './e2e-env'
+import { makePeerRenameVolume } from './peer-rename-volume'
 import {
   PAPER_A,
   TITLE_A,
@@ -23,42 +21,9 @@ import {
   setupRegular
 } from './w7-regular-env'
 
-/** 源签名卷：同 id 论文改名＋更晚 updated_at（LWW 判据），真实 UI 导出落盘。 */
-async function makeRegularVolume(): Promise<{ file: string; owner: string; syncKey: string }> {
-  const sourceData = await mkdtemp(join(tmpdir(), 'synapse-w7b-regular-src-'))
-  // 第一跳迁移走常规产物实例（不触 bootstrapMigrations 的默认 out/——F10）
-  const migrationApp = await launchRegular(sourceData, 'reader')
-  const migrationWin = await migrationApp.firstWindow()
-  await expect(migrationWin.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
-  await migrationApp.close()
-  const sourceBytes = createTinyPdf('W7B REGULAR SRC')
-  const { createHash } = await import('node:crypto')
-  const sha = createHash('sha256').update(sourceBytes).digest('hex')
-  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
-  const abs = join(sourceData, 'files', ...fileRef.split('/'))
-  mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(abs, sourceBytes)
-  await seedPaperRow(sourceData, fileRef, sha, 'W7R 快照改名', PAPER_A, {})
-  // 卷内 LWW 判据：源行 updated_at 严格晚于本地种子行（同值=skippedStale 不更新）
-  await liveDbScript(sourceData, 'run', 'UPDATE papers SET updated_at = ? WHERE id = ?', ['2027-01-01T00:00:00.000Z', PAPER_A])
-  const sourceApp = await launchRegular(sourceData, 'reader')
-  const sourceDir = currentAttemptDirIfLinux()
-  const sourceWin = await sourceApp.firstWindow()
-  await expect(sourceWin.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
-  await sourceWin.getByRole('button', { name: '设置', exact: true }).click()
-  await sourceWin.getByRole('button', { name: '数据与网络' }).click()
-  const volumeFile = join(sourceData, 'w7b-regular.synsnap')
-  await arrangeDialogs(sourceApp, sourceDir, { save: volumeFile })
-  await sourceWin.getByRole('button', { name: '导出快照到文件' }).click()
-  await expect(sourceWin.getByText(/快照已导出/)).toBeVisible({ timeout: 20_000 })
-  const keyRow = await liveDbScript(sourceData, 'get', "SELECT value FROM app_meta WHERE key = 'sync_key'") as { value: string }
-  const ownerRow = await liveDbScript(sourceData, 'get', "SELECT value FROM app_meta WHERE key = 'owner_id'") as { value: string }
-  await sourceApp.close()
-  return { file: volumeFile, owner: ownerRow.value, syncKey: keyRow.value }
-}
-
 async function regularSnapshotJourney(rollout: string): Promise<void> {
-  const volume = await makeRegularVolume()
+  // 源签名卷：同 id 论文改名＋更晚 updated_at（LWW 判据），真实 UI 导出落盘
+  const volume = await makePeerRenameVolume({ launchSource: (dir) => launchRegular(dir, 'reader'), paperId: PAPER_A })
   const { app, win, userData } = await setupRegular(rollout)
   const attemptDir = currentAttemptDirIfLinux()
   try {
