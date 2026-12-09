@@ -13,6 +13,7 @@ import {
   type TextLocalReconcileJudge
 } from '../../../shared/history/topic-contract'
 import type { TopicHistoryStack } from './topic-history-stack'
+import { releaseUnusableRemountGrants } from './topic-history-capacity'
 import { zeroWriteFactOf } from './topic-history-write-fact'
 import { isReconcileRequest, type TopicRequestRecord, type TopicSessionState } from './topic-history-state'
 
@@ -151,7 +152,22 @@ export function runReconcileSettlement(input: {
       payload.remount.unit
     )
     if (!inserted) return { status: 'rejected', reason: 'reconcile-remount-anchor-missing' }
+    // W11 片 K：合法重挂也经同一容量裁决（保原锚/原提交位置、不清 future）；
+    // 混合两侧按原时序保最近有效项——「插回者自己最老」被再截时净栈变化为零，
+    // 登记 no_change（栈实际变化才递增版本/发布），资格已消费不再复活；已成功
+    // 的局部文字逆写不回滚。
+    const capacityDropped = session.stack.enforceCapacity()
     session.remountGrants.delete(payload.remount.unit.unitId)
+    releaseUnusableRemountGrants(session.remountGrants, capacityDropped)
+    const selfEvicted =
+      capacityDropped.length === 1 && capacityDropped[0]?.unitId === payload.remount.unit.unitId
+    if (selfEvicted) {
+      return {
+        status: 'no_change',
+        reason: 'reconcile-remount-capacity-evicted',
+        reconcile: { outcome: 'unchanged' }
+      }
+    }
     session.version += 1
     return {
       status: 'committed',

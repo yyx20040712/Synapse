@@ -19,6 +19,7 @@ import {
   type TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
 import { prepareSettlement, TopicTransactionAbort } from './topic-history-settlement'
+import { releaseUnusableRemountGrants } from './topic-history-capacity'
 import { topicUnitRejectionReason } from './topic-history-eviction'
 import { finishRecord, publishSession } from './topic-history-coordinator-internals'
 import {
@@ -155,6 +156,10 @@ export function runTopicDomain(deps: {
     if (settlement.direction === 'forward') session.stack.pushForward(settlement.settlementUnit)
     else if (settlement.direction === 'undo') session.stack.settleUndo(settlement.settlementUnit)
     else session.stack.settleRedo(settlement.settlementUnit)
+    // W11 片 K：正向是唯一增长点（undo/redo 只搬一次、总数恒定；替换/改指保
+    // 原位置不计第二项），容量在同一同步段裁决；被截的最老业务身份确定性失效，
+    // 其锚上不可再消费的重挂资格一并释放（缺锚不猜新位置）。单次版本/发布不变。
+    releaseUnusableRemountGrants(session.remountGrants, session.stack.enforceCapacity())
     session.version += 1
     record.settledUnit = settlement.settlementUnit
     // [W8/R11] 零写移栈 committed 携带共享常量 reason 标记（TOPIC_HISTORY_COMMITTED_

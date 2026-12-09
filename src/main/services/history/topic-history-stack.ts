@@ -3,6 +3,7 @@
  * projections receive immutable snapshots only.
  */
 import type { TopicHistoryUnit } from '../../../shared/history/topic-contract'
+import { capacityOverflowUnits } from './topic-history-capacity'
 
 export class TopicHistoryStack {
   private pastUnits: TopicHistoryUnit[] = []
@@ -16,6 +17,23 @@ export class TopicHistoryStack {
   pushForward(unit: TopicHistoryUnit): void {
     this.pastUnits.push(unit)
     this.futureUnits = []
+  }
+
+  /**
+   * W11 片 K：有效历史容量裁决（上限单源=topic-history-capacity）。增长点
+   * （正向提交、和解重挂插回）在同一同步段调用；按原提交时序保最近
+   * TOPIC_HISTORY_CAPACITY 项，返回被截的最老业务身份供内部清理。undo/redo
+   * 只搬一次、总数恒定，不经过本方法。
+   */
+  enforceCapacity(): TopicHistoryUnit[] {
+    const overflow = capacityOverflowUnits(this.pastUnits, this.futureUnits)
+    if (overflow.length === 0) return []
+    const fromPast = Math.min(overflow.length, this.pastUnits.length)
+    const dropped = overflow as TopicHistoryUnit[]
+    this.pastUnits = this.pastUnits.slice(fromPast)
+    const fromFuture = overflow.length - fromPast
+    if (fromFuture > 0) this.futureUnits = this.futureUnits.slice(fromFuture)
+    return dropped
   }
 
   settleUndo(unit: TopicHistoryUnit): void {
