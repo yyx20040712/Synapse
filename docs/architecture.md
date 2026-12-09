@@ -436,6 +436,19 @@ papers 行，P=论文可写七列差集（`library-meta-diff` 单源）、N=已�
 抽屉面板沿 catalog 既有失效沿计数 bump reloadKey 重读权威详情（不订
 lineage.changed、不绑 library.load）；同篇编辑窗以开窗基线承载弹窗身份/表单初值/保存 diff，抽屉恒显最新权威详情，关闭、保存、换篇与清选释放基线（INV-187）。
 
+W10 数据单源投影（F-UNDOHIST-02）：星标跨页与元数据展示一致均为「即时改动＋
+投影失效重读」，提交面不变，不参加课题全局定稿与撤销（2026-11-29 产品裁决），
+零业务历史记录。星标：renderer 内 `paper-star-write` 单源结算两入口的星标意图
+（冻结课题+paperId+意图修订、每手势一次同步派发、旧意图结论不落值、需核实时经
+library.detail 读 isStarred），并按本窗按键通知两个接收面——库行/菜单经
+`library-star-projection` 只合并命中键（不在结果中新建行、不整表重载），图卡/
+侧板经 `lineage-star-projection` 对既有 entry 相符 paperId/nodeId 只更新
+isStarred（图读交付只合并碰撞星标字段、经原 writeback 准入；零结构双播）。已
+挂载侧板重读：全文笔记经已确认写回显的行级差判据发按篇失效后重用 notes.get；
+片段经 reader 回显只读比较投影发按篇失效后重用 listAnnotations。图侧论文信息：
+结构桥 folders.changed 到达时 paperInfoStore 对已缓存键失效重读（F-only 只读
+口）；引用预览 DrCitation 仅挂载期间消费同一事件重读；元数据编辑窗开窗基线语义沿承。
+
 切换定稿门（W6，形态 A）只随隔离档装配：三类用户切换共用单一判定点
 `topicSwitchGateVerdict`（`src/renderer/app/topic-finalize/switch-gate.ts`，
 纯同步谓词）——常规构建与显式 off 在此单点短路（零门装配、原行为零变化）；
