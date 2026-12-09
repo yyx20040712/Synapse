@@ -4,10 +4,12 @@
  * 数据面单源=lineage-session-registry（Map<folderId, 会话>），每会话写链=
  * lineage-session-lane；本件=活动会话的投影字段+公开动作转发——动作恒作用于调用
  * 时刻的活动会话，拖拽落位写除外〔携拖拽激活时捕获的身份，§9.3〕）。
- * 拆件来历（本件缩为投影薄壳前的组成；三个拆件仍在本件链路上）：暂存机制拆件=
+ * 拆件来历（本件缩为投影薄壳前的组成；拆件仍在本件链路上）：暂存机制拆件=
  * lineage-write-queue.ts，编辑会话撤销/重做域件拆件=lineage-session-ops.ts
  * 〔F-VISFB-61——beginUnit/restore 纯移动迁出〕，悬浮笔记动作域件拆件=
- * lineage-note-ops.ts〔F-VISFB-62——三操作纯移动迁出〕。
+ * lineage-note-ops.ts〔F-VISFB-62——三操作纯移动迁出〕，图入口星标命令域件
+ * 拆件=lineage-paper-star.ts〔W10-S0——原 entry 捕获/乐观/回滚准入/toast 随
+ * 实现迁出，store 只留委托；调用链与签名不变〕。
  *
  * ── 数据单源接缝声明（双向锚定：本行+LineagePage 头注）──
  * lineage/graph 取数=registry loader 单点；LineagePage/LineageTimeline/LineageBoard/
@@ -49,7 +51,6 @@
  */
 import { create } from 'zustand'
 import { useSyncExternalStore } from 'react'
-import { api, unwrap, ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/toast-store'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
 import { markRecoveryClean, notifyRecoveryDepart, notifyRecoverySaveNow } from './recoveryScheduler'
@@ -58,7 +59,7 @@ import { settleNoteDraftResidual } from './lineage-note-draft-settle'
 import { useLineageViewStore } from './lineage-view.store'
 import { lineageRegistry as registry, type SessionEntry, type StorePatch } from './lineage-session-registry'
 import type { SessionLane } from './lineage-session-lane'
-import { admitWriteback, captureStamp, targetOf } from './lineage-writeback-admission'
+import { toggleLineagePaperStar } from './lineage-paper-star'
 import { hasUnsettledWrites } from './recovery-clean-lifecycle'
 import { dropStaleHistory } from './lineage-history-stale'
 import { settledIoPhase } from './lineage-io-phase'
@@ -238,23 +239,10 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
       registry.update(registry.activeFolder(), derived)
     },
 
-    // 星标=非撤销维度：不 editUnit/不入队（乐观翻转→api 直写；失败回滚+toast）
+    // 星标=非撤销维度直写：命令域件=W10-S0 lineage-paper-star（原 entry 捕获/乐观
+    // 翻转/失败回滚准入/toast 随实现迁驻；本件 300 行预算不再内联第二职责）
     async toggleNodeStar(target) {
-      // [回炉 W-B2·R-W5] 闭包寻址发起时所属的会话＋捕获身份戳：失败回滚经脉络域唯一准入函数
-      // admitWriteback（§2.6 #43）——回执到达时会话已被替换/换代则丢弃回滚，不写该键下的新会话
-      const entry = registry.ensure(registry.activeFolder())
-      const stamp = captureStamp(entry.data)
-      const next = target.isStarred !== true
-      const prev = target.isStarred
-      const flip = (starred: boolean | undefined): void =>
-        registry.writeEntry(entry, { nodes: entry.data.nodes.map((n) => (n.id === target.id ? { ...n, isStarred: starred } : n)) })
-      flip(next)
-      try {
-        await unwrap(api.papers.setStarred({ paperId: target.paperId, starred: next }))
-      } catch (e) {
-        if (admitWriteback(targetOf(entry.data, registry.isAlive(entry)), stamp)) flip(prev)
-        showToast(e instanceof ApiClientError ? e.message : '星标操作失败', 'error')
-      }
+      await toggleLineagePaperStar(target)
     },
 
     /** [§9.3] 拖放落位写：只到拖拽激活时捕获的会话；会话已失效=丢弃并提示。
