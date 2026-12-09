@@ -9,6 +9,11 @@
  * - 预览文本：api.export_.citation({format,paperId}) 加载（序列化单源在
  *   main——renderer 零格式化逻辑）；paperId/format 变化重载（迟到回包 seq
  *   守卫丢弃）；加载态「正在生成引用…」；失败态错误文案+重试钮
+ * - [W10-MC] 挂载期间只读消费 F（folders.changed 空载荷事件）：真实
+ *   updateMeta 提交且确有变更后广播 F——到达即失效当前读，沿原加载 effect
+ *   按当前 paperId/format 重读（失效 tick 进 deps；迟到旧包仍由 seq 守卫
+ *   弃）。不订 L（updateMeta 双播同逻辑事件）；卸载退订成对——卸载后 F
+ *   到达零 DOM 写、零订阅残留；不手切格式、零自动复制
  * - 复制引用：navigator.clipboard.writeText(当前展示文本)——预览文本已在
  *   renderer，直接写（与 export/clipboard 通道「内容不过 renderer」的差异：
  *   该通道服务批量导出，本件服务已展示文本的单条复制）；成功 toast
@@ -24,11 +29,11 @@
  *
  * ── 生命周期层 ── / ── 文化层 ──
  * - 测试：tests/unit/renderer/dr-citation.test.tsx（加载/切格式/复制/失败/
- *   重载）+paper-detail-drawer.test.tsx（库域分节在场）
+ *   重载）+paper-detail-drawer.test.tsx（库域分节在场）+w10-meta-citation.test.tsx（F 失效重读四格）
  */
 import { useEffect, useState } from 'react'
 import type { CitationFormat } from '@shared/ipc/schemas'
-import { api, unwrap, ApiClientError } from '../../api/client'
+import { api, apiEvents, unwrap, ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/Toast'
 import { RetryButton } from '../../shared/ui/RetryButton'
 import { CLIP_FAILED, OP_FAILED } from '../../shared/ui-constants'
@@ -54,8 +59,10 @@ export function DrCitation(props: { paperId: string }): JSX.Element {
   const [format, setFormat] = useState<CitationFormat>(preferredFormat)
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' })
   const [retryTick, setRetryTick] = useState(0)
+  /** [W10-MC] F 失效 tick：事件到达 bump——进加载 effect deps 令读失效重走 */
+  const [invalidateTick, setInvalidateTick] = useState(0)
 
-  // 加载：paperId/format/重试变化触发；迟到回包 seq 守卫丢弃（切文献竞态）
+  // 加载：paperId/format/重试/F 失效 tick 变化触发；迟到回包 seq 守卫丢弃（切文献竞态与 F 失效旧读同守卫）
   useEffect(() => {
     let seq = 0
     setPhase({ kind: 'loading' })
@@ -73,7 +80,23 @@ export function DrCitation(props: { paperId: string }): JSX.Element {
     return () => {
       seq = 1
     }
-  }, [paperId, format, retryTick])
+  }, [paperId, format, retryTick, invalidateTick])
+
+  // [W10-MC] 挂载期间只读消费 F（见头注）：事件面不可用=无失效源不抛（沿
+  // lineage-folder-reconcile bind 同型防御）；空 deps=挂载期一条订阅，退订
+  // 与卸载成对——卸载后 F 到达零 DOM 写、零订阅残留。
+  useEffect(() => {
+    const on = (apiEvents as unknown as Record<string, unknown>).onFoldersChanged
+    if (typeof on !== 'function') return
+    let off: (() => void) | null = null
+    try {
+      const unsub = (on as (cb: () => void) => () => void)(() => { setInvalidateTick((t) => t + 1) })
+      if (typeof unsub === 'function') off = unsub
+    } catch {
+      return // 订阅面不可用（preload 未就绪）——无失效源
+    }
+    return () => { off?.() }
+  }, [])
 
   /** 复制当前展示文本（renderer 侧写——见头注与 clipboard 通道的分工） */
   const copyCitation = (text: string): void => {
