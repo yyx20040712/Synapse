@@ -15,6 +15,7 @@
  */
 import { undoTabOperations, redoTabOperations, type OpHistoryOutcome } from './reader-history-commands'
 import { showToast } from '../../../shared/ui/toast-store'
+import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import type { OpApply } from './annotation-undo'
 import type { TabState } from './tab-state'
 
@@ -34,8 +35,14 @@ export function createReaderOpHistory(set: StoreSet, get: StoreGet): {
   function applyResult(paperId: string, act: OpApply): void {
     const { tabs } = get()
     const tab = tabs[paperId]
-    // 期间 tab 被关：DB 已撤销/重做，列表随重开对齐，不追写已删 TabState
-    if (tab === undefined) return
+    // 期间 tab 被关：DB 已撤销/重做，列表随重开对齐，不追写已删 TabState。
+    // [W10-F 返工2] 此时反向写已 committed 而回显无处落——按冻结篇补发片段失效
+    // （侧板读库对齐）；OpApply 只有 remove/upsert 两形态（无 none），到达本函数
+    // 即实际业务变化，直接补发。
+    if (tab === undefined) {
+      publishPaperFragmentInvalidation(paperId)
+      return
+    }
     const next =
       act.type === 'remove'
         ? tab.annotations.filter((x) => x.id !== act.id)

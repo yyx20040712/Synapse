@@ -167,6 +167,13 @@ async function submitWithBookkeeping(args: CommentIsolationWriteArgs & {
   // 首发与同号重试成功返回同口径——REV7-1）；
   // 目标仍有效→按原语义（成功回显/失败凭据）处理。
   if (detachedWriteVoided(args.attempt) || !isAnnotationWriteLive(annotation.id, args.gen)) {
+    // [W10-F 返工2] 已收到响应且确证 committed（行在）但判废取消＝回显无处落——
+    // 先于 applyCommentEcho 早退，此处按冻结篇补发片段失效（侧板读库对齐）；
+    // 未收到响应（结果未知）走 cancelPrepared 零发布；no_change 值已在库零新写
+    // 亦零发布。
+    if (responseReceived && outcome.done && outcome.status === 'committed' && outcome.row !== null) {
+      publishPaperFragmentInvalidation(annotation.paperId)
+    }
     if (!responseReceived) await cancelPrepared(args.prepared)
     return { kind: 'cancelled' }
   }

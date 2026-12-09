@@ -32,7 +32,9 @@ import {
 } from '../../../shared/history/topic-history-client'
 import { commitCoveredByFinalizeBoundary } from '../../../shared/history/topic-finalize-boundary'
 import { echoNoteReverseWrite } from '../../../shared/history/note-topic-ports'
+import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import type { FrozenReverseTop } from '../../../shared/history/topic-reverse-top'
+import type { TopicHistoryReverseApply } from '../../../shared/history/topic-reader-reverse-result'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { dispatchReaderHistoryLocate, readerHistoryLocateTarget } from '../anchors/topic-history-locate'
 import { useReaderStore } from './reader.store'
@@ -56,6 +58,15 @@ interface ReverseEntry {
 }
 
 const pending = new Map<string, ReverseEntry>()
+
+/**
+ * [W10-F 返工2] 片段域 apply 判定：remove/upsert=批注数组回显域（补发片段失效）；
+ * none=零业务变化、note=总评域（经组合端口回喂 notes 权威基线，非片段分节）——
+ * 两类零发布。
+ */
+function applyTouchesAnnotationArray(apply: TopicHistoryReverseApply): boolean {
+  return apply.type === 'remove' || apply.type === 'upsert'
+}
 
 /** 入口占位与执行挂接（W2 形态：异步准备前占住入口；未知结果只保留冻结请求）。 */
 function startEntryRun(key: string, entry: ReverseEntry, frozenTop?: FrozenReverseTop): Promise<boolean> {
@@ -120,12 +131,21 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   entry.epochAtFreeze = undefined
   entry.dispatched = undefined
   // 成功与失败都不把旧标签页回执写入重开的同篇 tab。
-  if (useReaderStore.getState().tabs[paperId]?.instanceId !== instanceId) return false
+  // [W10-F 返工2] committed 逆写无处回显（实例不符/已关）＝按冻结篇补发片段失效；
+  // done:false（失败/取消零写）与 none/note 零发布。
+  if (useReaderStore.getState().tabs[paperId]?.instanceId !== instanceId) {
+    if (outcome.done && applyTouchesAnnotationArray(outcome.apply)) publishPaperFragmentInvalidation(paperId)
+    return false
+  }
   if (!outcome.done) return false
   // W7b/R6：提交后照常 observe/ack（submitPrepared 内完成）；结构代已推进=
   // 旧回执只跳过旧 UI 上下文应用（权威值已随结构和解重读；不重发 SQL、不
   // 构造 W1 快照代次）——只结算不导航。命令本体已提交，返回 true。
-  if (epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze) return true
+  // [W10-F 返工2] committed 写在结构代推进后同样无处回显——按冻结篇补发片段失效。
+  if (epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze) {
+    if (applyTouchesAnnotationArray(outcome.apply)) publishPaperFragmentInvalidation(paperId)
+    return true
+  }
   const tab = useReaderStore.getState().tabs[paperId]
   if (tab === undefined) return true
   const apply = outcome.apply
