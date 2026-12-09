@@ -353,6 +353,16 @@
       "first": "2026-12-07",
       "last": "2026-12-07",
       "notes": "P2 收尾全量首败；与 R-D1 同根因（Toast 残留时序敏感）"
+    },
+    {
+      "date": "2026-12-09",
+      "spec": "tests/e2e/lineage-sidebar.spec.ts",
+      "case": "详情栏拖拽调宽夹取 200–480+reload 持久+工具栏开合往返（:27）",
+      "count": 1,
+      "fingerprint": "单现，失败详情未留存（主控首跑输出经 grep 过滤仅余『1 failed/内层退出码 1』——过滤失误如实登记）；N 片核验窗首跑红，随后同窗两连跑绿（3.0s 单例×2，退出码 0）；本批触碰面=LineageSideManualNote 订阅重读（同文件族），与拖拽调宽/工具栏开合断言域无交集，因果不可证",
+      "status": "observing",
+      "first": "2026-12-09",
+      "notes": "W10-N 逐笔核验窗（main=52a93b1a+未提交 N 改动）；AGENTS 通则单现复跑定绿放行不销项，再 1 现立案"
     }
   ]
 }
