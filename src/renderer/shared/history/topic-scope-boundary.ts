@@ -20,14 +20,13 @@
  * 随会话消亡；**不置全局锁**——传输故障≠一致性故障，F1/F3 的 historyFault
  * 锁只收 main 侧 evict 一致性异常。常规构建/桥缺席零通道（不触 api）。
  */
-import { HISTORY_ISOLATION_BUILD } from '../../../shared/history/isolation-build'
 import type {
   TopicScopeBoundaryRequest,
   TopicScopeBoundaryResponse
 } from '../../../shared/history/topic-scope-boundary'
 import { topicScopeBoundaryResSchema } from '../../../shared/history/topic-scope-boundary'
 import { unwrap } from '../../api/client'
-import { api, topicHistoryIsolationActive } from './topic-history-client'
+import { api, topicBusinessAssemblyActive } from './topic-history-client'
 
 /** 丢回执重试上限：单轮提交内的传输重试次数（超限=本轮 failed＋保留待确认
  *  记录，原载荷在该代后续提交续跑——不无限循环、不丢原号）。 */
@@ -180,7 +179,9 @@ async function runWithRetries(input: BoundaryInput): Promise<TopicScopeBoundaryO
     })
   }
   if (faulted) return { phase: 'failed', reason: 'history-fault' }
-  if (!HISTORY_ISOLATION_BUILD || !topicHistoryIsolationActive()) {
+  // W11 片 A：业务面由业务装配态驱动（桥在场＋backend 非 off），不读测试构建
+  // 开关——桥缺席=零通道静默拒（常规根零装配零通道）。
+  if (!topicBusinessAssemblyActive()) {
     return { phase: 'failed', reason: 'isolation-unavailable' }
   }
   const bridge = api()

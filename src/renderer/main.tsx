@@ -18,10 +18,9 @@ import './shared/theme-lineage-card.css' // [F-LGRAPH-01②U4] 卡三层+详情�
 import './shared/theme-lineage-notes.css' // [F-VISFB-62] 画布悬浮笔记层皮肤（分域拆件）
 import { resolveStartupUndoRollout } from '@shared/undo-rollout'
 import { configureReaderHistoryBackend } from './features/reader/state/reader-history-backend'
+import { installTopicBusinessSurfaces } from './app/topic-business-assembly'
 import { installTopicHistoryIsolationCommands } from './features/reader/state/topic-isolation-commands'
 import { installLineageTopicHistoryCommands } from './features/lineage/topic-isolation-commands'
-// G 投影缺口：隔离清除单向事件订阅（常规构建零通道静默不装）
-import { installTopicLifecycleEvictions } from './shared/history/topic-lifecycle-client'
 // [W5 裁决 12] 失败注入测试钩子（隔离构建受控入口；W11 前移除并申报）
 import { installW5FinalizeTestHooks } from './app/topic-finalize/finalize-coordinator'
 
@@ -31,9 +30,11 @@ if (!rootEl) throw new Error('找不到 #root 挂载点')
 const undoRollout = resolveStartupUndoRollout(window.location.search)
 if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
 configureReaderHistoryBackend(undoRollout.rollout)
+// W11 片 A：业务面（总评 tab 实例桥＋evicted 订阅）由业务装配态驱动安装；
+// 测试全局命令对象（W2/W3/W5）仍在测试构建开关后（T 片退役）。
+installTopicBusinessSurfaces()
 installTopicHistoryIsolationCommands()
 installLineageTopicHistoryCommands()
-installTopicLifecycleEvictions()
 installW5FinalizeTestHooks()
 // P7X-02 启动闸门（回炉 W1：渲染先行+后台回放）——重放存量（T5 恢复+按序
 // 排空）不阻塞首帧：send 挂起只停在后台排空循环（UI 活），ToastHost 在 App

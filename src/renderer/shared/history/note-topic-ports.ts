@@ -62,7 +62,6 @@ export function hasRegisteredPaperCloseoutWaits(): boolean {
   return closeoutWaits.length > 0
 }
 export async function waitForPaperCloseoutWaits(input: PaperCloseoutWaitInput): Promise<'ok' | 'failed'> {
-  console.log('DBG ports waits=', closeoutWaits.length)
   if (closeoutWaits.length === 0) return 'ok'
   const verdicts = await Promise.all(
     closeoutWaits.map((wait) => wait(input).catch(() => 'failed' as const))

@@ -2,10 +2,10 @@
  * G 投影缺口 renderer 收口：隔离单向清除事件（topic-history/evicted）的订阅
  * 与失效。收到事件后仅「同代且较新」才拉现有权威 snapshot，并按投影单调
  * refresh（迟到/重复/回退事件不覆盖新版本；丢通知不补发，下一次选顶/核账仍
- * 取权威）。未绑定会话不自动 bind（下一次 start 得新栈）；常规构建零通道
- * （组合根只在隔离档安装本件，api 缺席即拒）。订退成对。
+ * 取权威）。未绑定会话不自动 bind（下一次 start 得新栈）；桥缺席零通道
+ * （组合根业务装配单件安装本件，api 缺席即拒——W11 片 A 起由业务装配态驱动）。
+ * 订退成对。
  */
-import { HISTORY_ISOLATION_BUILD } from '../../../shared/history/isolation-build'
 import {
   topicHistorySnapshotSchema,
   type TopicHistoryEvictedEvent
@@ -14,7 +14,7 @@ import { unwrap } from '../../api/client'
 import {
   api,
   peekTopicHistorySession,
-  topicHistoryIsolationActive
+  topicBusinessAssemblyActive
 } from './topic-history-client'
 
 let unsubscribe: (() => void) | null = null
@@ -46,9 +46,11 @@ async function refreshOnEvicted(event: TopicHistoryEvictedEvent): Promise<void> 
   }
 }
 
-/** 组合根（main.tsx）安装；幂等。常规构建/桥缺席=零通道静默不装（同 W2 命令安装门）。 */
+/** 组合根（topic-business-assembly）安装；幂等。桥缺席/backend off=零通道静默
+ * 不装（W11 片 A：业务面由业务装配态驱动，不读测试构建开关——桥在场而同会话
+ * 测试开关缺席=两端不同档，api() 装配失败即抛，不在同一会话试另一写路）。 */
 export function installTopicLifecycleEvictions(): void {
-  if (!HISTORY_ISOLATION_BUILD || !topicHistoryIsolationActive()) return
+  if (!topicBusinessAssemblyActive()) return
   if (unsubscribe !== null) return
   const bridge = api()
   if (bridge.onEvicted === undefined) {

@@ -89,8 +89,18 @@ export type { ClientState as TopicHistoryClientState }
 let state: ClientState | null = null
 let startFlight: Promise<ClientState> | null = null
 
+/**
+ * 课题业务装配态（W11 片 A）：preload 业务桥在场（=main 已成功装配并经窗口
+ * argv 暴露）且已解析 backend 非 off。总评 tab 实例桥、evicted 单向事件订阅、
+ * scopeBoundary 提交等**业务面**的驱动源——不读测试构建开关（与下方测试驱动
+ * 门相区分；真实构建中桥在场⟹同束构建宏为真，两者在可达格同真值）。
+ */
+export function topicBusinessAssemblyActive(): boolean {
+  return window.apiHistoryIsolation !== undefined && currentReaderHistoryBackend() !== 'off'
+}
+
 export function topicHistoryIsolationActive(): boolean {
-  return HISTORY_ISOLATION_BUILD && window.apiHistoryIsolation !== undefined && currentReaderHistoryBackend() !== 'off'
+  return HISTORY_ISOLATION_BUILD && topicBusinessAssemblyActive()
 }
 
 export function resetTopicHistoryClientForTests(): void {

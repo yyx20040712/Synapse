@@ -26,6 +26,9 @@ import { resetTabLanes } from '../../src/renderer/shared/tab-write-lane'
 import { resetReaderTextSharedHistoryForTests } from '../../src/renderer/features/reader/state/reader-text-shared-history'
 import { resetCommentIsolationForTests } from '../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { installTopicHistoryIsolationCommands } from '../../src/renderer/features/reader/state/topic-isolation-commands'
+// W11 片 A：业务面（总评 tab 实例桥）不再随测试驱动安装函数附带——夹具与生产
+// 组合根同形，显式经业务装配单件安装
+import { installNoteTopicBridgeFromAssembly } from '../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 import type { TopicHistoryRequest } from '../../src/shared/history/topic-contract'
 import type { Annotation } from '../../src/shared/models/annotation'
 
@@ -144,6 +147,9 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
   resetTopicHistoryClientForTests()
   resetTabLanes()
   resetCommentIsolationForTests()
+  // 与生产组合根（main.tsx）同形：业务面先于测试驱动安装（W11 片 A 分离后，
+  // 总评 tab 实例桥由业务装配态驱动，不再随 installTopicHistoryIsolationCommands 附带）
+  installNoteTopicBridgeFromAssembly()
   installTopicHistoryIsolationCommands()
 }
 

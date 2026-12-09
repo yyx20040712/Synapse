@@ -40,18 +40,9 @@ import { createRepos } from './db/repos'
 import { createHistoryDeleteFootprintRepo } from './db/repos/history-delete-footprint.repo'
 import { createFileStore } from './services/import_/file-store'
 import { createServices } from './services'
-import {
-  createHistoryDeletePort,
-  type HistoryDeleteEvictBinding
-} from './services/history/history-delete-boundary'
-import { HISTORY_ISOLATION_BUILD } from '../shared/history/isolation-build'
+import { createHistoryDeletePort } from './services/history/history-delete-boundary'
 import { parseUndoRollout } from '../shared/undo-rollout'
-import { createLineageTopicAdapter } from './services/history/lineage-topic-adapter'
-import { createReaderTopicAdapter } from './services/history/reader-topic-adapter'
-import { createReaderTextReconcileJudge } from './services/history/reader-text-reconcile-judge'
-import { createTopicHistoryCoordinator } from './services/history/topic-history-coordinator'
-import { createTopicScopeBoundaryService } from './services/history/topic-scope-boundary'
-import { registerTopicHistoryIsolationIpc, sendTopicHistoryEvicted } from './ipc/topic-isolation'
+import { assembleTopicHistoryCapability } from './composition/topic-history-assembly'
 import { runStartupRecovery } from './services/ai/ai-recovery'
 import { AI_SENSOR_DIR_NAME } from './services/ai_sensor/ai-sensor.service'
 import { resolveTemplateDir } from './services/ai_sensor/zcode-link.service'
@@ -149,28 +140,6 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
   const importGate = createImportGate()
   const undoRollout = parseUndoRollout(process.env.SYNAPSE_UNDO_ROLLOUT)
   if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
-  // W2 隔离能力只允许显式 SYNAPSE_USER_DATA + 非打包构建；误用默认课题路径
-  // 或打包产物启动时保持常规 B8 行为，不注册隔离 IPC。
-  const isolationHistoryEnabled =
-    Boolean(override) && !app.isPackaged && HISTORY_ISOLATION_BUILD && undoRollout.rollout !== 'off'
-
-  // [W7a] 删除入口清除接线（仅隔离档）：惰性 coordinator binding——首装 services
-  // 先于下方 coordinator 创建，闭包直引下方 let/const（TDZ 不可能触发：删除 IPC
-  // 必然晚于 registerIpc 到达）。F1 historyFault 锁=进程级终态：evict 抛错后隔离
-  // submit 一律拒绝（关闭该隔离全局接线——禁受影响动作），删除事实与双播照常。
-  let topicHistoryFault = false
-  const historyDeleteTarget: HistoryDeleteEvictBinding | null = isolationHistoryEnabled
-    ? {
-        currentGeneration: () => topicHistoryGeneration,
-        evict: (generation, cause) => {
-          if (topicHistoryFault) return undefined
-          return topicHistoryCoordinator?.evict(generation, cause)
-        },
-        markHistoryFault: () => {
-          topicHistoryFault = true
-        }
-      }
-    : null
 
   // ── 数据层容器（课题级可重建；与库无关项=闭包外参——票面 P1）──
   const container = createDataLayerContainer({
@@ -190,10 +159,10 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       repos.snapshot.ensureSyncKey()
       const fileStore = createFileStore(filesDir)
       // [W7a] 隔离档为当次 assemble 的同一 db 装删除足迹 repo（常规根零创建零
-      // prepare）；惰性 binding 见上方 historyDeleteTarget
+      // prepare）；惰性 binding 见下方能力清单 historyDeleteTarget
       const historyDeletePort =
-        isolationHistoryEnabled && historyDeleteTarget !== null
-          ? createHistoryDeletePort(createHistoryDeleteFootprintRepo(db), historyDeleteTarget)
+        topicHistoryCapability.historyDeleteTarget !== null
+          ? createHistoryDeletePort(createHistoryDeleteFootprintRepo(db), topicHistoryCapability.historyDeleteTarget)
           : undefined
       const services = createServices({
         repos,
@@ -244,27 +213,21 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       return { db, repos, fileStore, services }
     }
   })
+  // [W11-A] 课题业务历史能力清单=组合根单件（composition/topic-history-assembly）：
+  // 四条件门、删除足迹绑定、协调器首代、换代与隔离 IPC 注册的唯一决定源；窗口
+  // preload argv/renderer query/preload 暴露全部由本清单驱动（一份决定驱动各端）。
+  // 位置在容器创建后、首装前——上方 assemble 闭包经闭包引用本清单（TDZ 不可能
+  // 触发：删除足迹端口在 assembleInto 执行时才消费）。
+  const topicHistoryCapability = assembleTopicHistoryCapability({
+    rollout: undoRollout.rollout,
+    userDataOverride: override,
+    isPackaged: app.isPackaged,
+    currentWorkspaceId: () => currentWorkspaceId,
+    container
+  })
   await container.assembleInto(layout.dataDir)
-  const topicHistoryCoordinator = isolationHistoryEnabled
-    ? createTopicHistoryCoordinator({
-        domainAdapters: new Map([
-          ['reader', createReaderTopicAdapter({ repos: container.repos, currentWorkspaceId: () => currentWorkspaceId })],
-          ['lineage', createLineageTopicAdapter({ repos: container.repos, currentWorkspaceId: () => currentWorkspaceId })]
-        ]),
-        withTransaction: <T>(fn: () => T): T => container.repos.withTransaction(fn),
-        reconcileJudge: createReaderTextReconcileJudge(),
-        // G 投影缺口：清除同步段登记后的单向事件出口（IPC 单口，无请求响应）
-        onEvicted: sendTopicHistoryEvicted,
-        // [W7a/F1→W7 返工 F3] historyFault 锁在协调器内三面闭合：入口未登记拒
-        // 绝、领域执行面/事务准入复核（已入队未提交登记拒绝终态零 SQL）、已提
-        // 交账本同号核对不受锁影响——原 gate 包装件（只拦新 submit）删除。
-        isHistoryFaulted: () => topicHistoryFault
-      })
-    : null
-  let topicHistoryGeneration: string | null = null
-  if (topicHistoryCoordinator !== null) {
-    topicHistoryGeneration = topicHistoryCoordinator.newSession(currentWorkspaceId).sessionGeneration
-  }
+  // [W11-A] 首装成功装配后创建协调器并绑定首代（门关闭=零创建零代——清单内聚）
+  topicHistoryCapability.attachCoordinator()
 
   // 课题域服务（workspace 管理面在容器外——管理的是容器本身；空库迁移经
   // initWorkspaceDb 注入——services 层禁直连 db，装配面在 main 根）。
@@ -281,11 +244,9 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       await container.assembleInto(dataDir)
       // [F-VISFB-65] 恢复服务根随课题装配原子切换（B-05 workspaceId 校验源——
       // legacy-fresh 数据目录=userData，工作区 id 归一 default）
-      const previousWorkspaceId = currentWorkspaceId
       currentWorkspaceId = dataDir === userDataDir ? DEFAULT_WS_ID : basename(dataDir)
-      if (topicHistoryCoordinator !== null && currentWorkspaceId !== previousWorkspaceId) {
-        topicHistoryGeneration = topicHistoryCoordinator.newSession(currentWorkspaceId).sessionGeneration
-      }
+      // [W11-A] 换代由能力清单承载（课题实际变化才换；未装配=零行为）
+      topicHistoryCapability.rotateGeneration(currentWorkspaceId)
     }
   })
 
@@ -333,35 +294,9 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
     workspaces: workspaceService
   }
   registerIpc(ipcHandlers)
-  if (topicHistoryCoordinator !== null) {
-    registerTopicHistoryIsolationIpc({
-      // [W7 返工 F3] historyFault 锁在协调器内复核（入口/执行面/事务准入）——
-      // IPC 直连协调器本体，不再包 gate 包装件
-      coordinator: topicHistoryCoordinator,
-      workspaceId: () => currentWorkspaceId,
-      generation: () => {
-        if (topicHistoryGeneration === null) throw new Error('课题历史会话未绑定')
-        return topicHistoryGeneration
-      },
-      // [W7d/R3] 关页作用域边界（单相协议）：store 移除后 renderer 幂等提交；
-      // evict 沿 F1 同型 fault 门（异常置进程级锁，零清除），常规根零装配零通道
-      scopeBoundary: createTopicScopeBoundaryService({
-        isGenerationActive: (generationValue) =>
-          topicHistoryCoordinator.getSnapshot(generationValue).status === 'active',
-        currentWorkspaceId: () => currentWorkspaceId,
-        isHistoryFaulted: () => topicHistoryFault,
-        evict: (generationValue, cause) => {
-          if (topicHistoryFault) {
-            return { status: 'stale', removedPastUnitIds: [], removedFutureUnitIds: [], removedGrantIds: [], version: 0 }
-          }
-          return topicHistoryCoordinator.evict(generationValue, cause)
-        },
-        markHistoryFault: () => {
-          topicHistoryFault = true
-        }
-      }).apply
-    })
-  }
+  // [W11-A] 隔离 IPC 注册由能力清单承载（门关闭=零注册；scopeBoundary 业务端口
+  // 恒随装配提供——topic 完整装配不可缺的业务面）
+  topicHistoryCapability.registerIpc()
   applyCsp(session.defaultSession)
 
   // ── 主窗口 ──
@@ -388,8 +323,8 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       preloadScript: join(__dirname, '../preload/index.cjs'),
       isDev,
       startupTheme,
-      isolationHistoryEnabled,
-      undoRollout: undoRollout.rollout
+      isolationHistoryEnabled: topicHistoryCapability.enabled,
+      undoRollout: topicHistoryCapability.rollout
     },
     {
       x: clamped.x,
