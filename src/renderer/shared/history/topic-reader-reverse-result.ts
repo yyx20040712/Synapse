@@ -22,12 +22,11 @@ import {
   createFromUnit,
   failure,
   observeAndRefresh,
-  readAuthorityRow,
   removeIdFromUnit,
   type TopicHistoryFailureReason,
   type TopicHistorySubmitResponseData
 } from './topic-history-client'
-import { peekTopicFinalizeBoundary } from './topic-finalize-boundary'
+import { verifyEchoRow } from './topic-echo-row-verify'
 import { annotationDeleteReverseApply } from './topic-annotation-delete-reverse'
 import type { PreparedTopicHistoryReverse } from './topic-reader-request'
 
@@ -109,14 +108,16 @@ export async function submitPreparedTopicHistoryReverseDetailed(
   }
   // W9③：独立删除单元的逆向判读（undo=重建真实新 id 回显行、redo=删除重建 id）
   // ——分件 topic-annotation-delete-reverse，非删除单元落回下方既有出口。
+  // W11 片 E：判读件可返回未确认折叠（读权威行失败）——同形 failure 出口。
   if (settled !== undefined && settled.command === 'annotation-delete') {
-    return detailed(await annotationDeleteReverseApply({
+    const applied = await annotationDeleteReverseApply({
       unit: settled,
       response,
       direction,
       snapshot,
       generation: prepared.session.generation
-    }))
+    })
+    return 'type' in applied ? detailed(applied) : failure(applied.failure, applied.detail)
   }
   if (direction === 'undo') {
     const id = removeIdFromUnit(prepared.selected)
@@ -126,24 +127,21 @@ export async function submitPreparedTopicHistoryReverseDetailed(
   const newer = snapshot !== null && snapshot.version > (response.committedVersion ?? response.currentVersion)
   const current = newer ? snapshot.past.find((candidate) => candidate.unitId === prepared.selected.unitId) : settled
   if (newer && current === undefined) {
-    // W5r1（审核 #2）+W5r3（R3-P1 对照面）：redo 提交在定稿边界前——按**当前
-    // 权威业务行**判读（撤销后重做的行仍在库必须回显）：行存在=settledUnit
-    // 回显；行不存在=后续已撤销（判 none 不复活）；无边界=已撤销实体判 none。
-    const boundary = peekTopicFinalizeBoundary(prepared.session.generation)
-    if (
-      boundary !== null &&
-      (response.committedVersion ?? 0) <= boundary.sealedVersion &&
-      settled !== undefined
-    ) {
-      // W5r4：upsert 内容取验证后的当前权威行（正文/锚等全部字段=当前值）——
-      // 旧回执载荷仅用于定位 annotationId 与触发回显；实例或投影已更新时不得
-      // 用旧载荷覆盖
-      const authorityRow = await readAuthorityRow(
-        settled.scopeId[0] ?? '',
-        annotationIdOfCreateUnit(settled)
-      )
-      if (authorityRow !== null) return detailed({ type: 'upsert', annotation: authorityRow })
+    // W11 片 E（截深≠业务行消失；W5r1 审核 #2/W5r3 R3-P1 的统一判读）：redo
+    // 提交回执迟到窗内单元可能已不在当前投影——后续已撤销/定稿清史/容量截深/
+    // 分支清理都可能。按原代（本分支已在同代守卫内）与冻结 settledUnit 定位
+    // annotationId，读当前权威行核实：行在=仍存行（回显当前值，旧载荷只用于
+    // 定位、不覆盖）；行确定不在=已撤销/已删（判 none 不复活）；读失败=未确认
+    // （不伪造 none 终态，同形 failure 折叠）。
+    if (settled !== undefined) {
+      const annotationId = annotationIdOfCreateUnit(settled)
+      if (annotationId !== null) {
+        const verification = await verifyEchoRow(settled.scopeId[0] ?? '', annotationId)
+        if (verification.kind === 'found') return detailed({ type: 'upsert', annotation: verification.row })
+        if (verification.kind === 'unreadable') return failure('unavailable', 'echo-authority-row-unreadable')
+      }
     }
+    // 确定缺席或权威行通道缺席（环境未装配）——沿用既有保守判读（判 none 不复活）
     return detailed({ type: 'none' })
   }
   const annotation = createFromUnit(current)

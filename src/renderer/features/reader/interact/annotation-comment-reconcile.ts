@@ -21,6 +21,8 @@ import {
   topicHistoryIsolationActive
 } from '../../../shared/history/topic-history-client'
 import { peekTopicFinalizeBoundary } from '../../../shared/history/topic-finalize-boundary'
+import { registerTopicProjectionSweep } from '../../../shared/history/topic-projection-sweep'
+import type { TopicHistorySnapshot } from '@shared/history/topic-contract'
 import { readerAnnotationCommentSaveChangeSchema } from '@shared/history/reader-topic-contract'
 import type {
   TopicHistoryReconcileOutcome,
@@ -171,6 +173,40 @@ export function clearCommentAssociationsBeforeBoundary(boundary: {
 export function clearCommentAssociationsForAnnotation(annotationId: string): void {
   associationsByAnnotation.delete(annotationId)
 }
+
+/**
+ * W11 片 E：截深/边界清除后的死镜像清理（纯本地判读——按调用方传入的当前权
+ * 威快照判，不加 IPC/契约面）。判据与 main 容量裁决（topic-history-capacity
+ * 释放死资格）同型：
+ * ①无 removed 的条目，单元已不在快照两侧（截深/删除/截止清除确定性不可逆）
+ *   →整条移除；
+ * ②有 removed 的条目（完全抵消暂离 past 的合法重挂镜像），字符串锚前驱已不
+ *   在快照两侧→重挂确定性不可再消费（main 同步段已释放资格）→仅摘 removed；
+ *   锚=null 恒可插回栈首、锚仍快照在案（含暂居 future）→保留——不把暂离
+ *   P/F 的合法 grant 一概当过期。摘后 removed 空且单元缺席的条目随 ① 移除。
+ * 快照未绑定（off/常规档）不注册派发面=零清理，不动兼容档状态。
+ */
+export function pruneDeadCommentAssociationMirrors(snapshot: TopicHistorySnapshot): void {
+  const present = (unitId: string): boolean =>
+    snapshot.past.some((unit) => unit.unitId === unitId) ||
+    snapshot.future.some((unit) => unit.unitId === unitId)
+  for (const [annotationId, list] of [...associationsByAnnotation.entries()]) {
+    const kept = list.filter((item) => {
+      if (item.removed !== undefined) {
+        const anchorId = item.removed.anchor.predecessorUnitId
+        if (anchorId !== null && !present(anchorId)) item.removed = undefined
+      }
+      return item.removed !== undefined || present(item.unitId)
+    })
+    if (kept.length === 0) associationsByAnnotation.delete(annotationId)
+    else associationsByAnnotation.set(annotationId, kept)
+  }
+}
+
+// W11 片 E：显式权威拉取点（bind/syncSnapshot）摘死镜像（注册口=
+// topic-projection-sweep；observe 背景拉取不派发——同一响应的移除镜像登记在
+// 响应返回后，先清会误删；刷新失败不派发——缺席判死无迟到窗；幂等注册）。
+registerTopicProjectionSweep(pruneDeadCommentAssociationMirrors)
 
 /** 只读测试面：当前登记的全部关联 unitId（reset 锚同先例——生产代码不调用）。 */
 export function listCommentAssociationUnitIds(): string[] {

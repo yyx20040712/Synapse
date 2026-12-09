@@ -13,7 +13,6 @@ import {
   topicHistoryStartResSchema
 } from '../../../shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest, TopicHistorySnapshot, TopicHistoryUnit } from '../../../shared/history/topic-contract'
-import { annotationListResSchema } from '../../../shared/ipc/schemas'
 import { unwrap } from '../../api/client'
 import { currentReaderHistoryBackend } from './reader-history-backend'
 import { TopicHistoryProjection } from './topic-history-projection'
@@ -25,7 +24,9 @@ import {
   registerTopicFinalizeIntent,
   settleTopicFinalizeIntent
 } from './topic-finalize-intent-registry'
-import { peekTopicFinalizeBoundary } from './topic-finalize-boundary'
+// W11 片 E：权威快照成功刷新后的本地清理派发单点（关联域件经注册口消费）。
+import { runTopicProjectionSweeps } from './topic-projection-sweep'
+import { verifyEchoRow } from './topic-echo-row-verify'
 
 // W7 返工 F8：请求构建件（prepare 族与冻结对象类型，注释随迁）迁至
 // topic-reader-request——本体只留传输/观察/确认与结算判读；此处薄接再导出
@@ -111,11 +112,16 @@ function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot): Clie
       throw new Error('课题历史会话已绑定，禁止重绑')
     }
     state.projection.refresh(snapshot)
+    // W11 片 E：同代重绑的权威刷新同样派发本地清理。
+    runTopicProjectionSweeps(snapshot)
     return state
   }
   if (snapshot.status !== 'active') throw new Error('课题历史会话不可用')
   const projection = new TopicHistoryProjection()
   projection.rebind(snapshot)
+  // W11 片 E：绑定即权威快照刷新——本地清理订阅同同步段派发（旧代死镜像随
+  // 新代空栈/权威缺席一并摘除）。
+  runTopicProjectionSweeps(snapshot)
   // W5：会话首次绑定=旧代意图随会话消亡（main newSession 已清账本，旧代不再可核账）
   clearTopicFinalizeIntents()
   // F5 残留（r4）：绑定安装新代=权威当前代切换观察口——丢弃严格更旧代的作用
@@ -168,6 +174,8 @@ export async function syncSnapshot(): Promise<ClientState> {
   const snapshot = topicHistorySnapshotSchema.parse(await unwrap(api().snapshot({ generation: session.generation })))
   if (snapshot.generation !== session.generation) throw new Error('课题历史代际已变化')
   session.projection.refresh(snapshot)
+  // W11 片 E：权威快照成功刷新的同同步段派发本地清理（缺席判死无迟到窗）。
+  runTopicProjectionSweeps(snapshot)
   return session
 }
 
@@ -194,19 +202,23 @@ export async function observeAndRefresh(session: ClientState, response: SubmitRe
   // 投影重读是响应观察的尽力跟进（失败不反改业务终态——W5r2 审核 R2-P3：
   // 刷新异常不得使已获终态的意图永久残留假在途；刷新失败造成的水位落后由
   // main 侧严格确认水位门兜底，不阻塞本表释放）
-  try {
-    const current = session.projection.snapshot
-    if (
-      response.currentGeneration === session.generation &&
-      current !== null &&
-      response.currentVersion > current.version
-    ) {
-      const snapshot = topicHistorySnapshotSchema.parse(
-        await unwrap(api().snapshot({ generation: session.generation }))
-      )
-      session.projection.refresh(snapshot)
-    }
-  } catch {
+    try {
+      const current = session.projection.snapshot
+      if (
+        response.currentGeneration === session.generation &&
+        current !== null &&
+        response.currentVersion > current.version
+      ) {
+        const snapshot = topicHistorySnapshotSchema.parse(
+          await unwrap(api().snapshot({ generation: session.generation }))
+        )
+        session.projection.refresh(snapshot)
+        // W11 片 E：此处不派发本地清理——同一响应的和解移除镜像在响应返回后才
+        // 登记（dispatch*TextReconcile 的 then 段），先清会误删刚移除单元的合法
+        // 镜像；清理只在显式权威拉取点（bind/syncSnapshot）执行，判死同样以
+        // 权威快照为准。
+      }
+    } catch {
     // 刷新失败——意图释放与业务终态判定不依赖投影重读成功
   }
   // 意图释放：响应携带实际终态且已观察即释放（result_unknown 只出现在取消
@@ -226,24 +238,17 @@ export async function acknowledgeReady(session: ClientState): Promise<boolean> {
 
 /**
  * W5r4（审核）：回显时点的当前权威业务行读取（main 权威行通道）——返回行=null
- * 行不存在（判空/none 不复活）。旧回执仅用于定位 annotationId 与触发回显；
- * 回显内容必须取验证后的当前权威行（正文、锚等全部字段均为当前值）。
+ * 行不存在或读取失败（消费面判空/none 不复活；需要区分读失败的判读面用
+ * topic-echo-row-verify 的三态核实口）。旧回执仅用于定位 annotationId 与触发
+ * 回显；回显内容必须取验证后的当前权威行（正文、锚等全部字段均为当前值）。
  */
 export async function readAuthorityRow(
   paperId: string,
   annotationId: string | null
 ): Promise<Annotation | null> {
   if (annotationId === null) return null
-  try {
-    const res = await window.api.reader.listAnnotations({ paperId })
-    if (!res.ok) return null
-    const parsedRows = annotationListResSchema.safeParse(res.data)
-    if (!parsedRows.success) return null
-    return parsedRows.data.find((row) => row.id === annotationId) ?? null
-  } catch {
-    // 权威行读失败=无法确认行存在——保守判不存在（不复活）
-    return null
-  }
+  const verification = await verifyEchoRow(paperId, annotationId)
+  return verification.kind === 'found' ? verification.row : null
 }
 
 /** create 单元的批注 id（回显行核对键；comment-save 单元无此语义返回 null）。 */
@@ -318,23 +323,20 @@ export async function submitPreparedTopicAnnotationCreate(
   const unit = newer ? snapshot.past.find((candidate) => candidate.unitId === prepared.unitId)
     : response.settledUnit ?? snapshot?.past.find((candidate) => candidate.unitId === prepared.unitId)
   if (newer && unit === undefined) {
-    // W5r1（审核 #2）+W5r3（审核 R3-P1）：定稿边界判读按**当前权威业务行**——
-    // 曾撤销事件集不是当前状态（撤销后重做行仍在）。回显时点读权威行：
-    // 行存在=定稿过期的仍存行（settledUnit 回显）；行不存在=已撤销判空。
-    // 无边界=已撤销实体（W2 语义——判空）。
-    const boundary = peekTopicFinalizeBoundary(prepared.session.generation)
-    if (
-      boundary !== null &&
-      (response.committedVersion ?? 0) <= boundary.sealedVersion
-    ) {
-      // W5r4：回显内容取验证后的当前权威行（正文/锚等全部字段=当前值）——
-      // 旧回执载荷仅用于定位 annotationId 与触发回显
-      const authorityRow = await readAuthorityRow(
-        (response.settledUnit ?? unit)?.scopeId[0] ?? '',
-        annotationIdOfCreateUnit(response.settledUnit ?? unit)
-      )
-      if (authorityRow !== null) return { done: true, annotation: authorityRow }
-    }
+    // W11 片 E（截深≠业务行消失；W5r1 审核 #2/W5r3 R3-P1 的统一判读）：提交回
+    // 执迟到窗内单元可能已不在当前投影——已撤销/定稿清史/容量截深/分支清理/
+    // 边界清除都可能，「历史已不可撤」不等于行不在库。按原代（本分支已在同代
+    // 守卫内）与提交回执冻结的 settledUnit 定位 annotationId，读当前权威行核
+    // 实：行在=仍存行（回显当前值，不拿旧载荷覆盖）；行确定不在=已撤销/已删
+    // （判空不复活，W2 语义保留）；读失败=未确认（不伪造已撤销终态，返回失败
+    // 保草稿/选区）。
+    const settledRef = response.settledUnit
+    const annotationId = annotationIdOfCreateUnit(settledRef)
+    if (annotationId === null) return { done: true, annotation: null }
+    const verification = await verifyEchoRow(settledRef?.scopeId[0] ?? '', annotationId)
+    if (verification.kind === 'found') return { done: true, annotation: verification.row }
+    if (verification.kind === 'unreadable') return failure('unavailable', 'echo-authority-row-unreadable')
+    // 确定缺席或权威行通道缺席（环境未装配）——沿用既有保守判读（判空不复活）
     return { done: true, annotation: null }
   }
   const annotation = createFromUnit(unit)

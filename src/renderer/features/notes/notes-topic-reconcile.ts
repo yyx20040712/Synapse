@@ -16,6 +16,8 @@ import {
   topicHistoryIsolationActive
 } from '../../shared/history/topic-history-client'
 import { peekTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
+import { registerTopicProjectionSweep } from '../../shared/history/topic-projection-sweep'
+import type { TopicHistorySnapshot } from '@shared/history/topic-contract'
 import { readerNoteSaveChangeSchema } from '@shared/history/reader-topic-contract'
 import type {
   TopicHistoryReconcileOutcome,
@@ -142,7 +144,45 @@ export function clearNoteAssociationsBeforeBoundary(boundary: {
   }
 }
 
+/** 只读测试面：当前登记的全部关联 unitId（annotation-comment-reconcile 先例——生产代码不调用）。 */
+export function listNoteAssociationUnitIds(): string[] {
+  const ids: string[] = []
+  for (const list of associationsByPaper.values()) {
+    for (const item of list) ids.push(item.unitId)
+  }
+  return ids
+}
+
 /** 测试隔离锚（生产代码不调用）。 */
 export function resetNoteAssociationsForTests(): void {
   associationsByPaper.clear()
 }
+
+/**
+ * W11 片 E：截深/边界清除后的死镜像清理（annotation-comment-reconcile 同型判
+ * 据——纯本地判读，按调用方传入的当前权威快照）：无 removed 且单元已不在快照
+ * 两侧的条目整条移除；removed 镜像的字符串锚前驱已不在快照两侧→摘 removed
+ * （main 容量裁决同步释放资格），锚=null 或仍快照在案→保留。摘后 removed 空
+ * 且单元缺席的条目随之移除。快照未绑定（off/常规档）零清理。
+ */
+export function pruneDeadNoteAssociationMirrors(snapshot: TopicHistorySnapshot): void {
+  const present = (unitId: string): boolean =>
+    snapshot.past.some((unit) => unit.unitId === unitId) ||
+    snapshot.future.some((unit) => unit.unitId === unitId)
+  for (const [paperIdKey, list] of [...associationsByPaper.entries()]) {
+    const kept = list.filter((item) => {
+      if (item.removed !== undefined) {
+        const anchorId = item.removed.anchor.predecessorUnitId
+        if (anchorId !== null && !present(anchorId)) item.removed = undefined
+      }
+      return item.removed !== undefined || present(item.unitId)
+    })
+    if (kept.length === 0) associationsByPaper.delete(paperIdKey)
+    else associationsByPaper.set(paperIdKey, kept)
+  }
+}
+
+// W11 片 E：显式权威拉取点（bind/syncSnapshot）摘死镜像（注册口=
+// topic-projection-sweep；observe 背景拉取不派发——同 annotation-comment-
+// reconcile 同口径）。
+registerTopicProjectionSweep(pruneDeadNoteAssociationMirrors)
