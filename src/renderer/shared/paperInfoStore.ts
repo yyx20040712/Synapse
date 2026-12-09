@@ -108,3 +108,15 @@ export const usePaperInfoStore = create<PaperInfoStore>()((set, get) => {
     }
   }
 })
+
+/**
+ * [W10-MI] F 事件只读消费口（folders.changed 空载荷→全部已缓存篇可能过期，
+ * 命中缓存集合只表示可能需重读）：就地快照已缓存键数组后逐键 invalidate。
+ * 语义全沿既有 invalidate 单源——已选完成态=逐出+立即重取；在途=置 stale
+ * （落定写穿校验弃旧值）；挂起完成项仅逐出（回访时 miss 新发，不 LRU 命中
+ * 旧值）；未访问篇无条目早退不建条目不抢读。纯投影失效零业务写。
+ */
+export function invalidateCachedPaperInfos(): void {
+  const keys = Array.from(usePaperInfoStore.getState().entries.keys()) // 先快照再迭代（invalidate 会增删条目）
+  for (const key of keys) usePaperInfoStore.getState().invalidate(key)
+}

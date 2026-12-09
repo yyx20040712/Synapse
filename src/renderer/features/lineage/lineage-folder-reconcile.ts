@@ -122,15 +122,30 @@ export const lineageFolderReconcile = createFolderReconcile({
   onFolderRemoved: (folderId) => folderRemovedHook?.(folderId)
 })
 
-/** 事件接线（App 组合根挂载一次）；返回解绑。事件面不可用=无失效源，不抛 */
-export function bindLineageFolderEvents(cb: () => void = () => lineageFolderReconcile.onStructureChanged()): () => void {
+/** 事件接线（App 组合根挂载一次）；返回解绑。事件面不可用=无失效源，不抛。
+ * [W10-MI] 第二参数为可选 F-only 只读消费口：仅 folders.changed 触发（updateMeta
+ * 双播同逻辑事件，不订第二个 lineage.changed）；并入 F 的同一订阅（每事件面仍恰
+ * 一次订阅/一次退订——reader-structure-events.test 钉死的桥形状；首版第二条独立
+ * 订阅两例红，主控修刀并入），到达序=先 cb 后只读口；不传则行为与现状完全一致；
+ * 首开即图页也可消费（接线在组合根挂载一次，不依赖库页 catalog 先挂）。 */
+export function bindLineageFolderEvents(
+  cb: () => void = () => lineageFolderReconcile.onStructureChanged(),
+  onFoldersChangedOnly?: () => void
+): () => void {
   const events = apiEvents as unknown as Record<string, ((cb: () => void) => () => void) | undefined>
   const offs: Array<() => void> = []
   for (const name of ['onFoldersChanged', 'onLineageChanged']) {
     const on = events[name]
     if (typeof on !== 'function') continue
+    const handler: () => void =
+      name === 'onFoldersChanged' && onFoldersChangedOnly !== undefined
+        ? () => {
+            cb()
+            onFoldersChangedOnly()
+          }
+        : cb
     try {
-      const off = on(cb)
+      const off = on(handler)
       if (typeof off === 'function') offs.push(off)
     } catch {
       // 订阅面不可用（preload 未就绪）——无失效源
