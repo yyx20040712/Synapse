@@ -221,11 +221,16 @@ async function deleteNode(win: Page, card: Locator): Promise<void> {
   await expect(card).toHaveCount(0, { timeout: 5_000 })
 }
 
-/** 关掉在场的通知卡（toast 卡=role alert 且 pointer-events-auto；错误行自身也是 role alert） */
+/** 关掉在场的通知卡（toast 卡=role alert 且 pointer-events-auto；错误行自身也是 role alert）。
+ * flake 根治（台账 B5-E06 两现同指纹立案排查）：点击后卡可能立即重建（错误行更新重弹），
+ * 旧版固定 4 轮点击后断言清空——重建竞速下残留第 5 卡恒红。改为收敛循环：逐张点击、
+ * 每轮留关闭动画/重弹稳定期，最多 12 轮（rejectUndo 流程重弹次数有限），终态断言清零。 */
 async function dismissToasts(win: Page): Promise<void> {
   const closeBtn = win.getByRole('button', { name: '关闭通知' })
-  for (let i = 0; i < 4 && (await closeBtn.count()) > 0; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
+    if ((await closeBtn.count()) === 0) break
     await closeBtn.first().click()
+    await win.waitForTimeout(250)
   }
   await expect(closeBtn).toHaveCount(0)
 }
