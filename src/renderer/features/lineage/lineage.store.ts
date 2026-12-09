@@ -60,6 +60,7 @@ import { useLineageViewStore } from './lineage-view.store'
 import { lineageRegistry as registry, type SessionEntry, type StorePatch } from './lineage-session-registry'
 import type { SessionLane } from './lineage-session-lane'
 import { toggleLineagePaperStar } from './lineage-paper-star'
+import { installLineageStarProjection } from './lineage-star-projection'
 import { hasUnsettledWrites } from './recovery-clean-lifecycle'
 import { dropStaleHistory } from './lineage-history-stale'
 import { settledIoPhase } from './lineage-io-phase'
@@ -282,6 +283,11 @@ bindLineageStoreApi(useLineageStore)
 // [回炉 W-B2·D-3] 草稿变更沿→活动会话 idle timer 重排（草稿属活动图；绑定位同上——注册族不静态
 // import store/registry/lane）
 setNoteDraftChangeSink(() => activeEntry().lane.draftChanged())
+// [W10-SG] 图卡/侧板星标投影接收器装配（可卸读端：撤本调用+loader 读合并接缝=SG 整体
+// 退役；与 SL 互不 import）。库发起的结算/批末核实按原 entry/代际准入就地更新节点
+// ——未建图不 ensure、挂起图不双取、H/R/Q/U/editRevision 不动（lineage-star-projection；
+// registry 窄口自本件注入——projection 对 registry 回边仅类型，免运行时模块环）
+installLineageStarProjection(registry)
 // [W8/S2] 全局命令图端口生产适配自本件迁出 lineage-global-history-port（W8 返工
 // r1 拆件申报：F1 核账口在端口件加可见图凭据门——本件 300 行预算不再扩；消费
 // 点 import 路径随迁移更新，端口行为不变）。

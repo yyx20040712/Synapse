@@ -30,6 +30,7 @@
 import type { LineageGraphRes } from '@shared/ipc/schemas'
 import type { LineageSession } from './lineage-session-registry'
 import { admitWriteback, captureStamp, targetOf } from './lineage-writeback-admission'
+import { graphStarWatermark, mergeGraphStarProjection } from './lineage-star-projection'
 import {
   createReconcileTask,
   type InflightRead,
@@ -64,15 +65,20 @@ const MAX_LOAD_ATTEMPTS = 3
 const LOAD_UNSETTLED = '脉络图读取期间数据持续变更，请重试'
 
 export function createSessionLoader(deps: SessionLoaderDeps): SessionLoader {
+  // [W10-SG] 每会话读起步星标水位（单飞槽每会话至多一在途读——末次 issue 即在途读的水位；
+  // 34a 复用在途读不重发 issue，交付沿用发起时水位）
+  const starWmByFolder = new Map<string, number>()
   const storeOf = (entry: LoaderEntry): ReconcileInflightStore => ({
     get: () => entry.inflightGraph,
     set: (read) => {
       entry.inflightGraph = read
     }
   })
-  /** 新读发起：推进 loadSeq 并捕获会话身份（#43 身份键） */
+  /** 新读发起：推进 loadSeq 并捕获会话身份（#43 身份键）＋星标水位（[W10-SG] 读撞
+   *  在途写不能靠身份键单独过关） */
   const issue = (entry: LoaderEntry): { generation: number; loadSeq: number } => {
     entry.data.loadSeq += 1
+    starWmByFolder.set(entry.data.folderId, graphStarWatermark())
     return { generation: entry.data.sessionGeneration, loadSeq: entry.data.loadSeq }
   }
   /** #35/#43 应用判据：身份键准入（会话仍在 ∧ folderId·generation·loadSeq 匹配 ∧ 读捕获
@@ -88,7 +94,9 @@ export function createSessionLoader(deps: SessionLoaderDeps): SessionLoader {
     if (s.queue.length > 0) return false
     if (s.inflight !== null && s.inflight.kind !== 'reconcile') return false
     deps.write(entry, {
-      nodes: graph.nodes,
+      // [W10-SG] 交付合并（身份准入已过=绑定原 entry/代际）：只对碰撞键改写 isStarred，
+      // 其余字段照原读门采用
+      nodes: mergeGraphStarProjection(graph.nodes, starWmByFolder.get(entry.data.folderId) ?? graphStarWatermark(), entry.data.nodes),
       edges: graph.edges,
       paperMetrics: graph.paperMetrics ?? {},
       pubNos: graph.pubNos ?? {},
