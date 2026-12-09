@@ -4,6 +4,7 @@
  */
 import type { Note } from '@shared/models/note'
 import type { ReaderNoteExpectation } from '@shared/ipc/reader-write-expectation.schemas'
+import { publishPaperNoteInvalidation } from '../../shared/paper-note-invalidation'
 import { currentReaderAuthorityEpoch, currentReaderHistoryBackend, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 
@@ -41,6 +42,7 @@ export type NoteEchoSource = 'ordinary' | 'undo' | 'redo'
 
 /** 物理写成功回显是历史端态的唯一更新点；普通写锚定 undo 并清旧 redo。 */
 export function recordNoteAuthorityEcho(note: Note, source: NoteEchoSource = 'ordinary'): void {
+  const previous = serverNoteByPaper.get(note.paperId)?.row ?? null
   serverNoteByPaper.set(note.paperId, { row: note, epoch: currentReaderAuthorityEpoch() })
   const rows = noteHistoryRows.get(note.paperId) ?? { undoExpected: null, redoExpected: null }
   if (source === 'undo') rows.redoExpected = note
@@ -50,6 +52,14 @@ export function recordNoteAuthorityEcho(note: Note, source: NoteEchoSource = 'or
     rows.redoExpected = null
   }
   noteHistoryRows.set(note.paperId, rows)
+  // [W10-N] 已确认写回显→按课题/篇轻量失效（发布单点=本函数；与只读
+  // recordNoteAuthority 严分）。行级差判据：回显行与此前权威记录全等（updatedAt
+  // 与正文不变）=W9 no_change 的同值实读行（notes-topic-write 只读权威行校验）——
+  // 不能由「有 Note」推导实写/新历史，不发失效；行有变化（或首次回显）才发布。
+  // 失效仅促接收侧重读（同值重读至多合并），不改任何结算。
+  if (previous === null || previous.updatedAt !== note.updatedAt || previous.contentMd !== note.contentMd) {
+    publishPaperNoteInvalidation(note.paperId)
+  }
 }
 
 export function noteAuthority(paperId: string): Note | null {

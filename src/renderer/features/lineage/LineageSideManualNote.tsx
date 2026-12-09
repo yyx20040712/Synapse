@@ -9,10 +9,16 @@
  * contentMd 纯文本呈现（md 不渲染只展示）。stale 守卫
  * 同 LineageSideAiNotes（请求序号）。无跳转交互（全文笔记无锚语义——
  * 双击链唯一=片段条目，见 LineageSidePanel 实现注）。
+ *
+ * [W10-N] 已确认写回显（notes-authority 发布单点）按课题/篇轻量失效：订阅先于
+ * 初读关漏沿窗；命中本篇→推进本地读号尾随重读（在飞旧成功与旧错误一律不发布，
+ * 重读保留已存正文不置 loading）；换篇解绑旧键、递增读实例、重开首拉；离场退订
+ * 零迟到 DOM 写。侧板只见已存正文（notes/get 只读事实源），pending 草稿不进本节。
  */
 import { useEffect, useState } from 'react'
 import { api, unwrap } from '../../api/client'
 import { RetryButton } from '../../shared/ui/RetryButton'
+import { subscribePaperNoteInvalidation } from '../../shared/paper-note-invalidation'
 import type { Note } from '@shared/models/note'
 
 type Phase = 'loading' | 'ready' | 'error'
@@ -36,20 +42,33 @@ export function LineageSideManualNote(props: { paperId: string }): JSX.Element {
 
   useEffect(() => {
     let seq = 0
+    // [W10-N] 读体=原取数与 stale 守卫；seq 语义推广：初读 mySeq=0，每次失效
+    // 推进 seq 重读——在飞旧成功/旧错误因 seq 不等一律不发布（原换篇守卫同型）
+    const load = (): void => {
+      const mySeq = seq
+      unwrap(api.notes.get({ paperId }))
+        .then((data) => {
+          if (seq !== mySeq) return
+          setNote(data)
+          setPhase('ready')
+        })
+        .catch((e: unknown) => {
+          if (seq !== mySeq) return
+          setMessage(e instanceof Error ? e.message : String(e))
+          setPhase('error')
+        })
+    }
+    // [W10-N] 订阅先于初读：订阅前已提交的写由初读取到，订阅后的提交由失效
+    // 重读覆盖——漏沿窗闭合。重读不置 loading（已存正文保留至新值抵达）
+    const unsubscribe = subscribePaperNoteInvalidation(paperId, () => {
+      seq += 1
+      load()
+    })
     setPhase('loading')
-    unwrap(api.notes.get({ paperId }))
-      .then((data) => {
-        if (seq !== 0) return
-        setNote(data)
-        setPhase('ready')
-      })
-      .catch((e: unknown) => {
-        if (seq !== 0) return
-        setMessage(e instanceof Error ? e.message : String(e))
-        setPhase('error')
-      })
+    load()
     return () => {
-      seq = 1
+      seq += 1
+      unsubscribe()
     }
   }, [paperId, retryTick])
 
