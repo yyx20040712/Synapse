@@ -194,7 +194,9 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
       </div>
       {rowMenu !== null && (
         <PaperRowMenu
-          paper={rowMenu.paper}
+          /* [W10-SL] 菜单按 id 派生当前行：按下快照在打开期间该键被更新（星标结算
+              命中已加载行）会失真——文案/再点目标须跟随 DB 现值；行已不在=保留快照 */
+          paper={papers.find((p) => p.id === rowMenu.paper.id) ?? rowMenu.paper}
           anchor={rowMenu.anchor}
           onClose={() => setRowMenu(null)}
           onOpen={openPaper}

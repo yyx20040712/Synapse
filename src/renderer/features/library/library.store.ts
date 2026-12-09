@@ -33,6 +33,7 @@
 import { create } from 'zustand'
 import { api, ApiClientError, unwrap } from '../../api/client'
 import { requestOpenPaper } from '../../shared/open-paper-bus'
+import { installLibraryStarProjection, mergeStarProjection, starWatermark } from './library-star-projection'
 import type { LibraryQuery, PaperSummary } from '@shared/models/paper'
 
 export interface LibraryStore {
@@ -96,12 +97,14 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     // 列表型错误契约：失败不抛、保留旧 papers/total，写 error 供内联展示
     load: async () => {
       const seq = ++loadSeq
+      const starWm = starWatermark() // [W10-SL] 读起步星标水位（读撞在途写不能靠 loadSeq 单独过关）
       set({ loading: true, error: null })
       try {
         const { items, total } = await unwrap(api.library.list(get().query))
         // 旧响应晚到：丢弃（loading 由最新请求负责熄灭）
         if (seq !== loadSeq) return
-        set({ papers: items, total, loading: false })
+        // [W10-SL] 交付合并：只对起步后被本窗星标写命中的键改写 isStarred，其余字段照常采用
+        set({ papers: mergeStarProjection(items, starWm, get().papers), total, loading: false })
       } catch (e) {
         if (seq !== loadSeq) return
         set({
@@ -142,4 +145,10 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
       })
     }
   }
+})
+
+// [W10-SL] 星标写→库行投影接收器装配（可卸读端：撤本调用+load 合并=SL 整体退役；
+// 与 SG 互不 import）。patch 只重映射现有行（不在行中的键零操作=不补行）
+installLibraryStarProjection((paperId, starred) => {
+  useLibraryStore.getState().patchPaperStarred(paperId, starred)
 })
