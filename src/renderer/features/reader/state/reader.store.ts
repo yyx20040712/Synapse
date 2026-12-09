@@ -19,6 +19,7 @@ import { createReaderLoad } from './reader-store-load'
 import { clearAllTextHistory, clearTabTextHistory } from './reader-text-history'
 import { laneClearTab } from '../../../shared/tab-write-lane'
 import type { TabClosingState } from './tab-state'
+import { installReaderFragmentProjection } from './reader-fragment-projection'
 
 // [B1 批] TabState/makeLoadingTab 拆驻 tab-state.ts（store 增研究面板字段
 // 前置瘦身）；再导出保持既有 import 面（factories/useActiveTab 等）零迁移
@@ -303,3 +304,7 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
     }
   }
 })
+
+// [W10-F] 已挂载片段失效来源安装：只读订阅比较有监听篇的批注数组变化→按篇失
+// 效（实现驻 reader-fragment-projection——全部写点的单一比较面；无监听篇零比较）
+installReaderFragmentProjection(useReaderStore.subscribe)

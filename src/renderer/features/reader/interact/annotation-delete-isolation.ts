@@ -19,6 +19,7 @@
 import { api, unwrap, ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
+import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import { cancelTopicHistoryRequest } from '../../../shared/history/topic-history-client'
 import { pushUndo } from '../state/annotation-undo'
@@ -162,6 +163,14 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
         markAnnotationDeleted(a.id)
         useReaderStore.getState().removeAnnotation(a.id)
         pushUndo(a.paperId, { kind: 'delete', annotation: deleted })
+      }
+      // [W10-F] 关旧 tab/离场在途删（w10-side-fragments 特殊格红证：删除已提交、
+      // tab 已关、回显无处落→store 数组无变化、投影零发布）：同号结算/裸写成功
+      // 出口按冻结篇补发片段失效（侧板仍读库对齐）。tab 在场且行已出表时投影已
+      // 发布，此处零重复；结果未知（未承认）不发布。
+      const afterEcho = useReaderStore.getState().tabs[a.paperId]
+      if (afterEcho === undefined || afterEcho.annotations.some((x) => x.id === a.id)) {
+        publishPaperFragmentInvalidation(a.paperId)
       }
       // [B4-A R2 §2.5 #2] 操作单元成功提交（delete）=新编辑事件：U=1
       useReaderStore.getState().markTabUnfinalized(a.paperId)

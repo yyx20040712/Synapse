@@ -18,10 +18,17 @@
  * 交互：**双击条目→跳阅读器**（onFragmentDblClick 上抛——B2 后全应用唯一保留
  * 双击链）；单击无操作（防误触——AI 节先例；Enter=键盘等价路径——可及性，
  * 与双击同一上抛单点，Space 不触发+e.repeat 不触发〔长按自动重复不连发〕）。
+ *
+ * [W10-F] reader 批注已承认变化（本窗失效口按课题/篇发布）轻量重读：订阅先于
+ * 初读关漏沿窗；命中本篇→推进本地读号尾随重读（在飞旧成功与旧错误一律不发布，
+ * 重读保留已存条目不置 loading）；换篇解绑旧键、递增读实例、重开首拉；离场退订
+ * 零迟到 DOM 写。listAnnotations 只读事实源，重读零业务记录；键来自失效口，
+ * 数组不跨域交接（发布侧=reader-fragment-projection 只读投影）。
  */
 import { useEffect, useState } from 'react'
 import { api, unwrap } from '../../api/client'
 import { RetryButton } from '../../shared/ui/RetryButton'
+import { subscribePaperFragmentInvalidation } from '../../shared/paper-fragment-invalidation'
 import type { Annotation } from '@shared/models/annotation'
 import { sortByDocumentOrder } from '@shared/annotation-order'
 import { COLOR_SWATCH } from '../reader/anchors/annotation-style'
@@ -65,20 +72,33 @@ export function LineageSideFragments(props: {
 
   useEffect(() => {
     let seq = 0
+    // [W10-F] 读体=原取数与 stale 守卫；seq 语义推广：初读 mySeq=0，每次失效
+    // 推进 seq 重读——在飞旧成功/旧错误因 seq 不等一律不发布（原换篇守卫同型）
+    const load = (): void => {
+      const mySeq = seq
+      unwrap(api.reader.listAnnotations({ paperId }))
+        .then((data) => {
+          if (seq !== mySeq) return
+          setAnnotations(data)
+          setPhase('ready')
+        })
+        .catch((e: unknown) => {
+          if (seq !== mySeq) return
+          setMessage(e instanceof Error ? e.message : String(e))
+          setPhase('error')
+        })
+    }
+    // [W10-F] 订阅先于初读：订阅前已提交的写由初读取到，订阅后的提交由失效
+    // 重读覆盖——漏沿窗闭合。重读不置 loading（已存条目保留至新值抵达）
+    const unsubscribe = subscribePaperFragmentInvalidation(paperId, () => {
+      seq += 1
+      load()
+    })
     setPhase('loading')
-    unwrap(api.reader.listAnnotations({ paperId }))
-      .then((data) => {
-        if (seq !== 0) return
-        setAnnotations(data)
-        setPhase('ready')
-      })
-      .catch((e: unknown) => {
-        if (seq !== 0) return
-        setMessage(e instanceof Error ? e.message : String(e))
-        setPhase('error')
-      })
+    load()
     return () => {
-      seq = 1
+      seq += 1
+      unsubscribe()
     }
   }, [paperId, retryTick])
 

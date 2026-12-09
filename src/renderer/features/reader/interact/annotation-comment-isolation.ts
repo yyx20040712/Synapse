@@ -41,6 +41,7 @@
  *   由本件持有（renderer 不自记栈位），局部重做回传重挂。
  */
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
+import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import {
   currentReaderHistoryBackend,
   currentReaderHistoryWorkspaceId
@@ -198,6 +199,13 @@ function applyCommentEcho(
   comment: string
 ): void {
   useReaderStore.getState().updateAnnotation(saved)
+  // [W10-F] 关旧 tab/离场在途写（w10-side-fragments 特殊格红证：写已提交、tab 已
+  // 关、回显无处落→store 数组无变化、投影零发布）：按冻结篇补发片段失效，侧板
+  // 仍读库对齐（不向新 tab 塞行）。tab 在场且吸收成功时投影已发布，此处零重复。
+  const echoed = useReaderStore.getState().tabs[saved.paperId]?.annotations?.some(
+    (x) => x.id === saved.id && x.updatedAt === saved.updatedAt
+  )
+  if (echoed !== true) publishPaperFragmentInvalidation(saved.paperId)
   const context = args.historyContext
   const coveredUnits = context?.unitIds?.filter((unit) => unit.afterText === comment) ?? []
   if (context?.historyScope !== undefined) {
