@@ -136,15 +136,21 @@ describe('W7a 挂起窗与故障锁', () => {
     })
     seedPaperRow(h, 'p-d')
     seedPaperRow(h, 'p-k')
-    const doomedId = await createViaHistory(h, 1, 'p-d')
-    expect((await undoTop(h, 2, doomedId)).status).toBe('committed')
-    const keepId = await createViaHistory(h, 3, 'p-k', 'c')
+    // 顺序=先 keep 后 doomed 再撤 doomed（W11-L fix-r1 评审修订：正向提交清空
+    // future〔stack.pushForward〕——旧序「撤 doomed→建 keep」在删前已把 doomed
+    // redo 清掉，挂起窗断言对「清史早于 PDF/通知收尾」恒真不敏感）。本序保证
+    // 删除入口处 future 顶=doomed 的 redo，挂起窗内其消失才构成锁定。
+    const keepId = await createViaHistory(h, 1, 'p-k', 'c')
+    const doomedId = await createViaHistory(h, 2, 'p-d')
+    expect((await undoTop(h, 3, doomedId)).status).toBe('committed')
     expect(count(h, 'annotations', ' WHERE paper_id=?', 'p-k')).toBe(1)
+    // 删前前置证：future 顶非空=doomed 的 redo 在场（缺失则本例后段全空转）
+    expect(h.coordinator.getSnapshot(h.generation).future.map((u) => u.unitId)).toEqual([doomedId])
 
     const deleting = h.papers.delete({ paperId: 'p-d' })
     await Promise.resolve()
     await Promise.resolve()
-    // 挂起窗：DB 已删、双播未发、frozen redo 已零写（future 侧已清）
+    // 挂起窗：DB 已删、双播未发、evict 已先行（future 顶 doomed redo 已清）
     expect(count(h, 'papers', ' WHERE id=?', 'p-d')).toBe(0)
     expect(h.foldersChanged).not.toHaveBeenCalled()
     expect(h.lineageChanged).not.toHaveBeenCalled()
@@ -168,14 +174,14 @@ describe('W7a 挂起窗与故障锁', () => {
     expect(count(h, 'annotations', ' WHERE paper_id=?', 'p-d')).toBe(0)
     // 同号已提交重试不重放：原 create 同载荷返原终态，p-k 行数不变
     const retry = await h.coordinator.submit(h.generation, {
-      requestId: 3,
+      requestId: 1,
       unit: {
         unitId: keepId, domain: 'reader', scopeId: ['p-k'], command: 'annotation-create',
         forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-k', input: annInput('c') },
         inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
       }
     })
-    expect(retry).toMatchObject({ status: 'committed', committedVersion: 3 })
+    expect(retry).toMatchObject({ status: 'committed', committedVersion: 1 })
     expect(count(h, 'annotations', ' WHERE paper_id=?', 'p-k')).toBe(1)
     // 其他顶仍可撤
     expect((await undoTop(h, 92, keepId)).status).toBe('committed')

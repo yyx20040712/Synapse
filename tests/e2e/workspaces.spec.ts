@@ -395,3 +395,101 @@ test('[B4 L2 §2.5 #38] 切换前全量 flush 失败（乙图悬浮笔记写失�
   await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
   await app.close()
 })
+
+/**
+ * [W11 片 L fix-r1——课题切换取消面] 有未落库修改时切换确认「取消」：留旧课题
+ * 零副作用（不 reload、不切选中、状态保留），且**取消后零 prepare 触发的写入
+ * 尝试**（写通道调用计数直证——区分「取消早返」与「确认窗在场但取消被忽略→
+ * prepare 重试撞桩→同终态」：终态断言对二者不敏感，计数是判别面）。与上方
+ * 两例同型种子。脏源=写失败残留（悬浮笔记写通道抛错——idle flush 撞桩
+ * saveFailed 持久化，确定性驱动；不用 reader 笔记输入做脏源——1.5s 空闲自动
+ * 立存与页面导航竞速，确认窗是否出现非确定）。确认窗本例 dismiss（取消语义）；
+ * 「接受→成功切换」路径由上方成功链例承载（同一确认窗），本例不再重复。
+ */
+test('[B4 L2 §2.5 #38] 有未落库修改（写失败残留）时切换确认取消：留旧课题零 reload 零切换＋取消后零 prepare 写入尝试', async () => {
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-ws-l2-cancel-'))
+  await bootstrapMigrations(userData)
+  await seedL2Fixture(userData)
+  const app = await launch(userData)
+  const win = await app.firstWindow()
+  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+  const cancelTarget = '回炉课题戊'
+  // 干净目标卡：创建即切→reload 进新课题，再切回默认课题（此后才有可点的异课题卡）
+  await createWorkspaceAndSwitch(win, cancelTarget)
+  await expect(railWsName(win)).toHaveText(cancelTarget.slice(0, 4), { timeout: 20_000 })
+  const messages: string[] = []
+  win.on('dialog', (d) => {
+    messages.push(d.message())
+    void d.dismiss()
+  })
+  await win.getByRole('button', { name: '课题', exact: true }).click()
+  const page = win.locator('.ws-page')
+  await page.locator('.ws-card', { hasText: '默认课题' }).click()
+  await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+  // 确定性脏源：悬浮笔记写通道抛错（系统型失败——写保留可重试，脏态持久不随
+  // 空闲窗消失；写失败例同型注入）；main 侧计数每次写尝试（判别面数据源）
+  await app.evaluate((electronMod) => {
+    const g = globalThis as unknown as { __wsStubCalls?: number }
+    g.__wsStubCalls = 0
+    const ipcMain = (
+      electronMod as unknown as {
+        ipcMain: { removeHandler(channel: string): void; handle(channel: string, handler: () => Promise<never>): void }
+      }
+    ).ipcMain
+    ipcMain.removeHandler('lineage/upsert-floating-note')
+    ipcMain.handle('lineage/upsert-floating-note', async () => {
+      g.__wsStubCalls = (g.__wsStubCalls ?? 0) + 1
+      throw new Error('模拟写库失败（e2e 桩）')
+    })
+  })
+  const stubCalls = (): Promise<number> =>
+    app.evaluate(() => (globalThis as unknown as { __wsStubCalls?: number }).__wsStubCalls ?? 0)
+  // 计数收敛读数：等在途异步链（fire-first 不等回执）落定——两次间隔读数相等
+  // 才返回（不假设增/不增，增减方向留给断言面）
+  const settleCalls = async (): Promise<number> => {
+    for (;;) {
+      await win.waitForTimeout(600)
+      const a = await stubCalls()
+      await win.waitForTimeout(400)
+      const b = await stubCalls()
+      if (b === a) return b
+    }
+  }
+  // 乙图新建悬浮笔记→idle flush 撞桩→错误可见（IO 脏锁定；重挂页先入编辑
+  // 模式＋选工具——新建锚菜单在编辑模式，写败例同序）
+  await win.getByRole('button', { name: '脉络', exact: true }).click()
+  await win.getByTestId('lineage-mode-edit').click()
+  await win.getByTestId('lineage-tool-select').click()
+  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+  await createNote(win, L2_FAILED_NOTE)
+  const errorRow = win.getByTestId('lineage-save-error')
+  await expect(errorRow).toBeVisible({ timeout: 10_000 })
+  const callsAfterDirty = await settleCalls()
+  expect(callsAfterDirty).toBeGreaterThanOrEqual(1)
+  // 发起切换：IO 脏→确认窗→本例 dismiss=取消
+  await setMarker(win)
+  await win.getByRole('button', { name: '课题', exact: true }).click()
+  await expect(page).toBeVisible({ timeout: 10_000 })
+  // 分开观测①：离开脉络页的离场 flush（fire-first 不等回执）是既有正常路径，
+  // 可能携一次写尝试——先等计数收敛并记录基线，与待测动作（取消）分开
+  const callsAfterLeave = await settleCalls()
+  await page.locator('.ws-card', { hasText: cancelTarget }).click()
+  expect(messages.some((m) => m.includes('切换前将先保存全部修改'))).toBe(true)
+  // 留旧课题：未 reload、选中未变
+  await win.waitForTimeout(1_000)
+  expect(await marker(win), '取消后未 reload（留旧课题）').toBe('before')
+  await expect(railWsName(win)).toHaveText('默认课题')
+  await expect(page.locator('.ws-card.on')).toContainText('默认课题')
+  // 分开观测②（判别面）：取消后零 prepare 触发的写入尝试——收敛计数不增。
+  // 若取消被忽略（confirm 结果不被消费），switchTo 进 prepare→lane.save 重试
+  // 撞桩，计数必增而终态断言（未 reload/留旧课题）同绿——本断言专判该缺陷类
+  expect(await settleCalls()).toBe(callsAfterLeave)
+  // 状态保留：乙图会话的未落库笔记在场、错误行与重试钮可见（脏态原样——可重试）
+  await win.getByRole('button', { name: '脉络', exact: true }).click()
+  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+  await expect(win.locator('.tl-note-text')).toHaveText(L2_FAILED_NOTE)
+  await expect(win.getByTestId('lineage-save-error')).toBeVisible()
+  await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
+  await app.close()
+})

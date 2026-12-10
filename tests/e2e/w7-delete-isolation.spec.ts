@@ -6,6 +6,9 @@
  * expectedHistoryVersion}→真实库页删除并确认→观察幸存实字＋folders→lineage
  * 双播顺序→隔离桥新 requestId 发旧 redo→拒绝、DB 行不复活、B 可撤。夹删另验
  * 主题节点与存活邻图。断言一律真实文本＋真实库回读。
+ * [W11 片 L] 第三例=正常 UI 正例（零测试驱动）：撤销走 W11-U 工具栏钮
+ * （reader-toolbar-undo——与键面同一入场槽），删除走库页右键真实入口；断言
+ * 钮态（课题级方向可执行态随 evicted 刷新）＋隔离桥权威快照＋DB 实值三面。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
@@ -139,6 +142,110 @@ test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 
     await win.locator('.rdr-tab', { hasText: TITLE_B }).click()
     await undoToFuture(win, PAPER_B)
     expect(await annotationRowsOf(userData, PAPER_B)).toHaveLength(0)
+  } finally {
+    await app.close()
+  }
+})
+
+/** 隔离桥权威快照读数（past/future 单元数——main 权威，不经 renderer 投影）。 */
+async function readStackCounts(win: Page): Promise<{ past: number; future: number }> {
+  return win.evaluate(async () => {
+    const api = window.apiHistoryIsolation
+    if (api === undefined) throw new Error('隔离桥缺失')
+    const started = await api.start()
+    if (!started.ok) throw new Error(started.error.message)
+    const snapshot = await api.snapshot({ generation: started.data.snapshot.generation })
+    if (!snapshot.ok) throw new Error(snapshot.error.message)
+    return { past: snapshot.data.past.length, future: snapshot.data.future.length }
+  })
+}
+
+test('W7a 篇删正常 UI 正例：工具栏撤销到 future→UI 删→钮态随 evicted 刷新＋幸存项钮撤（零测试驱动）', async () => {
+  guardHistoryCase()
+  const { app, win, userData } = await setupStage(async (u) => {
+    await seedPaperPdf(u, PAPER_A, TITLE_A, `${PDF_KNOWN_TEXT} A`)
+    await seedPaperPdf(u, PAPER_B, TITLE_B, `${PDF_KNOWN_TEXT} B`)
+    // A/B 各有节点，A 另有一条边（usePaperDeleteFlow：edgeCount=0 →静默直删路
+    // 径不出现「删除文献？」保护窗——本例锁定保护路径，与驱动版篇删同一删除
+    // 入口形状）
+    await seedGraph(u, {
+      folders: [
+        { id: FOLDER_A, name: FOLDER_A_NAME },
+        { id: FOLDER_B, name: FOLDER_B_NAME }
+      ],
+      nodes: [
+        { paperId: PAPER_A, title: TITLE_A, year: 2026, folderId: FOLDER_A },
+        { paperId: PAPER_B, title: TITLE_B, year: 2026, folderId: FOLDER_B }
+      ]
+    })
+    // A 的边（保护路径判据=edgeCount>0——主题节点+边与驱动版篇删同型；
+    // 无边→静默直删路径，AI 级联窗直出、无「删除文献？」保护窗）
+    await liveDbScript(u, 'run',
+      "INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, created_at, updated_at, folder_id) VALUES (?, NULL, 'W7 主题节点', NULL, NULL, NULL, 't', 't', ?)",
+      [TOPIC_NODE_ID, FOLDER_A])
+    await liveDbScript(u, 'run',
+      "INSERT INTO lineage_edges (id, from_node, to_node, label, created_at, updated_at) SELECT 'w7-edge-a', n.id, ?, '', 't', 't' FROM lineage_nodes n WHERE n.paper_id = ?",
+      [TOPIC_NODE_ID, PAPER_A])
+  })
+  const undoBtn = win.getByTestId('reader-toolbar-undo')
+  const redoBtn = win.getByTestId('reader-toolbar-redo')
+  try {
+    // 真实正向两笔（B 先建=LIFO 底；A 建后为活动 tab 顶）
+    await highlightOnce(win, TITLE_B)
+    await gotoLibrary(win)
+    await highlightOnce(win, TITLE_A)
+    // 权威两侧就位后再核钮态：past=[B,A] future 空——undo 可点、redo 如实禁用
+    await expect(async () => {
+      expect(await readStackCounts(win)).toEqual({ past: 2, future: 0 })
+    }).toPass({ timeout: 10_000 })
+    await expect(undoBtn).toBeEnabled()
+    await expect(redoBtn).toBeDisabled()
+    // 正常 UI 撤销（W11-U 工具栏钮——与键面同一入场槽，零测试驱动）：A 建层退到 future
+    await undoBtn.click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    await expect(async () => {
+      expect(await readStackCounts(win)).toEqual({ past: 1, future: 1 })
+    }).toPass({ timeout: 10_000 })
+    await expect(redoBtn).toBeEnabled()
+    // UI 删 A（库页右键真实删除入口）
+    await gotoLibrary(win)
+    const rowA = win.locator('.lib-row', { hasText: TITLE_A })
+    await rowA.scrollIntoViewIfNeeded()
+    await rowA.click({ button: 'right' })
+    await win.locator('[data-testid="paper-row-menu"] button', { hasText: '删除文献' }).click()
+    await expect(win.getByText('删除文献？')).toBeVisible({ timeout: 5_000 })
+    await win.getByRole('button', { name: '删除文献', exact: true }).last().click()
+    // 第一窗确认后 AI 域级联门（合计>0 → 第二窗「确认删除 AI 会话资源？」）——
+    // 有则点「确认删除」放行，无则已直删（合计=0 零第二窗）
+    try {
+      await win.getByRole('button', { name: '确认删除', exact: true }).click({ timeout: 5_000 })
+    } catch {
+      // 零 AI 资产：无第二窗
+    }
+    // 幸存 B 实字＋A 消失（列表真实刷新）
+    await expect(win.getByText(TITLE_B)).toBeVisible({ timeout: 10_000 })
+    await expect(win.getByText(TITLE_A)).toHaveCount(0)
+    // 库端态：A 篇行/批注/图节点全灭；幸存 B 节点原样
+    expect(await scalarQuery(userData, 'SELECT COUNT(*) c FROM papers WHERE id = ?', [PAPER_A])).toBe(0)
+    expect(await annotationRowsOf(userData, PAPER_A)).toHaveLength(0)
+    expect(await scalarQuery(userData, 'SELECT COUNT(*) c FROM lineage_nodes WHERE paper_id = ?', [PAPER_A])).toBe(0)
+    expect(await scalarQuery(userData, 'SELECT COUNT(*) c FROM lineage_nodes WHERE paper_id = ?', [PAPER_B])).toBe(1)
+    // 权威相交清除：future 恰清 A-create、幸存 past 不动（相交=只清触及）
+    await expect(async () => {
+      expect(await readStackCounts(win)).toEqual({ past: 1, future: 0 })
+    }).toPass({ timeout: 10_000 })
+    // 幸存项经正常 UI 钮撤：回阅读器切 B tab——redo 钮因 evicted 刷新如实禁用
+    //（future 已清；钮态=课题级方向可执行态投影，非几何残留）
+    await win.getByRole('button', { name: '阅读器', exact: true }).click()
+    await win.locator('.rdr-tab', { hasText: TITLE_B }).click()
+    await expect(redoBtn).toBeDisabled()
+    await expect(undoBtn).toBeEnabled()
+    await undoBtn.click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRowsOf(userData, PAPER_B)).toHaveLength(0)
+    // 终态钮态：past 空=undo 禁用；future=[B-create] 且 B tab 在场=redo 可点
+    await expect(undoBtn).toBeDisabled()
+    await expect(redoBtn).toBeEnabled()
   } finally {
     await app.close()
   }
