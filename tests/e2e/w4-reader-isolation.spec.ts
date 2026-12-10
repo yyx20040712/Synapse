@@ -126,8 +126,13 @@ test('W4 隔离真实失焦保存批注文字后立即画高亮，顺序与文�
     await expect(commentedRect).toHaveCount(1)
     await expect(commentedRect).toHaveAttribute('title', COMMENT_TEXT)
 
-    // B8 撤销钮不接新面（无重复业务 push）
-    await expect(win.getByTitle('撤销')).toBeDisabled({ timeout: 5_000 })
+    // [W11 片 U] 隔离档 reader 撤销/重做钮与 W8 键面同头：钮态=课题级方向可执行
+    // 态——三笔正向在账（version 3）撤销有顶可点、重做无顶禁。旧负锚「B8 撤销钮
+    // 不接新面/无重复业务 push」等价保有：隔离正向零 pushUndo（B8 栈深恒 0 锁在
+    // 单元件 w11-u-toolbar-topic-history）；下方 W2 驱动逆向仍走唯一课题头（版本
+    // 恰进 1）。
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
+    await expect(win.getByTitle('重做')).toBeDisabled()
     const rows = await annotationRows(userData)
     expect(rows).toHaveLength(2)
     expect(rows[0]?.comment).toBe(COMMENT_TEXT)
