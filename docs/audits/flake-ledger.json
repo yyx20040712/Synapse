@@ -373,6 +373,16 @@
       "first_seen": "2026-12-10",
       "resolution": "W11-A 片提交前全量首现（runId lr-20261209T182004）；定向复跑同例绿（3/3 含本例）；退出握手族竞速（Q1 独立轨道未修票相关面）；本批 diff=装配分离零退出路径改动；再 1 现同指纹即立案排查",
       "note": "〔W11-A 片首现登记 2026-12-10〕"
+    },
+    {
+      "spec": "tests/e2e/w8-global-history-isolation.spec.ts",
+      "case": "W8 场景1 图域真实键撤/重做位移（w8:isolation 组启动段）",
+      "count": 1,
+      "fingerprint": "T3-cost: first-window 准入复核失败 measurement-unknown（凭据验活采样失败，组级 globalSetup/controlled-attempt 面）",
+      "status": "filed",
+      "first_seen": "2026-12-10",
+      "resolution": "W11-F 片主控验收全量历史组首现（runId 8e94aebc）；单次复跑同组 11/11 全绿（runId 4c79a335）；非产品断言红——T3 准入复核采样面，本批 diff=保存面/F 片零凭据链改动；再 1 现同指纹即立案排查",
+      "note": "〔W11-F 片验收首现登记 2026-12-10〕"
     }
   ]
 }
