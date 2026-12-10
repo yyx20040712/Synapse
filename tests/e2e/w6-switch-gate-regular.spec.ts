@@ -83,14 +83,17 @@ async function assertRegularNegativeFullChain(win: Page): Promise<void> {
   await expect(folderRow).toHaveAttribute('aria-current', 'true')
   await expect(win.getByText(TITLE), '夹 A 列表新文本在').toBeVisible()
   await expect(win.getByText(TITLE_B), '夹 B 文本被过滤（列表真实刷新）').toHaveCount(0)
-  // 零门文案零「定稿」字样（零门装配负证——finalize 按钮沿 W5 负向不渲染）
+  // 零门文案零「定稿」字样（零门装配负证——主保存钮保持四态原语义：W5 薄钮退役后负锚迁主钮）
   await expect(win.getByText('请先到脉络图定稿课题，再切换')).toHaveCount(0)
   await expect(win.getByText('请先定稿课题，再切换')).toHaveCount(0)
   await expect(win.getByText('定稿进行中，请稍候')).toHaveCount(0)
   // 入口二（选图）：放行——真实换图（F2：挂载已入夹 A 图，picker 显式点夹 B 图；
   // 画布旧新卡片文本可区分）
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await expect(win.getByTestId('lineage-finalize-btn')).toHaveCount(0, { timeout: 5_000 })
+  const graphSave = win.getByTestId('lineage-save-btn')
+  await expect(graphSave).toBeVisible({ timeout: 5_000 })
+  expect(await graphSave.getAttribute('title')).not.toContain('定稿课题')
+  expect(await graphSave.textContent()).not.toContain('定稿课题')
   await expect(win.getByTestId('lineage-finalize-result')).toHaveCount(0)
   const pickerButton = win.getByTestId('lineage-nav-graph')
   await expect(pickerButton, '挂载已按库 scope 入夹 A 图（前提自证）').toContainText(FOLDER_NAME, { timeout: 10_000 })

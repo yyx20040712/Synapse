@@ -31,6 +31,12 @@
  * - 图名=父栏槽位（folders 单源经编排注入，真实图名属保留的数据文案；LineageModeBar 不再承载）。
  * - 写失败告警=LineageWriteErrorAlert，横滚容器的兄弟节点（不占工具控件轨道、不触发 flex-wrap）。
  * - 左右侧栏开关=LineagePaneToggles（受控——页面组合层 use-lineage-pane-controls 同一对象喂开关与宿主）。
+ *
+ * [W11 片 F] 保存钮两档同槽分命令（保存钮两档同命令兑现）：隔离档=主保存钮承载
+ * 全课题定稿（title/sr-only=「定稿课题」＋清双侧说明；W5 薄钮 LineageFinalizeButton
+ * 退役删除——一个清楚标明范围的图命令/结果行），命令=runTopicGlobalFinalize 单飞
+ * （与图页/悬浮笔记框 Ctrl+S 同一状态机）；常规档零变化=saveActiveFolder 原语义。
+ * 结果行=LineageFinalizeResultLine 只读呈现（原 W5b 槽位沿承）。
  */
 import { useLineageStore } from './lineage.store'
 import { LineageEditTools } from './LineageEditTools'
@@ -39,9 +45,12 @@ import { LineageHistoryButtons } from './LineageHistoryButtons'
 import { LineageModeBar, LineageFocusClearButton } from './LineageModeBar'
 import { LineagePaneToggles } from './LineagePaneToggles'
 import { LineageWriteErrorAlert } from './LineageWriteErrorAlert'
-import { LineageFinalizeButton, LineageFinalizeResultLine } from './lineage-finalize-ui'
+import { LineageFinalizeResultLine } from './lineage-finalize-ui'
 import { LineageZoomControls } from './LineageZoomControls'
 import { useLineageCommandState } from './use-lineage-command-state'
+import { runTopicGlobalFinalize } from '../../app/topic-finalize/finalize-coordinator'
+import { useTopicFinalizeView } from '../../app/topic-finalize/result-store'
+import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { useTopicToolbarHistory } from '../../app/topic-history/use-topic-history-toolbar'
 import type { LineagePaneControls } from './use-lineage-pane-controls'
 
@@ -52,6 +61,9 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
   // 条件调用（Rules of Hooks）；档位会话内恒定，按现值单选一路。
   const topic = useTopicToolbarHistory()
   const topicMode = topic.active
+  // [W11 片 F] 保存槽分档：隔离档=全课题定稿单飞（busy 投影同源=定稿结果 store，
+  // 与结果行/原薄钮同一状态机呈现）；常规档=saveActiveFolder 原语义。
+  const finalizeBusy = useTopicFinalizeView().kind === 'busy'
   const store = useLineageStore.getState
   const panes = props.panes
   return (
@@ -61,9 +73,16 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
         <div className="lg-toolbar" data-testid="lineage-toolbar">
           <LineageModeBar />
           <span className="lg-sep" />
-          <LineageSaveButton state={command.saveState} canSave={command.canSave} onSave={() => void store().saveActiveFolder()} />
-          {/* [W5b] 隔离档课题定稿薄按钮（同一保存槽旁；常规构建不渲染） */}
-          <LineageFinalizeButton />
+          {/* [W11 片 F] 隔离档=定稿模式（可用性/文案按全课题定稿面）；常规档=undefined 四态原语义零变 */}
+          <LineageSaveButton
+            state={command.saveState}
+            canSave={command.canSave}
+            finalize={topicMode ? { busy: finalizeBusy, frozen: quitWriteBlocked() } : undefined}
+            onSave={() => {
+              if (topicMode) void runTopicGlobalFinalize()
+              else void store().saveActiveFolder()
+            }}
+          />
           <LineageHistoryButtons
             canUndo={topicMode ? topic.canUndo : command.canUndo}
             canRedo={topicMode ? topic.canRedo : command.canRedo}
@@ -94,8 +113,9 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
       </div>
       {/* 写失败告警=滚动区外的兄弟节点（§3.2：不占工具控件轨道，工具控件行 top/height 不因告警出现而变） */}
       <LineageWriteErrorAlert />
-      {/* [W5b] 课题定稿结果行=同一 .lg-toolbar-shell 槽的独立只读行（主控裁决 1
-          第三案：零 store 三字段写、零 retrySave 复用；常规构建不渲染） */}
+      {/* [W5b→片 F] 课题定稿结果行=同一 .lg-toolbar-shell 槽的独立只读行（主控裁决 1
+          第三案：零 store 三字段写、零 retrySave 复用；定稿命令入口=主保存钮；
+          常规构建不渲染） */}
       <LineageFinalizeResultLine />
     </div>
   )

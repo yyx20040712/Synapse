@@ -125,12 +125,13 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     expect(await readerSave.textContent()).toContain('定稿本篇')
     await expect(readerSave.locator('span.sr-only')).toHaveText('定稿本篇')
 
-    // 去脉络：定稿课题钮（图标钮）可见+说明可发现（清双侧说明）
+    // 去脉络：主保存钮（W11 片 F 隔离档定稿面——W5 薄钮退役）定稿课题文案可见+说明可发现（清双侧说明）
     await win.getByRole('button', { name: '脉络' }).click()
-    const finalizeButton = win.getByTestId('lineage-finalize-btn')
+    const finalizeButton = win.getByTestId('lineage-save-btn')
     await expect(finalizeButton).toBeVisible({ timeout: 10_000 })
     expect(await finalizeButton.textContent()).toContain('定稿课题')
     await expect(finalizeButton.locator('span.sr-only')).toHaveText('定稿课题')
+    await expect(win.getByTestId('lineage-finalize-btn')).toHaveCount(0)
     // 清双侧说明=accessible description（aria-describedby 指向的说明可发现）
     const descId = await finalizeButton.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
@@ -177,12 +178,12 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
       if (hooks === undefined) throw new Error('W5 失败注入钩子缺失（隔离构建应装配）')
       hooks.injectReaderTabFlushFailure('w5-isolation-paper')
     })
-    await win.getByTestId('lineage-finalize-btn').click()
+    await win.getByTestId('lineage-save-btn').click()
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 10_000 })
     const failedSnapshot = await topicSnapshot(win)
     expect(failedSnapshot.past.length + failedSnapshot.future.length).toBeGreaterThan(0)
-    // 显式重试（原「定稿课题」入口）成功；清两侧
-    await win.getByTestId('lineage-finalize-btn').click()
+    // 显式重试（主保存钮同一入口）成功；清两侧
+    await win.getByTestId('lineage-save-btn').click()
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 10_000 })
     const finalSnapshot = await topicSnapshot(win)
     expect(finalSnapshot.past).toHaveLength(0)
@@ -238,7 +239,11 @@ test('W5 常规 reader 档真实窗口：原保存链真实执行、无 W5 文�
     expect(bridge).toBe(true)
     // 去脉络：无定稿课题按钮/结果行
     await win.getByRole('button', { name: '脉络' }).click()
-    await expect(win.getByTestId('lineage-finalize-btn')).toHaveCount(0, { timeout: 5_000 })
+    // 常规档主保存钮保持四态原语义（无定稿课题文案）；结果行不渲染（W5 薄钮已退役——负锚迁主钮）
+    const graphSave = win.getByTestId('lineage-save-btn')
+    await expect(graphSave).toBeVisible({ timeout: 5_000 })
+    expect(await graphSave.getAttribute('title')).not.toContain('定稿课题')
+    expect(await graphSave.textContent()).not.toContain('定稿课题')
     await expect(win.getByTestId('lineage-finalize-result')).toHaveCount(0, { timeout: 5_000 })
   } finally {
     await app.close()
@@ -284,7 +289,11 @@ test('W5 常规 off 档真实窗口：原保存链真实执行、无 W5 文案�
     const bridge = await win.evaluate(() => window.apiHistoryIsolation === undefined)
     expect(bridge).toBe(true)
     await win.getByRole('button', { name: '脉络' }).click()
-    await expect(win.getByTestId('lineage-finalize-btn')).toHaveCount(0, { timeout: 5_000 })
+    // 常规档主保存钮保持四态原语义（无定稿课题文案）；结果行不渲染（W5 薄钮已退役——负锚迁主钮）
+    const graphSave = win.getByTestId('lineage-save-btn')
+    await expect(graphSave).toBeVisible({ timeout: 5_000 })
+    expect(await graphSave.getAttribute('title')).not.toContain('定稿课题')
+    expect(await graphSave.textContent()).not.toContain('定稿课题')
     await expect(win.getByTestId('lineage-finalize-result')).toHaveCount(0, { timeout: 5_000 })
   } finally {
     await app.close()

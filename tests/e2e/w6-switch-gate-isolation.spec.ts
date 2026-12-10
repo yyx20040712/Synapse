@@ -135,7 +135,8 @@ async function annotationRowsPersisted(userData: string): Promise<number> {
 
 async function gotoFinalizeAndClick(win: Page): Promise<void> {
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  const finalizeButton = win.getByTestId('lineage-finalize-btn')
+  // [W11 片 F] 定稿命令入口=图主保存钮（W5 薄钮退役——主保存取代旁路）
+  const finalizeButton = win.getByTestId('lineage-save-btn')
   await expect(finalizeButton).toBeVisible({ timeout: 10_000 })
   await finalizeButton.scrollIntoViewIfNeeded()
   await finalizeButton.click()

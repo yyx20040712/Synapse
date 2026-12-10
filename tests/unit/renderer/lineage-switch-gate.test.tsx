@@ -435,7 +435,7 @@ describe('W6b 内部收口不误拦（验收 #7——F3 隔离档零 toast）', 
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     expect(host?.textContent, '恢复图内容保留（正文锚节点仍渲染）').toContain('恢复正文锚节点')
-    expect(host?.querySelector('[data-testid="lineage-finalize-btn"]'), '定稿入口同页可达（不困于已删对象）').not.toBeNull()
+    expect(host?.querySelector('[data-testid="lineage-save-btn"]'), '定稿入口同页可达（W11 片 F 隔离档主保存钮承载，不困于已删对象）').not.toBeNull()
   })
 
   it('applyRecoverySession 恢复载入（无凭证）：零 toast 零拦截、恢复待令会话落地', () => {

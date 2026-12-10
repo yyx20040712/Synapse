@@ -165,11 +165,14 @@ test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→�
     await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 10_000 })
     await expect(win.getByTestId('lineage-mode-edit')).toHaveCount(0)
     await gotoLineage(win)
-    // 真实队列可保存：副本队列（patch-node）经真实写链落库→槽 release→确认条收口
+    // 真实队列可落库（W11 片 F：隔离档主保存钮=全课题定稿入口——副本队列经定稿
+    // 参与者收口 drain 真实写链落库→槽 release→确认条收口）：定稿完成观察面=
+    // 结果行终态（busy 禁用窗随真实 IPC 链可能短于轮询间隔，不可采样——终态+
+    // DB 实值+确认条收口为真实业务证据，旧「保存后禁用」窗口断言随入口退役）
     await win.getByTestId('lineage-mode-edit').click()
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
     await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
     expect((await liveDbScript(userData, 'get', 'SELECT x FROM lineage_nodes WHERE id = ?', [nodeId])) as { x: number }).toMatchObject({ x: 50 })
     await expect(win.getByTestId('recovery-bar')).toHaveCount(0, { timeout: 15_000 })
     await expect(win.getByTestId('recovery-chips')).toHaveCount(0, { timeout: 10_000 })

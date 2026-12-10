@@ -50,7 +50,7 @@ import {
 } from '../../shared/history/topic-history-client'
 import { settleTopicFinalizeIntent } from '../../shared/history/topic-finalize-intent-registry'
 import { recordTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
-import { clearCommentAssociationsBeforeBoundary } from '../../features/reader/interact/annotation-comment-isolation'
+import { clearTopicAssociationsBeforeBoundary } from './association-boundary'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
 import {
   topicHistoryRequestSchema,
@@ -241,10 +241,10 @@ async function settleCommittedFinalize(
     finalizeRequestId: request.requestId,
     capture: frozenCapture
   }
-  // 成功边界：按首次封口向量清参与者 U、按封口边界清旧 comment 关联（审核
-  // #5：按原代际+封口版本判旧——边界后新关联一律保留）
+  // 成功边界：按首次封口向量清参与者 U、按封口边界清旧 comment/总评关联（审核 #5：
+  // 原代际+封口版本判旧——边界后新关联一律保留；总评侧=W11 片 F 补接遗留，即时生效）
   clearParticipantUnfinalized(frozenCapture)
-  clearCommentAssociationsBeforeBoundary({
+  clearTopicAssociationsBeforeBoundary({
     generation: session.generation,
     sealedVersion: committedVersion
   })

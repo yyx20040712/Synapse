@@ -42,8 +42,9 @@ export function useLineageHistoryShortcuts(): void {
       if (key !== 'z' && key !== 'y' && key !== 's') return
       if (key === 's') {
         e.preventDefault()
-        // [W5b 裁决 4/13] 隔离档图页 Ctrl+S（含悬浮笔记框内）=「定稿课题」按钮
-        // 同命令；不再预先 fireCommit——悬浮笔记草稿由定稿协调器参与者统一收口
+        // [W5b 裁决 4/13→W11 片 F] 隔离档图页 Ctrl+S（含悬浮笔记框内）=图主保
+        // 存钮同命令（主保存取代旁路——同一 runTopicGlobalFinalize 单飞）；
+        // 不再预先 fireCommit——悬浮笔记草稿由定稿协调器参与者统一收口
         //（先冻结捕获、后等终态，不漏草稿不重复提交）。常规构建原语义不变。
         if (topicHistoryIsolationActive()) {
           void runTopicGlobalFinalize()

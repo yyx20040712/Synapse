@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 /**
- * W5b 入口范围路由：隔离档「定稿课题」按钮/图页 Ctrl+S（含悬浮笔记框内）同达
- * 课题全局定稿单飞（恰一次 finalize IPC；不预先 fireCommit——草稿由协调器统一
- * 收口）；reader「定稿本篇」可见实字仅在隔离档出现、命令仍为本篇 finalizeTab；
- * 常规 reader/off 两域无 W5 文案、图 Ctrl+S 保留原 fireCommit+saveActiveFolder
- * 语义、结果行不渲染。
+ * W11 片 F 入口范围路由：隔离档图**主保存钮**（LineageSaveButton 槽位）取代
+ * W5 薄钮旁路——title/sr-only/清双侧说明明示「定稿课题」全课题范围、无 IO 也
+ * 可显式定稿（不依赖图 ready/Q/U、不以两侧空禁用）、busy/quit 冻结禁用、点击
+ * 恰一次 finalize IPC 且零 saveActiveFolder 落库；图页 Ctrl+S（含悬浮笔记框内）
+ * 与主钮同一单飞。reader「定稿本篇」可见实字仅在隔离档出现、命令仍为本篇
+ * finalizeTab；常规 reader/off 两域无 W5 文案、图主钮保持四态原语义、图 Ctrl+S
+ * 保留原 fireCommit+saveActiveFolder 语义、结果行不渲染、W5 薄钮退役不渲染。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -32,14 +34,18 @@ import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setRe
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import { resetTopicFinalizeCoordinatorForTests } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
-import { resetTopicFinalizeViewForTests, getTopicFinalizeView } from '../../../src/renderer/app/topic-finalize/result-store'
-import { LineageFinalizeButton, LineageFinalizeResultLine } from '../../../src/renderer/features/lineage/lineage-finalize-ui'
+import { resetTopicFinalizeViewForTests, getTopicFinalizeView, setTopicFinalizeView } from '../../../src/renderer/app/topic-finalize/result-store'
+import { LineageFinalizeResultLine } from '../../../src/renderer/features/lineage/lineage-finalize-ui'
+import { LineageToolbar } from '../../../src/renderer/features/lineage/LineageToolbar'
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import type { LineagePaneControls } from '../../../src/renderer/features/lineage/use-lineage-pane-controls'
 import { ReaderToolbarCommands } from '../../../src/renderer/features/reader/view/ReaderToolbarCommands'
 import { useLineageHistoryShortcuts } from '../../../src/renderer/features/lineage/use-lineage-history-shortcuts'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { makeTab } from '../../utils/factories'
+import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 
 const generation = 'w5-toolbar:1'
 let submitted: unknown[] = []
@@ -74,8 +80,23 @@ function installBridge(): void {
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 
+/** 工具栏注入面（lineage-toolbar-session 同形状——本件不测开关行为） */
+const PANES: LineagePaneControls = {
+  navCollapsed: false,
+  toggleNav: () => undefined,
+  sidebar: {
+    width: 252,
+    collapsed: false,
+    onResizeStart: () => undefined,
+    onResizeKey: () => undefined,
+    collapse: () => undefined,
+    expand: () => undefined
+  }
+}
+
 beforeEach(() => {
   mocks.fireCommit.mockClear()
+  mocks.patchNode.mockClear()
   submitted = []
   resetTabLanes()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
@@ -105,6 +126,7 @@ afterEach(async () => {
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   resetTopicFinalizeViewForTests()
+  setQuitClosing(false)
   delete window.apiHistoryIsolation
 })
 
@@ -114,29 +136,82 @@ async function render(ui: React.ReactElement): Promise<void> {
   })
 }
 
+/** 无 IO 无脏工作态（saved 且图未 ready——常规档必禁用；隔离档仍可显式定稿） */
+function setIdleCleanNotReady(): void {
+  act(() => {
+    useLineageStore.setState({
+      status: 'loading', saveStatus: 'clean', lastWriteError: null,
+      queue: [], inflight: null, unfinalized: false, undoStack: [], redoStack: [], nodes: []
+    })
+  })
+}
+
+async function mountToolbar(): Promise<void> {
+  await render(<LineageToolbar graphName="主图" panes={PANES} />)
+}
+
+function saveButton(): HTMLButtonElement {
+  const el = host!.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')
+  if (el === null) throw new Error('主保存钮未渲染')
+  return el
+}
+
 function ShortcutHost(): JSX.Element {
   useLineageHistoryShortcuts()
   return <div />
 }
 
-describe('W5b 隔离档入口', () => {
-  it('「定稿课题」按钮以图标+sr-only 承载文字与说明；点击恰一次 finalize IPC；busy 期禁用', async () => {
-    await render(<LineageFinalizeButton />)
-    const button = host!.querySelector('[data-testid="lineage-finalize-btn"]')
-    expect(button).not.toBeNull()
-    expect(button!.textContent).toContain('定稿课题')
-    // 用户裁决 2026-12-01：定稿入口只留图形——文字仅 sr-only，无可见实字 span
-    expect(button!.querySelector('span.sr-only')?.textContent).toBe('定稿课题')
-    const descId = button!.getAttribute('aria-describedby')
+describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W5 薄钮旁路）', () => {
+  it('主钮 title/sr-only=定稿课题＋清双侧说明可发现；W5 薄钮退役零在场；saved 且图未 ready 仍可点', async () => {
+    setIdleCleanNotReady()
+    await mountToolbar()
+    const button = saveButton()
+    expect(button.getAttribute('title')).toBe('定稿课题')
+    expect(button.textContent).toContain('定稿课题')
+    expect(button.querySelector('span.sr-only')?.textContent).toBe('定稿课题')
+    // 范围明示（一个清楚标明范围的图命令/结果行）：清双侧说明=accessible description
+    const descId = button.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
     expect(document.getElementById(descId!)?.textContent).toContain('清空本课题的全局撤销和重做')
+    // 无 IO 仍可显式定稿：saved 且 !canSave 不禁用（不依赖图 ready/Q/U/tab）
+    expect(button.disabled, 'saved 且图未 ready 不禁用（显式全局清两侧）').toBe(false)
+    // W5 薄钮退役（本片使命——既有存在锁迁主钮后的负锚）
+    expect(host!.querySelector('[data-testid="lineage-finalize-btn"]')).toBeNull()
+  })
+
+  it('busy（定稿单飞在途投影）禁用；quit 冻结禁用；解除后恢复可点', async () => {
+    setIdleCleanNotReady()
+    await mountToolbar()
+    expect(saveButton().disabled).toBe(false)
+    act(() => {
+      setTopicFinalizeView({ kind: 'busy' })
+    })
+    expect(saveButton().disabled, '定稿 flight 在途禁用').toBe(true)
+    act(() => {
+      setTopicFinalizeView({ kind: 'idle' })
+    })
+    expect(saveButton().disabled).toBe(false)
+    act(() => {
+      setQuitClosing(true)
+    })
+    expect(saveButton().disabled, 'quit 冻结禁用（退出收口门）').toBe(true)
+    act(() => {
+      setQuitClosing(false)
+    })
+    expect(saveButton().disabled).toBe(false)
+  })
+
+  it('点击主钮=恰一次 finalize IPC 且零 saveActiveFolder 落库；结果行呈现成功', async () => {
+    setIdleCleanNotReady()
+    await mountToolbar()
     await act(async () => {
-      button!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      saveButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
       await vi.waitFor(() => expect(getTopicFinalizeView().kind === 'busy' ? null : getTopicFinalizeView()).not.toBeNull(), { timeout: 3000, interval: 10 })
     })
-    // 结果行呈现成功文案
+    expect(submitted).toHaveLength(1)
+    expect(mocks.patchNode, '零 saveActiveFolder 落库（分档旁路退役）').not.toHaveBeenCalled()
     await render(<LineageFinalizeResultLine />)
     const line = host!.querySelector('[data-testid="lineage-finalize-result"]')
     expect(line).not.toBeNull()
@@ -183,14 +258,12 @@ describe('W5b 隔离档入口', () => {
   })
 })
 
-describe('W5b 常规构建负向（backend off=隔离门关闭）', () => {
+describe('W11 片 F 常规构建负向（backend off=隔离门关闭）', () => {
   beforeEach(() => {
     configureReaderHistoryBackend('off')
   })
 
-  it('定稿钮/结果行不渲染；reader 保存钮无 W5 文案（四态 title 不变）', async () => {
-    await render(<LineageFinalizeButton />)
-    expect(host!.querySelector('[data-testid="lineage-finalize-btn"]')).toBeNull()
+  it('W5 薄钮退役零在场；图主钮无定稿文案（四态 title 不变）；结果行不渲染', async () => {
     await render(<LineageFinalizeResultLine />)
     expect(host!.querySelector('[data-testid="lineage-finalize-result"]')).toBeNull()
     useReaderStore.setState({
