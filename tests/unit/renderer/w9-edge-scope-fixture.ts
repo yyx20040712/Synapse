@@ -21,6 +21,10 @@ export const api = makeApiStub({
     patchNode: vi.fn(),
     upsertEdge: vi.fn(async () => ({ ok: true as const, data: { id: 'x', fromNode: 'x', toNode: 'x', label: '', dashed: false, color: '#c07a2a', createdAt: '', updatedAt: '' } })),
     removeEdge: vi.fn(async () => ({ ok: true as const, data: { deleted: 1 } })),
+    // [W11-G 回炉 B5] 旧节点删除 IPC 桩追加（缺行真实路径定向——真实 IPC 无条件
+    // {ok:true} 且不回传 changes：src/main/ipc/lineage.ts removeNode 同 removeEdge
+    // 形；repo 删零行仅 changes=0 无错误。桩镜像无条件 ok 面）
+    removeNode: vi.fn(async () => ({ ok: true as const, data: { ok: true } })),
     // [W9⑥] 悬浮笔记 B8 落库口（恢复重放等常规链的 DB 真写——stub 落 repos）
     upsertFloatingNote: vi.fn(async (input: { id?: string; folderId: string; x: number; y: number; content: string }) => {
       await Promise.resolve()

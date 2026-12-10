@@ -169,3 +169,18 @@ it('W8 键盘 undo/redo：DB 与 UI 同步、via 恢复/复清、同图定位实
   expect(dbEdge('e-dir')!.via).toBeUndefined()
   expect(frameSlots()).toEqual(['n-c:0', 'n-a:1', 'n-b:2'])
 })
+
+it('[W11-G 回炉 B2] R4 分支清理：undo 后同族新正向清 future、redo 无顶不可执行', async () => {
+  expect(reorder('drag-r4a', ['n-c', 'n-a', 'n-b'], 'n-c')).toBe(true)
+  await save()
+  expect(await runKeyboard('undo')).toBe(true)
+  expect(snap().future).toHaveLength(1) // undo 后 redo 分支在场（future=冻结原槽位）
+  expect(frameSlots()).toEqual(['n-a:0', 'n-b:1', 'n-c:2'])
+  // 同族新正向（第二落位）：新正向清 redo（R4——非「连续两落位分别撤」的既有 :102-117 面）
+  expect(reorder('drag-r4b', ['n-b', 'n-a', 'n-c'], 'n-b')).toBe(true)
+  await save()
+  expect(forwardSubmits().at(-1)).toMatchObject({ command: 'slot-reroute' })
+  expect(snap().future).toHaveLength(0) // 分支清理：future 清空
+  expect(await runKeyboard('redo')).toBe(false) // redo 无顶不可执行
+  expect(dbSlots()).toEqual([['n-a', 1], ['n-b', 0], ['n-c', 2]]) // 库行=新正向端态（未被 redo 复写）
+})

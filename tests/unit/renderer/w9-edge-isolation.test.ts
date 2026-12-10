@@ -10,11 +10,20 @@
  * 4) W8 键盘双向（边顶 undo/redo 经全局命令＋图端口）：DB 与 UI 同步、删除端态
  *    后边缺席不选替代物；
  * 5) 改标签与独立删边往返：正向→undo 恢复；冻结行随手势捕获（同值 no_change）。
+ * [W11-G] 6) 换端（reconnect）隔离：store 手势（use-edge-edit reconnect 拖拽同径
+ *    终点）→恰一条 edge-reconnect＋B8 零入项＋SQLite 双锚/via/label 端态；W8 键
+ *    盘双向恢复被抓端旧锚与原 via；undo 后新正向清 redo（R4）。
+ * [W11-G] 7) via 设/清双方向（既有例只测 forward）：设→undo 恢复拐点→redo 复写；
+ *    显式 null 清除→undo 恢复→redo 复清。
+ * [W11-G 回炉 B5] 8) 缺行真实路径（隔离档）：removeEdge 缺行走旧 IPC 无条件 ok、
+ *    changes=0 零半写、B8 本地项语义如实锁定（行为锁定——在案设计决策 W9④/
+ *    ADR-0034；获准与否归 P 片裁决面）。
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   api, setupEdgeScope, teardownEdgeScope, dbEdge, dbNoteRows, snap, requestIds, storeEdges,
-  undoStackDepth, holdMain, releaseMain, failSubmitPreMain, forwardSubmits, reverseSubmits, runKeyboard, show
+  undoStackDepth, holdMain, releaseMain, failSubmitPreMain, forwardSubmits, reverseSubmits, runKeyboard, show,
+  seedFramePaper, seedFrameNode, seedViaEdge, bypassSql
 } from './w9-edge-scope-fixture'
 import { ApiClientError } from '../../../src/renderer/api/client'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -153,6 +162,76 @@ it('传输失败未抵 main：保留意图同号核账重试恰一次成功', as
   expect(dbEdge(retry.ok ? retry.id : '')).toBeNull()
 })
 
+it('[W11-G] 换端（reconnect）隔离：store 手势→恰一条 edge-reconnect＋B8 零入项；键盘双向恢复双锚与 via；新正向清 redo', async () => {
+  seedFramePaper('pc')
+  seedFrameNode('n-c', 'pc', 'C 图卡', 2)
+  seedViaEdge('e-r', 'n-a', 'n-b', [{ x: 5, y: 5 }]) // 换端被清的原 via（undo 恢复面）
+  show()
+  expect(dbEdge('e-r')).toMatchObject({ fromNode: 'n-a', toNode: 'n-b' })
+  const before = dbEdge('e-r')!
+  const r = useLineageStore.getState().reconnectEdge('e-r', { end: 'to', from: 'n-a', to: 'n-c', anchor: { side: 'top', slot: 1 } })
+  expect(r).toMatchObject({ ok: true })
+  expect(undoStackDepth()).toBe(0) // B8 pushHistory 被替代
+  expect(useLineageStore.getState().queue).toHaveLength(0) // 常规写队列零入项（不 B8 兜底）
+  await save()
+  expect(forwardSubmits()).toHaveLength(1)
+  expect(forwardSubmits()[0]).toMatchObject({ command: 'edge-reconnect', originInstance: String(useLineageStore.getState().sessionGeneration) })
+  const after = dbEdge('e-r')!
+  expect(after).toMatchObject({ fromNode: 'n-a', toNode: 'n-c', toAnchor: { side: 'top', slot: 1 } }) // 被抓端新锚
+  expect(after.fromAnchor ?? null).toEqual(before.fromAnchor ?? null) // 固定端从实际行保持（未钉定=null 归一）
+  expect(after.via).toBeUndefined() // 换端清 via（重算自动路径）
+  expect(after.label).toBe('边e-r') // label 从实际行保持
+  expect(storeEdges().find((e) => e.id === 'e-r')).toMatchObject({ toNode: 'n-c' }) // 回显=服务器行
+  expect(snap()).toMatchObject({ version: 1, past: [{ command: 'edge-reconnect' }] })
+  // W8 键盘双向：undo 恢复被抓端旧锚与原 via；redo 复换端复清
+  expect(await runKeyboard('undo')).toBe(true)
+  const undone = dbEdge('e-r')!
+  expect(undone).toMatchObject({ toNode: 'n-b' }) // 端点恢复
+  expect(undone.toAnchor ?? null).toEqual(before.toAnchor ?? null) // 冻结旧端锚精确恢复（未钉定=null 归一）
+  expect(undone.via).toEqual([{ x: 5, y: 5 }]) // 原 via 恢复
+  expect(storeEdges().find((e) => e.id === 'e-r')).toMatchObject({ toNode: 'n-b' }) // UI 同步
+  expect(await runKeyboard('redo')).toBe(true)
+  expect(dbEdge('e-r')).toMatchObject({ toNode: 'n-c', toAnchor: { side: 'top', slot: 1 } })
+  expect(dbEdge('e-r')!.via).toBeUndefined()
+  expect(reverseSubmits().map((r2) => r2.direction)).toEqual(['undo', 'redo'])
+  expect(undoStackDepth()).toBe(0)
+  // R4 分支清理：undo 后 future 在场 → 新正向（改标签）清 redo，redo 无顶不可执行
+  expect(await runKeyboard('undo')).toBe(true)
+  expect(snap().future).toHaveLength(1)
+  useLineageStore.getState().editManualEdgeLabel('e-r', '换端后新名')
+  await save()
+  expect(snap().future).toHaveLength(0) // 新正向清 redo（分支清理）
+  expect(forwardSubmits().at(-1)).toMatchObject({ command: 'edge-label' })
+  expect(await runKeyboard('redo')).toBe(false) // redo 无顶
+  expect(dbEdge('e-r')).toMatchObject({ label: '换端后新名', toNode: 'n-b' }) // 库行=新正向端态（未被 redo 复写）
+})
+
+it('[W11-G] via 设/清双方向（W8 键盘）：设→undo 恢复拐点→redo 复写；显式 null 清→undo 恢复→redo 复清', async () => {
+  seedViaEdge('e-v', 'n-a', 'n-b', [{ x: 3, y: 3 }])
+  show()
+  // 设 via：空→新拐点
+  useLineageStore.getState().setEdgeVia('e-v', [{ x: 9, y: 9 }])
+  await save()
+  expect(forwardSubmits().at(-1)).toMatchObject({ command: 'edge-via' })
+  expect(dbEdge('e-v')!.via).toEqual([{ x: 9, y: 9 }])
+  expect(await runKeyboard('undo')).toBe(true)
+  expect(dbEdge('e-v')!.via).toEqual([{ x: 3, y: 3 }]) // undo 恢复冻结原拐点
+  expect(storeEdges().find((e) => e.id === 'e-v')!.via).toEqual([{ x: 3, y: 3 }]) // UI 同步
+  expect(await runKeyboard('redo')).toBe(true)
+  expect(dbEdge('e-v')!.via).toEqual([{ x: 9, y: 9 }])
+  // 清 via：显式 null=清除回自动（既有例只测 forward——本例补双方向）
+  useLineageStore.getState().setEdgeVia('e-v', null)
+  await save()
+  expect(forwardSubmits().at(-1)).toMatchObject({ command: 'edge-via' })
+  expect(dbEdge('e-v')!.via).toBeUndefined()
+  expect(await runKeyboard('undo')).toBe(true)
+  expect(dbEdge('e-v')!.via).toEqual([{ x: 9, y: 9 }]) // undo 恢复清除前拐点
+  expect(await runKeyboard('redo')).toBe(true)
+  expect(dbEdge('e-v')!.via).toBeUndefined() // redo 复清
+  expect(reverseSubmits().map((r2) => r2.direction)).toEqual(['undo', 'redo', 'undo', 'redo'])
+  expect(undoStackDepth()).toBe(0) // B8 全程零入项
+})
+
 it('B2 扩面：drain ok 但前序 CONFLICT 丢弃（conflictTouched/needsReload）未和解零提交（edge-draw）', async () => {
   // 前序 B8 写（无语境笔记动作=既有暂存链）在执行体 drain 内被 CONFLICT 拒绝丢弃
   // →drain 返回 ok:true+conflictTouched:true，needsReload 置位——排空不放行
@@ -168,4 +247,29 @@ it('B2 扩面：drain ok 但前序 CONFLICT 丢弃（conflictTouched/needsReload
   expect(useLineageStore.getState().lastWriteError).not.toBeNull() // 明确拒绝面（不吞不静默重试）
   expect(dbEdge(drawn.ok ? drawn.id : '')).toBeNull() // 边行零写
   expect(dbNoteRows().some((n) => n.content === '冲突牺牲品')).toBe(false) // 牺牲品零 B8 落库（CONFLICT 拒绝未成行）
+})
+
+it('[W11-G 回炉 B5] 缺行真实路径（隔离档）：removeEdge 缺行走旧 IPC 无条件 ok、changes=0 零半写、B8 本地项语义如实', async () => {
+  const drawn = useLineageStore.getState().drawEdge('n-a', 'n-b', DRAW[0])
+  await save()
+  const edgeId = drawn.ok ? drawn.id : ''
+  expect(dbEdge(edgeId)).not.toBeNull()
+  const versionBefore = snap().version // 基线：先导 drawEdge 本身是隔离档 W1 单元
+  const submitsBefore = forwardSubmits().length
+  // 测试侧 SQL 直删制造缺行（非运行时写点）；show() 重植后 store 边同步缺席
+  bypassSql('DELETE FROM lineage_edges WHERE id = ?', [edgeId])
+  show()
+  expect(storeEdges().some((e) => e.id === edgeId)).toBe(false)
+  ;(api.lineage.removeEdge as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({ ok: true as const, data: { deleted: 0 } })) // 真实 IPC 无条件 ok 且缺行 changes=0（src/main/ipc/lineage.ts removeEdge 不回传 changes；src/main/db/repos/lineage.repo.ts 删零行仅 changes=0）
+  useLineageStore.getState().removeEdge(edgeId) // e=undefined→缺行沿既有 B8 路径（lineage-edit-commands:313-314 注释明文＋ADR-0034 决策 14）
+  expect(undoStackDepth()).toBe(0) // B8 本地项语义如实：缺行删除=语义 no-op 不入栈（lineage-session-ops:114「零变化=不入栈不清 redo」——watchEdge before/after 双缺席剔除）
+  expect(useLineageStore.getState().queue).toHaveLength(1) // 旧写队列照排 remove-edge（写动作仍派旧 IPC）
+  expect(snap().version).toBe(versionBefore) // topic 层零接触（零新 W1 单元——缺行删除不另起单元）
+  expect(forwardSubmits()).toHaveLength(submitsBefore)
+  await save() // 旧 IPC 无条件 ok:true→队列排空零错误面（不吞不报错——缺行删除静默 ok 为在案行为）
+  expect((api.lineage.removeEdge as ReturnType<typeof vi.fn>).mock.calls.at(-1)).toEqual([{ id: edgeId }]) // 旧 IPC 真实走到
+  expect(useLineageStore.getState().saveStatus).toBe('clean')
+  expect(dbEdge(edgeId)).toBeNull() // changes=0：零半写（零复活零造行——行仍缺席）
+  expect(storeEdges().some((e) => e.id === edgeId)).toBe(false)
+  expect(undoStackDepth()).toBe(0) // flush 不产生本地项（如实：缺行删除无可撤本地项——非「已持久化可撤」假象）
 })

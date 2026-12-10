@@ -44,8 +44,50 @@ vi.mock('../../../src/renderer/features/lineage/lineage-note-draft', async (impo
 export const noteCommitCount = (): number => noteCounter.commit
 
 import { makeApiStub } from '../../utils/api-client-mock'
+import { createLineageHistoryUnitService } from '../../../src/main/services/lineage/lineage-history-unit.service'
+import { toAppError, type AppError } from '../../../src/shared/app-error'
+import type { LineageHistoryUnitReq, LineageHistoryUnitRes } from '../../../src/shared/ipc/lineage-history.schemas'
+/** [W11-G 回炉 B2] B8 undo/redo 逆写面（main history-unit 真 service——setupW8Keys 装配）。 */
+const historyUnitSvc: { current: ReturnType<typeof createLineageHistoryUnitService> | null } = { current: null }
 makeApiStub({
-  lineage: { graph: vi.fn(), patchNode: vi.fn(async () => ({ ok: true as const, data: { id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: 'folder-a', x: 0, y: 0, createdAt: '', updatedAt: '' } })) }
+  lineage: {
+    graph: vi.fn(),
+    patchNode: vi.fn(async () => ({ ok: true as const, data: { id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: 'folder-a', x: 0, y: 0, createdAt: '', updatedAt: '' } })),
+    // [W11-G 回炉 B2] upsertEdge 真写桩追加（B8 画边 flush 落库——B8 undo/redo
+    // 逆写面经 main history-unit 需真实行在场，canned 返回会 missing 拒绝；追加
+    // 面：既有消费零 upsertEdge 调用，行数账=w11-g-lineage-reader-off flush 面）。
+    // 载荷映射=IPC 同构（from/to→fromNode/toNode、锚 wire 字符串反序列化——
+    // src/main/ipc/lineage.ts:31-41 同形）
+    upsertEdge: vi.fn(async (req: { id?: string; from: string; to: string; label?: string; dashed?: boolean; color?: string; via?: Array<{ x: number; y: number }> | null; fromAnchor?: unknown; toAnchor?: unknown }) => {
+      await Promise.resolve()
+      const row = repos.lineage.upsertEdge({
+        id: req.id,
+        fromNode: req.from,
+        toNode: req.to,
+        label: req.label ?? '',
+        dashed: req.dashed === true,
+        color: req.color,
+        via: Array.isArray(req.via) ? req.via : null,
+        // 锚 wire 形=对象（lineageUpsertEdgeReqSchema 沿 lineageEdgeUpsertSchema——
+        // 非字符串；直传 repo，null=未钉定）
+        fromAnchor: (req.fromAnchor ?? null) as never,
+        toAnchor: (req.toAnchor ?? null) as never
+      })
+      return { ok: true as const, data: row }
+    }),
+    // [W11-G 回炉 B2] historyUnit 真链（Req→真 service→Res/Error；错误折叠=ipc/register
+    // 同一 toAppError——lineage-history-stale-fixture wireRealChain 同构；域守卫/指纹/
+    // 恢复时戳全在真 service，本桩只承载传输）
+    historyUnit: vi.fn(async (req: LineageHistoryUnitReq): Promise<{ ok: true; data: LineageHistoryUnitRes } | { ok: false; error: AppError }> => {
+      const svc = historyUnitSvc.current
+      if (svc === null) return { ok: false as const, error: toAppError(new Error('history-unit service 未装配')) }
+      try {
+        return { ok: true as const, data: svc.unit(req) }
+      } catch (e) {
+        return { ok: false as const, error: toAppError(e) }
+      }
+    })
+  }
 })
 import { openDatabase, type SqliteDb } from '../../../src/main/db/connection'
 import { migrate } from '../../../src/main/db/migrate'
@@ -118,6 +160,15 @@ export async function setupW8Keys(): Promise<void> {
     withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
   })
   generation = coordinator.newSession('default').sessionGeneration
+  historyUnitSvc.current = createLineageHistoryUnitService({
+    historyRepo: repos.lineageHistory,
+    meta: repos.lineage,
+    listGraph: () => repos.lineage.listGraph(),
+    folderExists: (id) => repos.folders.findById(id) !== null,
+    paperExists: (id) => repos.papers.findById(id) !== null,
+    paperFolderIdOf: (id) => repos.papers.folderIdOf(id),
+    withTransaction: repos.withTransaction
+  })
   window.apiHistoryIsolation = {
     start: async () => {
       startCalls += 1
@@ -149,6 +200,7 @@ export function teardownW8Keys(): void {
   unregisterKeymap('reader-shortcuts')
   resetLineageSessionsForTests()
   lineagePageUnmounted()
+  historyUnitSvc.current = null
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
@@ -190,6 +242,12 @@ export async function forwardMove(folderId: string, x: number, y: number): Promi
   show(folderId)
   useLineageStore.getState().moveNode('n-a', x, y)
   await useLineageStore.getState().save()
+}
+
+/** [W11-G 回炉 B2] 第二卡种子追加（R7 画边 B8 flush 的 FK 端点面——lineage_edges
+ *  to_node FK 需 n-b 行在场；既有消费零调用，show() 投影仍恒单卡 n-a 零扰动）。 */
+export function seedSecondNode(): void {
+  repos.lineage.upsertNode({ id: 'n-b', paperId: 'q', title: 'B 图卡', year: 2026, month: 1, slot: 1, folderId: FOLDER_A, x: 3, y: 4 })
 }
 
 /** 隔离档 reader 页操练前置：seed reader tab 并正向建一篇注（课题顶=annotation-create）。 */

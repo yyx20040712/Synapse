@@ -183,3 +183,38 @@ it('B2 冲突待重读经链尾和解 applied 后放行：整组删除照常且�
   expect(snap()).toMatchObject({ version: 1, past: [{ command: 'remove-node' }] })
   expect(useLineageStore.getState().needsReload).toBe(false) // 权威应用清位
 })
+
+it('[W11-G 回炉 B2] R4 分支清理：undo 恢复后同族新正向（删另一卡）清 future、redo 无顶不可执行', async () => {
+  useLineageStore.getState().removeNode('n-a')
+  await save()
+  expect(await runKeyboard('undo')).toBe(true)
+  expect(snap().future).toHaveLength(1) // undo 后 redo 分支在场
+  expect(dbNode('n-a')).not.toBeNull() // 首删已恢复
+  // 同族新正向（删另一卡）：新正向清 redo（R4）
+  useLineageStore.getState().removeNode('n-b')
+  await save()
+  expect(forwardSubmits().at(-1)).toMatchObject({ command: 'remove-node' })
+  expect(snap().future).toHaveLength(0) // 分支清理：future 清空
+  expect(await runKeyboard('redo')).toBe(false) // redo 无顶不可执行
+  expect(dbNode('n-a')).not.toBeNull() // 首删恢复态未被 redo 复删
+  expect(dbNode('n-b')).toBeNull() // 库行=新正向端态
+})
+
+it('[W11-G 回炉 B5] 缺行真实路径（隔离档）：removeNode 缺行走旧 IPC 无条件 ok、零半写、B8 本地项语义如实', async () => {
+  // 测试侧 SQL 直删制造缺行（FK 级联随删相关边——show() 重植后 store 同步缺席）
+  bypassSql('DELETE FROM lineage_nodes WHERE id = ?', ['n-b'])
+  show()
+  expect(storeHas('n-b')).toBe(false)
+  useLineageStore.getState().removeNode('n-b') // n=undefined→缺行沿既有 B8 路径（lineage-edit-commands:289-292 注释明文＋ADR-0034 决策 14）
+  expect(undoStackDepth()).toBe(0) // B8 本地项语义如实：缺行删除=语义 no-op 不入栈（lineage-session-ops:114「零变化=不入栈不清 redo」——缺行 watches before/after 双缺席剔除）
+  expect(useLineageStore.getState().redoStack).toHaveLength(0)
+  expect(useLineageStore.getState().queue).toHaveLength(1) // 旧写队列照排 remove-node（写动作仍派旧 IPC）
+  expect(snap().version).toBe(0) // topic 层零接触（零 W1 单元）
+  expect(forwardSubmits()).toHaveLength(0)
+  await save() // 旧 IPC 无条件 ok:true（src/main/ipc/lineage.ts removeNode 不回传 changes）→队列排空零错误面
+  expect((api.lineage.removeNode as ReturnType<typeof vi.fn>).mock.calls.at(-1)).toEqual([{ id: 'n-b' }]) // 旧 IPC 真实走到
+  expect(useLineageStore.getState().saveStatus).toBe('clean')
+  expect(dbNode('n-b')).toBeNull() // changes=0：零半写（零复活零造行——行仍缺席）
+  expect(storeHas('n-b')).toBe(false)
+  expect(undoStackDepth()).toBe(0) // flush 不产生本地项（如实：缺行删除无可撤本地项——非「已持久化可撤」假象）
+})

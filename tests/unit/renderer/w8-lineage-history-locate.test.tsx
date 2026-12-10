@@ -194,3 +194,36 @@ it('④ 可见同图真键盘链：一次逆写一次移栈一次双置位（零
   expect(selectSink).toHaveBeenCalledTimes(1)
   expect(useLineageDataStore.getState().nodes.find((n) => n.id === 'n-a')).toMatchObject({ x: 1, y: 2 })
 })
+
+// [W11-G] R3 负证（ADR-0034 决策 15/16/17 口径：边族/色行名/悬浮笔记=只结算不导航
+// ——「成功后定位对边族=只结算不导航（不发明新视觉反馈）」「定位对两族=只结算不
+// 导航」「定位=只结算不导航（无既裁笔记定位面，不选代理不开编辑框）」）。这三族
+// 的 settledUnit.forward（边=规范时序三形状、行名=before/after 整组、笔记=create/
+// update/delete delta）都不是定位三形状（node-move/slot-reroute/remove-node）：
+// 上下文全匹配仍零双置位零 rAF——不发明边/行名/笔记导航面、不选邻居。
+it('[W11-G] 边/色行名/悬浮笔记结算单元：只结算不导航（上下文全匹配仍零双置位零 rAF）', async () => {
+  await setupW8Scope()
+  show(FOLDER_A)
+  const folderId = FOLDER_A
+  const noteRow = { id: 'fn-x', folderId, x: 1, y: 2, content: '笔记', createdAt: 't', updatedAt: 't' }
+  const edgeRow = { id: 'e-x', fromNode: 'n-a', toNode: 'n-b', label: '边名', dashed: false, color: '#c07a2a', via: null, fromAnchor: null, toAnchor: null, createdAt: 't', updatedAt: 't' }
+  const shapes: Array<Record<string, unknown>> = [
+    { kind: 'edge-create', workspaceId: 'default', folderId, edge: edgeRow }, // 画边结算（撤删边同形状）
+    { kind: 'edge-update', workspaceId: 'default', folderId, before: edgeRow, after: { ...edgeRow, label: '改名' } }, // 边 label/via/换端/style 结算
+    { kind: 'edge-remove', workspaceId: 'default', folderId, expected: edgeRow }, // 删边结算
+    { kind: 'line-type-names', workspaceId: 'default', folderId, before: ['甲', '乙', '丙', '丁', '戊', '己'], after: ['甲2', '乙', '丙', '丁', '戊', '己'] }, // 色行名整组结算
+    { kind: 'floating-note-create', workspaceId: 'default', folderId, note: noteRow }, // 建笔记结算（撤删同形状）
+    { kind: 'floating-note-update', workspaceId: 'default', folderId, noteId: 'fn-x', before: noteRow, after: { ...noteRow, content: '改后' } }, // 改笔记结算
+    { kind: 'floating-note-delete', workspaceId: 'default', folderId, noteId: 'fn-x', expected: noteRow } // 删笔记结算
+  ]
+  for (const forward of shapes) {
+    notifyLineageHistorySettled(
+      { status: 'committed', settledUnit: { unitId: 'u-g', domain: 'lineage', command: String(forward.kind), scopeId: [folderId], forward: forward as never, inverse: { undo: forward as never, redo: forward as never } } },
+      genA(),
+      epochA()
+    )
+  }
+  expect(useLineageViewStore.getState().focusSet).toEqual([]) // 零聚焦（不选邻居/不选代理）
+  expect(selectSink).not.toHaveBeenCalled() // 零选中置位（不开详情）
+  expect(rafQueue).toHaveLength(0) // 零滚动派发（不导航）
+})

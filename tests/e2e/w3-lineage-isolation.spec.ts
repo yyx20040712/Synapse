@@ -5,6 +5,9 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { runW9GraphStyleJourney } from './w9-graph-style-journey'
+import { runEdgeReconnectJourney, RC_FOLDER } from './w9-edge-reconnect-journey'
+import { runEdgeDrawJourney } from './w9-edge-draw-journey'
+import { nodeRows, seedPaperPdf, seedGraph, setupStage, topicSnapshot } from './helpers/w8-history-fixture'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -261,4 +264,84 @@ test('W9④ 隔离真实边编辑删除与双击加点（菜单实字＋SQLite �
 test('W9⑤ 隔离边线形/颜色与色行名（菜单真字＋lineTypeNames 行＋栈版本）', async () => {
   guardHistoryCase()
   await runW9GraphStyleJourney()
+})
+
+// [W11-G] 换端（edge-reconnect）真实拖拽旅程（兄弟 helper——w9-remove-node-journey
+// 同型发起）：④七子型各自真手势＋双方向的换端子型补口（既有④例只覆盖命名/加点/
+// 删边；换端真实拖拽在 B8 层有 UI 件单测，W1 隔离档此前无真实手势证据）。
+test('W11-G 隔离换端真实拖拽入链、SQLite 双锚/via 同步、键盘撤重与恢复原 via', async () => {
+  guardHistoryCase()
+  const TITLES = ['W11 换端甲卡', 'W11 换端乙卡', 'W11 换端丙卡'] as [string, string, string]
+  const R_PAPERS = ['w11-rc-p1', 'w11-rc-p2', 'w11-rc-p3']
+  const { app, win, userData } = await setupStage(async (u) => {
+    for (let i = 0; i < 3; i += 1) {
+      await seedPaperPdf(u, R_PAPERS[i]!, `W11 换端文献${'一二三'[i]}`, `${PDF_KNOWN_TEXT} RC${i}`)
+    }
+    await seedGraph(u, {
+      folders: [{ id: RC_FOLDER, name: 'W11 换端图' }],
+      nodes: R_PAPERS.map((paperId, i) => ({ paperId, title: TITLES[i]!, year: 2026, month: null, slot: i, folderId: RC_FOLDER })),
+      edges: [{ from: R_PAPERS[0]!, to: R_PAPERS[1]!, label: 'W11 换端边', kind: 'manual' as const }]
+    })
+    // 无 via 预置——直写坐标会造 blocked 路由（manual-override 折线穿卡）；
+    // via 改由旅程内真实双击手势落点（W9④ 同径），换端清 via／撤回恢复原拐点
+  })
+  try {
+    await runEdgeReconnectJourney(win, userData, TITLES)
+  } finally {
+    await app.close()
+  }
+})
+
+// [W11-G 回炉 B1] 画线（edge-draw）真实拖拽旅程（兄弟 helper 同换端旅程模式）：
+// ④七子型的画线子型 W1 隔离档真实入口补口（既有④例零画线手势；store 直调与
+// B8 画线 e2e 不构成正常入口正证）。
+test('W11-G 隔离真实画线入链、恰一条 edge-draw＋SQLite 行＋唯一 unitId、真实键撤重往返', async () => {
+  guardHistoryCase()
+  const TITLES = ['W11 画线甲卡', 'W11 画线乙卡'] as [string, string]
+  const { app, win, userData } = await setupStage(async (u) => {
+    await seedPaperPdf(u, 'w11-draw-p1', 'W11 画线文献一', `${PDF_KNOWN_TEXT} D1`)
+    await seedPaperPdf(u, 'w11-draw-p2', 'W11 画线文献二', `${PDF_KNOWN_TEXT} D2`)
+    await seedGraph(u, {
+      nodes: [
+        { paperId: 'w11-draw-p1', title: TITLES[0]!, year: 2026 },
+        { paperId: 'w11-draw-p2', title: TITLES[1]!, year: 2026 }
+      ],
+      edges: []
+    })
+  })
+  try {
+    await runEdgeDrawJourney(win, userData, TITLES)
+  } finally {
+    await app.close()
+  }
+})
+
+// [W11-G 回炉 B3] W10 星标零业务项（图卡星标真实 toggle）：星标域为库域即时提
+// 交（库与只读投影不迁移——计划 §1.2 第四行终裁口径），隔离链零业务记录＝课题
+// 侧快照前后逐字段不变（version/past/future）＋aria-pressed 真实翻转。
+test('W11-G 隔离图卡星标真实 toggle：库域翻转生效、W1 侧快照前后零变化', async () => {
+  guardHistoryCase()
+  const { app, win, userData } = await setupStage(async (u) => {
+    await seedPaperPdf(u, 'w11-star-p1', 'W11 星标卡', `${PDF_KNOWN_TEXT} S1`)
+    await seedGraph(u, { nodes: [{ paperId: 'w11-star-p1', title: 'W11 星标卡', year: 2026 }], edges: [] })
+  })
+  try {
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await expect(win.locator('.tl-content')).toBeVisible({ timeout: 10_000 })
+    const star = win.getByTestId('card-star')
+    await expect(star).toBeVisible({ timeout: 10_000 })
+    await expect(star).toHaveAttribute('aria-pressed', 'false')
+    const before = await topicSnapshot(win)
+    await star.click() // 真实星标 toggle（库域即时提交路径）
+    await expect(star).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 }) // 翻转生效（真实动作证据）
+    const after = await topicSnapshot(win)
+    expect(after.version).toBe(before.version) // W1 零业务项：version 不动
+    expect(after.past).toEqual(before.past)
+    expect(after.future).toEqual(before.future)
+    await win.waitForTimeout(1500) // 越过 idle 窗再取样（排除延迟入栈假阴）
+    expect(await topicSnapshot(win)).toEqual(after)
+    expect((await nodeRows(userData, 'W11 星标卡')).length).toBe(1) // 图卡行原样
+  } finally {
+    await app.close()
+  }
 })
