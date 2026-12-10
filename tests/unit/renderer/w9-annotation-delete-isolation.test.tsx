@@ -38,7 +38,7 @@ import {
   saveAnnotationDraft
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import type { TopicHistorySnapshot, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
-import type { TopicHistorySubmitResponseData } from '../../../src/renderer/shared/history/topic-history-client'
+import { peekTopicHistorySession, type TopicHistorySubmitResponseData } from '../../../src/renderer/shared/history/topic-history-client'
 import { listCommentAssociationUnitIds } from '../../../src/renderer/features/reader/interact/annotation-comment-reconcile'
 import { dispatchCommentSave, dispatchCommentTextReconcile } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { resetRetainedTopicAnnotationDeletesForTests } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
@@ -146,6 +146,10 @@ describe('W9③ 独立删除隔离回执', () => {
     expect(useReaderStore.getState().tabs[paperId]?.annotations).toHaveLength(1)
     expect(repos.annotations.findById(row.id)).not.toBeNull()
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
+    // [W11-R 回炉 B2] 取消零占号=请求号分配器未动（confirm 在 prepare 前短路）：
+    // 审核 mut-cancel-r2 变异=confirm 前移到 prepare 之后（已分配请求号再取消）——
+    // 本断言在变异下红（nextRequestId 推进）。
+    expect(peekTopicHistorySession()?.nextRequestId ?? 1).toBe(1)
   })
 
   it('明确失败（改键后删）：草稿回补留页可重试、dirty、零单元零墓碑', async () => {

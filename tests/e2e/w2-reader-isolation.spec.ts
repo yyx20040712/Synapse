@@ -208,3 +208,181 @@ test('W9③ 独立删除真实菜单确认、按键重建实字定位与 SQLite 
     await app.close()
   }
 })
+
+// [W11 片 R] reader 成员正常发布签收（零测试驱动）：annotation-delete 与
+// annotation-create 两成员的双方向经 W11-U 工具栏真实钮（与键面同一入场槽），
+// 断言真实写回（DB 新 UUID）、重建行按新 id 定位在场、分支清理（撤出 redo
+// 分支后同成员新正向清 redo——钮态随权威刷新）与跨重建链改指（create 逆命令
+// 经三次重建后撤仍命中当前 id）。既有 W9③ 例的逆向为隔离阶段驱动遗留，本例
+// 为正常钮同链正锚；键面真实键同头由 w8 场景 1b 锁定。
+test('W11-R 删注/建注真实钮撤重建定位、分支清理与跨重建链改指（零测试驱动）', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w11-r-del-'))
+  const app = await launchWithSeededPaper(userData, 'W11R 删除重建文献')
+  const win = await app.firstWindow()
+  const undoBtn = win.getByTestId('reader-toolbar-undo')
+  const redoBtn = win.getByTestId('reader-toolbar-redo')
+  /** 权威两侧计数轮询（隔离桥快照——main 权威，非 renderer 投影）。 */
+  const stackCounts = async (): Promise<{ past: number; future: number; version: number }> => {
+    for (let i = 0; i < 40; i++) {
+      try {
+        const stack = await topicStack(win)
+        return { past: stack.past, future: stack.future, version: stack.version }
+      } catch { await win.waitForTimeout(250) }
+    }
+    throw new Error('权威快照轮询超时')
+  }
+  /** 真实菜单删除当前首个批注 rect（页内确认替换——原生模态不占前台）。 */
+  const menuDeleteFirst = async (): Promise<void> => {
+    const rect = win.getByTestId('annotation-rect').first()
+    await expect(rect).toBeVisible({ timeout: 10_000 })
+    await rect.click()
+    await win.getByTestId('annotation-menu').getByRole('button', { name: '删除' }).click()
+  }
+  /** 重建行按新 id 定位在场（逐一断言旧 id rect 数量=0——不复活不残留）。 */
+  const rebuiltRectVisible = async (oldIds: string[]): Promise<string> => {
+    await expect.poll(async () => (await annotationRows(userData)).length, { timeout: 10_000 }).toBe(1)
+    const rebuiltId = (await annotationRows(userData))[0]!.id
+    expect(oldIds).not.toContain(rebuiltId)
+    await expect(win.locator(`[data-testid="annotation-rect"][data-annotation-id="${rebuiltId}"]`)).toBeVisible({ timeout: 10_000 })
+    for (const oldId of oldIds) {
+      await expect(win.locator(`[data-testid="annotation-rect"][data-annotation-id="${oldId}"]`)).toHaveCount(0)
+    }
+    return rebuiltId
+  }
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText('W11R 删除重建文献').first().dblclick()
+    await highlightKnownText(win)
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    const firstId = (await annotationRows(userData))[0]!.id
+    // 真实菜单删除（正向：创建 v1＋删除 v2——两成员正向已有 W2/W9③ 正锚，
+    // 此处为旅程前置）
+    await win.evaluate(() => { (window as unknown as { confirm: (m?: string) => boolean }).confirm = () => true })
+    await menuDeleteFirst()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRows(userData)).toHaveLength(0)
+    // ── 删除成员·undo（真实钮）：重建新 UUID 行＋按新 id 定位＋钮态两向有顶 ──
+    await undoBtn.click()
+    const id1 = await rebuiltRectVisible([firstId])
+    expect(id1).not.toBe(firstId)
+    await expect(undoBtn).toBeEnabled()
+    await expect(redoBtn).toBeEnabled()
+    expect(await stackCounts()).toEqual({ past: 1, future: 1, version: 3 })
+    // ── 删除成员·redo（真实钮）：再删重建 id，零行零 future ──
+    await redoBtn.click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRows(userData)).toHaveLength(0)
+    await expect(redoBtn).toBeDisabled()
+    expect(await stackCounts()).toEqual({ past: 2, future: 0, version: 4 })
+    // ── 删除成员·分支清理：撤出 redo 分支后同成员新正向（真实菜单删重建行）
+    // 清 redo——redo 钮由可点翻禁用 ──
+    await undoBtn.click()
+    const id2 = await rebuiltRectVisible([firstId, id1])
+    await expect(redoBtn).toBeEnabled()
+    await menuDeleteFirst()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRows(userData)).toHaveLength(0)
+    await expect(redoBtn).toBeDisabled()
+    expect(await stackCounts()).toEqual({ past: 2, future: 0, version: 6 })
+    // ── create 成员·跨重建链改指：连撤两次（撤新正向删除→撤原始 create——其
+    // 逆命令已经三次重建改指到当前 id）真实钮零行 ──
+    await undoBtn.click()
+    const id3 = await rebuiltRectVisible([firstId, id1, id2])
+    await undoBtn.click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRows(userData)).toHaveLength(0)
+    await expect(undoBtn).toBeDisabled()
+    await expect(redoBtn).toBeEnabled()
+    expect(await stackCounts()).toEqual({ past: 0, future: 2, version: 8 })
+    // ── create 成员·分支清理：新正向高亮清 redo 分支（redo 由可点翻禁用）──
+    await highlightKnownText(win)
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    await expect(redoBtn).toBeDisabled()
+    expect(await stackCounts()).toEqual({ past: 1, future: 0, version: 9 })
+    // ── create 成员·redo（真实钮）重建定位：rect 按再重建新 id 在场 ──
+    await undoBtn.click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    await redoBtn.click()
+    const id4 = await rebuiltRectVisible([firstId, id1, id2, id3])
+    expect(id4).not.toBe(id3)
+    expect(await stackCounts()).toEqual({ past: 1, future: 0, version: 11 })
+  } finally {
+    await app.close()
+  }
+})
+
+// [W11 片 R] paper-note-save 成员正常发布签收（零测试驱动）：真实全文笔记输入
+// 失焦提交后，双方向经 W11-U 工具栏真实钮写回——SQLite 同 ID 行实值（首写撤销
+// ＝同 ID 空行，产品契约 reader-topic-note「不是 notes.remove」在 e2e 钉住 id）＋
+// 笔记正文真实渲染值＋权威栈计数；分支清理（撤出 redo 分支后新正向输入清 redo）。
+// 既有 W4 总评例的逆向为隔离阶段驱动遗留，本例为正常钮同链正锚。
+const W11_R_NOTE_1 = 'W11R 总评实字丙'
+const W11_R_NOTE_2 = 'W11R 总评实字丁'
+
+async function noteRowsWithId(userData: string): Promise<Array<{ id: string; content_md: string }>> {
+  return await import('./e2e-env').then((mod) => mod.liveDbScript(
+    userData, 'all',
+    'SELECT id, content_md FROM notes WHERE paper_id = ?',
+    [PAPER_ID]
+  )) as Array<{ id: string; content_md: string }>
+}
+
+test('W11-R 总评真实钮撤/重做写回同 ID 空行/实字、分支清理（零测试驱动）', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w11-r-note-'))
+  const app = await launchWithSeededPaper(userData, 'W11R 总评文献')
+  const win = await app.firstWindow()
+  const undoBtn = win.getByTestId('reader-toolbar-undo')
+  const redoBtn = win.getByTestId('reader-toolbar-redo')
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText('W11R 总评文献').first().dblclick()
+    await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+    await win.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
+    const panel = win.getByTestId('reader-notes-panel')
+    await expect(panel).toBeVisible()
+    const body = panel.getByLabel('笔记正文')
+
+    // 正向首写：真实输入＋真实 blur 收口（前置——正向正锚=W4 总评例）
+    await body.fill(W11_R_NOTE_1)
+    await body.blur()
+    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    expect(await topicStack(win)).toEqual({ version: 1, past: 1, future: 0 })
+    const firstNote = await noteRowsWithId(userData)
+    expect(firstNote).toHaveLength(1)
+    expect(firstNote[0]!.content_md).toBe(W11_R_NOTE_1)
+    await expect(undoBtn).toBeEnabled()
+    await expect(redoBtn).toBeDisabled()
+
+    // ── undo（真实钮）：首写撤销＝同 ID 空行（行在、id 不变、正文空）＋正文渲染值采纳 ──
+    await undoBtn.click()
+    await expect.poll(async () => (await noteRowsWithId(userData))[0]!.content_md, { timeout: 10_000 }).toBe('')
+    expect((await noteRowsWithId(userData))[0]!.id).toBe(firstNote[0]!.id)
+    await expect(body).toHaveValue('', { timeout: 10_000 })
+    expect(await topicStack(win)).toEqual({ version: 2, past: 0, future: 1 })
+    await expect(undoBtn).toBeDisabled()
+    await expect(redoBtn).toBeEnabled()
+
+    // ── redo（真实钮）：同 ID 行写回实字＋正文渲染值恢复 ──
+    await redoBtn.click()
+    await expect.poll(async () => (await noteRowsWithId(userData))[0]!.content_md, { timeout: 10_000 }).toBe(W11_R_NOTE_1)
+    expect((await noteRowsWithId(userData))[0]!.id).toBe(firstNote[0]!.id)
+    await expect(body).toHaveValue(W11_R_NOTE_1, { timeout: 10_000 })
+    expect(await topicStack(win)).toEqual({ version: 3, past: 1, future: 0 })
+    await expect(redoBtn).toBeDisabled()
+
+    // ── 分支清理：再撤出 redo 分支后新正向输入（真实失焦）清 redo ──
+    await undoBtn.click()
+    await expect(body).toHaveValue('', { timeout: 10_000 })
+    await expect(redoBtn).toBeEnabled()
+    await body.fill(W11_R_NOTE_2)
+    await body.blur()
+    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    await expect(redoBtn).toBeDisabled({ timeout: 10_000 })
+    expect(await topicStack(win)).toEqual({ version: 5, past: 1, future: 0 })
+    expect(await noteRowsWithId(userData)).toEqual([{ id: firstNote[0]!.id, content_md: W11_R_NOTE_2 }])
+  } finally {
+    await app.close()
+  }
+})

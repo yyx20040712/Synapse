@@ -370,3 +370,124 @@ test('W9② 隔离批注文字失焦收口后切篇往返：原 tab 实字保持
     await app.close()
   }
 })
+
+// [W11 片 R] annotation-comment-save 成员正常发布签收（零测试驱动）：真实输入
+// 失焦提交后，双方向经 W11-U 工具栏真实钮（与键面同一入场槽）写回——SQLite
+// 同行实值＋重开编辑器渲染真实文本（DOM 文本面）＋权威栈命令序列；分支清理
+// （撤出 redo 分支后同成员新正向输入清 redo）。既有 W4/W9② 例的逆向为隔离
+// 阶段驱动遗留，本例为正常钮同链正锚。
+const W11_R_COMMENT_1 = 'W11R 失焦批注甲'
+const W11_R_COMMENT_2 = 'W11R 失焦批注乙'
+
+/** 权威两侧计数（隔离桥快照——main 权威）。 */
+async function w11RStackCounts(win: Page): Promise<{ past: number; future: number }> {
+  return win.evaluate(async () => {
+    const api = window.apiHistoryIsolation
+    if (api === undefined) throw new Error('隔离桥缺失')
+    const started = await api.start()
+    if (!started.ok) throw new Error(started.error.message)
+    const snapshot = await api.snapshot({ generation: started.data.snapshot.generation })
+    if (!snapshot.ok) throw new Error(snapshot.error.message)
+    return { past: snapshot.data.past.length, future: snapshot.data.future.length }
+  })
+}
+
+/** 真实打开批注编辑器（rect→菜单→添加笔记）。 */
+async function w11ROpenEditor(win: Page): Promise<void> {
+  await win.getByTestId('annotation-rect').first().click()
+  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+  await expect(win.getByTestId('annotation-editor')).toBeVisible({ timeout: 10_000 })
+}
+
+/** 编辑器值断言后 Escape 收起（真实文本面）。 */
+async function w11REditorValue(win: Page, value: string): Promise<void> {
+  const ta = win.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' })
+  await expect(ta).toHaveValue(value, { timeout: 10_000 })
+  await ta.press('Escape')
+  await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
+}
+
+/** 编辑器内输入→失焦收口→已保存旗标→Escape 收起（真实文本链）。 */
+async function w11RTypeCommit(win: Page, value: string): Promise<void> {
+  const ta = win.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' })
+  await ta.fill(value)
+  await ta.blur()
+  await expect(win.getByTestId('annotation-editor').getByTestId('annotation-saved-flag')).toBeVisible({ timeout: 10_000 })
+  await ta.press('Escape')
+  await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
+}
+
+test('W11-R 批注文字真实钮撤/重做写回同 ID 行实字、分支清理（零测试驱动）', async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w11-r-comment-'))
+  const migrationApp = await launchIsolation(userData)
+  await expect((await migrationApp.firstWindow()).getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await migrationApp.close()
+
+  const bytes = createTinyPdf()
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
+  const abs = join(userData, 'files', ...fileRef.split('/'))
+  mkdirSync(dirname(abs), { recursive: true })
+  writeFileSync(abs, bytes)
+  await seedPaperRow(userData, fileRef, sha, 'W11R 批注文字文献', PAPER_ID)
+
+  const app = await launchIsolation(userData)
+  const win = await app.firstWindow()
+  const undoBtn = win.getByTestId('reader-toolbar-undo')
+  const redoBtn = win.getByTestId('reader-toolbar-redo')
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await win.getByText('W11R 批注文字文献').first().dblclick()
+    const line = win.getByText(PDF_KNOWN_TEXT).first()
+    await expect(line).toBeVisible({ timeout: 20_000 })
+    await line.scrollIntoViewIfNeeded()
+
+    // 正向：真实高亮＋真实输入失焦收口（前置——正向正锚=上方 W4 例）
+    await line.selectText()
+    await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
+    await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    await w11ROpenEditor(win)
+    await w11RTypeCommit(win, W11_R_COMMENT_1)
+    expect(await topicStack(win)).toEqual({ version: 2, commands: ['annotation-create', 'annotation-comment-save'] })
+    const committedRows = await annotationRows(userData)
+    expect(committedRows).toHaveLength(1)
+    expect(committedRows[0]!.comment).toBe(W11_R_COMMENT_1)
+    expect(committedRows[0]!.quote_text).toBe(PDF_KNOWN_TEXT)
+    await expect(undoBtn).toBeEnabled()
+    await expect(redoBtn).toBeDisabled()
+
+    // ── undo（真实钮）：SQLite 同行回空＋重开编辑器渲染空值＋redo 钮有顶可点 ──
+    await undoBtn.click()
+    await expect.poll(async () => (await annotationRows(userData))[0]!.comment, { timeout: 10_000 }).toBe('')
+    await w11ROpenEditor(win)
+    await w11REditorValue(win, '')
+    expect(await topicStack(win)).toEqual({ version: 3, commands: ['annotation-create'] })
+    expect(await w11RStackCounts(win)).toEqual({ past: 1, future: 1 })
+    await expect(undoBtn).toBeEnabled()
+    await expect(redoBtn).toBeEnabled()
+
+    // ── redo（真实钮）：同行实值写回＋DOM 双面（rect title＋编辑器值）──
+    await redoBtn.click()
+    await expect.poll(async () => (await annotationRows(userData))[0]!.comment, { timeout: 10_000 }).toBe(W11_R_COMMENT_1)
+    await expect(win.locator(`[data-testid="annotation-rect"][title="${W11_R_COMMENT_1}"]`)).toHaveCount(1)
+    await w11ROpenEditor(win)
+    await w11REditorValue(win, W11_R_COMMENT_1)
+    expect(await topicStack(win)).toEqual({ version: 4, commands: ['annotation-create', 'annotation-comment-save'] })
+    await expect(redoBtn).toBeDisabled()
+
+    // ── 分支清理：再撤出 redo 分支后同成员新正向输入（真实失焦）清 redo ──
+    await undoBtn.click()
+    await expect.poll(async () => (await annotationRows(userData))[0]!.comment, { timeout: 10_000 }).toBe('')
+    await expect(redoBtn).toBeEnabled()
+    await w11ROpenEditor(win)
+    await w11RTypeCommit(win, W11_R_COMMENT_2)
+    await expect(redoBtn).toBeDisabled({ timeout: 10_000 })
+    expect(await topicStack(win)).toEqual({ version: 6, commands: ['annotation-create', 'annotation-comment-save'] })
+    expect(await w11RStackCounts(win)).toEqual({ past: 2, future: 0 })
+    expect((await annotationRows(userData))[0]!.comment).toBe(W11_R_COMMENT_2)
+  } finally {
+    await app.close()
+  }
+})

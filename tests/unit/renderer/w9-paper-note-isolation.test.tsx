@@ -165,6 +165,12 @@ describe('W9① 总评隔离真入口', () => {
     submitGate?.release()
     await expect(failedFlight).resolves.toBe(false)
     expect((await abortedFlight).kind).toBe('aborted')
+    // [W11-R 回炉 B3] 文字失败留草稿实值＋选区身份保留：审核 mut-selection-loss
+    // 变异=aborted 面清 pendingRef（选区丢失）——本断言红证。pendingRef=宿主
+    // （SelectionLayer）持有的选区意图镜像；组件级工具条/Range 断言不在本件
+    // 落点（宿主面覆盖状态在签收矩阵如实记=pendingRef 镜像级）。
+    expect(pendingRef.current).toBe(intent)
+    expect(entryOf()?.contentMd).toBe('B')
     expect(entryOf()).toMatchObject({ saveFailed: true, pending: true })
     expect(submitCommands).toEqual(['paper-note-save', 'annotation-create', 'paper-note-save', 'paper-note-save'])
     expect(pastCommands()).toEqual(['paper-note-save', 'annotation-create'])
