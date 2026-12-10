@@ -1,7 +1,8 @@
 /**
  * W8 隔离联验一（场景 1/2/5——键、文本/IME、两域呈现）：显式隔离构建＋临时课题
  * 目录（w8-history-fixture 单源）。真实键 Ctrl+Z／Ctrl+Shift+Z／Ctrl+Y 跨
- * reader/lineage 两域撤/重做（隔离 B8 工具栏仍禁用）；批注框局部历史只改文字、
+ * reader/lineage 两域撤/重做；[W11 片 U] 工具栏撤销/重做钮与键面同头（钮态=课
+ * 题级方向可执行态，正反锚见场景 1b）；批注框局部历史只改文字、
  * IME 组合期三键零派发、compositionend 后一次按键恢复；R11 零写 committed 与
  * 实际 UPDATE 的定位 0/1 分断。断言真实中文卡题/PDF 正文/标注计数与 SQLite 行
  * 态。R10：每个 test 函数体首条可执行语句=启用守卫；一切 mkdtemp/launch 只在
@@ -87,7 +88,7 @@ test('W8 场景1 图域真实键撤/重做位移，撤至 reader 顶从图页按
   }
 })
 
-test('W8 场景1b 库页真实键撤 reader 顶跨页定位＋reader 重做重建新行＋B8 工具栏禁用', async () => {
+test('W8 场景1b 库页真实键撤 reader 顶跨页定位＋reader 重做重建新行＋工具栏钮态课题口径', async () => {
   guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_ID, PAPER_TITLE)
@@ -104,9 +105,12 @@ test('W8 场景1b 库页真实键撤 reader 顶跨页定位＋reader 重做重�
     await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect((await topicSnapshot(win)).version).toBe(2)
-    // 隔离档 B8 工具栏仍禁用（有顶也不回落 B8）
+    // [W11 片 U] 工具栏钮态=课题级方向可执行态（与键面同头）：键面撤销落账后
+    // 撤销无顶禁、重做有顶可点。旧负锚「有顶也不回落 B8/不启第二头」等价保有：
+    // 下方重做经真实键仍走唯一课题头（新 UUID+版本恰进 1），B8 本地栈零入项锁
+    // 在单元件 w11-u-toolbar-topic-history。
     await expect(win.getByTitle('撤销')).toBeDisabled({ timeout: 5_000 })
-    await expect(win.getByTitle('重做')).toBeDisabled()
+    await expect(win.getByTitle('重做')).toBeEnabled()
     // reader 页真实 Ctrl+Shift+Z 重做：重建批注=新 UUID 行
     await win.keyboard.press('Control+Shift+Z')
     await expect.poll(async () => (await annotationRowsOf(userData, PAPER_ID)).length).toBe(1)
@@ -115,8 +119,14 @@ test('W8 场景1b 库页真实键撤 reader 顶跨页定位＋reader 重做重�
     expect(rebuilt.quote_text).toBe(before[0]!.quote_text)
     expect((await topicSnapshot(win)).version).toBe(3)
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
-    await expect(win.getByTitle('撤销')).toBeDisabled()
+    // [W11 片 U] 重做落账后钮态沿新顶翻转；点击撤销走同一课题头恰好一逆写
+    //（真实文本+SQLite 断言）。
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
     await expect(win.getByTitle('重做')).toBeDisabled()
+    await win.getByTitle('撤销').click()
+    await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
+    expect(await annotationRowsOf(userData, PAPER_ID)).toHaveLength(0)
+    expect((await topicSnapshot(win)).version).toBe(4)
   } finally {
     await app.close()
   }

@@ -119,7 +119,13 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     await expect.poll(async () => (await graphRows(userData))[0]).toMatchObject({ id: nodeId, x: 25, y: 35 })
     expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
     expect(await annotationCount(userData)).toBe(1)
-    await expect(win.getByTitle('撤销')).toBeDisabled({ timeout: 5_000 })
+    // [W11 片 U] 隔离档 lineage 撤销/重做钮与 W8 键面同头：钮态=课题级方向可执
+    // 行态——本图顶在场（node-move，可见图同图）撤销有顶可点、重做无顶禁。旧负
+    // 锚「B8 本地栈未入项/不启第二头」等价保有：隔离位移零 recorder 入栈（B8 栈
+    // 深恒 0 锁在单元件 w11-u-lineage-toolbar-topic-history）；下方 W3 驱动逆向
+    // 仍走唯一课题头（版本恰进 1）。
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
+    await expect(win.getByTitle('重做')).toBeDisabled()
 
     const undone = await win.evaluate(async () => {
       const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
@@ -140,6 +146,14 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     await expect(card).toContainText(NODE_TITLE)
     expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 0 })
     expect(await annotationCount(userData)).toBe(1)
+
+    // [W11 片 U] 新正锚：图撤销钮有顶可点，点击走同一课题头恰好一逆写（真实
+    // 文本+SQLite；B8 本地栈零入项由版本恰进与单元件共同承载）。
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTitle('撤销').click()
+    await expect.poll(async () => (await graphRows(userData))[0]).toMatchObject({ id: nodeId, x: null, y: null })
+    expect(await annotationCount(userData)).toBe(1)
+    expect(await topicStack(win)).toEqual({ version: 5, past: 1, future: 1 })
   } finally {
     await app.close()
   }

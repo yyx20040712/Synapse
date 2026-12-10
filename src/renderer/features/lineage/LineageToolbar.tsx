@@ -42,10 +42,16 @@ import { LineageWriteErrorAlert } from './LineageWriteErrorAlert'
 import { LineageFinalizeButton, LineageFinalizeResultLine } from './lineage-finalize-ui'
 import { LineageZoomControls } from './LineageZoomControls'
 import { useLineageCommandState } from './use-lineage-command-state'
+import { useTopicToolbarHistory } from '../../app/topic-history/use-topic-history-toolbar'
 import type { LineagePaneControls } from './use-lineage-pane-controls'
 
 export function LineageToolbar(props: { graphName: string; panes: LineagePaneControls }): JSX.Element {
   const command = useLineageCommandState()
+  // [W11 片 U] 隔离档撤销/重做=课题级方向可执行态＋runGlobalHistory 同一入场槽
+  // （与 W8 键面同头，不触 B8 store undo/redo）；常规档零变化。两档 hook 均无
+  // 条件调用（Rules of Hooks）；档位会话内恒定，按现值单选一路。
+  const topic = useTopicToolbarHistory()
+  const topicMode = topic.active
   const store = useLineageStore.getState
   const panes = props.panes
   return (
@@ -59,11 +65,17 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
           {/* [W5b] 隔离档课题定稿薄按钮（同一保存槽旁；常规构建不渲染） */}
           <LineageFinalizeButton />
           <LineageHistoryButtons
-            canUndo={command.canUndo}
-            canRedo={command.canRedo}
-            busy={command.busy}
-            onUndo={() => void store().undo()}
-            onRedo={() => void store().redo()}
+            canUndo={topicMode ? topic.canUndo : command.canUndo}
+            canRedo={topicMode ? topic.canRedo : command.canRedo}
+            busy={topicMode ? topic.busy : command.busy}
+            onUndo={() => {
+              if (topicMode) topic.run('undo')
+              else void store().undo()
+            }}
+            onRedo={() => {
+              if (topicMode) topic.run('redo')
+              else void store().redo()
+            }}
           />
           <span className="lg-sep" />
           <LineageEditTools />

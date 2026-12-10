@@ -269,3 +269,20 @@ export function reconcileUnresolvedReaderDispatches(direction: 'undo' | 'redo'):
 export function resetReaderReverseForTests(): void {
   pending.clear()
 }
+
+/**
+ * [W11 片 U] 方向可执行态读面（只读零派发）：同 workspace 是否存在本次方向的
+ * 未决意图——running（IPC 在途，可领取共享执行）∨已派发回执未知的 unknown（原
+ * 号核账路径）。判据与 reconcileUnresolvedReaderDispatches 的分派门同口径；工
+ * 具栏按钮据此不把同向核账路径双禁（按钮 disabled 与该方向实际可执行性一致）。
+ */
+export function hasUnresolvedReaderDispatches(direction: 'undo' | 'redo'): boolean {
+  const workspaceId = currentReaderHistoryWorkspaceId()
+  for (const [key, entry] of pending) {
+    const parsed = JSON.parse(key) as [string, string, string, 'undo' | 'redo']
+    if (parsed[0] !== workspaceId || parsed[3] !== direction) continue
+    if (entry.running !== undefined) return true
+    if (entry.dispatched === true && entry.prepared !== undefined) return true
+  }
+  return false
+}

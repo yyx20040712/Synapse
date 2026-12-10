@@ -22,7 +22,9 @@ import {
  *  线形/颜色与色行名两方向；W9⑥ 悬浮笔记建/改正文坐标/删三子型两方向；W9⑦ 拖放
  *  重排（独立 reorder——非 W3 node-move）两方向；W9⑧ 删节点级联复合项两方向
  *  ——undo 定位恢复的原节点、redo 再删）。 */
-const OPEN_REVERSE_COMMANDS = new Set([
+// [W11 片 U] 改导出：工具栏按钮方向可执行态与读顶共用同一开放命令集单源
+// （app/topic-history/use-topic-history-toolbar 消费——不复制第二份名单）。
+export const OPEN_REVERSE_COMMANDS = new Set([
   'annotation-create',
   'annotation-comment-save',
   'paper-note-save',

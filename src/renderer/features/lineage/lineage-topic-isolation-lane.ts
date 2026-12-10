@@ -107,6 +107,9 @@ export interface LineageTopicIsolationLane {
    * 号 cancel 路径，不在本口）或会话已不同图/同图新代（不代旧会话发写）。
    */
   reconcileUnresolved(direction: LineageHistoryDirection): Promise<boolean | null>
+  /** [W11 片 U] 方向可执行态读面（只读零派发）：本会话已派发回执未知的逆向意图
+   *  在场判据（同 reconcileUnresolved 口径）——工具栏按钮同向核账不双禁。 */
+  hasUnresolved(direction: LineageHistoryDirection): boolean
 }
 
 type UnknownTopicCommand =
@@ -459,6 +462,23 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
       if (s.folderId !== folderId || s.sessionGeneration !== generation) return null
       if (entryDirection !== direction) return false
       return runReverse({ direction: entryDirection, folderId, generation, epochAtFreeze: unknownTopicCommand.epochAtFreeze ?? s.invalidationEpoch })
+    },
+
+    /**
+     * [W11 片 U] 方向可执行态读面（只读零派发）：本会话是否存在已派发回执未知
+     * 的逆向意图（unknown 原号核账路径在场）。判据与 reconcileUnresolved 同口径
+     * （同 workspace/同图/同代/同方向且请求号已分配）；工具栏按钮据此不把同向
+     * 核账路径双禁。running 在途由入口级在途槽语义承接（同向并入/反向拒绝），
+     * 不在本读面重复。
+     */
+    hasUnresolved(direction: LineageHistoryDirection): boolean {
+      const retained = unknownTopicCommand
+      if (retained === null || retained.kind !== 'reverse' || retained.prepared.request === undefined) return false
+      const [workspaceId, folderId, generation, entryDirection] =
+        JSON.parse(retained.key) as [string, string, number, LineageHistoryDirection]
+      if (workspaceId !== currentReaderHistoryWorkspaceId() || entryDirection !== direction) return false
+      const s = get()
+      return s.folderId === folderId && s.sessionGeneration === generation
     }
   }
 }

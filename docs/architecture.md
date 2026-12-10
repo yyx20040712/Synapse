@@ -483,8 +483,17 @@ reload 后旧代随 main newSession 换代失效；再次切换仍经同门—�
 派发——editable 判定沿 keymap 单源（`isEditableTarget`），IME 组词与已消费
 事件守卫先于 preventDefault；reader/lineage 两域键位在隔离档让位
 （ReaderShortcuts 不注册三条 B8 键、lineage 钩子 z/y 在任何 preventDefault
-前返回），常规档 B8 原路由零变化，B8 工具栏按钮语义不动，所有业务视图非
-编辑区可发起（主控裁决 R12）。命令体（`global-history-command.ts`）在第一
+前返回），常规档 B8 原路由零变化，所有业务视图非
+编辑区可发起（主控裁决 R12）。[W11 片 U] 隔离档 reader/lineage 两工具栏的
+撤销/重做钮与键面同头：按钮经组合根单一装配面
+（`topic-history/global-history-surface.ts`——命令上下文单源＋
+`runGlobalHistorySurface` 同一入场槽，在途槽语义零复制）派发，不触 B8 域命令
+入口、不建第二可写头或每控件 flight；disabled/busy=课题级方向可执行态
+（`use-topic-history-toolbar.ts`——同代只读投影派生顶＋原冻结〔quit/recovery/
+conflict〕／同向未决核账路径〔保持可点，不双禁〕／无可见图·无原 tab·错图如实
+禁用门，订阅面=投影变更＋入口在途＋冻结事件＋两域 store；不另持 past/future）。
+常规档按钮照旧 B8 命令态与 undoActiveTab/store undo/redo（负锚不动）。命令体
+（`global-history-command.ts`）在第一
 次 await 前同步占域无关在途槽：同向 running 领取共享执行、同向 unknown 走域
 owner 原号核账、反向遇未决安全拒绝（零写/栈不动/不重发/不读新顶）、无未决
 正常读顶——消灭取顶前快照窗竞态与双 unknown 互锁，混合未决按同向优先逐键

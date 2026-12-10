@@ -122,8 +122,12 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
     expect(rowsAfterCreate[0]?.quote_text).toBe(PDF_KNOWN_TEXT)
     const firstId = rowsAfterCreate[0]?.id
     expect(firstId).not.toBeUndefined()
-    // B8 本地栈未入项：隔离正向成功后既有 reader 撤销钮保持禁用。
-    await expect(win.getByTitle('撤销')).toBeDisabled({ timeout: 5_000 })
+    // [W11 片 U] 隔离档 reader 撤销/重做钮与 W8 键面同头：钮态=课题级方向可执行
+    // 态——正向落账后撤销有顶可点、重做无顶禁。旧负锚「B8 本地栈未入项/不启第
+    // 二头」等价保有：隔离正向零 pushUndo（B8 栈深恒 0 锁在单元件
+    // w11-u-toolbar-topic-history）；下方键面逆向仍走唯一课题头（版本恰进 1）。
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
+    await expect(win.getByTitle('重做')).toBeDisabled()
     expect(await topicStack(win)).toEqual({ version: 1, past: 1, future: 0 })
 
     await driveReverse(win, 'undo')
@@ -143,6 +147,17 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 4, past: 0, future: 1 })
+
+    // [W11 片 U] 新正锚：重做钮有顶可点，点击走同一课题头恰好一逆写（真实文本
+    // +SQLite；B8 本地栈零入项由版本恰进与单元件共同承载）。
+    await expect(win.getByTitle('重做')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTitle('重做').click()
+    await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
+    const buttonRebuilt = await annotationRows(userData)
+    expect(buttonRebuilt).toHaveLength(1)
+    expect(buttonRebuilt[0]?.quote_text).toBe(PDF_KNOWN_TEXT)
+    expect(buttonRebuilt[0]?.id).not.toBe(firstId)
+    expect(await topicStack(win)).toEqual({ version: 5, past: 1, future: 0 })
   } finally {
     await app.close()
   }

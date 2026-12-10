@@ -19,6 +19,31 @@ const TERMINAL_RESPONSE_STATUSES = new Set([
   'cancelled'
 ])
 
+// [W11 片 U] 快照变更通知（同代只读投影的订阅单点）：任一实例改写 applied
+// （rebind/refresh/applyEvent）时同同步段通知订阅者。监听集合为模块级——绑定
+// 会话生产恒单份（bindSnapshot 禁止重绑），「未绑定→首绑」的订阅者无需感知实例
+// 更替。通知零携带载荷（订阅方自行经 peekTopicHistorySession 读现值）；确认水
+// 位（terminalResponses/acknowledge）不通知——按钮可执行态只消费快照面。
+const changeListeners = new Set<() => void>()
+
+/** 订阅课题只读投影的快照变更；返回按条目身份退订的函数。 */
+export function subscribeTopicHistoryProjectionChanges(listener: () => void): () => void {
+  changeListeners.add(listener)
+  return () => {
+    changeListeners.delete(listener)
+  }
+}
+
+function notifyProjectionChanged(): void {
+  for (const listener of [...changeListeners]) {
+    try {
+      listener()
+    } catch {
+      // 通知失败不反改投影状态（消费面下次变更沿自愈）
+    }
+  }
+}
+
 export class TopicHistoryProjection {
   private applied: TopicHistorySnapshot | null = null
   private terminalResponses = new Map<number, TopicHistoryRequestSnapshot>()
@@ -40,7 +65,13 @@ export class TopicHistoryProjection {
       return
     }
     if (snapshot.generation !== this.applied.generation) return
-    if (snapshot.version >= this.applied.version) this.applied = snapshot
+    if (snapshot.version >= this.applied.version) {
+      // [W11 片 U] 通知判据=内容推进（版本增）——同版本重读（bind/sync 幂等面）
+      // 顶面不变，零通知；赋值语义（>= 允许同版本换引用）保持既有不变。
+      const advanced = snapshot.version > this.applied.version
+      this.applied = snapshot
+      if (advanced) notifyProjectionChanged()
+    }
   }
 
   rebind(snapshot: TopicHistorySnapshot): void {
@@ -52,6 +83,7 @@ export class TopicHistoryProjection {
     this.terminalResponses.clear()
     this.localAcknowledged = 0
     this.applied = snapshot
+    notifyProjectionChanged()
   }
 
   applyEvent(event: TopicHistoryEvent): void {
@@ -71,6 +103,7 @@ export class TopicHistoryProjection {
       currentGeneration: event.generation,
       currentVersion: event.version
     }
+    notifyProjectionChanged()
   }
 
   observeResponse(response: TopicHistoryRequestSnapshot): void {

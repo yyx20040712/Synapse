@@ -17,36 +17,20 @@
 import { useEffect } from 'react'
 import { registerKeymap, unregisterKeymap, type KeyBinding } from '../../shared/keymap'
 import { topicHistoryIsolationActive } from '../../shared/history/topic-history-client'
-import { runGlobalHistory, type GlobalHistoryContext } from './global-history-command'
-import { runReaderReverseFromTop, reconcileUnresolvedReaderDispatches } from '../../features/reader/state/topic-reader-reverse'
-import { useReaderStore } from '../../features/reader/state/reader.store'
-import { lineageGlobalHistoryPort } from '../../features/lineage/lineage-global-history-port'
+import { runGlobalHistorySurface } from './global-history-surface'
 
 /** 本件在 keymap 的注册 id（唯一来源——App 级单实例，注册/注销成对 INV-14）。 */
 const KEYMAP_ID = 'topic-history-global'
 
-/** 生产端口（S3 回执未决项兑现）：reader=useReaderStore tabs 投影＋共享执行体
- *  （与 W2 受控对象同 owner 同键）＋F1 原号核账口；图=lineage 生产端口件（返工
- *  r1 自 lineage.store 迁出）。闭包在每次按键经 getState 读现时值——命令体首次
- *  await 前的冻结口径不变。 */
-type ReaderTabs = ReturnType<typeof useReaderStore.getState>['tabs']
-const context: GlobalHistoryContext = {
-  reader: {
-    captureTabsRef: () => useReaderStore.getState().tabs,
-    instanceIn: (tabs: ReaderTabs, paperId: string) => tabs[paperId]?.instanceId,
-    currentInstance: (paperId: string) => useReaderStore.getState().tabs[paperId]?.instanceId,
-    runFromTop: (top) => runReaderReverseFromTop(top),
-    reconcileUnresolved: (direction) => reconcileUnresolvedReaderDispatches(direction)
-  },
-  lineage: lineageGlobalHistoryPort
-}
-
 /** handler 守卫后消费：组词期／已被其他监听消费的事件不接管不拦截——在任何
- *  preventDefault 之前短路（计划 S1「路由与边界」undo/redo 特有守卫）。 */
+ *  preventDefault 之前短路（计划 S1「路由与边界」undo/redo 特有守卫）。
+ *  [W11 片 U] context 构造迁驻组合根单件（global-history-surface）——键面与两
+ *  工具栏共用同一命令上下文与同一入场槽（runGlobalHistorySurface=原
+ *  runGlobalHistory(direction, context) 逐位等价包装）；键面行为零变化。 */
 function runTopicDirection(direction: 'undo' | 'redo', ev: KeyboardEvent): void {
   if (ev.isComposing || ev.defaultPrevented) return
   ev.preventDefault()
-  void runGlobalHistory(direction, context)
+  void runGlobalHistorySurface(direction)
 }
 
 /** 隔离档挂载期一次判档（档位会话内恒定：构建标志＋preload 桥＋启动 query 的

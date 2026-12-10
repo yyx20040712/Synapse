@@ -36,5 +36,17 @@ export const lineageGlobalHistoryPort = {
     const entry = lineageRegistry.entry(identity.folderId)
     if (entry === undefined || !lineageRegistry.isAlive(entry)) return Promise.resolve(null)
     return entry.lane.isolationReconcileUnresolved(direction)
+  },
+  /**
+   * [W11 片 U] 方向可执行态读面（只读零派发）：可见本图的已派发未决逆向意图。
+   * 凭据前置与 reconcileUnresolved 同口径——无可见本图/entry 不存活=false（离图
+   * 不把核账路径悬成可点）；工具栏按钮据此不把同向核账路径双禁。
+   */
+  hasUnresolved: (direction: 'undo' | 'redo'): boolean => {
+    const identity = captureVisibleGraphIdentity()
+    if (identity === undefined) return false
+    const entry = lineageRegistry.entry(identity.folderId)
+    if (entry === undefined || !lineageRegistry.isAlive(entry)) return false
+    return entry.lane.isolationHasUnresolved(direction)
   }
 }

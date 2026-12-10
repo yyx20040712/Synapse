@@ -133,6 +133,8 @@ export interface SessionLane {
   isolationHistoryFromTop(prepared: PreparedTopicHistoryUnitReverse, identity: LineageGraphIdentity): Promise<boolean>
   /** [W8 返工 F1→r2] 本图已派发未决逆向意图三态分派＋方向门（null=无未决；实现处头注）。 */
   isolationReconcileUnresolved(direction: LineageHistoryDirection): Promise<boolean | null>
+  /** [W11 片 U] 本图已派发未决逆向意图读面（按钮态同向核账不双禁——只读零派发）。 */
+  isolationHasUnresolved(direction: LineageHistoryDirection): boolean
   /** 显式保存（#20-#23）：true=已定稿 */
   finalize(): Promise<boolean>
   /** [W5a-2] 全局收口的只收口不清账体（drain+必要和解+冲突判据——见 lineage-closeout-port） */
@@ -375,6 +377,10 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
     /** [W8 返工 F1→r2] 原号核账薄转发＋方向门（核账=原意图结算提取，受理副作用随原意图已执行；同图同代/未派发分界与方向裁定见 topicIsolation 及端口件）。 */
     async isolationReconcileUnresolved(direction: LineageHistoryDirection) {
       return topicIsolation.reconcileUnresolved(direction)
+    },
+    /** [W11 片 U] 未决逆向意图读面薄转发（判据同口径——topicIsolation.hasUnresolved）。 */
+    isolationHasUnresolved(direction: LineageHistoryDirection) {
+      return topicIsolation.hasUnresolved(direction)
     },
     async finalize() {
       const s = get()
