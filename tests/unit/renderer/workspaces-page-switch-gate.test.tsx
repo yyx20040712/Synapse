@@ -34,10 +34,17 @@ import {
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import {
+  closeFinalizeIoWorlds,
+  installCommentWriteGate,
+  setupFinalizeIoWorld,
+  startRealCommentWrite,
+  waitForCommentWriteHeld
+} from '../../utils/w11-t-finalize-io'
+import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { blockTopicSwitchUnlessFinalized } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { clearAllMemoryHistoryForSwitch } from '../../../src/renderer/app/workspace-switch'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -75,15 +82,19 @@ function installBridge(): void {
   } as unknown as NonNullable<typeof window.apiHistoryIsolation>
 }
 
-/** 真实失败凭据路径：dirty tab+injectReaderTabFlushFailure→定稿 failed 终态（凭证不建档） */
+/** 真实失败凭据路径：真实批注写一次被拒（真实终态回执→dirty/收口凭据）→定稿 failed 终态（凭证不建档） */
 async function finalizeFailed(): Promise<void> {
-  useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, 'p-wsp': makeTab('p-wsp', { instanceId: 'i1', editRevision: 0, dirty: true } as never) },
-    order: [...s.order, 'p-wsp'],
-    activeId: 'p-wsp'
-  }))
-  const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { injectReaderTabFlushFailure(id: string): void } }).__synapseW5FinalizeTestHooks
-  hooks!.injectReaderTabFlushFailure('p-wsp')
+  // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：目标行真库触发器拒一次——
+  // 真实写事务中止→协调器真实终态失败回执（失败凭据→dirty/收口凭据）
+  const world = setupFinalizeIoWorld()
+  const target = world.seedCommentTarget('p-wsp', { instanceId: 'i1', editRevision: 0 })
+  const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-wsp', annotationId: target.id } })
+  const write = startRealCommentWrite('p-wsp', 'W6c 失败批注正文')
+  const result = (await write) as { ok: boolean }
+  expect(result.ok, '前提：真实写一次被拒（真实终态失败）').toBe(false)
+  expect(gate.requests()).toHaveLength(1)
+  // 真实协调器终态（合成回执替代=delegateRaw 缺席即红）
+  expect(gate.delegateRaw()?.data).toMatchObject({ status: 'failed' })
   const outcome = await runTopicGlobalFinalize()
   expect(outcome.outcome).toBe('failed')
 }
@@ -134,6 +145,8 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockImplementation(() => true)
   resetTabLanes()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  // [W11-T] 真实失败回执的失败凭据按篇键持久（R3 语义）——用例间清真实写链状态
+  resetCommentIsolationForTests()
   // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab
   useReaderStore.setState((s) => ({
     tabs: { ...s.tabs, 'p-wsp-blk': makeTab('p-wsp-blk', { instanceId: 'i1', editRevision: 0 } as never) },
@@ -146,7 +159,6 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
-  installW5FinalizeTestHooks()
   useWorkspaceStore.setState({ items: [WS_A, WS_B], currentId: 'b', loading: false, error: null })
   stubApi.workspaces.list.mockResolvedValue({
     ok: true,
@@ -165,12 +177,12 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
+  closeFinalizeIoWorlds()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('W6c 点卡被拦强断言（验收 #1——F7，真实 gate 注入）', () => {
@@ -243,7 +255,7 @@ describe('W6c 定稿后放行全链（验收 #5——真实 gate+afterSwitch 透
 })
 
 describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与真实 flight 在途的点击证据）', () => {
-  it('W5 failed 终态后点异卡仍拦：真实失败凭据（injectReaderTabFlushFailure）→失败→点击→W6a/W6c 文案+零 IPC+留旧课题', async () => {
+  it('W5 failed 终态后点异卡仍拦：真实写一次被拒（真实终态回执）→失败→点击→W6a/W6c 文案+零 IPC+留旧课题', async () => {
     // 真实失败路径：读者 tab 在场→失败注入→定稿 failed 终态（凭证不建档）
     await finalizeFailed()
     stubApi.workspaces.switch.mockClear()
@@ -260,15 +272,14 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
     expect(useWorkspaceStore.getState().currentId).toBe('b')
   })
 
-  it('真实 flight 在途点异卡→busy 文案；释放定稿后放行（真实 switch+reload）', async () => {
-    // 在途段：deferReaderTabFlush 挂起真实 flight
-    useReaderStore.setState((s) => ({
-      tabs: { ...s.tabs, 'p-wsp-flight': makeTab('p-wsp-flight', { instanceId: 'i9', editRevision: 0, unfinalized: true } as never) },
-      order: [...s.order, 'p-wsp-flight'],
-      activeId: 'p-wsp-flight'
-    }))
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    const gate = hooks!.deferReaderTabFlush('p-wsp-flight')
+  it('真实 flight 在途（真实写 IO 扣交付）点异卡→busy 文案；释放定稿后放行（真实 switch+reload）', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
+    // 门扣在委托之前（release 后真实提交）
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-wsp-flight', { instanceId: 'i9', editRevision: 0, unfinalized: true })
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-wsp-flight', 'W6c 在途批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     mount(<WorkspacesPage dirty={false} gate={blockTopicSwitchUnlessFinalized} />)
@@ -283,6 +294,8 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
     // 释放→定稿成功（凭证建立）
     gate.release()
     expect((await flight).outcome).toBe('success')
+    // 原样放回（委托/返回字节对比——无任何字段补写）
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
     // 成功后再点：凭证+向量匹配→放行（真实成功路径——reload 达成）
     stubApi.workspaces.switch.mockResolvedValue({ ok: true, data: { ok: true } })
     toastStoreSpy.mockClear()

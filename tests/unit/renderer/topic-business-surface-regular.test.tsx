@@ -63,7 +63,6 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   delete window.apiHistoryIsolation
   delete window.__synapseW3TopicHistory
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
   useReaderStore.setState({ tabs: { 'p-1': makeLoadingTab('p-1', undefined) } })
   // main.tsx 组合根挂载点（动态 import 前必须在场）
   if (document.getElementById('root') === null) {
@@ -82,7 +81,6 @@ afterEach(() => {
   resetReaderHistoryBackendForTests()
   delete window.apiHistoryIsolation
   delete window.__synapseW3TopicHistory
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
   useReaderStore.setState({ tabs: {} })
   window.history.replaceState(null, '', '/')
 })

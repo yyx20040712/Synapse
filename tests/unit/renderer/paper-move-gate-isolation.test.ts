@@ -37,12 +37,18 @@ import {
 } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { makeTab } from '../../utils/factories'
+import {
+  closeFinalizeIoWorlds,
+  installCommentWriteGate,
+  setupFinalizeIoWorld,
+  startRealCommentWrite,
+  waitForCommentWriteHeld
+} from '../../utils/w11-t-finalize-io'
 
 const MSG = '请先定稿保存，再移动文献'
 const generation = 'sg01-gate:1'
@@ -77,7 +83,9 @@ function installBridge(pastUnitIds: string[] = []): void {
 }
 
 function seedReaderTab(paperId: string, unfinalized = false): void {
-  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { unfinalized }) }, order: [paperId], activeId: paperId })
+  // [W11-T] instanceId=真实写身份（dispatchCommentSave 隔离档 fail-closed 必需——
+  // 捕获/凭证向量同源），沿其余夹具 seedReaderTab 同型种子。
+  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: 'i1', unfinalized }) }, order: [paperId], activeId: paperId })
 }
 
 beforeEach(() => {
@@ -98,12 +106,12 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
-  installW5FinalizeTestHooks()
   toastSpy.mockClear()
   toastStoreSpy.mockClear()
 })
 
 afterEach(async () => {
+  closeFinalizeIoWorlds()
   resetLineageSessionsForTests()
   resetTabLanes()
   resetTopicHistoryClientForTests()
@@ -111,7 +119,6 @@ afterEach(async () => {
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('F-STRUCTGATE-01 移动前置保存门·隔离档（W6 verdict 复合）', () => {
@@ -130,12 +137,14 @@ describe('F-STRUCTGATE-01 移动前置保存门·隔离档（W6 verdict 复合�
     expect(toastStoreSpy, 'W6 切换文案不穿透').not.toHaveBeenCalled()
   })
 
-  it('定稿 flight 在途（真实 busy）：零移动；flight 完成后不自动续办', async () => {
-    seedReaderTab('p-busy')
-    type W5Hooks = { deferReaderTabFlush(id: string): { release(): void } }
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: W5Hooks }).__synapseW5FinalizeTestHooks
-    if (hooks === undefined) throw new Error('W5 失败注入钩子缺失')
-    const gate = hooks.deferReaderTabFlush('p-busy')
+  it('定稿 flight 在途（真实写 IO 扣交付——[W11-T]）：零移动；flight 完成后不自动续办', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
+    // 门扣在委托之前（release 后真实提交）
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-busy', { instanceId: 'i1', editRevision: 0 })
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-busy', '移动门在途批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     for (let i = 0; i < 4; i += 1) await Promise.resolve()
     await movePaperToFolder('p-busy', 'f-1')
@@ -144,6 +153,7 @@ describe('F-STRUCTGATE-01 移动前置保存门·隔离档（W6 verdict 复合�
     gate.release()
     expect((await flight).outcome).toBe('success')
     expect(stubApi.papers.moveFolder, 'busy 解除不自动移动').not.toHaveBeenCalled()
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
   it('凭证有效（真实定稿成功）：verdict pass 门放行，moveFolder 恰一次', async () => {

@@ -35,7 +35,6 @@ import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/hi
 import { installNoteTopicBridge } from '../../../src/renderer/shared/history/note-topic-ports'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
@@ -184,7 +183,6 @@ beforeEach(() => {
   // [W9①] reader→notes 组合端口装桥（总评 W1 正向信封 originInstance 来源——
   // 与生产残余测试驱动安装面同一查表面（[W11-T] W2 安装函数已退役））
   installNoteTopicBridge({ tabInstanceIdOf: (paperId) => useReaderStore.getState().tabs[paperId]?.instanceId })
-  installW5FinalizeTestHooks()
   // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab
   useReaderStore.setState((s) => ({
     tabs: { ...s.tabs, 'p-w6lib-blk': makeTab('p-w6lib-blk', { instanceId: 'i1', editRevision: 0 } as never) },
@@ -218,7 +216,6 @@ afterEach(() => {
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('W6a 真实 store 夹具：blocked 时 query 等价+零 load IPC（验收 #2）', () => {

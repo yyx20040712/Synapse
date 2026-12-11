@@ -5,7 +5,7 @@
  * switch-gate.test.ts，文件级 vi.mock 一文件一档位）。
  *
  * 锁面（计划 §1 验收）：无凭证→blocked；定稿 flight 在途→busy（真实 flight——
- * hooks.deferReaderTabFlush，非 mock 注入）；凭证+向量匹配→pass；定稿成功后
+ * [W11-T] 真实写 IO 扣交付（w11-t-finalize-io），非 mock 注入）；凭证+向量匹配→pass；定稿成功后
  * 新编辑（editRevision 前进/实例换代/新增 tab/投影版本前进）→blocked；
  * 三 wrapper 文案逐字断言（W6b 与 W6a 文案差别）与值级豁免（隔离档零 toast）。
  */
@@ -38,10 +38,16 @@ import {
 } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import {
+  closeFinalizeIoWorlds,
+  installCommentWriteGate,
+  setupFinalizeIoWorld,
+  startRealCommentWrite,
+  waitForCommentWriteHeld
+} from '../../utils/w11-t-finalize-io'
 import {
   TOPIC_SWITCH_FINALIZE_BUSY,
   TOPIC_SWITCH_FINALIZE_REQUIRED,
@@ -99,11 +105,20 @@ async function finalizeSuccessfully(): Promise<void> {
   expect(outcome.outcome).toBe('success')
 }
 
-type W5Hooks = { deferReaderTabFlush(id: string): { release(): void } }
-function w5Hooks(): W5Hooks {
-  const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: W5Hooks }).__synapseW5FinalizeTestHooks
-  if (hooks === undefined) throw new Error('W5 失败注入钩子缺失（隔离档应装配）')
-  return hooks
+/**
+ * [W11-T 回炉 B1] 真实 flight 在途（真实 coordinator＋SQLite 世界）：在 paperId
+ * 上发起一笔真实批注 comment 写（真实库行种子——生产写链走真实世界桥），门扣在
+ * 委托之前——release 后继续调真实 coordinator.submit（真实库事务时点）——
+ * settleParticipants 停在该笔 IO 上（laneDrain 等待）。返回释放句柄；release 后
+ * 真实提交落定、原结果原样放回、flight 落定。
+ */
+async function holdRealFlushWrite(paperId: string): Promise<{ release(): void; returnedAsDelegated(): boolean }> {
+  const world = setupFinalizeIoWorld()
+  world.seedCommentTarget(paperId, { instanceId: 'i1', editRevision: 0, unfinalized: true })
+  const gate = installCommentWriteGate({ holdReply: true })
+  startRealCommentWrite(paperId, 'W6 在途批注正文')
+  await waitForCommentWriteHeld(gate)
+  return { release: () => gate.release(), returnedAsDelegated: () => gate.returnedAsDelegated() }
 }
 
 beforeEach(() => {
@@ -120,11 +135,11 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
-  installW5FinalizeTestHooks()
   toastStoreSpy.mockClear()
 })
 
 afterEach(() => {
+  closeFinalizeIoWorlds()
   resetLineageSessionsForTests()
   setNoteDraftPending(false)
   resetTopicHistoryClientForTests()
@@ -132,7 +147,6 @@ afterEach(() => {
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('W6 隔离档 verdict 矩阵', () => {
@@ -145,9 +159,9 @@ describe('W6 隔离档 verdict 矩阵', () => {
     expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
   })
 
-  it('定稿 flight 在途（真实 flight——deferReaderTabFlush）：verdict=busy+busy 文案', async () => {
+  it('定稿 flight 在途（真实写 IO 扣交付——[W11-T]）：verdict=busy+busy 文案', async () => {
     seedReaderTab('p-busy')
-    const gate = w5Hooks().deferReaderTabFlush('p-busy')
+    const gate = await holdRealFlushWrite('p-busy')
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(topicSwitchGateVerdict()).toBe('busy')
@@ -155,6 +169,8 @@ describe('W6 隔离档 verdict 矩阵', () => {
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
     gate.release()
     expect((await flight).outcome).toBe('success')
+    // 原样放回（委托/返回字节对比——无任何字段补写）
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
   it('凭证+向量匹配（真实定稿成功）：verdict=pass、守卫 false 零 toast', async () => {
@@ -236,9 +252,9 @@ describe('W6 隔离档 wrapper 文案与值级豁免（裁决书已决 3/4——
     expect(toastStoreSpy).not.toHaveBeenCalled()
   })
 
-  it('busy 优先于 blocked（flight 在途时三 wrapper 均出 busy 文案）', async () => {
+  it('busy 优先于 blocked（真实写 IO 扣交付的在途 flight——三 wrapper 均出 busy 文案）', async () => {
     seedReaderTab('p-prio')
-    const gate = w5Hooks().deferReaderTabFlush('p-prio')
+    const gate = await holdRealFlushWrite('p-prio')
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(true)
@@ -393,9 +409,9 @@ describe('W6 裁决 13/F3：W1 单侧锚（五类全空时任一侧有有效单�
 })
 
 describe('W6 裁决 14②：保存期间编辑与保存后编辑分开验证（三态各自断言）', () => {
-  it('flight 在途 busy 提示→释放后 changed（保存期间新编辑）→用户重试仍被拦（blocked 文案）', async () => {
+  it('flight 在途 busy 提示→释放后 changed（保存期间新编辑）→用户重试仍被拦（blocked 文案）——真实写 IO 扣交付', async () => {
     seedReaderTab('p-tri')
-    const gate = w5Hooks().deferReaderTabFlush('p-tri')
+    const gate = await holdRealFlushWrite('p-tri')
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     // ① 保存期间（flight 在途）：busy 文案

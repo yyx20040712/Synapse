@@ -48,11 +48,10 @@ import {
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
-import {
-  installW5FinalizeTestHooks,
-  resetTopicFinalizeCoordinatorForTests,
-  runTopicGlobalFinalize
-} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { resetTopicFinalizeCoordinatorForTests, runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { closeFinalizeIoWorlds, installCommentWriteGate, setupFinalizeIoWorld, startRealCommentWrite,
+  waitForCommentWriteHeld } from '../../utils/w11-t-finalize-io'
+import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import {
   TOPIC_SWITCH_FINALIZE_BUSY,
   TOPIC_SWITCH_FINALIZE_REQUIRED,
@@ -126,13 +125,17 @@ async function finalizeSuccessfully(): Promise<void> {
 }
 
 async function finalizeFailed(): Promise<void> {
-  useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, 'p-lineage-gate': makeTab('p-lineage-gate', { instanceId: 'i1', editRevision: 0, dirty: true } as never) },
-    order: [...s.order, 'p-lineage-gate'],
-    activeId: 'p-lineage-gate'
-  }))
-  const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { injectReaderTabFlushFailure(id: string): void } }).__synapseW5FinalizeTestHooks
-  hooks!.injectReaderTabFlushFailure('p-lineage-gate')
+  // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：目标行真库触发器拒一次——真实
+  // 写事务中止→协调器真实终态失败回执（失败凭据→dirty/收口凭据）
+  const world = setupFinalizeIoWorld()
+  const target = world.seedCommentTarget('p-lineage-gate', { instanceId: 'i1', editRevision: 0 })
+  const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-lineage-gate', annotationId: target.id } })
+  const write = startRealCommentWrite('p-lineage-gate', 'W6b 失败批注正文')
+  const result = (await write) as { ok: boolean }
+  expect(result.ok, '前提：真实写一次被拒（真实终态失败）').toBe(false)
+  expect(gate.requests()).toHaveLength(1)
+  // 真实协调器终态（合成回执替代=delegateRaw 缺席即红）
+  expect(gate.delegateRaw()?.data).toMatchObject({ status: 'failed' })
   const outcome = await runTopicGlobalFinalize()
   expect(outcome.outcome).toBe('failed')
 }
@@ -226,13 +229,14 @@ beforeEach(() => {
   resetTabLanes()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   resetLineageSessionsForTests()
+  // [W11-T] 真实失败回执的失败凭据按篇键持久（R3 语义）——用例间清真实写链状态
+  resetCommentIsolationForTests()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
-  installW5FinalizeTestHooks()
   // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab
   useReaderStore.setState((s) => ({
     tabs: { ...s.tabs, 'p-lin-base': makeTab('p-lin-base', { instanceId: 'i1', editRevision: 0 } as never) },
@@ -262,13 +266,13 @@ beforeEach(() => {
 
 afterEach(async () => {
   if (root !== null) await unmount()
+  closeFinalizeIoWorlds()
   resetLineageSessionsForTests()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('W6b picker 选异图被拦（验收 #1——无凭证）', () => {
@@ -331,14 +335,14 @@ describe('W6b failed 终态与 flight 在途（验收 #3/#4）', () => {
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
   })
 
-  it('flight 在途：picker 异图→busy 文案（busy 优先于 blocked）', async () => {
-    useReaderStore.setState((s) => ({
-      tabs: { ...s.tabs, 'p-flight': makeTab('p-flight', { instanceId: 'i1', editRevision: 0, unfinalized: true } as never) },
-      order: [...s.order, 'p-flight'],
-      activeId: 'p-flight'
-    }))
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    const gate = hooks!.deferReaderTabFlush('p-flight')
+  it('flight 在途（真实写 IO 扣交付——[W11-T]）：picker 异图→busy 文案（busy 优先于 blocked）', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
+    // 门扣在委托之前（release 后真实提交）
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-flight', { instanceId: 'i1', editRevision: 0, unfinalized: true })
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-flight', 'W6b 在途批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     useLineageStore.setState({ folderId: '__main__', status: 'ready' })

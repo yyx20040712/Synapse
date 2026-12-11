@@ -31,11 +31,11 @@
  * 未前进、reader tab 与 lineage entry 的修订且 tab 实例均与捕获一致。W5 无 UI
  * 消费（W6 才接）。
  *
- * ── 失败注入测试钩子（主控裁决 12——隔离构建受控入口，沿 W2/W3 先例；W11
- * 前移除并在回执申报命名与机制）──
- * window.__synapseW5FinalizeTestHooks：state()/deferReaderTabFlush()/
- * injectReaderTabFlushFailure()/injectLineageCloseoutFailure()。钩子只注入参与
- * 者延迟与失败，不代按按钮（定稿 debug 捷径仍禁）。
+ * ── 失败注入测试钩子（主控裁决 12，沿 W2/W3 先例）──
+ * [W11-T 片 B] 已全退：原隔离构建受控的定稿测试钩子窗口及全部注入/延迟容器随
+ * 真实 IO 测试世界（tests/{e2e,utils}/w11-t-finalize-io）建成退役——失败窗由真
+ * 实写链承载（参与者写走 test-owned 传输/运行库真实事务），产品侧不再有钩子面
+ * （各成员在测试消费者清零后才拆容器）。
  */
 import {
   acknowledgeReady,
@@ -65,8 +65,6 @@ import {
   type FinalizeCapture
 } from './participants'
 import { setTopicFinalizeView } from './result-store'
-import { currentReaderHistoryBackend } from '../../shared/history/reader-history-backend'
-import { HISTORY_ISOLATION_BUILD } from '@shared/history/isolation-build'
 import { quitWriteBlocked } from '../quit-closing-gate'
 import { isWorkspaceSwitchPreparing } from '../workspace-switch'
 import { unwrap } from '../../api/client'
@@ -424,65 +422,4 @@ export async function runTopicGlobalFinalize(): Promise<TopicFinalizeOutcome> {
     flight = null
     phase = 'idle'
   }
-}
-
-// ── 失败注入测试钩子（隔离构建受控入口；W11 前移除——裁决 12）──
-
-const deferredReaderFlushes = new Map<string, Promise<void>>()
-const deferredReaderReleases = new Map<string, () => void>()
-const injectedReaderFailures = new Set<string>()
-const injectedLineageFailures = new Set<string>()
-
-export interface W5FinalizeTestHooks {
-  state(): { phase: typeof phase; busy: boolean; credential: TopicFinalizeCredential | null }
-  /** 延迟某篇的 flush-only 段（e2e 驱动「主侧收口前新修订」竞态）；返回释放句柄。 */
-  deferReaderTabFlush(paperId: string): { release(): void }
-  /** 注入某篇下一次 flush-only 失败（e2e 失败呈现场景）。 */
-  injectReaderTabFlushFailure(paperId: string): void
-  /** 注入某图下一次收口失败。 */
-  injectLineageCloseoutFailure(folderId: string): void
-}
-
-export function installW5FinalizeTestHooks(): void {
-  if (!HISTORY_ISOLATION_BUILD || currentReaderHistoryBackend() === 'off') return
-  const hooks: W5FinalizeTestHooks = {
-    state: () => ({ phase, busy: flight !== null, credential }),
-    deferReaderTabFlush: (paperId: string) => {
-      let release!: () => void
-      const gate = new Promise<void>((resolvePromise) => {
-        release = resolvePromise
-      })
-      deferredReaderFlushes.set(paperId, gate)
-      deferredReaderReleases.set(paperId, release)
-      return {
-        release: () => {
-          deferredReaderFlushes.delete(paperId)
-          deferredReaderReleases.delete(paperId)
-          release()
-        }
-      }
-    },
-    injectReaderTabFlushFailure: (paperId: string) => {
-      injectedReaderFailures.add(paperId)
-    },
-    injectLineageCloseoutFailure: (folderId: string) => {
-      injectedLineageFailures.add(folderId)
-    }
-  }
-  ;(window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks = hooks
-}
-
-/** flush 前的延迟门（participants 在 flush-only 前等待；无门=null——生产路径恒 null）。 */
-export function consumeReaderFlushGate(paperId: string): Promise<void> | null {
-  return deferredReaderFlushes.get(paperId) ?? null
-}
-
-/** 注入的 flush 失败凭据（一次性消费；生产路径恒 false）。 */
-export function consumeReaderFlushFailure(paperId: string): boolean {
-  return injectedReaderFailures.delete(paperId)
-}
-
-/** 注入的图收口失败凭据（一次性消费）。 */
-export function consumeLineageCloseoutFailure(folderId: string): boolean {
-  return injectedLineageFailures.delete(folderId)
 }

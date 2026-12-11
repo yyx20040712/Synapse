@@ -11,7 +11,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
-import { switchLineageGraph, liveDbScript } from './e2e-env'
+import { switchLineageGraph, liveDbScript, seedAnnotation } from './e2e-env'
+import { annotationIdOf, armAnnotationWriteRejection, assertRejectionsAttributed, disarmAnnotationWriteRejection,
+  installFinalizeIoGate, sessionGenerationOf, waitAnnotationRejectionObserved } from './helpers/w11-t-finalize-io'
 import {
   highlightOnce, moveNodeViaHook, nodeRows, scalarQuery, seedGraph, seedPaperPdf, setupStage, topicSnapshot,
   submitForwardMoveProbe, submitUndoProbe
@@ -135,9 +137,19 @@ test('W8 场景3 B→A 定稿切换链：W6b 拦→定稿清双侧→放行→A 
   }
 })
 
-test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker 仍拦', async () => {
+test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker 仍拦（[W11-T] 真实写一次被拒）', async () => {
   guardHistoryCase()
-  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, false) })
+  // 私有起始种子：B 预留一条可编辑既有批注（原值非空——失败窗后 comment 保持旧值；
+  // 不能在两移动及 future 就位后用成功新业务项造脏——会真清 redo）
+  const SEED_COMMENT = 'W8 乙批注原值'
+  const { app, win, userData } = await setupStage(async (u) => {
+    await seedTwoGraphs(u, false)
+    await seedAnnotation(u, {
+      id: 'w8-scope-b-seed', paperId: PAPER_B, page: 0, kind: 'highlight', color: 'yellow',
+      quoteText: `${PDF_KNOWN_TEXT} B`, prefixText: '', suffixText: '', startOffset: 0,
+      endOffset: `${PDF_KNOWN_TEXT} B`.length, comment: SEED_COMMENT
+    })
+  })
   try {
     await gotoLineage(win)
     await switchLineageGraph(win, FOLDER_B, GRAPH_B)
@@ -146,7 +158,7 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
     await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
     await moveNodeViaHook(win, nodeB, 20, 20)
     await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 20, y: 20 })
-    // 先真实高亮（tab 在场＋批注在案——W6 失败注入前置：干净空 tab 不进 flush
+    // 先真实高亮（tab 在场＋批注在案——失败窗前置：干净空 tab 不进 flush
     // 参与面；正向新单元按栈语义清空 redo——故撤销新增置于高亮之后）
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     await highlightOnce(win, 'W8 乙文献', `${PDF_KNOWN_TEXT} B`)
@@ -158,14 +170,29 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
     // 定稿失败窗须在脉络页按键——切回脉络并核对 B 卡在场
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_B })).toBeVisible({ timeout: 10_000 })
-    // W5 失败注入钩子（裁决 12 先例——W11 前移除）
-    await win.evaluate((paperId) => {
-      const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { injectReaderTabFlushFailure(id: string): void } }).__synapseW5FinalizeTestHooks
-      if (hooks === undefined) throw new Error('W5 失败注入钩子缺失（隔离构建应装配）')
-      hooks.injectReaderTabFlushFailure(paperId)
-    }, PAPER_B)
+    // [W11-T 回炉 B2] 触发器限定种子批注行键中止真实写事务→真实失败终态回执（非注入；解除在失败窗断言后）
+    await installFinalizeIoGate(app)
+    const e11TargetId = await annotationIdOf(userData, PAPER_B)
+    await armAnnotationWriteRejection(userData, { paperId: PAPER_B, annotationId: e11TargetId })
+    await win.getByRole('button', { name: '阅读器', exact: true }).click()
+    const seededRect = win.locator(`[data-testid="annotation-rect"][title="${SEED_COMMENT}"]`)
+    await seededRect.click()
+    await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+    const editor = win.getByTestId('annotation-editor')
+    await expect(editor).toBeVisible()
+    const ta = editor.getByRole('textbox', { name: '批注内容' })
+    await ta.fill('W11-T E11 失败批注正文')
+    await ta.blur()
+    await expect(win.getByText('标注保存失败')).toBeVisible({ timeout: 10_000 })
+    const rejection = await waitAnnotationRejectionObserved(app, { paperId: PAPER_B, annotationId: e11TargetId })
+    expect(rejection.receive.id, '同号终态=原请求号').toBe(rejection.failedResult.id)
+    expect(rejection.failedResult.gen, '代际属于目标会话').toBe(await sessionGenerationOf(win))
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
     await win.keyboard.press('Control+s')
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 15_000 })
+    // 失败写零新增/零改：种子批注 comment 保持库内旧值
+    const seedRow = (await liveDbScript(userData, 'all', 'SELECT comment FROM annotations WHERE id = ?', ['w8-scope-b-seed'])) as Array<{ comment: string }>
+    expect(seedRow[0]?.comment).toBe(SEED_COMMENT)
     // 失败窗：仍在 B（卡/图名不变）、双侧保持（past=两位移、future=撤回的新增）、
     // B 坐标不变、无定位无切换
     await expect(win.getByTestId('lineage-nav-graph')).toContainText(GRAPH_B)
@@ -179,7 +206,10 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
     await pickGraph(win, GRAPH_A)
     await expect(win.getByText(W6B_BLOCKED)).toBeVisible({ timeout: 5_000 })
     expect(await topicSnapshot(win)).toMatchObject({ past: kept.past, future: kept.future })
+    // 武装窗收口归属断言（解除前——失败终态集逐笔可归属目标行）
+    await assertRejectionsAttributed(app, { paperId: PAPER_B, annotationId: e11TargetId })
   } finally {
+    await disarmAnnotationWriteRejection(userData)
     await app.close()
   }
 })

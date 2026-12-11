@@ -16,13 +16,23 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
 import { pressReaderUndoKey, readerUndoButton } from './helpers/w11-t-history-controls'
+import {
+  annotationIdOf,
+  armAnnotationWriteRejection,
+  disarmAnnotationWriteRejection,
+  installFinalizeIoGate,
+  sessionGenerationOf,
+  assertRejectionsAttributed,
+  waitAnnotationRejectionObserved
+} from './helpers/w11-t-finalize-io'
+import {
+  runFinalizePartialJourney,
+  runFinalizeRacesJourney,
+  seedFinalizePartialFixture,
+  seedFinalizeRacesFixture
+} from './w11-t-finalize-races-journey'
 
 const PAPER_ID = 'w5-isolation-paper'
-
-interface W5TestHooks {
-  injectReaderTabFlushFailure(paperId: string): void
-  state(): { phase: string; busy: boolean }
-}
 
 async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
@@ -48,7 +58,7 @@ async function annotationRows(userData: string): Promise<Array<{ id: string; com
   ) as Array<{ id: string; comment: string; quote_text: string }>
 }
 
-async function topicSnapshot(win: Page): Promise<{ version: number; past: string[]; future: string[] }> {
+async function topicSnapshot(win: Page): Promise<{ generation: string; version: number; past: string[]; future: string[] }> {
   return win.evaluate(async () => {
     const api = window.apiHistoryIsolation
     if (api === undefined) throw new Error('隔离桥缺失')
@@ -59,6 +69,7 @@ async function topicSnapshot(win: Page): Promise<{ version: number; past: string
     if (!snapshot.ok) throw new Error(snapshot.error.message)
     if (snapshot.data.status !== 'active') throw new Error('课题历史会话过期')
     return {
+      generation: snapshot.data.generation,
       version: snapshot.data.version,
       past: snapshot.data.past.map((unit) => unit.command),
       future: snapshot.data.future.map((unit) => unit.command)
@@ -100,7 +111,12 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
     await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
-    expect(await topicSnapshot(win)).toEqual({ version: 1, past: ['annotation-create'], future: [] })
+    expect(await topicSnapshot(win)).toEqual({
+      generation: expect.any(String),
+      version: 1,
+      past: ['annotation-create'],
+      future: []
+    })
 
     // 第二段高亮+受控撤销（不同 ID）——首次清史前双侧同时非空
     await line.selectText()
@@ -161,25 +177,101 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     await win.keyboard.press('Control+s')
     await expect.poll(async () => (await topicSnapshot(win)).future, { timeout: 10_000 })
       .toEqual(['annotation-create'])
-    // 失败注入：定稿呈现「课题未定稿」，撤销/重做未清可显式重试成功
+    // 失败窗（[W11-T 回炉 B2] 真实 reader 写一次被拒——触发器**限定目标批注行键**
+    // 中止真实写事务、真实失败终态回执，非注入；观察到第一笔真实失败终态后立即
+    // 解除）：定稿呈现「课题未定稿」，撤销/重做未清可显式恢复成功
+    await installFinalizeIoGate(app)
+    const failureTargetId = await annotationIdOf(userData, PAPER_ID)
     await win.getByRole('button', { name: '脉络' }).click()
-    await win.evaluate(() => {
-      const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: W5TestHooks }).__synapseW5FinalizeTestHooks
-      if (hooks === undefined) throw new Error('W5 失败注入钩子缺失（隔离构建应装配）')
-      hooks.injectReaderTabFlushFailure('w5-isolation-paper')
-    })
+    await armAnnotationWriteRejection(userData, { paperId: PAPER_ID, annotationId: failureTargetId })
+    // 造实际 reader 写：编辑既有批注（存活唯一行）→真实 blur→写尝试失败
+    await win.getByRole('button', { name: '阅读器' }).click()
+    await win.getByTestId('annotation-rect').first().click()
+    await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+    const failureEditor = win.getByTestId('annotation-editor')
+    await expect(failureEditor).toBeVisible()
+    const failureTa = failureEditor.getByRole('textbox', { name: '批注内容' })
+    await failureTa.fill('W11-T 失败窗批注正文')
+    await failureTa.blur()
+    await expect(win.getByText('标注保存失败')).toBeVisible({ timeout: 10_000 })
+    // 拒写判据：一笔原号真实失败终态、无同号传输重试（观察——不解除：挂载编辑器
+    // 失败写有产品自动重试，首笔失败即解除会让重试在定稿前写回、失败窗塌掉）
+    const rejection = await waitAnnotationRejectionObserved(app, { paperId: PAPER_ID, annotationId: failureTargetId })
+    expect(rejection.receive.id, '同号终态=原请求号').toBe(rejection.failedResult.id)
+    expect(rejection.failedResult.gen, '外层信封代际非空').toBeTruthy()
+    expect(rejection.failedResult.gen, '代际属于目标会话').toBe(await sessionGenerationOf(win))
+    await win.getByRole('button', { name: '脉络' }).click()
     await win.getByTestId('lineage-save-btn').click()
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 10_000 })
     const failedSnapshot = await topicSnapshot(win)
     expect(failedSnapshot.past.length + failedSnapshot.future.length).toBeGreaterThan(0)
-    // 显式重试（主保存钮同一入口）成功；清两侧
+    // 失败写零业务回滚：库行 comment 保持库内旧值（行数不变）
+    expect(await annotationRows(userData)).toHaveLength(1)
+    expect((await annotationRows(userData))[0]?.comment).toBe('')
+    // 失败窗断言完成——解除触发器（武装窗内空闲重试被拒、逐笔归属目标行）；恢复
+    // 路径真实落库：回 reader 重开该批注编辑器（重挂恢复 failed 草稿=原值）→失焦
+    // 重试原脏稿→观察实际落库（恢复写真实发生，不伪作「定稿不写 SQL」证据）→再
+    // 按原主钮成功清两侧
+    await disarmAnnotationWriteRejection(userData)
+    // [W11-T 回炉 B2·主控裁决] 武装窗收口归属断言：首发＋产品级自动重试逐笔归属
+    // 目标行（恢复腿=解除后用户显式重写落库——重开编辑器失焦，非重试在途点定稿）
+    const rejectedCount = await assertRejectionsAttributed(app, { paperId: PAPER_ID, annotationId: failureTargetId })
+    expect(rejectedCount, '武装窗被拒笔数≥1（首发，含解除前自动重试）').toBeGreaterThanOrEqual(1)
+    await win.getByRole('button', { name: '阅读器' }).click()
+    await win.getByTestId('annotation-rect').first().click()
+    await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+    const retryEditor = win.getByTestId('annotation-editor')
+    await expect(retryEditor.getByRole('textbox', { name: '批注内容' })).toBeVisible({ timeout: 10_000 })
+    await retryEditor.getByRole('textbox', { name: '批注内容' }).blur()
+    await expect.poll(async () => (await annotationRows(userData))[0]?.comment, { timeout: 15_000 })
+      .toBe('W11-T 失败窗批注正文')
+    await win.getByRole('button', { name: '脉络' }).click()
     await win.getByTestId('lineage-save-btn').click()
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 10_000 })
     const finalSnapshot = await topicSnapshot(win)
     expect(finalSnapshot.past).toHaveLength(0)
     expect(finalSnapshot.future).toHaveLength(0)
-    // 定稿零业务回滚：库行=真实端态（第三段高亮已被受控撤销删除=1 行；定稿零新 SQL）
+    // 定稿零业务回滚：库行=真实端态（第三段高亮已被受控撤销删除=1 行）
     expect(await annotationRows(userData)).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
+
+// [W11-T] 定稿竞态真窗旅程（真实 IO 测试世界；旅程体=兄弟件
+// w11-t-finalize-races-journey——每旅程独立夹=每旅程新 profile）
+test('W11-T 定稿竞态旅程：扣甲篇真实写→主钮忙态封口未派发→乙篇改文字→放甲 changed→Ctrl+S 显式重发成功', { tag: '@history-isolation' }, async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w11t-races-'))
+  const migrationApp = await launchIsolation(userData)
+  const migrationWindow = await migrationApp.firstWindow()
+  await expect(migrationWindow.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await migrationApp.close()
+  await seedFinalizeRacesFixture(userData)
+  const app = await launchIsolation(userData)
+  const win = await app.firstWindow()
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await runFinalizeRacesJourney(app, win, userData)
+  } finally {
+    await app.close()
+  }
+})
+
+test('W11-T partial 对照旅程：甲篇批注写一次被拒＋悬浮笔记分支实际提交→partial', { tag: '@history-isolation' }, async () => {
+  guardHistoryCase()
+  const userData = await mkdtemp(join(tmpdir(), 'synapse-w11t-partial-'))
+  const migrationApp = await launchIsolation(userData)
+  const migrationWindow = await migrationApp.firstWindow()
+  await expect(migrationWindow.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await migrationApp.close()
+  await seedFinalizePartialFixture(userData)
+  const app = await launchIsolation(userData)
+  const win = await app.firstWindow()
+  try {
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await runFinalizePartialJourney(app, win, userData)
   } finally {
     await app.close()
   }

@@ -25,7 +25,6 @@ import {
 } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   isCurrentFinalized,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
@@ -90,7 +89,6 @@ beforeEach(() => {
     }),
     cancel: async () => ({ ok: true as const, data: { generation: realGeneration, requestId: 1, status: 'cancelled' as const, currentGeneration: realGeneration, currentVersion: 0 } })
   } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-  installW5FinalizeTestHooks()
 })
 
 afterEach(() => {

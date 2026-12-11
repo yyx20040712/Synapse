@@ -44,11 +44,6 @@ import {
 import { laneDrain } from '../../shared/tab-write-lane'
 import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
 import { ioUnsettled } from '../../features/lineage/lineage-io-phase'
-import {
-  consumeReaderFlushGate,
-  consumeReaderFlushFailure,
-  consumeLineageCloseoutFailure
-} from './finalize-coordinator'
 
 export interface ReaderTabParticipant {
   paperId: string
@@ -135,17 +130,10 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
   // reader 各打开 tab 的收口（并行；每篇=flush-only 段+comment 收口凭据）。
   // actualWork=收口前确有待写（dirty/notePending/修订推进）——W5r1 审核 W2/D：
   // 部分成功的成功分支必须来自实际提交，不接受无待办 clean 替代。
+  // [W11-T] 失败/延迟不再经注入钩子：真实写链失败沿 flush/收口凭据呈现
+  // （tests/{e2e,utils}/w11-t-finalize-io 真实 IO 测试世界承载）
   const readerResults = await Promise.all(
     capture.readerTabs.map(async (participant) => {
-      // e2e 失败注入钩子（裁决 12）：延迟门与一次性失败凭据——生产路径恒空
-      const gate = consumeReaderFlushGate(participant.paperId)
-      if (gate !== null) await gate.catch(() => undefined)
-      if (consumeReaderFlushFailure(participant.paperId)) {
-        return {
-          ok: false,
-          failure: { kind: 'reader' as const, label: participant.paperId, message: '保存失败' }
-        }
-      }
       const tabBefore = useReaderStore.getState().tabs[participant.paperId]
       const hadWork = tabBefore?.dirty === true || tabNotePending(participant.paperId)
       const flush = await flushTabForFinalize(participant.paperId, participant.editRevision)
@@ -182,14 +170,10 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
     else if (!result.ok && result.failure !== undefined) failures.push(result.failure)
   }
   // lineage 各 entry 收口（挂起图独立判定——B 的真实失败不被 A 的 clean 遮住）
+  // [W11-T] 图收口失败不再经注入凭据：真实图写口失败由 settleLineageEntry 呈现
+  // （lineage-closeout-port——W11-T 片 B 无消费者退役）
   const lineageResults = await Promise.all(
     capture.lineageEntries.map(async (entryCapture) => {
-      if (consumeLineageCloseoutFailure(entryCapture.folderId)) {
-        return {
-          ok: false,
-          failure: { kind: 'lineage' as const, label: entryCapture.folderId, message: '保存失败' }
-        }
-      }
       const entryBefore = lineageRegistry.entry(entryCapture.folderId)
       const hadWork = entryBefore !== undefined && ioUnsettled(entryBefore.data)
       const outcome = await settleLineageEntry(entryCapture)

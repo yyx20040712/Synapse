@@ -16,6 +16,18 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
+import {
+  annotationIdOf,
+  armAnnotationWriteRejection,
+  disarmAnnotationWriteRejection,
+  installFinalizeIoGate,
+  assertRejectionsAttributed,
+  releaseAllFinalizeGate,
+  releaseFinalizeGate,
+  sessionGenerationOf,
+  waitAnnotationRejectionObserved,
+  waitForFinalizeEvent
+} from './helpers/w11-t-finalize-io'
 
 const PAPER_ID = 'w6-gate-paper'
 const TITLE = 'W6 门文献'
@@ -142,13 +154,15 @@ async function gotoFinalizeAndClick(win: Page): Promise<void> {
   await finalizeButton.click()
 }
 
-/** W5 失败注入钩子（裁决 12 先例——W11 前移除）：注入某篇下一次 flush-only 失败 */
-async function injectReaderFlushFailure(win: Page, paperId: string): Promise<void> {
-  await win.evaluate((id) => {
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { injectReaderTabFlushFailure(id: string): void } }).__synapseW5FinalizeTestHooks
-    if (hooks === undefined) throw new Error('W5 失败注入钩子缺失（隔离构建应装配）')
-    hooks.injectReaderTabFlushFailure(id)
-  }, paperId)
+/** [W11-T] 真实批注编辑器输入＋真实 blur（造实际 reader 写——失败窗/在途扣交付前置） */
+async function editAnnotationComment(win: Page, text: string): Promise<void> {
+  await win.getByTestId('annotation-rect').first().click()
+  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+  const editor = win.getByTestId('annotation-editor')
+  await expect(editor).toBeVisible()
+  const ta = editor.getByRole('textbox', { name: '批注内容' })
+  await ta.fill(text)
+  await ta.blur()
 }
 
 test('W6a 隔离档库页点异夹被拦：选中态未变+列表旧文本仍在+toast=W6a 文案', async () => {
@@ -234,18 +248,19 @@ test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题
   }
 })
 
-test('W6 busy 隔离档 flight 在途点夹：toast=「定稿进行中，请稍候」', async () => {
+test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍候」（[W11-T] 扣交付）', async () => {
   guardHistoryCase()
   const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
-    // W5 失败注入钩子（裁决 12 先例）：defer 收口制造真实 flight——挂起期切库点夹
-    await win.evaluate((paperId) => {
-      const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-      if (hooks === undefined) throw new Error('W5 失败注入钩子缺失')
-      const gate = hooks.deferReaderTabFlush(paperId)
-      ;(window as unknown as Record<string, unknown>).__w6ReleaseFlush = gate.release
-    }, PAPER_ID)
+    // [W11-T] 真实写在途：D 门武装→批注正文 blur→委托提交后扣回执交付
+    // （真实写已提交 main，回执未达 renderer——settleParticipants 在途）
+    await installFinalizeIoGate(app, { holdReplyOp: 'annotation-comment-save' })
+    await editAnnotationComment(win, 'W6 busy 在途批注正文')
+    const heldBusy = await waitForFinalizeEvent(app, 'hold-reply', 'annotation-comment-save')
+    // [W11-T 回炉 W2 项] 外层信封代际非空且属于目标会话
+    expect(heldBusy.gen, '外层信封代际非空').toBeTruthy()
+    expect(heldBusy.gen).toBe(await sessionGenerationOf(win))
     await gotoFinalizeAndClick(win)
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
@@ -253,24 +268,33 @@ test('W6 busy 隔离档 flight 在途点夹：toast=「定稿进行中，请稍�
     await folderRow.click()
     await expectGateToast(win, BUSY_TEXT)
     await expect(folderRow).not.toHaveAttribute('aria-current', 'true')
-    // 收尾：释放收口让定稿落定（环境清场，不残留 flight）
-    await win.evaluate(() => {
-      ((window as unknown as Record<string, unknown>).__w6ReleaseFlush as () => void)()
-    })
+    // 收尾：测试进程释放扣交付让定稿落定（环境清场，不残留在途写）
+    await releaseFinalizeGate(app)
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
   } finally {
+    await releaseAllFinalizeGate(app)
     await app.close()
   }
 })
 
-test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案）', async () => {
+test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案——[W11-T] 真实写一次被拒）', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win, userData } = await setupStage((u) => seedPaperAndGraph(u))
   try {
     await highlightOnce(win)
-    // 失败注入按 captured tab 消费（F9 前置：目标篇 tab 已开）
-    await injectReaderFlushFailure(win, PAPER_ID)
+    // [W11-T 回炉 B2] 真实失败：触发器**限定目标批注行键**中止真实写事务→真实
+    // 失败终态回执（非注入）；观察到第一笔失败终态后立即解除（一次性消费）
+    await installFinalizeIoGate(app)
+    const rejectTargetId = await annotationIdOf(userData, PAPER_ID)
+    await armAnnotationWriteRejection(userData, { paperId: PAPER_ID, annotationId: rejectTargetId })
+    await editAnnotationComment(win, 'W6a 失败窗批注正文')
+    await expect(win.getByText('标注保存失败')).toBeVisible({ timeout: 10_000 })
+    // [W11-T 回炉 B2] 观察判据（不解除——失败自动重试在武装窗内被拒、失败窗保持；
+    // 解除在 finally）
+    const rejection = await waitAnnotationRejectionObserved(app, { paperId: PAPER_ID, annotationId: rejectTargetId })
+    expect(rejection.receive.id, '同号终态=原请求号').toBe(rejection.failedResult.id)
+    expect(rejection.failedResult.gen, '外层信封代际非空且属于目标会话').toBe(await sessionGenerationOf(win))
     await gotoFinalizeAndClick(win)
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '文献库', exact: true }).click()
@@ -279,7 +303,10 @@ test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案）', async (
     await folderRow.click()
     await expectGateToast(win, REQUIRED_TEXT)
     await expect(folderRow).not.toHaveAttribute('aria-current', 'true')
+    // [W11-T 回炉 B2·主控裁决] 武装窗收口归属断言（解除前——失败终态集逐笔可归属）
+    await assertRejectionsAttributed(app, { paperId: PAPER_ID, annotationId: rejectTargetId })
   } finally {
+    await disarmAnnotationWriteRejection(userData)
     await app.close()
   }
 })

@@ -36,11 +36,19 @@ function unwrapBridgeResult(result: { ok: boolean; data?: unknown }): unknown {
 }
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   isCurrentFinalized,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import {
+  closeFinalizeIoWorlds,
+  finalizeSubmitCount,
+  installCommentWriteGate,
+  setupFinalizeIoWorld,
+  startRealCommentWrite,
+  waitForCommentWriteHeld
+} from '../../utils/w11-t-finalize-io'
+import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { resetTopicFinalizeViewForTests, getTopicFinalizeView } from '../../../src/renderer/app/topic-finalize/result-store'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
@@ -96,6 +104,8 @@ beforeEach(() => {
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.getState().resetEditStateForTests()
   resetLineageSessionsForTests()
+  // [W11-T] 真实失败回执的失败凭据/收口句柄按篇键持久（R3 语义）——用例间清真实写链状态
+  resetCommentIsolationForTests()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
@@ -103,10 +113,10 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
-  installW5FinalizeTestHooks()
 })
 
 afterEach(() => {
+  closeFinalizeIoWorlds()
   resetLineageSessionsForTests()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
@@ -151,11 +161,15 @@ describe('W5r1 审核 #3：丢回执核账只确认原封口', () => {
 })
 
 describe('W5r1 审核关闭：取消竞态/启动失败/回显分离/实例身份', () => {
-  it('audit6: 收口期间进入 quit 冻结——封口前取消零清史', async () => {
-    seedReaderTab('p-1', { instanceId: 'i1', editRevision: 0 })
+  it('audit6: 收口期间进入 quit 冻结——封口前取消零清史（真实写 IO 扣交付）', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
+    // 门扣在委托之前——release 后继续调真实 coordinator.submit 原句柄
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0 })
     const { setQuitClosing } = await import('../../../src/renderer/app/quit-closing-gate')
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    const gate = hooks!.deferReaderTabFlush('p-1')
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-1', 'quit 冻结竞态批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     // 收口仍在途时进入 quit 冻结（closing gate 置位），再释放收口
@@ -163,8 +177,11 @@ describe('W5r1 审核关闭：取消竞态/启动失败/回显分离/实例身�
     gate.release()
     const outcome = await flight
     expect(outcome.outcome).toBe('cancelled')
-    // 封口前取消=零清史
-    expect(submittedRequests).toEqual([])
+    // 封口前取消=零封口（在途的只有参与者写，恰一笔真实库事务）
+    expect(finalizeSubmitCount(world.submits())).toBe(0)
+    expect(world.submits()).toHaveLength(1)
+    // 原样放回（委托/返回字节对比——无任何字段补写）
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
     // 解冻（afterEach 环境隔离）
     setQuitClosing(false)
   })
@@ -267,29 +284,37 @@ describe('W5r1 审核关闭：取消竞态/启动失败/回显分离/实例身�
 })
 
 describe('W5a-3 课题全局定稿状态机', () => {
-  it('busy：在途 flight 期间重复触发立即返回 busy 且不产生第二次 IPC', async () => {
-    seedReaderTab('p-1', { instanceId: 'i1', editRevision: 0 })
-    // defer 某篇 flush：驱动 settling 在途
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    expect(hooks).toBeDefined()
-    const gate = hooks!.deferReaderTabFlush('p-1')
+  it('busy：真实写 IO 扣交付的在途 flight 期间重复触发立即返回 busy 且不产生第二次封口', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0 })
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-1', 'busy 单飞批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     const second = await runTopicGlobalFinalize()
     expect(second.outcome).toBe('busy')
-    expect(submittedRequests).toEqual([])
+    // 在途提交只有参与者写本身，零封口
+    expect(finalizeSubmitCount(world.submits())).toBe(0)
     gate.release()
     const outcome = await flight
     expect(outcome.outcome).toBe('success')
-    // 恰一次 IPC
-    expect(submittedRequests).toHaveLength(1)
+    // 恰一次封口（另有一笔已真实提交的参与者写）
+    expect(finalizeSubmitCount(world.submits())).toBe(1)
+    expect(world.submits()).toHaveLength(2)
+    // 原样放回（委托/返回字节对比——无任何字段补写）
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
   it('settling 期间新修订（含改回原值）→changed：零过期、零 finalize IPC、新 U 保留', async () => {
-    seedReaderTab('p-1', { instanceId: 'i1', editRevision: 0, unfinalized: false })
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：p-1 写目标=真实库行种子
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0, unfinalized: false })
     seedReaderTab('p-2', { instanceId: 'i2', editRevision: 3, unfinalized: true })
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    const gate = hooks!.deferReaderTabFlush('p-1')
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-1', 'changed 竞态批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     // 保存期间的新用户编辑：p-2 修订前进（值再改回也算——修订向量判定）
@@ -298,25 +323,34 @@ describe('W5a-3 课题全局定稿状态机', () => {
     const outcome = await flight
     expect(outcome.outcome).toBe('changed')
     expect((outcome as { message: string }).message).toBe('保存期间有新修改，课题未定稿')
-    // 零 finalize IPC（未发送清史）
-    expect(submittedRequests).toEqual([])
+    // 零封口（未发送清史；在途提交只有参与者写）
+    expect(finalizeSubmitCount(world.submits())).toBe(0)
+    expect(world.submits()).toHaveLength(1)
     // 新编辑 U 保留
     expect(useReaderStore.getState().tabs['p-2']?.unfinalized).toBe(true)
+    // 原样放回（委托/返回字节对比——无任何字段补写）
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
     // 第二轮：settling 期间值改回原值但修订继续前进（3→4→5）——仍 changed，
-    // 不可用旧回执清新 U
-    const hooks2 = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    const gate2 = hooks2!.deferReaderTabFlush('p-1')
+    // 不可用旧回执清新 U（真实写 IO 扣交付同型；第二轮写=同值→真实协调器
+    // noop 折叠 no_change，仍是一次真实提交时点）
+    const gate2 = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-1', 'changed 竞态批注正文')
+    await waitForCommentWriteHeld(gate2)
     const flight2 = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-2': { ...s.tabs['p-2']!, editRevision: 5 } } }))
     gate2.release()
     expect((await flight2).outcome).toBe('changed')
-    expect(submittedRequests).toEqual([])
+    expect(finalizeSubmitCount(world.submits())).toBe(0)
     expect(useReaderStore.getState().tabs['p-2']?.unfinalized).toBe(true)
+    expect(gate2.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
-  it('失败与部分成功分流：reader 失败+lineage 实际提交=partial；零 finalize IPC 且凭据不建档', async () => {
-    seedReaderTab('p-1', { instanceId: 'i1', editRevision: 0, dirty: true })
+  it('失败与部分成功分流：reader 真实写一次被拒+lineage 实际提交=partial；零 finalize IPC 且凭据不建档', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：目标行真库触发器拒一次
+    // ——真实写事务中止→协调器真实终态失败回执（非合成回执）
+    const world = setupFinalizeIoWorld()
+    const target = world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0 })
     // lineage 分支带实际待写（patch-node 落库成功=实际提交——不接受无待办 clean
     // 替代成功分支）
     const entry = lineageRegistry.ensure('graph-a')
@@ -327,8 +361,12 @@ describe('W5a-3 课题全局定稿状态机', () => {
     }]
     mocks.patchNode.mockResolvedValueOnce({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'graph-a', x: 8, y: 9, createdAt: '', updatedAt: '' } })
     entry.lane.enqueue({ kind: 'patch-node', id: 'n', patch: { x: 8, y: 9 } })
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { injectReaderTabFlushFailure(id: string): void } }).__synapseW5FinalizeTestHooks
-    hooks!.injectReaderTabFlushFailure('p-1')
+    const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-1', annotationId: target.id } })
+    const write = startRealCommentWrite('p-1', 'partial 分流批注正文')
+    expect(((await write) as { ok: boolean }).ok, '前提：真实写一次被拒').toBe(false)
+    expect(gate.requests()).toHaveLength(1)
+    // 真实协调器终态（合成回执替代=delegateRaw 缺席即红）
+    expect(gate.delegateRaw()?.data).toMatchObject({ status: 'failed' })
     const outcome = await runTopicGlobalFinalize()
     // 有实际提交分支（lineage 落库成功）→partial
     expect(outcome.outcome).toBe('partial')
@@ -336,19 +374,26 @@ describe('W5a-3 课题全局定稿状态机', () => {
     expect((outcome as { message: string }).message).toContain('已保留')
     // lineage 队列已清（实际提交证据）
     expect(entry.data.queue).toHaveLength(0)
-    // 零 finalize IPC；凭证未建档
-    expect(submittedRequests).toEqual([])
+    // 零 finalize IPC（提交面恰一笔=被拒的参与者写本身）；凭证未建档
+    expect(finalizeSubmitCount(world.submits())).toBe(0)
+    expect(world.submits()).toHaveLength(1)
     expect(isCurrentFinalized()).toBe(false)
   })
 
-  it('纯失败：全部参与者失败→failed（不全映射成 false 空话）', async () => {
-    seedReaderTab('p-1', { instanceId: 'i1', editRevision: 0, dirty: true })
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { injectReaderTabFlushFailure(id: string): void } }).__synapseW5FinalizeTestHooks
-    hooks!.injectReaderTabFlushFailure('p-1')
+  it('纯失败：reader 真实写一次被拒→全部参与者失败→failed（不全映射成 false 空话）', async () => {
+    // [W11-T 回炉 B1] 真实写事务拒一次（目标行触发器——真实终态回执）
+    const world = setupFinalizeIoWorld()
+    const target = world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0 })
+    const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-1', annotationId: target.id } })
+    const write = startRealCommentWrite('p-1', '纯失败批注正文')
+    expect(((await write) as { ok: boolean }).ok, '前提：真实写一次被拒').toBe(false)
+    expect(gate.requests()).toHaveLength(1)
+    expect(gate.delegateRaw()?.data).toMatchObject({ status: 'failed' })
     const outcome = await runTopicGlobalFinalize()
     expect(outcome.outcome).toBe('failed')
     expect(getTopicFinalizeView().kind).toBe('failed')
-    expect(submittedRequests).toEqual([])
+    expect(finalizeSubmitCount(world.submits())).toBe(0)
+    expect(world.submits()).toHaveLength(1)
   })
 
   it('丢回执→unknown；重试同号核账成功（不再另清后来历史）', async () => {

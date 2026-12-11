@@ -39,10 +39,16 @@ import {
 } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import {
+  closeFinalizeIoWorlds,
+  installCommentWriteGate,
+  setupFinalizeIoWorld,
+  startRealCommentWrite,
+  waitForCommentWriteHeld
+} from '../../utils/w11-t-finalize-io'
 
 const generation = 'w7b-gate:1'
 let bridgeVersion = 0
@@ -102,11 +108,11 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
-  installW5FinalizeTestHooks()
 })
 
 afterEach(async () => {
   await teardownGateHost()
+  closeFinalizeIoWorlds()
   resetLineageSessionsForTests()
   resetTabLanes()
   resetTopicHistoryClientForTests()
@@ -114,7 +120,6 @@ afterEach(async () => {
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('W7b 快照导入前置门·隔离档', () => {
@@ -133,12 +138,14 @@ describe('W7b 快照导入前置门·隔离档', () => {
     expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
   })
 
-  it('定稿 flight 在途（真实 busy）：blocked 零导入；flight 完成后不自动重试', async () => {
-    seedReaderTab('p-busy')
-    type W5Hooks = { deferReaderTabFlush(id: string): { release(): void } }
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: W5Hooks }).__synapseW5FinalizeTestHooks
-    if (hooks === undefined) throw new Error('W5 失败注入钩子缺失')
-    const gate = hooks.deferReaderTabFlush('p-busy')
+  it('定稿 flight 在途（真实写 IO 扣交付——[W11-T] busy）：blocked 零导入；flight 完成后不自动重试', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
+    // 门扣在委托之前（release 后真实提交）
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-busy', { instanceId: 'i1', editRevision: 0 })
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-busy', '导入门在途批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await settle(2)
     await clickImport()
@@ -147,6 +154,7 @@ describe('W7b 快照导入前置门·隔离档', () => {
     gate.release()
     expect((await flight).outcome).toBe('success')
     expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
   it('凭证有效（真实定稿成功）：verdict pass 门放行，importFromFile 恰一次', async () => {

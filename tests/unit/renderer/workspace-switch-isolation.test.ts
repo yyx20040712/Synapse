@@ -7,7 +7,7 @@
  * 锁面（计划 §4 验收 #6/#9）：isolation mock=true 下直调 prepareWorkspaceSwitch
  * →flush ①-⑥ 照常（notes 落库/lane save）而 useReaderStore.close 与
  * lineageRegistry.resetWorkspace 零调用（清史跳过——清史移到 switch 成功后由
- * afterSwitch 承接）；W5r1 互斥=真实 flight 在途（hooks.deferReaderTabFlush）
+ * afterSwitch 承接）；W5r1 互斥=真实 flight 在途（[W11-T] 真实写 IO 扣交付——w11-t-finalize-io）
  * 拒并发返回 false（两档同一互斥——隔离档不得绕过）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,10 +42,16 @@ import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/hi
 import { installNoteTopicBridge } from '../../../src/renderer/shared/history/note-topic-ports'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import {
-  installW5FinalizeTestHooks,
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import {
+  closeFinalizeIoWorlds,
+  installCommentWriteGate,
+  setupFinalizeIoWorld,
+  startRealCommentWrite,
+  waitForCommentWriteHeld
+} from '../../utils/w11-t-finalize-io'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 
 const generation = 'w6-ws-switch-iso:1'
@@ -146,16 +152,15 @@ beforeEach(() => {
   installBridge()
   // [W9①] reader→notes 组合端口装桥（originInstance 来源——生产同表面）
   installNoteTopicBridge({ tabInstanceIdOf: (paperId) => useReaderStore.getState().tabs[paperId]?.instanceId })
-  installW5FinalizeTestHooks()
 })
 
 afterEach(() => {
+  closeFinalizeIoWorlds()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
-  delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
 })
 
 describe('W6c 隔离档 prepare（验收 #6——F1 形态 A：清史跳过、flush 照常）', () => {
@@ -199,14 +204,14 @@ describe('W6c 隔离档 prepare（验收 #6——F1 形态 A：清史跳过、fl
 })
 
 describe('W6c W5r1 互斥（验收 #9——N5 修正口径：隔离档真实 flight）', () => {
-  it('topicFinalizeBusy 真实在途（deferReaderTabFlush）：prepareWorkspaceSwitch 返回 false（拒并发）→release 后可重试', async () => {
-    useReaderStore.setState((s) => ({
-      tabs: { ...s.tabs, 'p-mutex': makeTab('p-mutex', { instanceId: 'i1', editRevision: 0, unfinalized: true } as never) },
-      order: [...s.order, 'p-mutex'],
-      activeId: 'p-mutex'
-    }))
-    const hooks = (window as unknown as { __synapseW5FinalizeTestHooks?: { deferReaderTabFlush(id: string): { release(): void } } }).__synapseW5FinalizeTestHooks
-    const gate = hooks!.deferReaderTabFlush('p-mutex')
+  it('topicFinalizeBusy 真实在途（真实写 IO 扣交付——[W11-T]）：prepareWorkspaceSwitch 返回 false（拒并发）→release 后可重试', async () => {
+    // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
+    // 门扣在委托之前（release 后真实提交）
+    const world = setupFinalizeIoWorld()
+    world.seedCommentTarget('p-mutex', { instanceId: 'i1', editRevision: 0, unfinalized: true })
+    const gate = installCommentWriteGate({ holdReply: true })
+    startRealCommentWrite('p-mutex', '互斥门在途批注正文')
+    await waitForCommentWriteHeld(gate)
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     // flight 在途：切换准备拒并发（零 flush 副作用——notes 待写原样）
@@ -218,6 +223,8 @@ describe('W6c W5r1 互斥（验收 #9——N5 修正口径：隔离档真实 fli
     expect(mocks.notesGet, '拒并发=零 flush 副作用').not.toHaveBeenCalled()
     gate.release()
     expect((await flight).outcome).toBe('success')
+    // 原样放回（委托/返回字节对比——无任何字段补写）
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
     // flight 释放后重试：prepare 照常走（IO 全净→true）
     await expect(prepareWorkspaceSwitch()).resolves.toBe(true)
   })

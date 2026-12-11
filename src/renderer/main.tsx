@@ -20,8 +20,6 @@ import { resolveStartupUndoRollout } from '@shared/undo-rollout'
 import { configureReaderHistoryBackend } from './features/reader/state/reader-history-backend'
 import { installTopicBusinessSurfaces } from './app/topic-business-assembly'
 import { installLineageTopicHistoryCommands } from './features/lineage/topic-isolation-commands'
-// [W5 裁决 12] 失败注入测试钩子（隔离构建受控入口；W11 前移除并申报）
-import { installW5FinalizeTestHooks } from './app/topic-finalize/finalize-coordinator'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('找不到 #root 挂载点')
@@ -30,11 +28,11 @@ const undoRollout = resolveStartupUndoRollout(window.location.search)
 if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
 configureReaderHistoryBackend(undoRollout.rollout)
 // W11 片 A/T：业务面（总评 tab 实例桥＋evicted 订阅）由业务装配态驱动安装；
-// W2 测试驱动对象已随消费者清零退役（W11-T，逆向走工具栏钮/三键同一入场槽）；
-// 残余测试全局命令对象（W3/W5）仍在测试构建开关后（W3 保留，W5 归后续片）。
+// W2/W5 测试驱动对象已随消费者清零退役（W11-T：W2 逆向走工具栏钮/三键同一入
+// 场槽；W5 失败/延迟窗由真实 IO 测试世界承载——tests/w11-t-finalize-io）；
+// 残余测试全局命令对象（W3）仍在测试构建开关后（保留）。
 installTopicBusinessSurfaces()
 installLineageTopicHistoryCommands()
-installW5FinalizeTestHooks()
 // P7X-02 启动闸门（回炉 W1：渲染先行+后台回放）——重放存量（T5 恢复+按序
 // 排空）不阻塞首帧：send 挂起只停在后台排空循环（UI 活），ToastHost 在 App
 // 子树=回放期死信/退化 WARN 实时可见（pre-render toast 的自动消失计时从调用
