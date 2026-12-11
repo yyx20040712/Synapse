@@ -1,8 +1,9 @@
 /**
  * W2 隔离验收：显式隔离构建 + 临时 SYNAPSE_USER_DATA。真实标题入口打开 PDF，
- * 真实划选工具条按钮新增批注；受控入口驱动逆向；W9③ 追加真实菜单删除确认、
- * 按键重建实字定位与 SQLite 新旧 ID 比对（win32 1024×768：点击前滚动锚定）。
- * 断言真实提示、SQLite 行、隔离代际栈和无重复本地业务 push。
+ * 真实划选工具条按钮新增批注；[W11-T] 逆向一律走真实用户路径（撤销/重做真实
+ * 钮与非编辑区真实键——w11-t-history-controls 单源）；W9③ 追加真实菜单删除
+ * 确认、按键重建实字定位与 SQLite 新旧 ID 比对（win32 1024×768：点击前滚动
+ * 锚定）。断言真实提示、SQLite 行、隔离代际栈和无重复本地业务 push。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
@@ -14,15 +15,10 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
+import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
 
 const PAPER_ID = 'w2-isolation-paper'
 
-interface IsolationTestWindow {
-  __synapseW2TopicHistory?: {
-    undo(paperId: string): Promise<boolean>
-    redo(paperId: string): Promise<boolean>
-  }
-}
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
   // 主控实证：cwd=私有包根 + "." 让 Electron 读该 package.json 的 main。
@@ -95,17 +91,6 @@ async function highlightKnownText(win: Page): Promise<void> {
   await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
 }
 
-/** 受控逆向入口（真实 W8 共享执行体；win=已打开隔离首窗）。 */
-async function driveReverse(win: Page, direction: 'undo' | 'redo'): Promise<void> {
-  await win.evaluate(async ({ paperId, direction }) => {
-    const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-    if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
-    if (!await (direction === 'undo' ? commands.undo(paperId) : commands.redo(paperId))) {
-      throw new Error(direction === 'undo' ? 'W2 隔离撤销失败' : 'W2 隔离重做失败')
-    }
-  }, { paperId: PAPER_ID, direction })
-}
-
 test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', async () => {
   guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w2-isolation-'))
@@ -130,12 +115,14 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
     await expect(win.getByTitle('重做')).toBeDisabled()
     expect(await topicStack(win)).toEqual({ version: 1, past: 1, future: 0 })
 
-    await driveReverse(win, 'undo')
+    // [W11-T] U钮（真实工具栏钮——与键面同一入场槽）
+    await readerUndoButton(win).click()
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 2, past: 0, future: 1 })
 
-    await driveReverse(win, 'redo')
+    // [W11-T] R键（非编辑区真实重做键）
+    await pressReaderRedoKey(win)
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
     const rebuilt = await annotationRows(userData)
     expect(rebuilt).toHaveLength(1)
@@ -143,7 +130,8 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
     expect(rebuilt[0]?.id).not.toBe(firstId)
     expect(await topicStack(win)).toEqual({ version: 3, past: 1, future: 0 })
 
-    await driveReverse(win, 'undo')
+    // [W11-T] U钮
+    await readerUndoButton(win).click()
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 4, past: 0, future: 1 })
@@ -188,8 +176,8 @@ test('W9③ 独立删除真实菜单确认、按键重建实字定位与 SQLite 
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
 
-    // 受控 undo=重建：真实新 UUID 行回显＋定位锚按新 id 在场（旧 id 不复活）
-    await driveReverse(win, 'undo')
+    // [W11-T] U键=重建：真实新 UUID 行回显＋定位锚按新 id 在场（旧 id 不复活）
+    await pressReaderUndoKey(win)
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
     const rebuilt = await annotationRows(userData)
     expect(rebuilt).toHaveLength(1)
@@ -199,8 +187,8 @@ test('W9③ 独立删除真实菜单确认、按键重建实字定位与 SQLite 
     expect(win.locator(`[data-testid="annotation-rect"][data-annotation-id="${firstId}"]`)).toHaveCount(0)
     expect(await topicStack(win)).toEqual({ version: 3, past: 1, future: 1 })
 
-    // redo=删除重建 id：严格期望最新重建行
-    await driveReverse(win, 'redo')
+    // [W11-T] R钮=删除重建 id：严格期望最新重建行
+    await readerRedoButton(win).click()
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 0 })

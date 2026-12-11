@@ -5,7 +5,7 @@
  * reader 历史→reopen→先取消替换确认（旧文字与历史仍在）→确认→目标恢复文字/
  * W1 target gone（lineage 域双侧清零）/旁项仍可撤/真实队列可保存。多图前置不
  * 靠普通切图（W6 门）——本例目标=主图，位移经受控入口明示造（真实图链）。
- * 断言一律真实文本＋隔离桥权威快照＋真实库回读。
+ * 断言一律真实文本＋隔离桥权威快照＋真实库回读。[W11-T] reader 旁项撤销改真实 U键。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import { seedGraph, seedPaperPdf, setupStage } from './w7-lifecycle-env'
+import { pressReaderUndoKey } from './helpers/w11-t-history-controls'
 
 const PAPER_A = 'w7c-iso-paper'
 const TITLE_A = 'W7C 旁项文献'
@@ -26,10 +27,6 @@ interface W3Window {
     undo(): Promise<boolean>
   }
 }
-interface W2Window {
-  __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> }
-}
-
 /** 槽带可见目标文字＋真实节点 id 的副本队列（节点 id=seedGraph 实际行——预检
  *  零冲突，替换确认单框直达）。 */
 async function seedSlotWithCopy(userData: string, nodeId: string): Promise<void> {
@@ -99,14 +96,6 @@ async function highlightPaper(win: Page): Promise<void> {
   await expect(win.getByText(/标注 \d+ 条/)).toBeVisible({ timeout: 10_000 })
 }
 
-async function undoReader(win: Page): Promise<boolean> {
-  return win.evaluate(async (paperId) => {
-    const commands = (window as unknown as W2Window).__synapseW2TopicHistory
-    if (commands === undefined) throw new Error('W2 受控入口缺失')
-    return commands.undo(paperId)
-  }, PAPER_A)
-}
-
 test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→确认→目标恢复文字/W1 target gone/旁项仍可撤/队列可保存', async () => {
   guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
@@ -158,9 +147,11 @@ test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→�
     await win.getByRole('button', { name: '替换并恢复', exact: true }).click()
     await expect(win.locator('.tl-note-text', { hasText: COPY_NOTE })).toBeVisible({ timeout: 15_000 })
     await expect.poll(() => lineageMainUnits(win), { timeout: 10_000 }).toBe(0)
-    // 旁项仍可撤：reader 顶真实逆写（域限定保留面）
-    expect(await undoReader(win)).toBe(true)
-    expect((await liveDbScript(userData, 'all', 'SELECT id FROM annotations WHERE paper_id = ?', [PAPER_A]))).toHaveLength(0)
+    // [W11-T] 旁项仍可撤：替换已真发生、图单元已截止后，从图非编辑区真实
+    // U键撤幸存 reader 顶（R12 全业务视图口径；不绕开恢复冻结——此时替换
+    // 已完成、确认窗已关，恢复冻结不再在场）。库行灭＋定位 reader 实字。
+    await pressReaderUndoKey(win)
+    await expect.poll(async () => (await liveDbScript(userData, 'all', 'SELECT id FROM annotations WHERE paper_id = ?', [PAPER_A]) as Array<unknown>).length, { timeout: 10_000 }).toBe(0)
     // 撤销定位到阅读器；从侧栏返回脉络图后才可操作图工具栏。
     await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 10_000 })
     await expect(win.getByTestId('lineage-mode-edit')).toHaveCount(0)

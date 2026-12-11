@@ -11,7 +11,8 @@ import { createRepos } from '../../../src/main/db/repos'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
-import { prepareTopicAnnotationCreate, submitPreparedTopicAnnotationCreate, prepareTopicHistoryReverse, submitPreparedTopicHistoryReverse, resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { prepareTopicAnnotationCreate, submitPreparedTopicAnnotationCreate, prepareTopicHistoryReverseFromTop, submitPreparedTopicHistoryReverse, resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
 let root: string
 let db: ReturnType<typeof openDatabase>
@@ -39,18 +40,25 @@ async function prepare(paperId: string) {
   if (!result.done) throw new Error('prepare failed')
   return result.prepared
 }
+/** [W11-T] W2 指名 prepare 退役：协议试件改一次真实读顶＋FromTop 预置。 */
+async function prepareUndoViaRealTop() {
+  const top = await readTopicReverseTop('undo')
+  if (!top.done) throw new Error('读顶失败')
+  const undo = await prepareTopicHistoryReverseFromTop({ workspaceId: 'default', top: top.top, originInstance: 'tab-w2' })
+  if (!undo.done) throw new Error('undo prepare failed')
+  return undo.prepared
+}
 it('A 撤销提交后 B 清 future，迟到成功仍返回 A 精确删除回显', async () => {
   await submitPreparedTopicAnnotationCreate(await prepare('a'))
   const oldId = repos.annotations.listByPaper('a')[0]!.id
-  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId: 'a', direction: 'undo', originInstance: 'tab-w2' })
-  if (!undo.done) throw new Error('undo prepare failed')
+  const undo = await prepareUndoViaRealTop()
   const submit = window.apiHistoryIsolation!.submit
   window.apiHistoryIsolation!.submit = async req => {
     const response = await submit(req)
     if ('direction' in req.request) await submitPreparedTopicAnnotationCreate(await prepare('b'))
     return response
   }
-  expect(await submitPreparedTopicHistoryReverse(undo.prepared)).toEqual({ done: true, apply: { type: 'remove', id: oldId } })
+  expect(await submitPreparedTopicHistoryReverse(undo)).toEqual({ done: true, apply: { type: 'remove', id: oldId } })
   expect(repos.annotations.findById(oldId)).toBeNull()
   expect(repos.annotations.countByPaper('b')).toBe(1)
   expect(coordinator.getSnapshot(generation).past.at(-1)?.scopeId).toEqual(['b'])

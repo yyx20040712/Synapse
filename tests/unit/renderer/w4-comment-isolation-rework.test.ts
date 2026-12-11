@@ -29,9 +29,13 @@ import {
   insertAnnotation,
   seedStoreRow,
   dbRow,
-  type ControlledHistoryWindow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+// [W11-T] W2 受控对象退役：逆向经 H=runGlobalHistorySurface（真实钮/键的同一
+// 生产入场槽；§4 前言「在同一命令层直接测该生产入口」口径）。
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { enqueueTabTask, laneDepth } from '../../../src/renderer/shared/tab-write-lane'
 import {
@@ -67,42 +71,42 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   teardownW4IsolationFixture()
 })
 
 describe('W4 返工与复审回归', () => {
-  it('返工 R1：受控全局文字撤销/重做按结算行更新原 tab 并返回成功（可从实际顶连续推进）', async () => {
+  it('返工 R1：全局文字撤销/重做按结算行更新原 tab 并返回成功（可从实际顶连续推进）', async () => {
     const row = insertAnnotation('A')
     seedStoreRow(row)
     await dispatchCommentSave({ annotation: row, comment: 'B', isGenerationCurrent: () => true })
     expect(dbRow(row.id).comment).toBe('B')
-    const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-    expect(commands).toBeDefined()
-    const undoResult = await commands!.undo(paperId)
+    const undoResult = await runGlobalHistorySurface('undo')
     expect(undoResult).toBe(true)
     expect(dbRow(row.id).comment).toBe('A')
     expect(useReaderStore.getState().tabs[paperId]?.annotations[0]?.comment).toBe('A')
     expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 2 })
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
-    const redoResult = await commands!.redo(paperId)
+    const redoResult = await runGlobalHistorySurface('redo')
     expect(redoResult).toBe(true)
     expect(dbRow(row.id).comment).toBe('B')
     expect(useReaderStore.getState().tabs[paperId]?.annotations[0]?.comment).toBe('B')
     expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 3 })
     // 从实际顶继续推进：再撤文字回 A
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('A')
     expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 4 })
   })
 
   it('返工 R2：重建批注新 UUID 后文字单元按重映射载荷可重做', async () => {
-    const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-    expect(commands).toBeDefined()
-    // ① 真实批注新增（W2 正向客户端）
+    // ① 真实批注新增（W2 正向客户端；[W11-T] 身份种子=同一原 tab 实例——
+    // H 命令入口按 sourceInstance 核对起步 tab，指名入口时代的不一致种子不迁移）
     const prepared = await prepareTopicAnnotationCreate({
       workspaceId: 'default',
       paperId,
-      originInstance: 'tab-w4r',
+      originInstance: tabInstanceId,
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: '重建锚文本',
         prefixText: '', suffixText: '', startOffset: 0, endOffset: 1,
@@ -121,16 +125,16 @@ describe('W4 返工与复审回归', () => {
     await dispatchCommentSave({ annotation: firstRow, comment: 'B', isGenerationCurrent: () => true })
     expect(dbRow(firstRow.id).comment).toBe('B')
     // ③ 撤文字、撤创建、重做创建（新 UUID）
-    expect(await commands!.undo(paperId)).toBe(true)
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(repos.annotations.listByPaper(paperId)).toHaveLength(0)
-    expect(await commands!.redo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('redo')).toBe(true)
     const rebuilt = repos.annotations.listByPaper(paperId)
     expect(rebuilt).toHaveLength(1)
     const rebuiltRow = rebuilt[0]!
     expect(rebuiltRow.id).not.toBe(firstRow.id)
     // ④ 重做文字：重映射后在新行执行（修复前 rejected）
-    expect(await commands!.redo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('redo')).toBe(true)
     expect(dbRow(rebuiltRow.id).comment).toBe('B')
     expect(useReaderStore.getState().tabs[paperId]?.annotations[0]?.comment).toBe('B')
     expect(coordinator.getSnapshot(generation).past.map((item) => item.command)).toEqual(['annotation-create', 'annotation-comment-save'])
@@ -195,15 +199,14 @@ describe('W4 返工与复审回归', () => {
     // 全局撤销 U1 的写目标 A 已等于实际端态 → 零写结算并移栈（不再拒绝卡顶）
     repos.annotations.update({ ...row, comment: 'A', updatedAt: '2026-01-02T00:00:00.000Z' })
     const updatedAtBefore = dbRow(row.id).updatedAt
-    const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('A')
     expect(dbRow(row.id).updatedAt).toBe(updatedAtBefore)
     expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 2 })
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
     expect(coordinator.getSnapshot(generation).future).toHaveLength(1)
     // 已结算项与陈旧项可区分：future 保留 U1 原载荷，重做真实写回 B
-    expect(await commands!.redo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('redo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('B')
     expect(dbRow(row.id).updatedAt).not.toBe(updatedAtBefore)
     expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 3 })
@@ -214,13 +217,12 @@ describe('W4 返工与复审回归', () => {
     const row = insertAnnotation('A')
     seedStoreRow(row)
     await dispatchCommentSave({ annotation: row, comment: 'B', isGenerationCurrent: () => true })
-    const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     // 局部重做的 SQLite 逆写已落库（B），和解未及派发——future=[U1]、DB=B：
     // 全局重做 U1 的写目标 B 已等于实际端态 → 零写结算并移栈
     repos.annotations.update({ ...row, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' })
     const updatedAtBefore = dbRow(row.id).updatedAt
-    expect(await commands!.redo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('redo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('B')
     expect(dbRow(row.id).updatedAt).toBe(updatedAtBefore)
     expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 3 })
@@ -258,8 +260,7 @@ describe('W4 返工与复审回归', () => {
     ])
     expect(dbRow(row.id).comment).toBe('B')
     // 后续全局撤销从真实顶连续推进（U3 撤销写回 C——真实写而非零写）
-    const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('C')
     expect(coordinator.getSnapshot(generation).past).toHaveLength(2)
   })
@@ -284,10 +285,9 @@ describe('W4 返工与复审回归', () => {
     await expect.poll(() => coordinator.getSnapshot(generation).past.length, { timeout: 2000 }).toBe(2)
     expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([first!.unitId, second!.unitId])
     // 历史未丢：全局撤销依次 B→A 项（写回 B）、A→B 项（写回 A），最后清空
-    const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('B')
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(dbRow(row.id).comment).toBe('A')
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
   })

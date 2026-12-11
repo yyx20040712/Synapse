@@ -75,8 +75,12 @@ import {
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetReaderStructureReconcileForTests } from '../../../src/renderer/features/reader/state/reader-structure-reconcile'
 import { resetNotesAuthoritativeLoadForTests } from '../../../src/renderer/features/notes/notes-authoritative-load'
-import { installTopicHistoryIsolationCommands } from '../../../src/renderer/features/reader/state/topic-isolation-commands'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+// [W11-T] W2 受控对象退役：夹具不再安装 W2 Window/commands；逆向宿主=真实
+// 全局入场槽（宿主件 w7-topic-snapshot-interleavings 经 runGlobalHistorySurface）。
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
+import { resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 
 export const WS = 'default'
@@ -86,11 +90,6 @@ export const OWNER_PEER = '7a8f9e04-5c6d-4e1f-9a2b-7c8d9e0f1a2b'
 export const BASE_AT = '2026-11-01T00:00:00.000Z'
 /** 卷内第三值时点：晚于本地一切真实写（LWW 判据单源） */
 export const VOL_AT = '2027-06-01T00:00:00.000Z'
-
-export interface W2Commands {
-  undo(paperId: string): Promise<boolean>
-  redo(paperId: string): Promise<boolean>
-}
 
 type ImportRes = ReturnType<ReturnType<typeof createImportSnapshotService>['importFromBuffer']>
 
@@ -114,7 +113,6 @@ export interface InterleavingsHarness {
   /** 双播观测面：顺序log（folders→lineage）与计数（noop/拒收零新增） */
   broadcastOrder: string[]
   buildVolume(): Buffer
-  commands: W2Commands
   readerEpoch(): number
   seedAnnotation(side: SnapshotSide, id: string, comment: string, updatedAt?: string, rowPaperId?: string): Annotation
   seedGraphNode(side: SnapshotSide, id: string, x: number, y: number, updatedAt?: string): LineageNode
@@ -195,6 +193,9 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
   resetReaderStructureReconcileForTests()
   resetNotesAuthoritativeLoadForTests()
   resetLineageSessionsForTests()
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.setState({ noteByPaper: {} })
   useNotesStore.getState().resetEditStateForTests()
@@ -205,11 +206,8 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
     undoStack: [], redoStack: [], staleHistory: null, unfinalized: false, editRevision: 0,
     folderId: MAIN, sessionGeneration: 0
   })
-  installTopicHistoryIsolationCommands()
   const disposeEvents = bindStructureEvents()
   lineagePageMounted()
-  const commands = (window as unknown as { __synapseW2TopicHistory?: W2Commands }).__synapseW2TopicHistory
-  if (commands === undefined) throw new Error('受控逆向入口未装配')
   return {
     target, source, db: target.db, repos: target.repos, coordinator, generation, paperId,
     submitCalls, submitCommands, cancelCalls, broadcastOrder,
@@ -236,7 +234,6 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
       }).importFromBuffer(volume)
     },
     buildVolume: () => exportVol(source),
-    commands,
     readerEpoch: () => currentReaderAuthorityEpoch(),
     seedAnnotation(side: SnapshotSide, id: string, comment: string, updatedAt = BASE_AT, rowPaperId?: string): Annotation {
       side.repos.annotations.insert(rowPaperId ?? paperId, annotationInput(comment))
@@ -266,7 +263,9 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
 export function teardownInterleavingsFixture(h?: InterleavingsHarness | null): void {
   lineagePageUnmounted()
   resetCommentIsolationForTests()
-  delete (window as unknown as { __synapseW2TopicHistory?: W2Commands }).__synapseW2TopicHistory
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   resetLineageSessionsForTests()
   resetTabLanes()
   resetReaderStructureReconcileForTests()

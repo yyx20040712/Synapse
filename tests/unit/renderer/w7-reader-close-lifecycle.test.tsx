@@ -36,7 +36,12 @@ import {
   prepareTopicAnnotationCreate,
   submitPreparedTopicAnnotationCreate
 } from '../../../src/renderer/shared/history/topic-history-client'
-import type { ControlledHistoryWindow } from '../../utils/w4-isolation-fixture'
+// [W11-T] W2 受控对象退役：undo 经 H=runGlobalHistorySurface（真实钮/键同一
+// 生产入场槽）。关页/重开实例的真实身份门由命令入口自身承载（原指名调用旁路
+// 的 sourceInstance/现时实例核对现由 runGlobalHistory 核对——强度不降）。
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 
 // notes 桩（本文件本地注册——api-client-mock 契约：先工厂后被测模块）
 const mocks = vi.hoisted(() => ({
@@ -53,7 +58,12 @@ async function boundGeneration(): Promise<string> {
 }
 
 beforeEach(async () => setupLifecycleFixture({ notesGet: mocks.notesGet, notesSave: mocks.notesSave }))
-afterEach(() => teardownLifecycleFixture())
+afterEach(() => {
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
+  teardownLifecycleFixture()
+})
 
 describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
   it('U=0 直通：store 移除→boundary commit（closedInstance=原实例）→旧单元双侧清除，业务行保留', async () => {
@@ -108,7 +118,7 @@ describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
     expect(useReaderStore.getState().tabs['p-1']).toBeDefined()
     expect(boundaryCalls).toEqual([])
     expect(coordinator.getSnapshot(generation).past).toHaveLength(1)
-    const undone = await (window as ControlledHistoryWindow).__synapseW2TopicHistory!.undo('p-1')
+    const undone = await runGlobalHistorySurface('undo')
     expect(undone).toBe(true)
   })
 
@@ -145,7 +155,7 @@ describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
     // 新实例新增→撤销可用（G/R1 放行用例）
     await createUnit('p-1', 'inst-A2')
     expect(useReaderStore.getState().tabs['p-1']?.annotations).toHaveLength(1)
-    const undone = await (window as ControlledHistoryWindow).__synapseW2TopicHistory!.undo('p-1')
+    const undone = await runGlobalHistorySurface('undo')
     expect(undone).toBe(true)
     expect(useReaderStore.getState().tabs['p-1']?.annotations).toHaveLength(0)
     expect(repos.annotations.listByPaper('p-1')).toHaveLength(rowsBefore)
@@ -161,7 +171,7 @@ describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
       await drain()
     })
     expect(useReaderStore.getState().tabs['p-1']).toBeUndefined()
-    const undone = await (window as ControlledHistoryWindow).__synapseW2TopicHistory!.undo('p-2')
+    const undone = await runGlobalHistorySurface('undo')
     expect(undone).toBe(true)
     expect(repos.annotations.listByPaper('p-2')).toHaveLength(0)
   })

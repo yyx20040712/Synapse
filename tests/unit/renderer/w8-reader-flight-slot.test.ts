@@ -34,7 +34,8 @@ import {
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests, type GlobalHistoryReaderPort } from '../../../src/renderer/app/topic-history/global-history-command'
-import { runReaderReverse, runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
+import { runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import {
   prepareTopicAnnotationCreate,
@@ -131,6 +132,29 @@ const readerPort: GlobalHistoryReaderPort<ReturnType<typeof useReaderStore.getSt
 }
 const runKeyboard = (direction: 'undo' | 'redo') => runGlobalHistory(direction, { reader: readerPort })
 
+/**
+ * [W11-T] W2 指名入口退役后的原域协议夹具：仅 tests 中读真实
+ * readTopicReverseTop(direction)、核真实 scope（顶 scope=指名篇）与原 tab 实例，
+ * 经共用 runReaderReverseFromTop 发起原预置——被测的领取/核账仍从正常命令；
+ * 不自造选顶器、不写产品驱动（A2 批准的内部包装夹具形态）。
+ */
+async function runNamedFromRealTop(paperId: string, direction: 'undo' | 'redo'): Promise<boolean> {
+  const instanceId = useReaderStore.getState().tabs[paperId]?.instanceId
+  if (instanceId === undefined) return Promise.resolve(false)
+  const top = await readTopicReverseTop(direction)
+  if (!top.done) throw new Error(`读顶失败：${top.reason}`)
+  const selected = top.top.selected
+  if (selected.domain !== 'reader' || selected.scopeId.length !== 1 || selected.scopeId[0] !== paperId) {
+    throw new Error(`顶 scope 与指名篇不符：${selected.domain} [${selected.scopeId.join(',')}]`)
+  }
+  // 夹具原 tab 实例等值断言（上注「核 scope/实例」的实例半边——回炉 W2 补实
+  // 装）：顶的原实例与指名篇起步 tab 实例不符即拒绝发起（零 FromTop 零结算）
+  if (selected.sourceInstance !== instanceId) {
+    throw new Error(`顶原实例与指名篇 tab 实例不符：${String(selected.sourceInstance)} ≠ ${instanceId}`)
+  }
+  return runReaderReverseFromTop(top.top)
+}
+
 /** 按序扣住前 limit 次快照响应；返回第 i 次的放行函数（未到号时放行为空操作）。 */
 function armSnapshotGate(limit: number): Array<() => void> {
   const resolvers: Array<() => void> = []
@@ -196,7 +220,7 @@ it('R3-F1b 双 unknown 互反向：同向优先逐键解卡——无死锁、无
   await expect(runKeyboard('undo')).rejects.toThrow('receipt lost after commit') // #3 落 main（v3）回执丢
   expect(coordinator.getSnapshot(generation).version).toBe(3)
   failOnce.add(4)
-  await expect(runReaderReverse(topPaper, 'redo')).rejects.toThrow('transport down') // #4 未抵 main → Q-redo unknown
+  await expect(runNamedFromRealTop(topPaper, 'redo')).rejects.toThrow('transport down') // #4 未抵 main → Q-redo unknown
   expect(submitIds()).toEqual([3, 4])
   expect(await runKeyboard('undo')).toBe(true) // 同向优先：原号核账 #3（已提交→回执补送达，不占新号）
   expect(submitIds()).toEqual([3, 4, 3])
@@ -216,14 +240,14 @@ it('R3 对照：混合 running 回执成功——stale redo 权威拒绝释放�
   await createOn(paperId, tabInstanceId) // #1：P 新增
   await createOn(topPaper, 'tab-q') // #2：Q 新增
   holdResponseId = 3
-  const running = runReaderReverse(topPaper, 'undo') // #3 落 main（v3）响应扣住 → Q-undo running
+  const running = runNamedFromRealTop(topPaper, 'undo') // #3 落 main（v3）响应扣住 → Q-undo running
   await vi.waitFor(() => expect(holdResponseRelease).not.toBeNull())
   expect(coordinator.getSnapshot(generation).version).toBe(3) // #3 已落 main
   holdResponseRelease!() // running 回执成功（探针序：回包成功后才有核账重做键）
   expect(await running).toBe(true)
   failOnce.add(4)
-  await expect(runReaderReverse(topPaper, 'redo')).rejects.toThrow('transport down') // #4 未抵 main → Q-redo unknown
-  expect(await runReaderReverse(paperId, 'undo')).toBe(true) // #5：P 撤销 → v4（推进权威版本）
+  await expect(runNamedFromRealTop(topPaper, 'redo')).rejects.toThrow('transport down') // #4 未抵 main → Q-redo unknown
+  expect(await runNamedFromRealTop(paperId, 'undo')).toBe(true) // #5：P 撤销 → v4（推进权威版本）
   expect(coordinator.getSnapshot(generation).version).toBe(4)
   expect(await runKeyboard('redo')).toBe(false) // 同向核账 #4：expectedVersion=3≠v4 → W1 权威拒绝并释放
   expect(submitIds()).toEqual([3, 4, 5, 4])
@@ -242,9 +266,9 @@ it('R3 对照：同向 running＋unknown 顺序——先领 #4 再核 #3，[3,4,
   await createOn(paperId, tabInstanceId) // #1：P 新增
   await createOn(topPaper, 'tab-q') // #2：Q 新增
   loseAfterCommit = [3]
-  await expect(runReaderReverse(topPaper, 'undo')).rejects.toThrow('receipt lost after commit') // #3 → Q-undo unknown
+  await expect(runNamedFromRealTop(topPaper, 'undo')).rejects.toThrow('receipt lost after commit') // #3 → Q-undo unknown
   holdResponseId = 4
-  const running = runReaderReverse(paperId, 'undo') // #4 落 main（v4）响应扣住 → P-undo running
+  const running = runNamedFromRealTop(paperId, 'undo') // #4 落 main（v4）响应扣住 → P-undo running
   await vi.waitFor(() => expect(holdResponseRelease).not.toBeNull())
   const press = runKeyboard('undo') // 同向 running 优先领取（unknown #3 不抢跑）
   holdResponseRelease!()

@@ -34,6 +34,9 @@ import {
   type InterleavingsHarness
 } from './w7-snapshot-interleavings-fixture'
 import { dispatchCommentSave } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
+// [W11-T] W2 受控对象退役：reader 逆向经 H=runGlobalHistorySurface（真实钮/键
+// 同一生产入场槽）；W3 格的图域入口原样保留。
+import { runGlobalHistorySurface } from '../../../src/renderer/app/topic-history/global-history-surface'
 import { normalizeTextRawWriteResult } from '../../../src/renderer/shared/history/text-history-command-context'
 import { enqueueTabTask } from '../../../src/renderer/shared/tab-write-lane'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -102,8 +105,8 @@ describe('W7b 快照×W1 四格', () => {
     // 真实双播与按篇重读完成
     await waitReaderComment(harness, 'anno-a1', '导入第三值')
     expect(harness.readerEpoch()).toBeGreaterThan(0)
-    // 权威顶逆写
-    expect(await harness.commands.undo(harness.paperId)).toBe(false)
+    // 权威顶逆写（H 入口——触及单元 main 端态拒绝）
+    expect(await runGlobalHistorySurface('undo')).toBe(false)
     expect(updateSpy).not.toHaveBeenCalled()
     expect(harness.repos.annotations.findById('anno-a1')?.comment).toBe('导入第三值')
     expect(storeComment(harness, 'anno-a1')).toBe('导入第三值')
@@ -156,12 +159,12 @@ describe('W7b 快照×W1 四格', () => {
     expect(after.version).toBe(before.version)
     expect(after.past.map((unit) => unit.unitId)).toEqual(before.past.map((unit) => unit.unitId))
     // 未触及顶可撤一次（严格整行 expected 通过）
-    expect(await harness.commands.undo(harness.paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(harness.repos.annotations.findById('anno-keep')?.comment).toBe('保留旧值')
     expect(storeComment(harness, 'anno-keep')).toBe('保留旧值')
     // 库值与新顶匹配；不越过下层试撤（future 空）
     expect(harness.coordinator.getSnapshot(harness.generation).future).toHaveLength(1)
-    expect(await harness.commands.undo(harness.paperId)).toBe(false)
+    expect(await runGlobalHistorySurface('undo')).toBe(false)
   })
 
   it('C 预写已提交逆写未执行：结构代推进后过期冻结意图取消原号、未派发零逆写、栈不移', async () => {
@@ -175,7 +178,7 @@ describe('W7b 快照×W1 四格', () => {
     let releaseGate!: () => void
     void enqueueTabTask(harness.paperId, () => new Promise<boolean>((resolve) => { releaseGate = () => resolve(true) }))
     const snapshotBaseline = harness.snapshotCalls
-    const undoPromise = harness.commands.undo(harness.paperId)
+    const undoPromise = runGlobalHistorySurface('undo')
     await vi.waitFor(() => expect(harness.snapshotCalls).toBeGreaterThan(snapshotBaseline))
     // 确认 SQLite 已有预写值（不 mock「已预写」）
     expect(harness.repos.annotations.findById('anno-c')?.comment).toBe('预写值')
@@ -202,7 +205,7 @@ describe('W7b 快照×W1 四格', () => {
     const updateSpy = vi.spyOn(harness.repos.annotations, 'update')
     // 挂住响应交付：先调真实 coordinator（DB=逆写值、栈已移、版本登记）
     harness.holdDeliveryIds.add(2)
-    const undoPromise = harness.commands.undo(harness.paperId)
+    const undoPromise = runGlobalHistorySurface('undo')
     await vi.waitFor(() => expect(harness.repos.annotations.findById('anno-d1')?.comment).toBe('原始值'))
     expect(harness.coordinator.getSnapshot(harness.generation).version).toBe(2)
     expect(harness.coordinator.queryRequest(harness.generation, 2)).toMatchObject({ status: 'committed', committedVersion: 2 })
@@ -233,9 +236,9 @@ describe('W7b 快照×W1 四格', () => {
     expect(created.done).toBe(true)
     const createdRow = harness.repos.annotations.listByPaper(harness.paperId)[0]!
     seedTab(harness, [createdRow])
-    expect(await harness.commands.undo(harness.paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     harness.holdDeliveryIds.add(3)
-    const redoPromise = harness.commands.redo(harness.paperId)
+    const redoPromise = runGlobalHistorySurface('redo')
     let rebuiltId = ''
     await vi.waitFor(() => {
       const rows = harness.repos.annotations.listByPaper(harness.paperId)

@@ -3,7 +3,7 @@
  * 归 S1）。命令不 import 域组件：view/reader/图端口经依赖注入。首次 await 之前
  * 同步捕获 workspace、reader 权威 epoch、起步 tabs 引用（防刷新期间同篇重开；
  * 不预扫 tabs）及可见图身份（S2：图页挂载∧活动会话 ready 才有值）。读顶后按
- * 域分发：reader 走共享执行体（pending 与 W2 同 owner 同键）；lineage 先过唯一
+ * 域分发：reader 走共享执行体（pending 与共享执行体同 owner 同键）；lineage 先过唯一
  * 所属图判断（domain+单项 scope+scopeId===冻结 folderId——在 prepare 同一口径
  * 核对）再按冻结身份入同一活动 entry 的图 lane。分配号前对照现时同实例/会话/
  * epoch（reader 侧）；没有原 tab 直接拒，不打开一篇来取得执行许可；切 active
@@ -37,7 +37,7 @@ import { prepareTopicHistoryUnitReverse } from '../../shared/history/topic-histo
 import { readTopicReverseTop, type FrozenReverseTop } from '../../shared/history/topic-reverse-top'
 import type { LineageGraphIdentity } from '../../features/lineage/lineage-session-model'
 
-/** reader 域端口：起步 tabs 引用、现时实例对照、共享执行体入口（W2 同 owner）与原号核账口。 */
+/** reader 域端口：起步 tabs 引用、现时实例对照、共享执行体入口（与共享执行体同 owner）与原号核账口。 */
 export interface GlobalHistoryReaderPort<Tabs = unknown> {
   /** 首次 await 前捕获的不可变 tabs 引用（查找按需，不预扫）。 */
   captureTabsRef(): Tabs

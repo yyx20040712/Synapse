@@ -28,7 +28,12 @@ import {
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { runReaderReverse } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
+// [W11-T] W2 受控对象退役：undo/redo 经 H=runGlobalHistorySurface（真实钮/键
+// 同一生产入场槽）；总评回显/定位语义由同一共享执行体承载（联验 E3 与
+// w11-r-locate-dispatch 不变）。
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { readerHistoryLocateTarget } from '../../../src/renderer/features/reader/anchors/topic-history-locate'
 import { saveSelectionViaTopicHistory } from '../../../src/renderer/features/reader/interact/selection-isolation-save'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
@@ -95,6 +100,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   teardownW4IsolationFixture()
 })
 
@@ -282,7 +290,7 @@ describe('W9① 总评隔离真入口', () => {
     await store().persistNow(paperId)
     // 新草稿在场（pending）：回显只更新权威基线不覆盖输入
     store().edit(paperId, { contentMd: 'C' })
-    expect(await runReaderReverse(paperId, 'undo')).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(noteRow()?.contentMd).toBe('')
     expect(noteAuthorityAtCurrentEpoch(paperId)?.contentMd).toBe('')
     expect(entryOf()?.contentMd).toBe('C')
@@ -292,7 +300,7 @@ describe('W9① 总评隔离真入口', () => {
     const apply = { type: 'note', note: { id: noteRow()!.id, paperId, contentMd: '', createdAt: 'c', updatedAt: 'u' } } as const
     expect(readerHistoryLocateTarget(apply, coordinator.getSnapshot(generation).future[0]!)).toEqual({ paperId, anchor: null })
     // 重做对称：写回 A，草稿仍保留
-    expect(await runReaderReverse(paperId, 'redo')).toBe(true)
+    expect(await runGlobalHistorySurface('redo')).toBe(true)
     expect(noteRow()?.contentMd).toBe('A')
     expect(entryOf()?.contentMd).toBe('C')
   })
@@ -302,7 +310,7 @@ describe('W9① 总评隔离真入口', () => {
     store().edit(paperId, { contentMd: 'A' })
     await store().persistNow(paperId)
     expect(entryOf()).toMatchObject({ contentMd: 'A', pending: false })
-    expect(await runReaderReverse(paperId, 'undo')).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     expect(entryOf()).toMatchObject({ contentMd: '', pending: false })
     expect(noteAuthorityAtCurrentEpoch(paperId)?.contentMd).toBe('')
     expect(noteRow()?.contentMd).toBe('')

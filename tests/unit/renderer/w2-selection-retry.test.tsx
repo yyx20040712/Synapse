@@ -32,6 +32,12 @@ import {
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+// [W11-T] W2 受控对象退役：逆向经 H=runGlobalHistorySurface（真实钮/键同一生产
+// 入场槽）。正例身份种子统一为同一原 tab 身份（tab-old）；生产门 sourceInstance
+// 不符=零号零派发负例保留在本件末尾（不松生产门）。
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -125,6 +131,9 @@ afterEach(() => {
   rangeStub = null
   resetTabLanes()
   resetReaderHistoryBackendForTests()
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
 })
 
 
@@ -140,11 +149,9 @@ it('提交响应丢失后真实选区复用请求且 SQLite 单写', async () =>
 })
 
 it('已撤销后原号新增重试完成选区收尾但不复活批注', async () => {
-  const { installTopicHistoryIsolationCommands } = await import('../../../src/renderer/features/reader/state/topic-isolation-commands')
-  installTopicHistoryIsolationCommands()
   const highlight = await mountSelection()
   await highlight()
-  expect(await window.__synapseW2TopicHistory!.undo('p-1')).toBe(true)
+  expect(await runGlobalHistorySurface('undo')).toBe(true)
   await highlight()
   expect(requests).toEqual([1, 2, 1])
   expect(repos.annotations.countByPaper('p-1')).toBe(0)
@@ -164,7 +171,6 @@ it('已撤销后原号新增重试完成选区收尾但不复活批注', async (
 
 it('逆向提交回执丢失后同实例同方向重试只删除原目标', async () => {
   const client = await import('../../../src/renderer/shared/history/topic-history-client')
-  const { installTopicHistoryIsolationCommands } = await import('../../../src/renderer/features/reader/state/topic-isolation-commands')
   const submit = window.apiHistoryIsolation!.submit
   window.apiHistoryIsolation!.submit = async req => {
     if (req.request.requestId === 1 && requests.length === 0) requests.push(0)
@@ -173,15 +179,14 @@ it('逆向提交回执丢失后同实例同方向重试只删除原目标', asyn
     return result
   }
   for (let index = 0; index < 2; index++) {
-    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-sel', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
+    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-old', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
     if (!prepared.done) throw new Error('prepare')
     const result = await client.submitPreparedTopicAnnotationCreate(prepared.prepared)
     if (result.done && result.annotation !== null) useReaderStore.getState().addAnnotation('p-1', result.annotation)
   }
   const survivor = repos.annotations.listByPaper('p-1')[0]!.id
-  installTopicHistoryIsolationCommands()
-  await expect(window.__synapseW2TopicHistory!.undo('p-1')).rejects.toThrow('lost undo')
-  expect(await window.__synapseW2TopicHistory!.undo('p-1')).toBe(true)
+  await expect(runGlobalHistorySurface('undo')).rejects.toThrow('lost undo')
+  expect(await runGlobalHistorySurface('undo')).toBe(true)
   expect(requests.filter(id => id !== 0)).toEqual([1, 2, 3, 3])
   expect(repos.annotations.listByPaper('p-1').map(row => row.id)).toEqual([survivor])
   expect(coordinator.getSnapshot(generation).version).toBe(3)
@@ -190,7 +195,6 @@ it('逆向提交回执丢失后同实例同方向重试只删除原目标', asyn
 
 it('重叠逆向共享入口且丢失回执后仅重试原目标', async () => {
   const client = await import('../../../src/renderer/shared/history/topic-history-client')
-  const { installTopicHistoryIsolationCommands } = await import('../../../src/renderer/features/reader/state/topic-isolation-commands')
   const submit = window.apiHistoryIsolation!.submit
   window.apiHistoryIsolation!.submit = async req => {
     if (req.request.requestId === 1 && requests.length === 0) requests.push(0)
@@ -199,16 +203,15 @@ it('重叠逆向共享入口且丢失回执后仅重试原目标', async () => {
     return result
   }
   for (let index = 0; index < 2; index++) {
-    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-sel', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
+    const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-old', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
     if (!prepared.done) throw new Error('prepare')
     const result = await client.submitPreparedTopicAnnotationCreate(prepared.prepared)
     if (result.done && result.annotation !== null) useReaderStore.getState().addAnnotation('p-1', result.annotation)
   }
   const survivor = repos.annotations.listByPaper('p-1')[0]!.id
-  installTopicHistoryIsolationCommands()
-  const results = await Promise.allSettled([window.__synapseW2TopicHistory!.undo('p-1'), window.__synapseW2TopicHistory!.undo('p-1')])
+  const results = await Promise.allSettled([runGlobalHistorySurface('undo'), runGlobalHistorySurface('undo')])
   expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
-  expect(await window.__synapseW2TopicHistory!.undo('p-1')).toBe(true)
+  expect(await runGlobalHistorySurface('undo')).toBe(true)
   expect(requests.filter(id => id !== 0)).toEqual([1, 2, 3, 3])
   expect(repos.annotations.listByPaper('p-1').map(row => row.id)).toEqual([survivor])
   expect(coordinator.getSnapshot(generation).version).toBe(3)
@@ -216,13 +219,11 @@ it('重叠逆向共享入口且丢失回执后仅重试原目标', async () => {
 })
 
 it('撤销重做后原新增重试不重复追加已显示的新 UUID', async () => {
-  const { installTopicHistoryIsolationCommands } = await import('../../../src/renderer/features/reader/state/topic-isolation-commands')
-  installTopicHistoryIsolationCommands()
   const highlight = await mountSelection()
   await highlight()
   const originalId = repos.annotations.listByPaper('p-1')[0]!.id
-  expect(await window.__synapseW2TopicHistory!.undo('p-1')).toBe(true)
-  expect(await window.__synapseW2TopicHistory!.redo('p-1')).toBe(true)
+  expect(await runGlobalHistorySurface('undo')).toBe(true)
+  expect(await runGlobalHistorySurface('redo')).toBe(true)
   const rebuiltId = repos.annotations.listByPaper('p-1')[0]!.id
   expect(rebuiltId).not.toBe(originalId)
   await highlight()
@@ -231,4 +232,20 @@ it('撤销重做后原新增重试不重复追加已显示的新 UUID', async ()
   expect(coordinator.getSnapshot(generation).version).toBe(3)
   expect(useReaderStore.getState().tabs['p-1']!.annotations.map(row => row.id)).toEqual([rebuiltId])
   expect(host!.querySelector('[data-testid="selection-toolbar"]')).toBeNull()
+})
+
+it('源实例与原 tab 身份不符：生产门零派发零号零写（负例不松门）', async () => {
+  const client = await import('../../../src/renderer/shared/history/topic-history-client')
+  const prepared = await client.prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', originInstance: 'tab-foreign', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'foreign', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
+  if (!prepared.done) throw new Error('prepare failed')
+  // 夹具首发恒丢回执：同号重试（原号原载荷核账形态）后共享终态成功
+  try { await client.submitPreparedTopicAnnotationCreate(prepared.prepared) } catch { /* lost submit response */ }
+  expect(await client.submitPreparedTopicAnnotationCreate(prepared.prepared)).toMatchObject({ done: true })
+  const committed = requests.filter(id => id !== 0)
+  expect(committed).toEqual([1, 1]) // 首发丢回执＋同号重试（恰两笔同号，零其他号）
+  // H 入口读顶后按 sourceInstance≠起步 tab 实例拒绝：零逆向号、零业务写
+  expect(await runGlobalHistorySurface('undo')).toBe(false)
+  expect(requests.filter(id => id !== 0)).toEqual([1, 1]) // 零逆向号零派发
+  expect(repos.annotations.countByPaper('p-1')).toBe(1)
+  expect(coordinator.getSnapshot(generation).version).toBe(1)
 })

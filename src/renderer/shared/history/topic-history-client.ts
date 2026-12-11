@@ -33,7 +33,6 @@ import { verifyEchoRow } from './topic-echo-row-verify'
 // （消费者 import 面零改动）。
 export {
   prepareTopicAnnotationCreate,
-  prepareTopicHistoryReverse,
   prepareTopicHistoryReverseFromTop,
   prepareTopicNodeMove,
   prepareTopicHistoryUnitReverse

@@ -3,7 +3,8 @@
  * W8/S3 共享读顶 readTopicReverseTop（计划 S3「先红后绿」读顶子段）：冻结同一份
  * {session,generation,version,selected,direction} 描述符——一次 syncSnapshot、顶
  * 单元单读、不反查全栈、不按焦点 tab 猜领域；空顶/离代/未开放命令直接返回且零
- * 占号；冻结后栈推进描述符不变；W2 指名 paperId 与顶不符仍 empty。真实 SQLite
+ * 占号；冻结后栈推进描述符不变；[W11-T] 指名错篇负例保在具名协议
+ * prepareTopicHistoryUnitReverse 的生产错 scope 门（W2 指名入口已退役）。真实 SQLite
  * + 真实 W1 协调器经隔离桥桩，夹具单源=tests/utils/w4-isolation-fixture.ts。
  */
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
@@ -20,7 +21,8 @@ import { seedPaper } from '../../utils/lineage-history-db'
 import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import {
   prepareTopicAnnotationCreate,
-  prepareTopicHistoryReverse,
+  prepareTopicHistoryReverseFromTop,
+  prepareTopicHistoryUnitReverse,
   submitPreparedTopicAnnotationCreate,
   submitPreparedTopicHistoryReverse
 } from '../../../src/renderer/shared/history/topic-history-client'
@@ -99,7 +101,8 @@ it('undo 冻结 past 尾、redo 冻结 future 首，描述符完整且只读一�
   expect(undoTop.top.session.generation).toBe(generation)
   expect(undoTop.top.version).toBe(2)
   expect(snapshotCalls).toBe(1)
-  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
+  // [W11-T] W2 指名 prepare 退役：预置复用同一次真实读顶（读顶一次不变）。
+  const undo = await prepareTopicHistoryReverseFromTop({ workspaceId: 'default', top: undoTop.top, originInstance: 'tab-top' })
   if (!undo.done) throw new Error('undo 准备失败')
   await submitPreparedTopicHistoryReverse(undo.prepared)
   snapshotCalls = 0
@@ -127,7 +130,9 @@ it('空顶与离代直接返回，失败读零占号', async () => {
 it('未开放合成命令直接返回空；W9③ 独立删除开放后真实载荷入顶可读', async () => {
   await createOn(paperId, 'top-a')
   await createOn(paperId, 'top-b')
-  const undo = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
+  const undoTopForUndo = await readTopicReverseTop('undo')
+  if (!undoTopForUndo.done) throw new Error('读顶失败')
+  const undo = await prepareTopicHistoryReverseFromTop({ workspaceId: 'default', top: undoTopForUndo.top, originInstance: 'tab-top' })
   if (!undo.done) throw new Error('undo 准备失败')
   await submitPreparedTopicHistoryReverse(undo.prepared)
   // [W9③ 主控裁决 3（A2）] 原以独立 annotation-delete 代表「未开放」负控；该命令自 W9③ 起入开放集，负控换仍不开放的合成命令承载——scope/域强度不挪。
@@ -158,8 +163,15 @@ it('冻结后栈推进，描述符仍为旧 id/版本', async () => {
   expect(top.top.version).toBe(1)
 })
 
-it('W2 指名 paperId 与顶不符仍 empty（原入口语义不变）', async () => {
+it('指名 P 与顶 Q 不符：生产错 scope 门 empty（零号零 SQL）＋正常读顶恰选 Q', async () => {
   await createOn(topPaper, 'q-unit')
-  const named = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: 'tab-top' })
+  // [W11-T] W2 指名入口退役：错 scope 负例保在生产错 scope 门——具名协议
+  // prepareTopicHistoryUnitReverse({domain:'reader',scopeId:P})（scope 不符
+  // empty 先于占号——零请求号零 SQL；正常 H 恰撤 Q 由读顶单选与本件 undo 例承载）。
+  const named = await prepareTopicHistoryUnitReverse({ workspaceId: 'default', domain: 'reader', scopeId: paperId, direction: 'undo', originInstance: 'tab-top' })
   expect(named).toEqual({ done: false, reason: 'empty' })
+  const normalTop = await readTopicReverseTop('undo')
+  expect(normalTop.done).toBe(true)
+  if (!normalTop.done) return
+  expect(normalTop.top.selected.scopeId).toEqual([topPaper])
 })

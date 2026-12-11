@@ -43,6 +43,8 @@ import { listCommentAssociationUnitIds } from '../../../src/renderer/features/re
 import { dispatchCommentSave, dispatchCommentTextReconcile } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { resetRetainedTopicAnnotationDeletesForTests } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
 import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 
 let submitCalls: number[] = []
@@ -101,6 +103,8 @@ afterEach(() => {
   delete (window as unknown as Record<string, unknown>).api
   resetRetainedTopicAnnotationDeletesForTests() // [B3] 结果未知保留面为进程级单槽
   resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   resetTabLanes()
   teardownW4IsolationFixture()
 })
@@ -226,10 +230,10 @@ describe('W9③ 独立删除隔离回执', () => {
     seedStoreRow(row)
     await menuDelete(row)
     expect(repos.annotations.findById(row.id)).toBeNull()
-    const commands = (window as unknown as { __synapseW2TopicHistory?: { undo(p: string): Promise<boolean>; redo(p: string): Promise<boolean> } }).__synapseW2TopicHistory
-    expect(commands).toBeDefined()
+    // [W11-T] W2 受控对象退役：双方向经 H=runGlobalHistorySurface（真实钮/键
+    // 同一生产入场槽——重建/删除重建 id 的写回与回显语义由同一共享执行体承载）。
     // undo=重建：真实新 UUID 行回显原 tab（旧 id 不复活）
-    expect(await commands!.undo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('undo')).toBe(true)
     const rebuilt = repos.annotations.listByPaper(paperId)
     expect(rebuilt).toHaveLength(1)
     expect(rebuilt[0]!.id).not.toBe(row.id)
@@ -237,7 +241,7 @@ describe('W9③ 独立删除隔离回执', () => {
     const storeRows = useReaderStore.getState().tabs[paperId]!.annotations
     expect(storeRows.map((item) => item.id)).toEqual([rebuilt[0]!.id])
     // redo=删除重建 id：store 与库同归零
-    expect(await commands!.redo(paperId)).toBe(true)
+    expect(await runGlobalHistorySurface('redo')).toBe(true)
     expect(useReaderStore.getState().tabs[paperId]!.annotations).toHaveLength(0)
     expect(repos.annotations.listByPaper(paperId)).toHaveLength(0)
   })

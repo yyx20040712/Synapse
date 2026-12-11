@@ -3,13 +3,15 @@
  * 逐例独立 test＋每例独立 setupStage 迁移→close→seed→launch＋1024×768 滚动
  * 锚定）。d 旅程两例：同进程旅程（先取消一次证明 A 仍在且历史不变→真关 A→
  * B 可撤→重开 A 旧撤不可用/新建可撤）与独立重启例（同一临时库新进程：业务
- * 行在、history 空、旧代命令 stale——真进程重启非页面重载）。断言一律真实
+ * 行在、history 空、旧代命令 stale——真进程重启非页面重载）。[W11-T] 逆向走
+ * 真实用户路径（真实 U钮/U键——w11-t-history-controls 单源）。断言一律真实
  * 文本＋真实库回读＋隔离桥权威快照。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { annotationRowsOf, launchIsolation, seedPaperPdf, setupStage } from './w7-lifecycle-env'
+import { expectStackCounts, pressReaderUndoKey, readerUndoButton } from './helpers/w11-t-history-controls'
 
 const PAPER_A = 'w7c-paper-a'
 const TITLE_A = 'W7C 甲文献'
@@ -53,17 +55,6 @@ async function clickTabClose(win: Page, title: string): Promise<void> {
   await tab.locator('.rdr-tab-close').click()
 }
 
-/** 受控真撤销（隔离构建装配的逆向入口）。 */
-async function undoPaper(win: Page, paperId: string): Promise<boolean> {
-  return win.evaluate(async (id) => {
-    const commands = (window as unknown as {
-      __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> }
-    }).__synapseW2TopicHistory
-    if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
-    return commands.undo(id)
-  }, paperId)
-}
-
 test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重开 A 旧撤不可用/新建可撤', async () => {
   guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
@@ -92,15 +83,20 @@ test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重
     await expect(async () => {
       expect(await readStackCounts(win)).toEqual({ past: 1, future: 0 })
     }).toPass({ timeout: 10_000 })
-    // B 可撤（受控逆向真实执行）
-    expect(await undoPaper(win, PAPER_B)).toBe(true)
+    // [W11-T] B 可撤（真实 U钮——与键面同一入场槽）
+    await readerUndoButton(win).click()
+    await expectStackCounts(win, { past: 0, future: 1 })
     expect(await annotationRowsOf(userData, PAPER_B)).toHaveLength(0)
-    // 重开 A：旧撤不可用（A 域旧单元已清——撤销选顶 scope 不匹配零候选）
+    // [W11-T] 重开 A：旧撤不可用（撤销顶 scope=已关 B——钮禁＋非编辑区 U键
+    // 零逆请求；不是「指名 A 时偷偷撤 B」）。旧 W2 指名 false 断言的等价负证：
+    // 钮态如实禁用 + 按键后权威两侧/版本零移动 + A 旧行仍在。
     await gotoLibrary(win)
     await win.getByText(TITLE_A).first().dblclick()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toBeVisible({ timeout: 10_000 })
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
-    expect(await undoPaper(win, PAPER_A)).toBe(false)
+    await expect(readerUndoButton(win)).toBeDisabled({ timeout: 5_000 })
+    await pressReaderUndoKey(win)
+    await expectStackCounts(win, { past: 0, future: 1 })
     expect(await annotationRowsOf(userData, PAPER_A)).toHaveLength(1)
     // 新建可撤：重开实例真实新增→撤销一次成功
     const line = win.getByText(PDF_KNOWN_TEXT).first()
@@ -110,7 +106,8 @@ test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重
     await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
     await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
     await expect(win.getByText('标注 2 条')).toBeVisible({ timeout: 10_000 })
-    expect(await undoPaper(win, PAPER_A)).toBe(true)
+    // [W11-T] 新建后 U钮（A 2→1）
+    await readerUndoButton(win).click()
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
   } finally {
     await app.close()

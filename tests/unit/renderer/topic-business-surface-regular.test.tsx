@@ -4,7 +4,9 @@
  * ——与真实常规构建同形）。锁面：
  *
  * - 真常规态（无桥）：业务装配单件静默零安装、测试驱动/W5 钩子零安装——常规
- *   包零驱动负证。
+ *   包零驱动负证。[W11-T] W2 驱动已退役：负证接入实际装配路径——main.tsx 顶层
+ *   组合根在本测试世界真实执行后的窗口表面（回炉 B4：无 delete 前置、无手工
+ *   安装器拼盘；恢复任何旧接线的组合根在该序列下即红）。
  * - 解耦锚：业务装配单件不读测试构建开关——桥在场＋backend reader 时总评 tab
  *   实例桥照常安装，而测试全局命令对象仍被测试开关挡住（混档格在真实构建不
  *   可达：桥在场⟹同束构建宏为真；本格锁「业务面不因测试开关缺席而缺席」）。
@@ -16,14 +18,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: false }))
+// [W11-T 回炉 B4] 真实组合根执行面：main.tsx 顶层装配序列在本测试世界真实运行。
+// 下述三者为窗口表面无关的 UI 叶（视图树/读书回放/退出握手桥）——整 mock，
+// 安装序列仍为生产逐位（configure→业务单件→残余安装）。
+vi.mock('../../../src/renderer/app/App', () => ({ App: () => null }))
+vi.mock('../../../src/renderer/features/reader/time/reading-time-setup', () => ({
+  getReaderOutbox: () => ({ replayOnStart: async () => undefined })
+}))
+vi.mock('../../../src/renderer/app/quit-flush-bridge', () => ({ installQuitFlushBridge: () => () => undefined }))
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeLoadingTab } from '../../../src/renderer/features/reader/state/tab-state'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import {
-  installTopicHistoryIsolationCommands
-} from '../../../src/renderer/features/reader/state/topic-isolation-commands'
 import { installLineageTopicHistoryCommands } from '../../../src/renderer/features/lineage/topic-isolation-commands'
-import { installW5FinalizeTestHooks } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { installTopicBusinessSurfaces } from '../../../src/renderer/app/topic-business-assembly'
 import {
   installNoteTopicBridgeFromAssembly,
@@ -56,10 +62,15 @@ beforeEach(() => {
   resetReaderHistoryBackendForTests()
   configureReaderHistoryBackend('reader')
   delete window.apiHistoryIsolation
-  delete window.__synapseW2TopicHistory
   delete window.__synapseW3TopicHistory
   delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
   useReaderStore.setState({ tabs: { 'p-1': makeLoadingTab('p-1', undefined) } })
+  // main.tsx 组合根挂载点（动态 import 前必须在场）
+  if (document.getElementById('root') === null) {
+    const rootEl = document.createElement('div')
+    rootEl.id = 'root'
+    document.body.appendChild(rootEl)
+  }
   window.history.replaceState(null, '', '/')
 })
 
@@ -70,7 +81,6 @@ afterEach(() => {
   resetTopicLifecycleForTests()
   resetReaderHistoryBackendForTests()
   delete window.apiHistoryIsolation
-  delete window.__synapseW2TopicHistory
   delete window.__synapseW3TopicHistory
   delete (window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks
   useReaderStore.setState({ tabs: {} })
@@ -78,13 +88,13 @@ afterEach(() => {
 })
 
 describe('真常规态（无桥）：零业务面零驱动', () => {
-  it('业务装配单件静默零安装零抛错；测试驱动/W5 钩子零安装', () => {
-    expect(() => installTopicBusinessSurfaces()).not.toThrow()
+  it('真实启动装配序列后零业务面零驱动（main.tsx 实际组合根执行）', async () => {
+    // main.tsx 顶层装配序列真实执行（无桥形态——真常规构建同形）；组合根若
+    // 恢复 W2/W3/W5 任一接线，本序列即红。业务单件静默零安装零抛错由序列
+    // 自身承载（抛错=import 拒绝=本例红）。
+    await import('../../../src/renderer/main')
     expect(noteTopicTabInstanceId('p-1')).toBeUndefined()
-    installTopicHistoryIsolationCommands()
-    installLineageTopicHistoryCommands()
-    installW5FinalizeTestHooks()
-    expect(window.__synapseW2TopicHistory).toBeUndefined()
+    expect(Object.prototype.hasOwnProperty.call(window, '__synapseW2TopicHistory')).toBe(false)
     expect(window.__synapseW3TopicHistory).toBeUndefined()
     expect((window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks).toBeUndefined()
   })
@@ -105,9 +115,11 @@ describe('解耦锚：业务面不读测试构建开关', () => {
     installBridge()
     installNoteTopicBridgeFromAssembly()
     expect(noteTopicTabInstanceId('p-1')).toBe(useReaderStore.getState().tabs['p-1']?.instanceId)
-    installTopicHistoryIsolationCommands()
     installLineageTopicHistoryCommands()
-    expect(window.__synapseW2TopicHistory).toBeUndefined()
+    // [W11-T] W2 已退役：混档格旁证（该格真实构建不可达——组合根在桥在场＋
+    // 测试开关缺席时 fail-fast 抛装配失败，由下例锁定；W2/W3 判别锁在真常规
+    // 态实际组合根序列）。安装器级调用亦零 W2/W3 全局（开关挡住残余驱动）
+    expect(Object.prototype.hasOwnProperty.call(window, '__synapseW2TopicHistory')).toBe(false)
     expect(window.__synapseW3TopicHistory).toBeUndefined()
   })
 
@@ -147,8 +159,7 @@ describe('篡改 URL query 不能增加授权（query 非 IPC 授权）', () => 
     window.history.replaceState(null, '', '/?undoRollout=off')
     configureReaderHistoryBackend(resolveStartupUndoRollout(window.location.search).rollout)
     installTopicBusinessSurfaces()
-    installTopicHistoryIsolationCommands()
     expect(noteTopicTabInstanceId('p-1')).toBeUndefined()
-    expect(window.__synapseW2TopicHistory).toBeUndefined()
+    expect(Object.prototype.hasOwnProperty.call(window, '__synapseW2TopicHistory')).toBe(false)
   })
 })

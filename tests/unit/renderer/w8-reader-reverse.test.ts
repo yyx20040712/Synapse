@@ -7,7 +7,24 @@
  * 与真实 W1 协调器经隔离桥桩，夹具=w4-isolation-fixture 单源。
  */
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import type * as GlobalHistorySurfaceModule from '../../../src/renderer/app/topic-history/global-history-surface'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
+// [W11-T 回炉 B3] 两生产入口（真钮 onClick＋真键 keydown）透明观察：包装调用
+// 原实现、只记录返回的同一命令 promise（计划 §4 前言「透明观察同一次真实调用
+// 返回的 promise」口径）——生产行为零 mock，接线本身仍由真实钮＋真实键组合
+// 证明；键面不分派时本记录只有一笔，并发断言即红。
+const surfaceFlights = vi.hoisted(() => ({ list: [] as Array<Promise<boolean>> }))
+vi.mock('../../../src/renderer/app/topic-history/global-history-surface', async (importOriginal) => {
+  const actual = await importOriginal<typeof GlobalHistorySurfaceModule>()
+  return {
+    ...actual,
+    runGlobalHistorySurface: (direction: 'undo' | 'redo'): Promise<boolean> => {
+      const flight = actual.runGlobalHistorySurface(direction)
+      surfaceFlights.list.push(flight)
+      return flight
+    }
+  }
+})
 import {
   setupW4IsolationFixture,
   teardownW4IsolationFixture,
@@ -20,8 +37,7 @@ import {
   insertAnnotation,
   seedStoreRow,
   dbRow,
-  type W4SubmitGate,
-  type ControlledHistoryWindow
+  type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
@@ -31,12 +47,14 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import {
   prepareTopicAnnotationCreate,
   submitPreparedTopicAnnotationCreate,
-  prepareTopicHistoryReverse
+  prepareTopicHistoryUnitReverse
 } from '../../../src/renderer/shared/history/topic-history-client'
+import { mountTopicHistoryControls, settleSurfaceDispatch, type TopicHistoryControls } from '../../utils/w11-t-history-controls'
 import {
   prepareTopicAnnotationDelete,
   submitPreparedTopicAnnotationDelete
 } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { bumpReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import { enqueueTabTask } from '../../../src/renderer/shared/tab-write-lane'
 import { dispatchCommentSave } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
@@ -59,6 +77,7 @@ let snapshotHook: TopicHistoryIsolationApi['snapshot'] | null = null
 beforeEach(() => {
   submitGate = null; failOnce.clear(); snapshotHook = null
   reverseSubmits.length = 0; cancelCalls.length = 0; ackCalls.length = 0
+  surfaceFlights.list.length = 0
   setupW4IsolationFixture({
     workspaceRef: { current: 'default' },
     submitCalls: () => [],
@@ -227,7 +246,10 @@ it('② scope 非单项与未开放合成命令零逆写；W2 指名不符仍 em
   expect(reverseSubmits).toHaveLength(0)
   expect(repos.annotations.countByPaper(topPaper)).toBe(1)
   snapshotHook = null
-  const named = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId, direction: 'undo', originInstance: tabInstanceId })
+  // [W11-T] W2 指名入口退役：错 scope 负例保在生产错 scope 门——具名协议
+  // prepareTopicHistoryUnitReverse({domain:'reader',scopeId:P})（零号零 SQL；
+  // 正常 H 恰撤 Q 由本件 ① 与 ③ 真钮/真键例承载）。
+  const named = await prepareTopicHistoryUnitReverse({ workspaceId: 'default', domain: 'reader', scopeId: paperId, direction: 'undo', originInstance: tabInstanceId })
   expect(named).toEqual({ done: false, reason: 'empty' })
 })
 
@@ -309,7 +331,7 @@ it('③ 丢一次响应：同号重试完成；结构代推进后仍原号核账
   expect(repos.annotations.countByPaper(topPaper)).toBe(0)
 })
 
-it('③ 两次同意图与 W2+键面并发共享一次执行', async () => {
+it('③ 两次同意图与真钮＋真键并发共享一次执行', async () => {
   seedTabs({ paper: topPaper, instanceId: 'tab-q' })
   await createOn(topPaper, 'tab-q')
   const [first, second] = await Promise.all([runKeyboard('undo'), runKeyboard('undo')])
@@ -318,13 +340,32 @@ it('③ 两次同意图与 W2+键面并发共享一次执行', async () => {
   expect(reverseSubmits).toHaveLength(1)
   expect(repos.annotations.countByPaper(topPaper)).toBe(0)
   await createOn(topPaper, 'tab-q')
-  const commands = (window as ControlledHistoryWindow).__synapseW2TopicHistory
-  expect(commands).toBeDefined()
-  const [w2, keyboard] = await Promise.all([commands!.undo(topPaper), runKeyboard('undo')])
-  expect(w2).toBe(true)
-  expect(keyboard).toBe(true)
-  expect(reverseSubmits).toHaveLength(2)
-  expect(repos.annotations.countByPaper(topPaper)).toBe(0)
+  // [W11-T] W2 受控对象退役：并发对改真钮＋真键（同场挂载证明接线；两入口
+  // 共用同一 surface 在途槽/共享执行体——只一次 SQL/号，两入口同结算）。
+  const controls: TopicHistoryControls = mountTopicHistoryControls()
+  try {
+    await vi.waitFor(() => expect(controls.undoButton().disabled).toBe(false))
+    const observedBefore = surfaceFlights.list.length
+    controls.clickUndo()
+    controls.pressUndoKey()
+    await settleSurfaceDispatch()
+    // 两生产入口均真实派发且共享同一次执行：钮与键各登记一笔入口 flight，
+    // 且为同一命令 promise（在途槽并入作等待者——非第二执行）
+    const flights = surfaceFlights.list.slice(observedBefore)
+    expect(flights).toHaveLength(2)
+    expect(flights[1]).toBe(flights[0])
+    expect(await flights[0]!).toBe(true)
+    expect(await flights[1]!).toBe(true)
+    await vi.waitFor(() => expect(reverseSubmits).toHaveLength(2))
+    expect(reverseSubmits.filter((entry) => entry.requestId === reverseSubmits[1]?.requestId)).toHaveLength(1) // 同号只一次提交
+    expect(reverseSubmits[1]).toMatchObject({ originInstance: 'tab-q', direction: 'undo' })
+    // 两入口同结算：课题顶清空（无可逆）、Q 已撤、undo 钮沿投影刷新翻禁
+    await vi.waitFor(() => expect(controls.undoButton().disabled).toBe(true))
+    expect(await readTopicReverseTop('undo')).toMatchObject({ done: false, reason: 'empty' })
+    expect(repos.annotations.countByPaper(topPaper)).toBe(0)
+  } finally {
+    controls.unmount()
+  }
 })
 
 it('④ W4 正文批注双向值更新经全局入口不退化', async () => {

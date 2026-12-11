@@ -45,6 +45,10 @@ import { dispatchCommentSave } from '../../../src/renderer/features/reader/inter
 import { deleteAnnotationFlow } from '../../../src/renderer/features/reader/interact/annotation-delete-isolation'
 import { LineageSideFragments } from '../../../src/renderer/features/lineage/LineageSideFragments'
 import { resetPaperFragmentInvalidationForTests } from '../../../src/renderer/shared/paper-fragment-invalidation'
+// [W11-T] W2 受控对象退役：undo 经 H=runGlobalHistorySurface（真实钮/键同一生产入场槽）。
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import type { Annotation } from '../../../src/shared/models/annotation'
 
 let submitCalls: number[] = []
@@ -113,6 +117,9 @@ afterEach(async () => {
   await act(async () => { await root.unmount() })
   host.remove()
   uninstallFragmentReadApi()
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   teardownW4IsolationFixture()
 })
 
@@ -177,9 +184,7 @@ describe('W10-F 侧板片段目标重读', () => {
     await settle()
     expect(rows()).toHaveLength(0)
     expect(repos.annotations.findById(row.id)).toBeNull()
-    const commands = (window as unknown as { __synapseW2TopicHistory?: { undo(p: string): Promise<boolean> } }).__synapseW2TopicHistory
-    expect(commands).toBeDefined()
-    await act(async () => { expect(await commands!.undo(paperId)).toBe(true) })
+    await act(async () => { expect(await runGlobalHistorySurface('undo')).toBe(true) })
     const rebuilt = repos.annotations.listByPaper(paperId)
     expect(rebuilt).toHaveLength(1)
     expect(rebuilt[0]!.id).not.toBe(row.id)

@@ -1,9 +1,9 @@
 /**
  * W8/S3：reader 逆向共享执行体（自 topic-isolation-commands 迁出 runDirection、
  * ReverseEntry 及随附注释——行为逐位一致，另按计划「装配与竞态」补已派发/未
- * 派发分界）。pending 是共用 owner 的单源：W2 受控对象（topic-isolation-commands
- * 薄包装）与键盘全局命令（app/topic-history/global-history-command 注入端口）
- * 是同一执行体的两个调用者，键同为 [workspaceId,paperId,instanceId,direction]；
+ * 派发分界）。pending 是共用 owner 的单源：[W11-T] W2 受控对象已随消费者清零
+ * 退役；键盘全局命令（app/topic-history/global-history-command 注入端口）经
+ * 共享执行体与同一 pending 单源，键同为 [workspaceId,paperId,instanceId,direction]；
  * 相同在途返回同一执行，领取已有 entry（含其原冻结请求）再占新号。S4 的成功
  * 通知只能由本执行体（底层实际执行体）发一次——等待者不得各自 .then(locate)。
  * [W8/S4] 提交走 detailed 判读出口（真实 status/定位资格）；合法回显完成后按
@@ -24,7 +24,6 @@
 import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import {
   cancelTopicHistoryRequest,
-  prepareTopicHistoryReverse,
   prepareTopicHistoryReverseFromTop,
   submitPreparedTopicHistoryReverseDetailed,
   type PreparedTopicHistoryReverse,
@@ -100,11 +99,11 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   let frozen = entry.prepared
   if (frozen === undefined) {
     // W7d/R3-补编：originInstance=入口同步段读取的 tab 实例（第一次异步等待
-    // 前绑定）；同号重试复用冻结信封（同号同载荷）。W8/S3：键盘变体携冻结
-    // 顶描述符——prepare 只构造不重读顶；顶内 scope 即 paperId。
-    const prepared = frozenTop !== undefined
-      ? await prepareTopicHistoryReverseFromTop({ workspaceId, top: frozenTop, originInstance: instanceId })
-      : await prepareTopicHistoryReverse({ workspaceId, paperId, direction, originInstance: instanceId })
+    // 前绑定）；同号重试复用冻结信封（同号同载荷）。[W11-T] W2 指名入口退役：
+    // 新执行只用已冻结 FromTop 顶——重领/核账从现有 prepared 起步；无新顶
+    // 不读现顶、不占新号（fail-closed 零结算，即返回 false）。
+    if (frozenTop === undefined) return false
+    const prepared = await prepareTopicHistoryReverseFromTop({ workspaceId, top: frozenTop, originInstance: instanceId })
     if (!prepared.done) return false
     frozen = prepared.prepared
     entry.prepared = frozen
@@ -184,14 +183,9 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   return true
 }
 
-/** W2 受控入口的执行体（指名 paperId；原签名与布尔返回不变）。 */
-export function runReaderReverse(paperId: string, direction: 'undo' | 'redo'): Promise<boolean> {
-  return runDirection(pending, paperId, direction)
-}
-
 /**
  * W8/S3 键盘形入口：冻结顶变体——顶内 scope[0] 即 paperId、顶内方向即请求
- * 方向，pending 与 W2 同 owner 同键。只允许 reader、单元素 scope（与 FromTop
+ * 方向，pending 与全局命令面同 owner 同键（W11-T 起 W2 测试专口退役）。只允许 reader、单元素 scope（与 FromTop
  * prepare 同一口径；不符零占号零逆写）。
  */
 export function runReaderReverseFromTop(top: FrozenReverseTop): Promise<boolean> {

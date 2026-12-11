@@ -12,6 +12,7 @@
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
+import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
 import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
@@ -275,7 +276,9 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('B1值')
   // 包装原 submit handler：扣住下一号（=触及单元的 undo 回执）
   await installSubmitHold(app, 3)
-  const undoPromise = win.evaluate(() => (window as unknown as { __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> } }).__synapseW2TopicHistory!.undo('w7b-paper'))
+  // [W11-T] 迟到 U 经真实 U钮发出（不把 click 当业务结束——测试进程等原号
+  // 逆写真提交、仍扣回执）
+  await readerUndoButton(win).click()
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('A原值')
   const versionAtHold = await bridgeVersion(win)
   // 受控端口注入真实晚卷（快照服务 IPC 直调——不是 UI 可绕门），双播→按篇重读；
@@ -296,23 +299,25 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
     if (sawImportedValue) break
   }
   expect(sawImportedValue).toBe(true)
-  // 释放旧回执：迟到 undo 回执不覆盖导入值（D 格核心断言）
+  // 释放旧回执：迟到 undo 回执不覆盖导入值（D 格核心断言——同号确认/投影不倒退）
   await releaseSubmitHold(app)
-  expect(await undoPromise).toBe(true)
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('导入值')
   // 版本只计逆写一次：导入与旧回执交付都不推进 W1 版本
   expect(await bridgeVersion(win)).toBe(versionAtHold)
-  // B 格核心：未触及顶（K→B2）可撤一次，库值与新顶匹配
-  const undoKeep = await win.evaluate(() => (window as unknown as { __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> } }).__synapseW2TopicHistory!.undo('w7b-paper'))
-  expect(undoKeep).toBe(true)
+  // B 格核心：未触及顶（K→B2）可撤一次（真实 U键），库值与新顶匹配
+  await pressReaderUndoKey(win)
   await expect.poll(() => dbComment(userData, ANNO_KEEP), { timeout: 10_000 }).toBe('K原值')
   // A 格核心：连续 redo——future 顶先为未触及单元（重做成功），触及单元重做
   // 端态拒绝零写（导入值在库，严格整行门不过）
-  const redoKeep = await win.evaluate(() => (window as unknown as { __synapseW2TopicHistory?: { redo(paperId: string): Promise<boolean> } }).__synapseW2TopicHistory!.redo('w7b-paper'))
-  expect(redoKeep).toBe(true)
+  // [W11-T] R钮（真实工具栏重做钮）
+  await readerRedoButton(win).click()
   await expect.poll(() => dbComment(userData, ANNO_KEEP), { timeout: 10_000 }).toBe('B2值')
-  const redoTouched = await win.evaluate(() => (window as unknown as { __synapseW2TopicHistory?: { redo(paperId: string): Promise<boolean> } }).__synapseW2TopicHistory!.redo('w7b-paper'))
-  expect(redoTouched).toBe(false)
-  expect(await dbComment(userData, ANNO_D)).toBe('导入值')
+  // [W11-T] 触及 R 改真实 R键：拒绝零写（D=导入值、版本不移）
+  await pressReaderRedoKey(win)
+  await expect.poll(async () => {
+    const comment = await dbComment(userData, ANNO_D)
+    const version = await bridgeVersion(win)
+    return { comment, version }
+  }, { timeout: 10_000 }).toMatchObject({ comment: '导入值', version: versionAtHold + 2 })
   await app.close()
 })

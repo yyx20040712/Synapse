@@ -23,9 +23,13 @@ import {
   insertAnnotation,
   dbRow,
   seedStoreRow,
-  type W4SubmitGate,
-  type ControlledHistoryWindow
+  type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+// [W11-T] W2 受控对象退役：undo 经 H=runGlobalHistorySurface（真实钮/键同一生产
+// 入场槽）——committed 早退出口的布尔/时序语义由同一共享执行体承载，不降强度。
+import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
+import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import {
   installFragmentReadApi,
   uninstallFragmentReadApi,
@@ -66,11 +70,8 @@ const fragmentRead = vi.fn(async (req: { paperId: string }) => ({
   data: repos.annotations.listByPaper(req.paperId)
 }))
 const armGate = (requestId: number): void => { submitGate = { requestId, release: () => undefined, armed: false } }
-const w2Commands = (): NonNullable<ControlledHistoryWindow['__synapseW2TopicHistory']> => {
-  const commands = (window as unknown as ControlledHistoryWindow).__synapseW2TopicHistory
-  expect(commands).toBeDefined()
-  return commands!
-}
+/** [W11-T] H 入口（原 w2Commands().undo 的替换宿主——同一生产入场槽）。 */
+const w2Undo = (): Promise<boolean> => runGlobalHistorySurface('undo')
 
 const mountAt = async (id: string): Promise<void> => {
   await act(async () => { root.render(<LineageSideFragments paperId={id} onFragmentDblClick={dblClick} />) })
@@ -111,6 +112,9 @@ afterEach(async () => {
   await act(async () => { await root.unmount() })
   host.remove()
   uninstallFragmentReadApi()
+  resetReaderReverseForTests()
+  resetGlobalHistorySurfaceForTests()
+  resetGlobalHistoryCommandForTests()
   teardownW4IsolationFixture()
 })
 
@@ -170,7 +174,7 @@ describe('W10-F 返工2：committed 回显早退出口的片段失效补发', ()
     invalidations.mockClear()
     armGate(2)
     let flight!: Promise<boolean>
-    act(() => { flight = w2Commands().undo(paperId) })
+    act(() => { flight = w2Undo() })
     await vi.waitFor(() => expect(submitGate?.armed).toBe(true))
     useReaderStore.setState({ tabs: {}, activeId: null }) // 实例不符：tab 已关
     submitGate?.release()
@@ -197,7 +201,7 @@ describe('W10-F 返工2：committed 回显早退出口的片段失效补发', ()
     invalidations.mockClear()
     armGate(2)
     let flight!: Promise<boolean>
-    act(() => { flight = w2Commands().undo(paperId) })
+    act(() => { flight = w2Undo() })
     await vi.waitFor(() => expect(submitGate?.armed).toBe(true))
     bumpReaderAuthorityEpoch() // tab 保持在场（实例相符）——仅权威代际不符
     submitGate?.release()
@@ -219,11 +223,11 @@ describe('W10-F 返工2：committed 回显早退出口的片段失效补发', ()
     submitGate?.release()
     await act(async () => { expect(writeOk(await w)).toBe(true) })
     let first!: Promise<boolean>
-    act(() => { first = w2Commands().undo(paperId) })
+    act(() => { first = w2Undo() })
     await act(async () => { expect(await first).toBe(true) }) // past 清空
     invalidations.mockClear()
     let second!: Promise<boolean>
-    act(() => { second = w2Commands().undo(paperId) })
+    act(() => { second = w2Undo() })
     await act(async () => { expect(await second).toBe(false) })
     expect(dbRow(row.id).comment).toBe('原')
     await settle()

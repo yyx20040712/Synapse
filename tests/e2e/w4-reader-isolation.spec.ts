@@ -14,16 +14,10 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, liveDbScript } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
+import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
 
 const PAPER_ID = 'w4-isolation-paper'
 const COMMENT_TEXT = 'W4 失焦因果批注'
-
-interface IsolationTestWindow {
-  __synapseW2TopicHistory?: {
-    undo(paperId: string): Promise<boolean>
-    redo(paperId: string): Promise<boolean>
-  }
-}
 
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
@@ -138,22 +132,15 @@ test('W4 隔离真实失焦保存批注文字后立即画高亮，顺序与文�
     expect(rows[0]?.comment).toBe(COMMENT_TEXT)
     expect(rows[1]?.comment).toBe('')
 
-    // 依次撤高亮、撤文字：受控逆向按真实顶推进，文字回读真实可见
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W4 隔离逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('W4 隔离撤销失败')
-    }, PAPER_ID)
+    // [W11-T] U钮撤高亮：真实钮按真实顶推进，行数/文字回读真实可见
+    await readerUndoButton(win).click()
     await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
     expect(await topicStack(win)).toEqual({ version: 4, commands: ['annotation-create', 'annotation-comment-save'] })
     expect(await annotationRows(userData)).toHaveLength(1)
     expect((await annotationRows(userData))[0]?.comment).toBe(COMMENT_TEXT)
 
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W4 隔离逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('W4 隔离撤销文字失败')
-    }, PAPER_ID)
+    // [W11-T] U键撤文字：非编辑区真实键
+    await pressReaderUndoKey(win)
     expect(await topicStack(win)).toEqual({ version: 5, commands: ['annotation-create'] })
     expect((await annotationRows(userData))[0]?.comment).toBe('')
 
@@ -165,12 +152,8 @@ test('W4 隔离真实失焦保存批注文字后立即画高亮，顺序与文�
     await editorAfterUndo.getByRole('textbox', { name: '批注内容' }).press('Escape')
     await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
 
-    // 重做文字：SQLite 与可见文本均恢复批注内容
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W4 隔离逆向入口缺失')
-      if (!await commands.redo(paperId)) throw new Error('W4 隔离重做文字失败')
-    }, PAPER_ID)
+    // [W11-T] R键重做文字：SQLite 与可见文本均恢复批注内容
+    await pressReaderRedoKey(win)
     expect(await topicStack(win)).toEqual({ version: 6, commands: ['annotation-create', 'annotation-comment-save'] })
     expect((await annotationRows(userData))[0]?.comment).toBe(COMMENT_TEXT)
     await win.getByTestId('annotation-rect').first().click()
@@ -241,22 +224,14 @@ test('W9 隔离总评真实全文笔记输入落库，撤销/重做按 W8 键推
     })
     expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_B }])
 
-    // W8 键撤销：SQLite 回前值、可见正文采纳已落库反向值、不产生批注面
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('隔离逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('W9 隔离撤销总评失败')
-    }, PAPER_ID)
+    // [W11-T] 离开 textarea 后 U键撤销：SQLite 回前值、可见正文采纳已落库反向值
+    await pressReaderUndoKey(win)
     expect(await topicStack(win)).toEqual({ version: 3, commands: ['paper-note-save'] })
     expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_A }])
     await expect(body).toHaveValue(NOTE_TEXT_A, { timeout: 10_000 })
 
-    // 重做对称：写回 B、实字可见
-    await win.evaluate(async (paperId) => {
-      const commands = (window as IsolationTestWindow).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('隔离逆向入口缺失')
-      if (!await commands.redo(paperId)) throw new Error('W9 隔离重做总评失败')
-    }, PAPER_ID)
+    // [W11-T] 重做对称（真实钮）：写回 B、实字可见
+    await readerRedoButton(win).click()
     expect(await topicStack(win)).toEqual({
       version: 4,
       commands: ['paper-note-save', 'paper-note-save']

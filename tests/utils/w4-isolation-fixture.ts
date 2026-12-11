@@ -25,19 +25,11 @@ import { resetTopicHistoryClientForTests } from '../../src/renderer/shared/histo
 import { resetTabLanes } from '../../src/renderer/shared/tab-write-lane'
 import { resetReaderTextSharedHistoryForTests } from '../../src/renderer/features/reader/state/reader-text-shared-history'
 import { resetCommentIsolationForTests } from '../../src/renderer/features/reader/interact/annotation-comment-isolation'
-import { installTopicHistoryIsolationCommands } from '../../src/renderer/features/reader/state/topic-isolation-commands'
 // W11 片 A：业务面（总评 tab 实例桥）不再随测试驱动安装函数附带——夹具与生产
 // 组合根同形，显式经业务装配单件安装
 import { installNoteTopicBridgeFromAssembly } from '../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 import type { TopicHistoryRequest } from '../../src/shared/history/topic-contract'
 import type { Annotation } from '../../src/shared/models/annotation'
-
-export interface ControlledHistoryWindow {
-  __synapseW2TopicHistory?: {
-    undo(paperId: string): Promise<boolean>
-    redo(paperId: string): Promise<boolean>
-  }
-}
 
 export interface W4SubmitGate {
   requestId: number
@@ -147,15 +139,14 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
   resetTopicHistoryClientForTests()
   resetTabLanes()
   resetCommentIsolationForTests()
-  // 与生产组合根（main.tsx）同形：业务面先于测试驱动安装（W11 片 A 分离后，
-  // 总评 tab 实例桥由业务装配态驱动，不再随 installTopicHistoryIsolationCommands 附带）
+  // 与生产组合根（main.tsx）同形：业务面由业务装配态驱动安装。[W11-T] W2
+  // 测试驱动随消费者清零退役——隔离档逆向在测试里走真实全局入场槽
+  // （runGlobalHistorySurface，tests/utils/w11-t-history-controls 供实控件）。
   installNoteTopicBridgeFromAssembly()
-  installTopicHistoryIsolationCommands()
 }
 
 export function teardownW4IsolationFixture(): void {
   resetCommentIsolationForTests()
-  delete (window as ControlledHistoryWindow).__synapseW2TopicHistory
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')

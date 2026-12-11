@@ -72,8 +72,9 @@ export interface PreparedTopicHistoryReverse {
 }
 
 /**
- * W8/S3：W2 指名入口与键盘变体共享的构造核心——占号即冻结 expectedUnitId/
- * expectedHistoryVersion/originInstance；后续同号重试必须复用返回请求。
+ * W8/S3：reader 逆向 FromTop 变体共享的构造核心（[W11-T] W2 指名入口已随
+ * 消费者清零退役）——占号即冻结 expectedUnitId/expectedHistoryVersion/
+ * originInstance；后续同号重试必须复用返回请求。
  */
 function buildPreparedTopicHistoryReverse(input: {
   session: TopicHistoryClientState
@@ -94,32 +95,6 @@ function buildPreparedTopicHistoryReverse(input: {
     done: true,
     prepared: { session: input.session, request: { generation: input.session.generation, request }, selected: input.selected }
   }
-}
-
-/** 逆向必须在入篇链前取投影顶并冻结版本；拒绝也保留同号重试能力。 */
-export async function prepareTopicHistoryReverse(input: {
-  workspaceId: string
-  paperId: string
-  direction: 'undo' | 'redo'
-  /** W7d/R3-补编：意图创建时绑定的来源实例（TabState.instanceId；strict 必填）。 */
-  originInstance: string
-}): Promise<{ done: true; prepared: PreparedTopicHistoryReverse } | { done: false; reason: TopicHistoryFailureReason; detail?: string }> {
-  const session = await syncSnapshot()
-  if (session.workspaceId !== input.workspaceId) return failure('stale')
-  const snapshot = session.projection.snapshot
-  if (snapshot === null) return failure('stale')
-  const undoTop = input.direction === 'undo' ? session.projection.nextUndo() : null
-  const selected = input.direction === 'undo' ? undoTop : snapshot.future.at(0)
-  if (selected === null || selected === undefined || selected.domain !== 'reader' || selected.scopeId[0] !== input.paperId) {
-    return failure('empty')
-  }
-  return buildPreparedTopicHistoryReverse({
-    session,
-    direction: input.direction,
-    selected,
-    expectedHistoryVersion: snapshot.version,
-    originInstance: input.originInstance
-  })
 }
 
 /**

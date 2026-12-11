@@ -14,6 +14,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
+import { readerUndoButton } from './helpers/w11-t-history-controls'
 import {
   annotationRowsOf,
   armBroadcastRecorder,
@@ -56,16 +57,11 @@ async function highlightOnce(win: Page, title: string): Promise<void> {
   await expect(win.getByText(/标注 \d+ 条/)).toBeVisible({ timeout: 10_000 })
 }
 
-/** 受控真撤销到 future（隔离构建装配的逆向入口；非生产用户路径——W2 先例）。 */
-async function undoToFuture(win: Page, paperId: string): Promise<void> {
-  const ok = await win.evaluate(async (id) => {
-    const commands = (window as unknown as {
-      __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> }
-    }).__synapseW2TopicHistory
-    if (commands === undefined) throw new Error('W2 隔离逆向入口缺失')
-    return commands.undo(id)
-  }, paperId)
-  expect(ok, '撤销到 future 成功').toBe(true)
+/** [W11-T] 真撤销到 future（reader 工具栏真实 U钮——与键面同一入场槽；
+ * 对同一顶构造 future；「标注 0 条」真实文本保留）。活动篇=撤销顶所在篇，
+ * 指名参数随受控入口一并退役（调用方已先切到目标 tab）。 */
+async function undoToFuture(win: Page): Promise<void> {
+  await readerUndoButton(win).click()
   await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
 }
 
@@ -105,7 +101,7 @@ test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 
     await gotoLibrary(win)
     await highlightOnce(win, TITLE_A)
     // A 为活动 tab：撤销到 future（future=[A-create]，past=[B-create] 可撤）
-    await undoToFuture(win, PAPER_A)
+    await undoToFuture(win)
     const frozen = await freezeRedoTarget(win)
     await armBroadcastRecorder(win)
     await gotoLibrary(win)
@@ -140,7 +136,7 @@ test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 
     // B 可撤（受控逆向真实执行——切到 B tab 后断言其真实计数）
     await win.getByRole('button', { name: '阅读器', exact: true }).click()
     await win.locator('.rdr-tab', { hasText: TITLE_B }).click()
-    await undoToFuture(win, PAPER_B)
+    await undoToFuture(win)
     expect(await annotationRowsOf(userData, PAPER_B)).toHaveLength(0)
   } finally {
     await app.close()
@@ -275,7 +271,7 @@ test('W7a 夹删旅程：主题节点随域灭＋存活邻图原样＋双播序�
   })
   try {
     await highlightOnce(win, TITLE_X)
-    await undoToFuture(win, PAPER_X)
+    await undoToFuture(win)
     const frozen = await freezeRedoTarget(win)
     await armBroadcastRecorder(win)
     await gotoLibrary(win)

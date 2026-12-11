@@ -134,6 +134,19 @@ afterEach(() => {
   delete window.apiHistoryIsolation
 })
 
+
+/** [W11-T] W2 指名 prepare 退役：低层协议试件改「一次真实读顶＋FromTop 预置」——
+ * 仍走原 prepared/submit 结算与实际 DB/回执判读；专用夹具不是新增正常 UI 正证。 */
+async function prepareReverseViaRealTop(direction: 'undo' | 'redo', originInstance = 'tab-late') {
+  const client = await import('../../../src/renderer/shared/history/topic-history-client')
+  const { readTopicReverseTop } = await import('../../../src/renderer/shared/history/topic-reverse-top')
+  const top = await readTopicReverseTop(direction)
+  if (!top.done) throw new Error(`读顶失败：${top.reason}`)
+  const prepared = await client.prepareTopicHistoryReverseFromTop({ workspaceId: 'default', top: top.top, originInstance })
+  if (!prepared.done) throw new Error(`${direction} prepare 失败`)
+  return prepared.prepared
+}
+
 describe('W5r1 迟到回显按定稿边界判读', () => {
   it('audit: 定稿后到达的 create 提交回执回显仍存在的权威行（不判 null）', async () => {
     const session = await (await import('../../../src/renderer/shared/history/topic-history-client')).ensureTopicHistorySession()
@@ -184,11 +197,8 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       status: 'active', generation, version: 1, past: [], future: [unit],
       currentGeneration: generation, currentVersion: 1
     }))
-    const prepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'redo', originInstance: 'tab-late'
-    })
-    if (!prepared.done) throw new Error('redo prepare 失败')
-    lastReverseUnit = prepared.prepared.selected
+    const prepared = await prepareReverseViaRealTop('redo')
+    lastReverseUnit = prepared.selected
     postFinalize = true
     session.projection.refresh(topicHistorySnapshotSchema.parse({
       status: 'active', generation, version: 4, past: [], future: [],
@@ -200,7 +210,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       quoteText: 'W5r1', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1,
       rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: '', createdAt: '', updatedAt: ''
     })]
-    const outcome = await client.submitPreparedTopicHistoryReverse(prepared.prepared)
+    const outcome = await client.submitPreparedTopicHistoryReverse(prepared)
     expect(outcome.done).toBe(true)
     if (!outcome.done) return
     // redo 提交（边界前）的行已恢复——回显 upsert 而非 none
@@ -253,22 +263,16 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       status: 'active', generation, version: 1, past: [unit], future: [],
       currentGeneration: generation, currentVersion: 1
     }))
-    const undoPrepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'undo', originInstance: 'tab-late'
-    })
-    if (!undoPrepared.done) throw new Error('undo prepare 失败')
-    lastReverseUnit = undoPrepared.prepared.selected
-    await client.submitPreparedTopicHistoryReverse(undoPrepared.prepared)
+    const undoPrepared = await prepareReverseViaRealTop('undo')
+    lastReverseUnit = undoPrepared.selected
+    await client.submitPreparedTopicHistoryReverse(undoPrepared)
     session.projection.refresh(topicHistorySnapshotSchema.parse({
       status: 'active', generation, version: 2, past: [], future: [unit],
       currentGeneration: generation, currentVersion: 2
     }))
-    const redoPrepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'redo', originInstance: 'tab-late'
-    })
-    if (!redoPrepared.done) throw new Error('redo prepare 失败')
-    lastReverseUnit = redoPrepared.prepared.selected
-    const redoOutcome = await client.submitPreparedTopicHistoryReverse(redoPrepared.prepared)
+    const redoPrepared = await prepareReverseViaRealTop('redo')
+    lastReverseUnit = redoPrepared.selected
+    const redoOutcome = await client.submitPreparedTopicHistoryReverse(redoPrepared)
     expect(redoOutcome.done).toBe(true)
     // 权威行仍在库（redo 恢复）且内容已演进（comment=当前值）——定稿清栈后
     // 迟到回执必须按当前权威行回显（旧回执载荷仅定位 ID）
@@ -285,7 +289,7 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
     }))
     recordTopicFinalizeBoundary({ generation, sealedVersion: 4, finalizeRequestId: 96 })
     // 迟到 redo 回执处理：曾撤销标记不得吞掉仍在库的行
-    const outcome = await client.submitPreparedTopicHistoryReverse(redoPrepared.prepared)
+    const outcome = await client.submitPreparedTopicHistoryReverse(redoPrepared)
     expect(outcome.done).toBe(true)
     if (!outcome.done) return
     expect(outcome.apply.type).toBe('upsert')
@@ -367,18 +371,15 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
       status: 'active', generation, version: 1, past: [unit], future: [],
       currentGeneration: generation, currentVersion: 1
     }))
-    const undoPrepared = await client.prepareTopicHistoryReverse({
-      workspaceId: 'default', paperId: 'p-1', direction: 'undo', originInstance: 'tab-late'
-    })
-    if (!undoPrepared.done) throw new Error('undo prepare 失败')
-    lastReverseUnit = undoPrepared.prepared.selected
+    const undoPrepared = await prepareReverseViaRealTop('undo')
+    lastReverseUnit = undoPrepared.selected
     postFinalize = true
     session.projection.refresh(topicHistorySnapshotSchema.parse({
       status: 'active', generation, version: 3, past: [], future: [],
       currentGeneration: generation, currentVersion: 3
     }))
     recordTopicFinalizeBoundary({ generation, sealedVersion: 3, finalizeRequestId: 97 })
-    const undoOutcome = await client.submitPreparedTopicHistoryReverse(undoPrepared.prepared)
+    const undoOutcome = await client.submitPreparedTopicHistoryReverse(undoPrepared)
     expect(undoOutcome.done).toBe(true)
     // 撤销未重做——权威业务行不存在（行已删除）
     authorityRows = []

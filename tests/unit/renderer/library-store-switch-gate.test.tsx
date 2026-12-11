@@ -182,7 +182,7 @@ beforeEach(() => {
   setReaderHistoryWorkspaceId('default')
   installBridge()
   // [W9①] reader→notes 组合端口装桥（总评 W1 正向信封 originInstance 来源——
-  // 与生产 installTopicHistoryIsolationCommands 同一查表面）
+  // 与生产残余测试驱动安装面同一查表面（[W11-T] W2 安装函数已退役））
   installNoteTopicBridge({ tabInstanceIdOf: (paperId) => useReaderStore.getState().tabs[paperId]?.instanceId })
   installW5FinalizeTestHooks()
   // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab

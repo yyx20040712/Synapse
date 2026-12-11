@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
+import { pressReaderUndoKey, readerUndoButton } from './helpers/w11-t-history-controls'
 
 const PAPER_ID = 'w5-isolation-paper'
 
@@ -106,13 +107,8 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
     await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
     await expect(win.getByText('标注 2 条')).toBeVisible({ timeout: 10_000 })
-    await win.evaluate(async (paperId) => {
-      const commands = (window as unknown as {
-        __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> }
-      }).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W2 受控逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('构造撤销失败')
-    }, PAPER_ID)
+    // [W11-T] U钮构造撤销（真实工具栏钮——与键面同一入场槽）
+    await readerUndoButton(win).click()
     const bothSides = await topicSnapshot(win)
     expect(bothSides.past).toEqual(['annotation-create'])
     expect(bothSides.future).toEqual(['annotation-create'])
@@ -156,14 +152,8 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     await expect(win.getByText('标注 2 条')).toBeVisible({ timeout: 10_000 })
     expect((await annotationRows(userData))).toHaveLength(2)
 
-    // 逐篇不清：受控撤销构造 future→真实键盘 Ctrl+S（本篇显式保存）
-    await win.evaluate(async (paperId) => {
-      const commands = (window as unknown as {
-        __synapseW2TopicHistory?: { undo(paperId: string): Promise<boolean> }
-      }).__synapseW2TopicHistory
-      if (commands === undefined) throw new Error('W4 隔离逆向入口缺失')
-      if (!await commands.undo(paperId)) throw new Error('W5 构造撤销失败')
-    }, PAPER_ID)
+    // [W11-T] 逐篇不清：U键构造 future→真实键盘 Ctrl+S（本篇显式保存）
+    await pressReaderUndoKey(win)
     const afterUndo = await topicSnapshot(win)
     expect(afterUndo.future).toEqual(['annotation-create'])
     // 真实键盘 Ctrl+S（本篇语义面）：future 不清（逐篇不转接全局清史）

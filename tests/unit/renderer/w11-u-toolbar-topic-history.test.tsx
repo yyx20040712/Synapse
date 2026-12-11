@@ -130,14 +130,20 @@ async function createOn(target: string, originInstance: string): Promise<void> {
 const submitIds = (): number[] => reverseSubmits().map((entry) => entry.requestId)
 
 it('边界清史纯投影沿立即更新：main 已撤而渲染层零 store 写，投影刷新沿钮态即翻', async () => {
-  const { prepareTopicHistoryReverse, api } = await import('../../../src/renderer/shared/history/topic-history-client')
+  // [W11-T] W2 指名 prepare 退役：预置改「一次真实读顶＋FromTop」（读顶一次/
+  // 对称版本不改；原业务提交直发面原样——仍绕过 renderer 共享执行体）。
+  const { prepareTopicHistoryReverseFromTop, api } = await import('../../../src/renderer/shared/history/topic-history-client')
+  const { readTopicReverseTop } = await import('../../../src/renderer/shared/history/topic-reverse-top')
   seedReaderTab(PAPER, 'inst-q')
   await createOn(PAPER, 'inst-q') // past=[A]
   mountReaderToolbar()
   expect(button('reader-toolbar-undo').disabled).toBe(false)
   const annotationsBefore = useReaderStore.getState().tabs[PAPER]!.annotations.length
   // main 侧直发撤销（绕过 renderer 共享执行体——零回显、零 store 写、零观察）：
-  const prepared = await prepareTopicHistoryReverse({ workspaceId: 'default', paperId: PAPER, direction: 'undo', originInstance: 'inst-q' })
+  const top = await readTopicReverseTop('undo')
+  if (!top.done) throw new Error('读顶失败')
+  expect(top.top.selected.scopeId[0]).toBe(PAPER)
+  const prepared = await prepareTopicHistoryReverseFromTop({ workspaceId: 'default', top: top.top, originInstance: 'inst-q' })
   if (!prepared.done) throw new Error('undo 准备失败')
   const response = await api().submit(prepared.prepared.request) as { ok: boolean }
   expect(response.ok).toBe(true)
