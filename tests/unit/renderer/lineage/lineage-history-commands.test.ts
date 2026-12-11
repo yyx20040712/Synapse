@@ -256,13 +256,15 @@ describe('§5.2 矩阵——13 命令的 changes（redo 顺序；undo 逆序写 
     expect(state().nodes.map((n) => n.id)).toEqual(['B', 'C', 'D'])
     expect(state().edges.map((x) => x.id)).toEqual(['eBC', 'eDB'])
     expect(state().edges.every((x) => x.via === undefined)).toBe(true)
-    // undo：请求携 changes（redo 序）+direction=undo（main 逆序写——节点先恢复）
+    // undo：请求携该历史项当前对象（[F-UNDOHIST-03] 同 ID 重读——drain 回显再锚后）的
+    // changes（redo 序）+direction=undo（main 逆序写——节点先恢复）；成功移栈后该项=
+    // redoStack 顶（派发所用同一对象）。drain 前旧对象引用含乐观时戳，正是本票修掉的派发行为
     await state().undo()
     expect(stubApi.lineage.historyUnit).toHaveBeenCalledTimes(1)
     const req = stubApi.lineage.historyUnit.mock.calls[0]![0] as LineageHistoryUnitReq
     expect(req.direction).toBe('undo')
     expect(req.folderId).toBe('__main__')
-    expect(req.changes).toEqual(e.changes)
+    expect(req.changes).toEqual(state().redoStack[state().redoStack.length - 1]!.changes)
     expect(state().nodes.map((n) => n.id).sort()).toEqual(['A', 'B', 'C', 'D']) // 原节点恢复
     expect(state().nodes.find((n) => n.id === 'A')).toMatchObject({ id: 'A', paperId: 'paper-A', slot: 0, createdAt: 't0' }) // 原 id+完整字段
     // 相关边恢复（原 id）：store 数组=未触及边原位+响应行按序追加（增量合并——与写回显

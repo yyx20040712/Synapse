@@ -286,8 +286,9 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
       // manual 边 via 并入同一撤销单元清除（触亡边先经乐观级联移除——无载荷
       // 可清）；异帧/穿框边保留 via
       const n = get().nodes.find((x) => x.id === id)
-      // [W9⑧] 隔离路由：行在场才冻结（缺行沿既有 B8 路径——enqueue 后由 main
-      // 侧拒绝，不改变常规语义，同④ removeEdge 缺行先例）；接纳=true 即返回
+      // [W9⑧] 隔离路由：行在场才冻结（缺行仍走既有 B8 删除队列；若库中也缺行，
+      // DELETE 影响 0 行，旧 IPC 返回 ok，不因缺行被拒——无语义变化不入本地栈、
+      // 不清 redo，同④ removeEdge 缺行先例）；接纳=true 即返回
       // （B8 recorder push 与旧 remove-node+后续 upsert 双路同停——不得标可撤）
       if (n !== undefined && deps.isolatedRemoveNode?.({ nodeId: id, row: n }) !== undefined) return
       // [F-LANEGRID-01 B3 §6.4] 登记序=§5.2 #9：存留边 via→相关边→节点（undo
@@ -308,8 +309,9 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
     },
 
     removeEdge(id) {
-      // [W9④] 隔离路由需要冻结行——缺行时沿用原路径（enqueue 后由 main 侧拒绝），
-      // 不引入 mustEdge 改变常规 removeEdge 语义
+      // [W9④] 隔离路由需要冻结行——缺行仍走既有 B8 删除队列；若库中也缺行，
+      // DELETE 影响 0 行，旧 IPC 返回 ok，不因缺行被拒（无语义变化不入本地栈、
+      // 不清 redo）；不引入 mustEdge 改变常规 removeEdge 语义
       const e = get().edges.find((x) => x.id === id)
       if (e !== undefined && deps.isolatedEdge?.({ command: 'delete', edgeId: id, row: e }) !== undefined) return
       editUnit('removeEdge', (u) => {

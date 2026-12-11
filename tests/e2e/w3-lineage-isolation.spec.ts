@@ -7,6 +7,7 @@ import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-cas
 import { runW9GraphStyleJourney } from './w9-graph-style-journey'
 import { runEdgeReconnectJourney, RC_FOLDER } from './w9-edge-reconnect-journey'
 import { runEdgeDrawJourney } from './w9-edge-draw-journey'
+import { runTwoDomainJourney, seedTwoDomainFixture, TWO_DOMAIN_TITLES } from './w11-x-two-domain-journeys'
 import { nodeRows, seedPaperPdf, seedGraph, setupStage, topicSnapshot } from './helpers/w8-history-fixture'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -345,3 +346,18 @@ test('W11-G 隔离图卡星标真实 toggle：库域翻转生效、W1 侧快照�
     await app.close()
   }
 })
+
+// [W11-X] 两域提交顺序三旅程（①已见/未见——旧撤销被截；②提交/交付反序四步逆顺）：
+// 旅程体在兄弟件 w11-x-two-domain-journeys（双时点传输门＋真实手势＋只读行断言）——
+// 本例只装配种子并发起；每模式独立夹=每旅程新 profile。
+for (const mode of ['seen', 'unseen', 'late'] as const) {
+  test(`W11-X 两域提交顺序 ${mode}：旧撤销截获／交付反序四步逆顺`, async () => {
+    guardHistoryCase()
+    const { app, win, userData } = await setupStage(seedTwoDomainFixture)
+    try {
+      await runTwoDomainJourney(app, win, userData, mode, TWO_DOMAIN_TITLES)
+    } finally {
+      await app.close()
+    }
+  })
+}

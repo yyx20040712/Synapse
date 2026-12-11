@@ -15,7 +15,9 @@
  *   lineage-reconcile-tail）；[B5 设计稿 §6.1] 前置与续拉和解失败的来源=发起命令的方向
  *   （history-undo／history-redo——沿 run(direction) → reconcileAtTail → reconcile(source)
  *   显式传递）：history-unit 尚未执行，两栈不动，不显示保存重试；
- * - #15-#17 unit：身份键=folderId+会话代际+unitId（回显去重）；成功才移栈
+ * - #15-#17 unit：身份键=folderId+会话代际+unitId（回显去重）；起步只冻结方向与原顶
+ *   unitId，执行载荷在预 drain/和解落定后同 ID 重读当前顶对象（[F-UNDOHIST-03]——
+ *   写回显再锚后的 changes；换顶/空顶/换代零派发）；成功才移栈
  *   （undo：undo−1/redo+1；redo 对称；截断≤10）、U 置真、editRevision+1；应用
  *   响应=只增量应用 touched 实体+按 lineageOrder 重排 nodes（不用整图替换），
  *   星标保现值（非撤销维度）；写回显再锚历史项时戳；
@@ -183,8 +185,10 @@ export function createHistoryUnit(deps: HistoryUnitDeps): HistoryUnit {
   }
 
   const run = async (direction: LineageHistoryDirection): Promise<boolean> => {
-    const entry = topOf(get(), direction)
-    if (entry === undefined) return false // #12 栈空=no-op
+    const top = topOf(get(), direction)
+    if (top === undefined) return false // #12 栈空=no-op
+    // [F-UNDOHIST-03] 起步只冻结身份（原栈顶 unitId）；changes 不在此刻取——同 ID 重读见下方同步段
+    const unitId = top.id
     const generation = deps.sessionGeneration()
     const folderId = get().folderId
     const stamp: SessionStamp = { folderId, generation }
@@ -210,8 +214,13 @@ export function createHistoryUnit(deps: HistoryUnitDeps): HistoryUnit {
       })
       if (tail.outcome !== 'applied') return false
     }
-    if (stale() || topOf(get(), direction)?.id !== entry.id) return false // 会话已替换/栈顶已变
-    const unitId = entry.id
+    // [F-UNDOHIST-03] 同 ID 重读（核验与取载荷同一同步段，至 historyUnit 不插异步）：预 drain／
+    // 和解的写回显已经 reanchorHistory 以同 ID 新对象再锚历史项（createdAt 归一）——起步时旧对象
+    // 的 changes 仍携乐观时戳，指纹含 createdAt，发出即被 main 以 HISTORY_STALE 拒（B8 首撤缺陷）。
+    // 执行载荷与 applyResponse 的 touched/回显都取当前顶对象；错误标记仍用原 unitId；换顶不派发。
+    if (stale()) return false // 会话已替换（folder/generation 现态不符）
+    const entry = topOf(get(), direction)
+    if (entry === undefined || entry.id !== unitId) return false // 栈顶已变/已空——换顶零派发
     // #15 saving/F=history——与 inflight 同一写点发布 saving（[回炉 W-B2·R-B3] §2.4「有在途必须为 saving」）
     set({ inflight: { kind: 'history', unitId, direction }, saveStatus: 'saving' })
     try {
