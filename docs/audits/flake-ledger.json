@@ -383,6 +383,16 @@
       "first_seen": "2026-12-10",
       "resolution": "W11-F 片主控验收全量历史组首现（runId 8e94aebc）；单次复跑同组 11/11 全绿（runId 4c79a335）；非产品断言红——T3 准入复核采样面，本批 diff=保存面/F 片零凭据链改动；再 1 现同指纹即立案排查",
       "note": "〔W11-F 片验收首现登记 2026-12-10〕"
+    },
+    {
+      "spec": "tests/unit/renderer/w2-selection-retry.test.tsx",
+      "case": "W2 选区重试系（mountSelection:79 工具条挂载等待）",
+      "count": 1,
+      "fingerprint": "CI Windows 首现（5ca7ab7c run 48771091689 attempt1 unit 唯一红）：mountSelection:79「selection-toolbar 未挂载」——夹具固定 220ms 等待对产品 settle 防抖 200ms（SELECTION_DEBOUNCE_MS＋rAF 对齐，selection-events.ts）余量仅 20ms，慢机定时器漂移即红；同代码复跑绿（c44b9409 run 48775659690 unit：本件 ✓ 6 tests 1980ms，逐行核验）＝非确定性确认",
+      "status": "observing",
+      "first_seen": "2026-12-11",
+      "resolution": "首现 observing（通则=同用例 2 次非确定失败即立案）；按纪律单次复跑定绿记台账放行（本件=W11-T A 波迁移夹具）。再 1 现同指纹即立案＝把固定 220ms 等待改轮询式（同型共 5 处/4 件：w2-selection-retry.test.tsx:76/:167、w2-selection-ack.test.tsx:70、reader-isolation-late-echo.test.tsx:109、reader-isolation-late-echo-success.test.tsx:60——测试基建修，先红后绿，不触产品码），触碰时顺带 SelectionLayer 挂载夹具 Rule of Three 抽取（CURRENT.md 2026-12-11 观测项）",
+      "note": "〔W11-T 台账笔收口 2026-12-11〕首现由第二十二任主控在场观测记录（CURRENT.md 一-五节）；attempt1 日志经取消后 API 不可达（runs/attempts 404），复跑绿证据=48775659690 成功轮日志 grep 实证"
     }
   ]
 }
