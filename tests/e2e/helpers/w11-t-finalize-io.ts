@@ -195,8 +195,10 @@ export async function annotationIdOf(userData: string, paperId: string): Promise
 
 /**
  * [W11-T 回炉 B2] I：武装真实写事务拒收——BEFORE UPDATE 触发器**限定目标批注
- * 行键**（WHEN NEW.id＋NEW.paper_id；运行库独立子进程）。一次性消费由
- * waitAnnotationRejectionThenDisarm 承担（观察到第一笔真实失败终态后立即解除）。
+ * 行键**（WHEN NEW.id＋NEW.paper_id；运行库独立子进程）。解除时序按主控裁决：
+ * 首笔真实失败终态断言「恰一笔首发匹配＋同号传输重试为零」后**暂不解除**，
+ * 定稿 failed 终态断言完成后才解除；武装窗内产品级新号自动重试由
+ * assertRejectionsAttributed 逐笔归属断言（见 waitAnnotationRejectionObserved）。
  */
 export async function armAnnotationWriteRejection(
   userData: string,

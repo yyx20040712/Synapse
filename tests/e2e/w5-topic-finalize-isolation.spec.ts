@@ -178,8 +178,10 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     await expect.poll(async () => (await topicSnapshot(win)).future, { timeout: 10_000 })
       .toEqual(['annotation-create'])
     // 失败窗（[W11-T 回炉 B2] 真实 reader 写一次被拒——触发器**限定目标批注行键**
-    // 中止真实写事务、真实失败终态回执，非注入；观察到第一笔真实失败终态后立即
-    // 解除）：定稿呈现「课题未定稿」，撤销/重做未清可显式恢复成功
+    // 中止真实写事务、真实失败终态回执，非注入；按主控裁决口径：首笔失败终态断言
+    // 「恰一笔首发匹配＋同号传输重试为零」后暂不解除，定稿 failed 断言完成后解除，
+    // 武装窗内产品级新号重试逐笔归属断言）：定稿呈现「课题未定稿」，撤销/重做未清
+    // 可显式恢复成功
     await installFinalizeIoGate(app)
     const failureTargetId = await annotationIdOf(userData, PAPER_ID)
     await win.getByRole('button', { name: '脉络' }).click()

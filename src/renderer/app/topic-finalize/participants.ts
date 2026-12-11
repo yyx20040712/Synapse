@@ -170,8 +170,8 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
     else if (!result.ok && result.failure !== undefined) failures.push(result.failure)
   }
   // lineage 各 entry 收口（挂起图独立判定——B 的真实失败不被 A 的 clean 遮住）
-  // [W11-T] 图收口失败不再经注入凭据：真实图写口失败由 settleLineageEntry 呈现
-  // （lineage-closeout-port——W11-T 片 B 无消费者退役）
+  // [W11-T] 旧图失败注入凭据已随 W5 钩子退役；真实图写口失败由
+  // settleLineageEntry 经 lineage-closeout-port 呈现（该真实收口端口保留在用）
   const lineageResults = await Promise.all(
     capture.lineageEntries.map(async (entryCapture) => {
       const entryBefore = lineageRegistry.entry(entryCapture.folderId)

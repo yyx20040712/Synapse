@@ -284,7 +284,8 @@ test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案——[W11-T]
   try {
     await highlightOnce(win)
     // [W11-T 回炉 B2] 真实失败：触发器**限定目标批注行键**中止真实写事务→真实
-    // 失败终态回执（非注入）；观察到第一笔失败终态后立即解除（一次性消费）
+    // 失败终态回执（非注入）；解除时序按主控裁决（首笔失败判据后暂不解除，
+    // 定稿 failed 断言后解除，窗内新号重试逐笔归属断言）
     await installFinalizeIoGate(app)
     const rejectTargetId = await annotationIdOf(userData, PAPER_ID)
     await armAnnotationWriteRejection(userData, { paperId: PAPER_ID, annotationId: rejectTargetId })

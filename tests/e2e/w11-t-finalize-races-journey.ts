@@ -10,8 +10,9 @@
  *   图页 Ctrl+S 显式重发成功，核两篇正文、U、清史版本与恰一次封口。不以 clean
  *   图或 busy 按钮模拟实写。扣交付事件核外层信封代际非空且属于目标会话。
  * - 旅程二（回炉 B2/B3：I 拒一次·目标行键＋另一图真提交=partial 对照）：触发器
- *   **限定甲篇目标批注行键**中止真实写事务（真实失败终态回执；观察到第一笔
- *   失败终态后立即解除——恰一笔匹配请求/一个原号终态/无传输重试判据内建），
+ *   **限定甲篇目标批注行键**中止真实写事务（真实失败终态回执；主控裁决口径：
+ *   首笔失败终态断言「恰一笔首发匹配/一个原号终态/同号传输重试为零」后暂不
+ *   解除，定稿 failed 断言后解除，窗内新号重试逐笔归属断言），
  *   **第二图**（乙图）的真实悬浮笔记写由真实手势产生、回执被扣为确定性在途，
  *   settle 消费后真实提交——两图各自核提交/失败互不遮蔽（乙图 SQL 确变、甲篇
  *   失败项留稿、结果行归属甲篇失败），结果行 partial、零封口零清史。
@@ -245,7 +246,7 @@ export async function runFinalizePartialJourney(
   expect(heldB.gen, '外层信封代际非空').toBeTruthy()
   expect(heldB.gen).toBe(await sessionGenerationOf(win))
   try {
-    // ── 甲篇真实高亮＋批注写窗：触发器限定甲篇目标行键──写尝试失败──立即解除 ──
+    // ── 甲篇真实高亮＋批注写窗：触发器限定甲篇目标行键──写尝试失败──定稿 failed 断言后解除 ──
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     await highlight(win, PARTIAL_TITLE, `${PDF_KNOWN_TEXT} RP`)
     const failureTargetId = await annotationIdOf(userData, PARTIAL_PAPER)
@@ -293,4 +294,3 @@ export async function runFinalizePartialJourney(
     await releaseAllFinalizeGate(app)
   }
 }
-
