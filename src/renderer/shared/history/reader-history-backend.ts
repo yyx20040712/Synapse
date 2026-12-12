@@ -4,7 +4,8 @@
  */
 import type { UndoRollout } from '@shared/undo-rollout'
 
-let backend: UndoRollout = 'off'
+// W12 §2：off 不再是可初始化档——过渡期缺省与测试复位都落唯一交付档 lineage。
+let backend: UndoRollout = 'lineage'
 let workspaceId = ''
 let authorityEpoch = 0
 
@@ -35,7 +36,7 @@ export function currentReaderAuthorityEpoch(): number {
 
 /** 仅测试进程复位；生产装配只注入，不回退。 */
 export function resetReaderHistoryBackendForTests(): void {
-  backend = 'off'
+  backend = 'lineage'
   workspaceId = ''
   authorityEpoch = 0
 }

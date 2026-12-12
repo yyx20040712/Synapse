@@ -32,7 +32,6 @@ import {
   floatingNoteRemoveSchema
 } from './lineage-floating-note-contract'
 import { lineageRemoveNodeIntentSchema } from './lineage-remove-node-contract'
-import { lineageNodeMoveSchema } from './lineage-topic-contract'
 import { topicForwardUnitBaseSchema, topicPendingInverseSchema } from './topic-forward-unit-base'
 
 /** 图域正向请求成员构造器（信封组合单源；请求不可携带第二身份字段——
@@ -62,21 +61,10 @@ const lineageGraphForwardMember = <F extends z.ZodTypeAny>(
     }).strict()
   }).strict()
 
-/** W3 node-move 成员（三槽 concrete 逆side——原 surface 形状逐位保留） */
-const nodeMoveMember = z.object({
-  requestId: z.number().int().min(1),
-  originInstance: z.string().min(1),
-  unit: topicForwardUnitBaseSchema.extend({
-    domain: z.literal('lineage'), command: z.literal('node-move'),
-    scopeId: z.tuple([z.string().min(1)]), forward: lineageNodeMoveSchema,
-    inverse: z.object({ undo: lineageNodeMoveSchema, redo: lineageNodeMoveSchema }).strict()
-  }).strict()
-}).strict()
-
-/** 图域正向成员全集（W3/W9④-⑧——surface union 按序展开；顺序=历史合入序，
- *  只增不重排——判读按命令字面量不按位次） */
+/** 图域正向成员全集（W9④-⑧——surface union 按序展开；顺序=历史合入序，
+ *  只增不重排——判读按命令字面量不按位次；W12-E1② 起 W3 node-move 成员已随
+ *  专链退役移除，其余成员原序保留） */
 export const LINEAGE_GRAPH_FORWARD_MEMBERS = [
-  nodeMoveMember,
   // W9④：独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边）
   lineageGraphForwardMember('edge-draw', lineageEdgeDrawSchema),
   lineageGraphForwardMember('edge-label', lineageEdgeLabelSchema),

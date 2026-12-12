@@ -241,7 +241,7 @@ it('② scope 非单项与未开放合成命令零逆写；W2 指名不符仍 em
   // 负控换仍不开放的合成命令承载；畸形同名（载荷空壳）由 main 游标/载荷门拒绝——零 SQL 强度不挪（下例）。
   replacePastTop({ domain: 'reader', command: 'synthetic-unopened-cmd', scopeId: [topPaper] })
   expect(await runKeyboard('undo')).toBe(false)
-  replacePastTop({ domain: 'lineage', command: 'node-move', scopeId: ['folder-x'] })
+  replacePastTop({ domain: 'lineage', command: 'edge-label', scopeId: ['folder-x'] }) // [批二 C20] lineage 顶样本换保留成员（断言面=域不匹配拒绝，与命令字面量无关）
   expect(await runKeyboard('undo')).toBe(false)
   expect(reverseSubmits).toHaveLength(0)
   expect(repos.annotations.countByPaper(topPaper)).toBe(1)

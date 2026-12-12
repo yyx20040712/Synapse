@@ -1,7 +1,7 @@
 /**
  * [W9⑥] 悬浮笔记的类型化回显判读件（正向提交与 W8 双向逆向共用单源；结构门
  * 复用 lineage-topic-node-echo 的三道门单源 topicEchoAdmitted——不复制 per-graph
- * owner）。判读单源=结算单元 forward（main 恒携带本方向实际端态——W3 node-move
+ * owner）。判读单源=结算单元 forward（main 恒携带本方向实际端态——图域各执行体
  * 同约定）：
  * - floating-note-create{note}：笔记以该服务器行在场（精确恢复后=恢复时戳）；
  * - floating-note-delete{noteId}：该笔记缺席（回收后不选替代物）；
@@ -22,7 +22,7 @@ import type { FloatingNote } from '@shared/models/lineage'
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import { topicEchoAdmitted, type TopicNodeEchoDeps } from './lineage-topic-node-echo'
 
-/** 结算单元→笔记端态载荷（非本族单元=null——node-move/edge 等由各自判读件消费） */
+/** 结算单元→笔记端态载荷（非本族单元=null——edge 等由各自判读件消费） */
 export function noteEchoOf(unit: TopicHistoryUnit | undefined): FloatingNoteExecutable | null {
   if (unit === undefined) return null
   const parsed = floatingNoteExecutableSchema.safeParse(unit.forward)

@@ -1,17 +1,20 @@
 // @vitest-environment node
 /**
- * W11 片 A：main 组合根「一份实际能力清单」装配矩阵（计划 §3 片 04 验收锚）。
+ * W12-E1② main 组合根装配矩阵（唯一装配矩阵——计划 §3 E1②.4）。
  *
- * 装配体=src/main/composition/topic-history-assembly.ts（bootstrap 迁出的隔离
- * 装配段）：四条件门（显式 SYNAPSE_USER_DATA＋非打包＋隔离构建＋rollout 非 off）
- * 是删除足迹绑定、两域 adapter、协调器首代、换代与隔离 IPC 注册的唯一决定源；
- * 窗口 preload argv 与 renderer query 由同一清单驱动。
- *
- * 矩阵格（本件）：常规未设/显式 reader/显式 off/非法值/越上限值 × 非空与空
- * SYNAPSE_USER_DATA × 打包/非打包（窗口 load 实参逐格断言——preload 暴露 argv、
- * renderer query 档位）。dev URL/loadFile 双支在
- * tests/unit/windows/main-window-undo-rollout.test.ts 与本件窗口格共同覆盖；
+ * 装配体=src/main/composition/topic-history-assembly.ts：W12-E1② 起无条件装配
+ * （SYNAPSE_USER_DATA 有/无/空、packaged 真/假、构建宏、rollout 档位均不再构成
+ * 门）——删除足迹端口每库必建、首装必建首代、异课题成功才换代、窗口前必注册
+ * IPC、异常向上抛；W3 专口删除后全格无专口。
+ * rollout=main 单次解析（bootstrap 唯一档断言）：缺省/显式 lineage 无诊断；
+ * off/reader/非法=普通非法输入→lineage＋统一诊断；library-basic/all=超档→
+ * lineage＋诊断（无专用兼容分支）。解析结果不再传窗口：load.undoRollout 恒缺席
+ * （E2.1 删业务 isolationHistoryEnabled/undoRollout 链；本格锁 E1② 终态）。
+ * dev URL/loadFile 双支在 tests/unit/windows/main-window-undo-rollout.test.ts；
  * preload 确切方法/缺席方法在 tests/contracts/preload-isolation-surface.test.ts。
+ * [W12-E1 回炉 F4] 装配维度×rollout 档位=36 格全矩阵（it.each 表驱动）。
+ * [W12-E1 回炉 F5] expectFullAssembly 锁协调器输入 domainAdapters 键恰为
+ * reader+lineage 且两 adapter 均已创建（删任一域变异取红）。
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,6 +24,7 @@ import type { App } from 'electron'
 import type { IpcAssemblyProbe } from '../../../src/main/bootstrap'
 import type { MainWindowLoad } from '../../../src/main/windows/main-window'
 import type { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-isolation'
+import type * as UndoRolloutModule from '../../../src/shared/undo-rollout'
 
 type IsolationIpcInput = Parameters<typeof registerTopicHistoryIsolationIpc>[0]
 
@@ -34,9 +38,19 @@ const captured = vi.hoisted(() => ({
   load: null as MainWindowLoad | null
 }))
 
-const isolationBuild = vi.hoisted(() => ({ value: true }))
+// 唯一档断言负格的解析桩（null=走真实解析器；非 null=替身解析结果）。
+const rolloutStub = vi.hoisted(() => ({ parse: null as null | { rollout: string; diagnostic: string | null } }))
 
-vi.mock('../../../src/shared/history/isolation-build', () => ({ get HISTORY_ISOLATION_BUILD() { return isolationBuild.value } }))
+vi.mock('../../../src/shared/undo-rollout', async (importOriginal) => {
+  const actual = await importOriginal<typeof UndoRolloutModule>()
+  return {
+    ...actual,
+    parseUndoRollout: (value: string | undefined, max?: string) =>
+      rolloutStub.parse !== null
+        ? { rollout: rolloutStub.parse.rollout, diagnostic: rolloutStub.parse.diagnostic }
+        : actual.parseUndoRollout(value, max as never)
+  }
+})
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, Menu: { setApplicationMenu: () => {} }, clipboard: {}, dialog: {}, net: { fetch: () => {} }, protocol: {}, screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1024, height: 768 } }) }, session: { defaultSession: {} }, shell: {} }))
 vi.mock('../../../src/main/ipc/register', () => ({ registerIpc: (handlers: IpcAssemblyProbe) => { captured.handlers = handlers } }))
 vi.mock('../../../src/main/ipc/topic-isolation', () => ({
@@ -75,7 +89,9 @@ function app(packaged = false) {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'w11a-assembly-'))
+  // 父目录=私有临时根（override 未设格走 migrateLegacyUserData——派生路径须留在
+  // 私有根内，不污染系统 /tmp）
+  root = join(mkdtempSync(join(tmpdir(), 'w12-assembly-')), 'profile')
   captured.handlers = null
   captured.isolation = null
   captured.footprintRepo.mockClear()
@@ -83,7 +99,7 @@ beforeEach(() => {
   captured.scopeBoundary.mockClear()
   captured.coordinator.mockClear()
   captured.load = null
-  isolationBuild.value = true
+  rolloutStub.parse = null
   vi.stubEnv('SYNAPSE_USER_DATA', root)
 })
 
@@ -91,81 +107,97 @@ afterEach(() => {
   context?.shutdown()
   context = undefined
   vi.unstubAllEnvs()
-  rmSync(root, { recursive: true, force: true })
+  rmSync(join(root, '..'), { recursive: true, force: true })
 })
 
-/** 负格公共断言：全零装配＋窗口无隔离 argv＋足迹 repo/端口/边界/协调器零触达。 */
-function expectZeroAssembly(): void {
-  expect(captured.footprintRepo).not.toHaveBeenCalled()
-  expect(captured.deletePort).not.toHaveBeenCalled()
-  expect(captured.scopeBoundary).not.toHaveBeenCalled()
-  expect(captured.coordinator).not.toHaveBeenCalled()
-  expect(captured.isolation).toBeNull()
-  expect(captured.load?.isolationHistoryEnabled).toBe(false)
-}
-
-it('常规未设 override：四条件门关闭=全零装配；query 携带缺省 reader', async () => {
-  vi.stubEnv('SYNAPSE_USER_DATA', '')
-  context = await bootstrap(app())
-  expectZeroAssembly()
-  expect(captured.load?.undoRollout).toBe('reader')
-})
-
-it('显式 reader＋非空 override＋隔离构建：装配全量（协调器/首代/删除绑定/IPC/窗口 argv）', async () => {
-  vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', 'reader')
-  context = await bootstrap(app())
+/** 全格公共断言：无条件完整装配＋首代＋窗口只收 enabled 不收 rollout 结果。 */
+function expectFullAssembly(): void {
   expect(captured.coordinator).toHaveBeenCalledTimes(1)
   expect(captured.footprintRepo).toHaveBeenCalledTimes(1)
   expect(captured.deletePort).toHaveBeenCalledTimes(1)
   expect(captured.scopeBoundary).toHaveBeenCalledTimes(1)
   expect(captured.isolation).not.toBeNull()
-  expect(captured.load?.isolationHistoryEnabled).toBe(true)
-  expect(captured.load?.undoRollout).toBe('reader')
   // 首代=协调器 newSession（首装 workspace——空目录=legacy-fresh，id=default）
   expect(captured.isolation!.generation()).toBe('gen:default:1')
-})
-
-it('显式 off：rollout 非 off 条件关闭=全零装配；query off（负锚：reader/off 实际负证）', async () => {
-  vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', 'off')
-  context = await bootstrap(app())
-  expectZeroAssembly()
-  expect(captured.load?.undoRollout).toBe('off')
-})
-
-it('非法值回退 off：全零装配；query off', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-  vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', 'sometimes')
-  context = await bootstrap(app())
-  expectZeroAssembly()
-  expect(captured.load?.undoRollout).toBe('off')
-  expect(warn).toHaveBeenCalledTimes(1)
-  warn.mockRestore()
-})
-
-it('越上限值（lineage/all）回退 reader：装配保持 reader 档；query 只给已授权 reader', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-  vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', 'all')
-  context = await bootstrap(app())
-  expect(captured.coordinator).toHaveBeenCalledTimes(1)
-  expect(captured.isolation).not.toBeNull()
+  expect(captured.handlers).not.toBeNull()
+  // W12-E1②：rollout 解析结果不传窗口（query 面随之消失）；preload argv 链暂存
   expect(captured.load?.isolationHistoryEnabled).toBe(true)
-  expect(captured.load?.undoRollout).toBe('reader')
-  expect(warn).toHaveBeenCalledTimes(1)
-  warn.mockRestore()
-})
+  expect(captured.load?.undoRollout).toBeUndefined()
+  // [W12-E1 回炉 F5] 完整装配锁两域 adapter：键恰为 reader+lineage（删任一域=
+  // 静默残缺装配——删 lineage adapter 变异在此取红），且两值均为已创建的
+  // adapter（admit/execute 分派面在场，非占位空对象）
+  const coordinatorInput = captured.coordinator.mock.calls[0]?.[0] as
+    | { domainAdapters?: Map<string, unknown> }
+    | undefined
+  const adapters = coordinatorInput?.domainAdapters
+  expect(adapters, '协调器输入缺 domainAdapters').toBeInstanceOf(Map)
+  expect([...adapters!.keys()].sort()).toEqual(['lineage', 'reader'])
+  for (const adapter of adapters!.values()) {
+    expect(typeof (adapter as { admit?: unknown }).admit).toBe('function')
+    expect(typeof (adapter as { execute?: unknown }).execute).toBe('function')
+  }
+}
 
-it('空 SYNAPSE_USER_DATA（显式空串）：override 条件关闭=全零装配', async () => {
-  vi.stubEnv('SYNAPSE_USER_DATA', '')
-  context = await bootstrap(app())
-  expectZeroAssembly()
-})
+/**
+ * [W12-E1 回炉 F4] 三维全矩阵 3×2×6=36 格（计划 E1②.4——override 有/无/空 ×
+ * packaged 真/假 × rollout 缺省/lineage/off/reader/非法/超档；原 9 格升级为
+ * 表驱动全覆盖）。每格=完整装配断言（expectFullAssembly，含 F5 两域 adapter
+ * 断言与 undoRollout 不传窗）＋诊断行为（次数＋统一诊断内容）。装配维度不再
+ * 构成门（W12-E1② 删四条件门），故全部 36 格都须完整装配。
+ */
+interface AssemblyMatrixCell {
+  title: string
+  override: 'set' | 'unset' | 'empty'
+  packaged: boolean
+  rollout: string | undefined
+  diagnostic: number
+}
 
-it('真 packaged：隔离标记残留亦不可有驱动（非打包条件关闭=全零装配＋无 argv）', async () => {
+const ROLLOUT_COLUMNS: Array<{ rollout: string | undefined; diagnostic: number; label: string }> = [
+  { rollout: undefined, diagnostic: 0, label: '缺省' },
+  { rollout: 'lineage', diagnostic: 0, label: '显式lineage' },
+  { rollout: 'off', diagnostic: 1, label: 'off非法' },
+  { rollout: 'reader', diagnostic: 1, label: 'reader非法' },
+  { rollout: 'sometimes', diagnostic: 1, label: '非法值' },
+  { rollout: 'all', diagnostic: 1, label: '超档' }
+]
+const OVERRIDE_COLUMNS: Array<{ override: AssemblyMatrixCell['override']; label: string }> = [
+  { override: 'set', label: 'override非空' },
+  { override: 'unset', label: 'override未设' },
+  { override: 'empty', label: 'override空串' }
+]
+
+const ASSEMBLY_MATRIX: AssemblyMatrixCell[] = OVERRIDE_COLUMNS.flatMap(({ override, label: overrideLabel }) =>
+  [false, true].flatMap((packaged) =>
+    ROLLOUT_COLUMNS.map(({ rollout, diagnostic, label: rolloutLabel }) => ({
+      title: `${overrideLabel}×packaged=${packaged}×rollout=${rolloutLabel}：完整装配＋${diagnostic}诊断`,
+      override,
+      packaged,
+      rollout,
+      diagnostic
+    }))
+  )
+)
+
+it.each(ASSEMBLY_MATRIX)('$title', async (cell) => {
+  if (cell.override === 'empty') vi.stubEnv('SYNAPSE_USER_DATA', '')
+  if (cell.override === 'unset') vi.unstubAllEnvs()
+  if (cell.rollout !== undefined) vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', cell.rollout)
   // 打包形态 process.resourcesPath 由 Electron 提供——node 环境桩为测试根内目录
-  ;(process as unknown as { resourcesPath: string }).resourcesPath = join(root, 'resources')
-  context = await bootstrap(app(true))
-  expectZeroAssembly()
-  expect(captured.load?.undoRollout).toBe('reader')
+  const processView = process as unknown as { resourcesPath?: string }
+  if (cell.packaged) processView.resourcesPath = join(root, 'resources')
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  let diagnosticLines: string[] = []
+  try {
+    context = await bootstrap(app(cell.packaged))
+    expectFullAssembly()
+    diagnosticLines = warn.mock.calls.map((call) => String(call[0])) // mockRestore 会清调用史——先取
+  } finally {
+    warn.mockRestore()
+    if (cell.packaged) delete processView.resourcesPath
+  }
+  expect(diagnosticLines).toHaveLength(cell.diagnostic)
+  if (cell.diagnostic > 0) expect(diagnosticLines.join('\n')).toContain('回退 lineage')
 })
 
 /** 合法课题目录（workspaces/<id>/＋meta.json——listWorkspaceIds 目录序单源）。 */
@@ -174,26 +206,18 @@ function makeWorkspace(id: string): void {
   writeFileSync(join(root, 'workspaces', id, 'meta.json'), JSON.stringify({ name: id, createdAt: '' }))
 }
 
-it('换代：workspace 切换成功才换首代；改名（目录不变）零换代', async () => {
+it('异课题 switch 成功才换代（窗口前 IPC 已注册——换代经同一名单可见）', async () => {
   makeWorkspace('alpha')
   makeWorkspace('beta')
   context = await bootstrap(app())
   const isolation = captured.isolation!
-  // 首代=目录序首个课题（alpha）
-  const first = isolation.generation()
-  expect(first).toBe('gen:alpha:1')
-  // 切到另一课题目录：换代
+  expect(isolation.generation()).toBe('gen:alpha:1')
   await captured.handlers!.workspaces.switch({ id: 'beta' })
-  expect(isolation.generation()).toBe('gen:beta:2')
-  // 改名（目录不变）：代次保留
-  await captured.handlers!.workspaces.rename({ id: 'beta', name: 'Renamed' })
   expect(isolation.generation()).toBe('gen:beta:2')
 })
 
-it('off 档无协调器：切课题零换代零隔离通道（负格行为不伪造 stale 返回面）', async () => {
-  makeWorkspace('alpha')
-  vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', 'off')
-  context = await bootstrap(app())
-  await captured.handlers!.workspaces.switch({ id: 'alpha' })
-  expect(captured.isolation).toBeNull()
+it('唯一档断言：解析档≠唯一交付档=启动失败向上抛（不带病运行）', async () => {
+  rolloutStub.parse = { rollout: 'library-basic', diagnostic: null }
+  await expect(bootstrap(app())).rejects.toThrow(/唯一交付档/)
+  rolloutStub.parse = null
 })

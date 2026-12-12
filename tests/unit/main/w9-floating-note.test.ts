@@ -17,6 +17,7 @@ import { createLineageTopicAdapter } from '../../../src/main/services/history/li
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { floatingNoteStateOf } from '../../../src/shared/history/lineage-floating-note-contract'
+import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
 import { singleKindKey } from '../../../src/shared/history/topic-entity-deps'
 import type { FloatingNote } from '../../../src/shared/models/lineage'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
@@ -173,14 +174,17 @@ describe('W9⑥ 悬浮笔记合约（往返面）', () => {
     const ghost = { ...addPayload('fn-g', '死夹笔记'), folderId: 'f-ghost' }
     expect((await submitParsed(unitRequest('floating-note-add', ghost, 'u-ghost'))).status).toBe('rejected')
     expect(noteRow('fn-g')).toBeNull()
-    // 另一图无关单元先在栈（另图自备节点——n0 属主夹）
+    // 另一图无关单元先在栈（另图自备节点与实边——n0 属主夹）
     repos.lineage.upsertNode({ id: 'n-b', paperId: null, title: '另图主题节点', year: 2026, month: 1, slot: 0, folderId: FOLDER_B, x: null, y: null })
-    const moveUnit: TopicHistoryUnit = {
-      unitId: 'u-move-other', domain: 'lineage', command: 'node-move', scopeId: [FOLDER_B],
-      forward: { kind: 'node-move', workspaceId: WS, folderId: FOLDER_B, nodeId: 'n-b', before: { x: null, y: null }, after: { x: 7, y: 8 } },
-      inverse: { undo: { kind: 'node-move', workspaceId: WS, folderId: FOLDER_B, nodeId: 'n-b', before: { x: null, y: null }, after: { x: 7, y: 8 } }, redo: { kind: 'node-move', workspaceId: WS, folderId: FOLDER_B, nodeId: 'n-b', before: { x: null, y: null }, after: { x: 7, y: 8 } } }
+    // [批二 C7] 异图对照单元换保留成员 edge-label（FOLDER_B scope——对照语义不变）
+    repos.lineage.upsertNode({ id: 'n-b2', paperId: null, title: '另图第二节点', year: 2026, month: 1, slot: 1, folderId: FOLDER_B, x: null, y: null })
+    const otherEdge = repos.lineage.upsertEdge({ id: 'e-note-b', fromNode: 'n-b', toNode: 'n-b2', label: '另图边' })
+    const labelUnit: TopicHistoryUnit = {
+      unitId: 'u-label-other', domain: 'lineage', command: 'edge-label', scopeId: [FOLDER_B],
+      forward: { kind: 'edge-label', workspaceId: WS, folderId: FOLDER_B, edgeId: 'e-note-b', expected: lineageEdgeStateOf(otherEdge), label: '另图改名' },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await submitParsed({ requestId: nextRequestId++, originInstance: String(generation), unit: moveUnit })).status).toBe('committed')
+    expect((await submitParsed({ requestId: nextRequestId++, originInstance: String(generation), unit: labelUnit })).status).toBe('committed')
     expect((await submitParsed(unitRequest('floating-note-add', addPayload('fn-k', '删夹前笔记'), 'u-k'))).status).toBe('committed')
     const noteUnitId = topUnit().unitId
     const outcome = coordinator.evict(generation, {
@@ -189,7 +193,7 @@ describe('W9⑥ 悬浮笔记合约（往返面）', () => {
     })
     expect(outcome.status).toBe('evicted')
     expect(outcome.removedPastUnitIds).toContain(noteUnitId)
-    expect(outcome.removedPastUnitIds).not.toContain('u-move-other')
+    expect(outcome.removedPastUnitIds).not.toContain('u-label-other')
     expect((await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: noteUnitId, expectedHistoryVersion: version(), originInstance: String(generation) })).status).toBe('rejected')
     expect(noteRow('fn-k')).not.toBeNull() // 拒恢复语义不伪造删行——库行原样
   })

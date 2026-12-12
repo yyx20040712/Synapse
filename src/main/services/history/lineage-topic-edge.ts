@@ -18,7 +18,7 @@
  * 对、归属图、最终图守卫（跨图/重复/悬空/成环）、恢复时戳单调、原 id/createdAt
  * 精确恢复。域错误折叠 rejected（不降级普通 IPC）。
  * 结算单源：forward/inverse 全由 main 从实际行合成；update 三槽同 delta（方向决
- * 定核对端）；结算 forward 恒携带本方向实际端态（echo 判读单源，W3 node-move 同
+ * 定核对端）；结算 forward 恒携带本方向实际端态（echo 判读单源，图域各执行体同
  * 约定）。deps（事实图重建，不信 renderer 指定值）：graph、实际 edge、旧/新有向
  * edge-pair（换端含两侧）、两侧节点和其绑定 paper。
  */

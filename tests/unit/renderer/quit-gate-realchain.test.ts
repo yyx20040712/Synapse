@@ -43,6 +43,9 @@ import { SelectionLayer } from '../../../src/renderer/features/reader/interact/S
 import { useAnnotationDraft } from '../../../src/renderer/features/reader/interact/use-annotation-draft'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import type { FloatingNote } from '../../../src/shared/models/lineage'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const NOTE: FloatingNote = {
   id: 'fn-1',

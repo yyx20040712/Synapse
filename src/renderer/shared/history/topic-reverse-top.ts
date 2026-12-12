@@ -4,8 +4,9 @@
  * selected,direction} 描述符：syncSnapshot() 一次，从 projection.nextUndo()
  * 或同份 snapshot.future.at(0) 读一项——不反查全栈、不按焦点 tab 猜领域。
  * 空顶、离代、未开放命令直接返回失败：不分配请求号、不发业务写，本件没有
- * 第二份可写历史。reader/lineage 开放命令集随波次扩展（S2 增 node-move；
- * W9③ 开放独立 annotation-delete 两方向——负控面换合成命令承载）。
+ * 第二份可写历史。reader/lineage 开放命令集随波次扩展（W9③ 开放独立
+ * annotation-delete 两方向——负控面换合成命令承载；W12-E1② 起 W3 node-move
+ * 已随专链退役，不在开放集）。
  */
 import type { TopicHistoryUnit } from '../../../shared/history/topic-contract'
 import {
@@ -18,9 +19,9 @@ import {
 
 /** W8/W9 已开放逆向命令（reader：annotation-create=W2 两方向、annotation-comment-save=W4、
  *  paper-note-save=W9① 总评两方向、annotation-delete=W9③ 独立删除两方向；lineage：
- *  node-move=W3——S2 图域键盘入口开放；W9④ 独立边编辑五子型两方向；W9⑤ 既有边
+ *  W9④ 独立边编辑五子型两方向；W9⑤ 既有边
  *  线形/颜色与色行名两方向；W9⑥ 悬浮笔记建/改正文坐标/删三子型两方向；W9⑦ 拖放
- *  重排（独立 reorder——非 W3 node-move）两方向；W9⑧ 删节点级联复合项两方向
+ *  重排两方向；W9⑧ 删节点级联复合项两方向
  *  ——undo 定位恢复的原节点、redo 再删）。 */
 // [W11 片 U] 改导出：工具栏按钮方向可执行态与读顶共用同一开放命令集单源
 // （app/topic-history/use-topic-history-toolbar 消费——不复制第二份名单）。
@@ -29,7 +30,6 @@ export const OPEN_REVERSE_COMMANDS = new Set([
   'annotation-comment-save',
   'paper-note-save',
   'annotation-delete',
-  'node-move',
   'edge-draw',
   'edge-label',
   'edge-via',

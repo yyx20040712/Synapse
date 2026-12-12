@@ -15,6 +15,7 @@ import { createLineageTopicAdapter } from '../../../src/main/services/history/li
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
+import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
 import type { Note } from '../../../src/shared/models/note'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
@@ -100,18 +101,21 @@ function noteReconcile(input: {
 /** 局部逆写的恰一次 SQLite 写（W4 和解测试同口径——updatedAt 独立刷新）。 */
 const writeDirect = (_from: Note, content: string): Note => repos.notes.upsert({ paperId, contentMd: content })
 
-async function pushNodeMove(nodeId: string, x: number, y: number): Promise<string> {
-  repos.lineage.upsertNode({ id: nodeId, paperId, title: `图卡${nodeId}`, year: 2026, month: 1, slot: 0, x: null, y: null })
-  const change = { kind: 'node-move', workspaceId: workspace, folderId: '__main__', nodeId, before: { x: null, y: null }, after: { x, y } }
+/** [批二 C9] 图域正向样本换保留成员 edge-label（真协调器件——两节点+实边行备种）。 */
+async function pushEdgeLabel(edgeId: string, label: string): Promise<string> {
+  repos.lineage.upsertNode({ id: `${edgeId}-a`, paperId, title: `图卡${edgeId}A`, year: 2026, month: 1, slot: 0, x: null, y: null })
+  repos.lineage.upsertNode({ id: `${edgeId}-b`, paperId: null, title: `图卡${edgeId}B`, year: 2026, month: 1, slot: 1, x: null, y: null })
+  const edge = repos.lineage.upsertEdge({ id: edgeId, fromNode: `${edgeId}-a`, toNode: `${edgeId}-b`, label: '初始名' })
   const moved = await submitParsed({
     requestId: nextRequestId++, originInstance: 'graph-w9',
     unit: {
-      unitId: `move-${nodeId}`, domain: 'lineage', scopeId: ['__main__'], command: 'node-move', forward: change,
-      inverse: { undo: { ...change, before: { x, y }, after: { x: null, y: null } }, redo: change }
+      unitId: `label-${edgeId}`, domain: 'lineage', scopeId: ['__main__'], command: 'edge-label',
+      forward: { kind: 'edge-label', workspaceId: workspace, folderId: '__main__', edgeId, expected: lineageEdgeStateOf(edge), label },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
   })
   expect(moved.status).toBe('committed')
-  return `move-${nodeId}`
+  return `label-${edgeId}`
 }
 
 const pastIds = (): string[] => coordinator.getSnapshot(generation).past.map((item) => item.unitId)
@@ -164,20 +168,20 @@ describe('W9① 总评 paper-note-save', () => {
     await submitNoteSave('A', null, 'nA')
     await submitNoteSave('B', noteOf(), 'nB')
     expect(pastIds()).toEqual(['nA', 'nB'])
-    const moveX = await pushNodeMove('node-x', 10, 20)
+    const moveX = await pushEdgeLabel('edge-x', '改X名')
     await submitNoteSave('C', noteOf(), 'nC')
     expect(pastIds()).toEqual(['nA', 'nB', moveX, 'nC'])
     expect((await submitReverse('undo', 'nC', 4)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('B')
     expect((await submitReverse('undo', moveX, 5)).status).toBe('committed')
-    expect(repos.lineage.listGraph().nodes.find((n) => n.id === 'node-x')).toMatchObject({ x: null, y: null })
+    expect(repos.lineageHistory.getEdge('edge-x')!.label).toBe('初始名')
     expect((await submitReverse('undo', 'nB', 6)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('A')
     expect(pastIds()).toEqual(['nA'])
     expect((await submitReverse('redo', 'nB', 7)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('B')
     expect((await submitReverse('redo', moveX, 8)).status).toBe('committed')
-    expect(repos.lineage.listGraph().nodes.find((n) => n.id === 'node-x')).toMatchObject({ x: 10, y: 20 })
+    expect(repos.lineageHistory.getEdge('edge-x')!.label).toBe('改X名')
     expect((await submitReverse('redo', 'nC', 9)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('C')
     expect(pastIds()).toEqual(['nA', 'nB', moveX, 'nC'])
@@ -211,7 +215,7 @@ describe('W9① 总评 paper-note-save', () => {
   it('局部逆写一次＋完全抵消：移栈、锚=前驱；局部 redo 原位重挂、无关项不动', async () => {
     await submitNoteSave('A', null, 'nA')
     await submitNoteSave('B', noteOf(), 'nB')
-    const moveX = await pushNodeMove('node-x', 1, 2)
+    const moveX = await pushEdgeLabel('edge-x', '改X名')
     expect(pastIds()).toEqual(['nA', 'nB', moveX])
     // 局部撤销恰一次逆写落库 A（nB 前值）→ 完全抵消 nB
     const removed = await submitParsed(noteReconcile({

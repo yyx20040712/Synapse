@@ -15,7 +15,7 @@ import {
   WS,
   F,
   makeHarness,
-  moveReq,
+  labelReq,
   undoReq,
   lineageBoundary,
   seedStack
@@ -45,8 +45,8 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
       expect(evictCalls).toEqual(['expire-scope:lineage:graph:__main__:gen-f-old'])
       const after = h.coordinator.getSnapshot(generation)
       // 目标图 F 两侧清零；旁图 G 两侧原序原样；同夹 reader 与旁篇 reader 双侧保留
-      expect(after.past.map((unit) => unit.unitId)).toEqual(['mv-n-g1-2', 'an-p-f-3'])
-      expect(after.future.map((unit) => unit.unitId)).toEqual(['an-p-g-5', 'mv-n-g2-6'])
+      expect(after.past.map((unit) => unit.unitId)).toEqual(['el-e-g-2', 'an-p-f-3'])
+      expect(after.future.map((unit) => unit.unitId)).toEqual(['an-p-g-5', 'el-e-g-6'])
       expect(after.version, '清除实际变化才推进一次').toBe(10)
       expect(after.generation, '课题 sessionGeneration 不动').toBe(generation)
       // 同 scope 二枚边界（第二旧实例无单元）epoch 推进零移除零版本；G scope 水线独立从 1 起算
@@ -56,13 +56,13 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
       expect(await h.coordinator.submit(generation, undoReq(20, 'an-p-f-3', 10, 'tab-same-folder'))).toMatchObject({ status: 'committed' })
       expect(h.db.prepare('SELECT COUNT(*) c FROM annotations WHERE paper_id = ?').get('p-f')).toEqual({ c: 0 })
       // 截止集拒绝旧图会话迟到意图（正向与逆向信封两径——零 SQL 零栈动零版本）
-      const lateForward = await h.coordinator.submit(generation, moveReq(22, 'n-f1', F, { x: 1, y: 1 }, { x: 9, y: 9 }, 'gen-f-old'))
+      const lateForward = await h.coordinator.submit(generation, labelReq(h, 22, 'e-f', F, '迟到改名', 'gen-f-old'))
       expect(lateForward).toMatchObject({ status: 'rejected', reason: 'history-instance-expired' })
-      const lateUndo = await h.coordinator.submit(generation, undoReq(23, 'mv-n-g1-2', 11, 'gen-f-old'))
+      const lateUndo = await h.coordinator.submit(generation, undoReq(23, 'el-e-g-2', 11, 'gen-f-old'))
       expect(lateUndo).toMatchObject({ status: 'rejected', reason: 'history-instance-expired' })
       // 同一真实顶携正确身份仍可执行（旁图 G 顶可撤——库端态随真实逆写）
-      expect(await h.coordinator.submit(generation, undoReq(24, 'mv-n-g1-2', 11, 'gen-g'))).toMatchObject({ status: 'committed' })
-      expect(h.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-g1')).toMatchObject({ x: 3, y: 3 })
+      expect(await h.coordinator.submit(generation, undoReq(24, 'el-e-g-2', 11, 'gen-g'))).toMatchObject({ status: 'committed' })
+      expect(h.repos.lineageHistory.getEdge('e-g')!.label).toBe('名G')
       expect(h.coordinator.getSnapshot(generation).version).toBe(12)
     } finally {
       h.db.close()
@@ -82,14 +82,14 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
         markHistoryFault: () => undefined
       })
       expect(service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))).toMatchObject({ phase: 'committed' })
-      // 替换后图会话新代（genCounter 单调）：同图 F 新代位移可提交——结算单元登记来源实例
+      // 替换后图会话新代（genCounter 单调）：同图 F 新代改名可提交——结算单元登记来源实例
       const beforeVersion = h.coordinator.getSnapshot(generation).version
-      expect(await h.coordinator.submit(generation, moveReq(30, 'n-f1', F, { x: 5, y: 5 }, { x: 10, y: 10 }, 'gen-f-new'))).toMatchObject({ status: 'committed' })
-      const stamped = h.coordinator.getSnapshot(generation).past.find((unit) => unit.unitId === 'mv-n-f1-30')
+      expect(await h.coordinator.submit(generation, labelReq(h, 30, 'e-f', F, '改F新', 'gen-f-new'))).toMatchObject({ status: 'committed' })
+      const stamped = h.coordinator.getSnapshot(generation).past.find((unit) => unit.unitId === 'el-e-f-30')
       expect(stamped?.sourceInstance, 'main 结算面登记 origin 会话身份').toBe('gen-f-new')
       // 新代单元可撤销——G/R1 放行用例（新会话不被旧边界命中）
-      expect(await h.coordinator.submit(generation, undoReq(31, 'mv-n-f1-30', beforeVersion + 1, 'gen-f-new'))).toMatchObject({ status: 'committed' })
-      expect(h.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-f1')).toMatchObject({ x: 5, y: 5 })
+      expect(await h.coordinator.submit(generation, undoReq(31, 'el-e-f-30', beforeVersion + 1, 'gen-f-new'))).toMatchObject({ status: 'committed' })
+      expect(h.repos.lineageHistory.getEdge('e-f')!.label).toBe('改F1')
     } finally {
       h.db.close()
     }
@@ -114,11 +114,11 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
       const first = service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))
       expect(first).toMatchObject({ phase: 'committed', epoch: 1, version: 10 })
       // 首次 commit 后新代单元入栈（不得被幂等重放删除）
-      expect(await h.coordinator.submit(generation, moveReq(40, 'n-f1', F, { x: 5, y: 5 }, { x: 11, y: 11 }, 'gen-f-new'))).toMatchObject({ status: 'committed' })
+      expect(await h.coordinator.submit(generation, labelReq(h, 40, 'e-f', F, '改F新', 'gen-f-new'))).toMatchObject({ status: 'committed' })
       const replay = service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))
       expect(replay).toEqual(first)
       expect(evictCount, '同号重放不重跑匹配').toBe(1)
-      expect(h.coordinator.getSnapshot(generation).past.map((unit) => unit.unitId)).toEqual(['mv-n-g1-2', 'an-p-f-3', 'mv-n-f1-40'])
+      expect(h.coordinator.getSnapshot(generation).past.map((unit) => unit.unitId)).toEqual(['el-e-g-2', 'an-p-f-3', 'el-e-f-40'])
     } finally {
       h.db.close()
     }
@@ -178,9 +178,9 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
       const nextGeneration = h.coordinator.newSession(WS).sessionGeneration
       expect(h.coordinator.getSnapshot(nextGeneration)).toMatchObject({ status: 'active', version: 0 })
       expect(service.apply(lineageBoundary(firstGeneration))).toMatchObject({ phase: 'stale' })
-      expect(await h.coordinator.submit(nextGeneration, moveReq(50, 'n-f1', F, { x: 5, y: 5 }, { x: 12, y: 12 }, 'gen-f-new'))).toMatchObject({ status: 'committed' })
-      expect(await h.coordinator.submit(nextGeneration, undoReq(51, 'mv-n-f1-50', 1, 'gen-f-new'))).toMatchObject({ status: 'committed' })
-      expect(h.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-f1')).toMatchObject({ x: 5, y: 5 })
+      expect(await h.coordinator.submit(nextGeneration, labelReq(h, 50, 'e-f', F, '改F新', 'gen-f-new'))).toMatchObject({ status: 'committed' })
+      expect(await h.coordinator.submit(nextGeneration, undoReq(51, 'el-e-f-50', 1, 'gen-f-new'))).toMatchObject({ status: 'committed' })
+      expect(h.repos.lineageHistory.getEdge('e-f')!.label).toBe('改F1')
     } finally {
       h.db.close()
     }

@@ -19,20 +19,19 @@ import './shared/theme-lineage-notes.css' // [F-VISFB-62] 画布悬浮笔记层�
 import { resolveStartupUndoRollout } from '@shared/undo-rollout'
 import { configureReaderHistoryBackend } from './features/reader/state/reader-history-backend'
 import { installTopicBusinessSurfaces } from './app/topic-business-assembly'
-import { installLineageTopicHistoryCommands } from './features/lineage/topic-isolation-commands'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('找不到 #root 挂载点')
-// 统一撤销启动档只在入口读一次；本批生产上限 reader，更高档交后续装配消费。
+// 统一撤销启动档只在入口读一次（W12 §2：缺省与一切可解析输入都落唯一交付档
+// lineage——query 不能关闭撤销；query 消费面随 E2 删除，现行由 main 决定）。
 const undoRollout = resolveStartupUndoRollout(window.location.search)
 if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
 configureReaderHistoryBackend(undoRollout.rollout)
 // W11 片 A/T：业务面（总评 tab 实例桥＋evicted 订阅）由业务装配态驱动安装；
 // W2/W5 测试驱动对象已随消费者清零退役（W11-T：W2 逆向走工具栏钮/三键同一入
 // 场槽；W5 失败/延迟窗由真实 IO 测试世界承载——tests/w11-t-finalize-io）；
-// 残余测试全局命令对象（W3）仍在测试构建开关后（保留）。
+// W3 测试全局端口已随 W12-E1② 退役（物理缺席，无安装器）。
 installTopicBusinessSurfaces()
-installLineageTopicHistoryCommands()
 // P7X-02 启动闸门（回炉 W1：渲染先行+后台回放）——重放存量（T5 恢复+按序
 // 排空）不阻塞首帧：send 挂起只停在后台排空循环（UI 活），ToastHost 在 App
 // 子树=回放期死信/退化 WARN 实时可见（pre-render toast 的自动消失计时从调用

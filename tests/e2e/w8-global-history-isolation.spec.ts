@@ -13,13 +13,18 @@ import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import {
-  annotationRowsOf, highlightOnce, moveNodeViaHook, nodeRows, saveComment,
+  annotationRowsOf, highlightOnce, nodeRows, saveComment,
   seedGraph, seedPaperPdf, setupStage, topicSnapshot
 } from './helpers/w8-history-fixture'
+import { dragCardOntoCard, ensureEditMode, exitToBrowse } from './helpers/w8-graph-gestures'
 
 const PAPER_ID = 'w8-global-paper'
 const PAPER_TITLE = 'W8 全局文献'
 const NODE_TITLE = 'W8 全局图卡'
+const PAPER_ID_2 = 'w8-global-paper-2'
+// 第二篇题名不得含首篇子串（getByText 子串匹配+库表新序在前会抢 .first() 命中）
+const PAPER_TITLE_2 = 'W8 二号文献'
+const NODE_TITLE_2 = 'W8 二号图卡'
 
 /** 单元面基线（不较版本——W4 本地和解可独立推进版本，不断言版本恒不变）。 */
 async function unitIds(win: Parameters<typeof topicSnapshot>[0]): Promise<{ past: string[]; future: string[] }> {
@@ -27,11 +32,17 @@ async function unitIds(win: Parameters<typeof topicSnapshot>[0]): Promise<{ past
   return { past: snap.past.map((u) => u.unitId), future: snap.future.map((u) => u.unitId) }
 }
 
-test('W8 场景1 图域真实键撤/重做位移，撤至 reader 顶从图页按键跨页定位删批注', async () => {
+test('W8 场景1 图域真实键撤/重做拖卡重排，撤至 reader 顶从图页按键跨页定位删批注', async () => {
   guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_ID, PAPER_TITLE)
-    await seedGraph(u, { nodes: [{ paperId: PAPER_ID, title: NODE_TITLE, year: 2026 }] })
+    // 第二卡=[W12-E1① 批三] 真实拖卡落点（slot-reroute 月组重排需第二卡；slot
+    // 显式 0 基=断言确定性）；文本异于首篇——papers.sha256 唯一约束
+    await seedPaperPdf(u, PAPER_ID_2, PAPER_TITLE_2, `${PDF_KNOWN_TEXT} G2`)
+    await seedGraph(u, { nodes: [
+      { paperId: PAPER_ID, title: NODE_TITLE, year: 2026, slot: 0 },
+      { paperId: PAPER_ID_2, title: NODE_TITLE_2, year: 2026, slot: 1 }
+    ] })
   })
   try {
     await highlightOnce(win, PAPER_TITLE)
@@ -44,35 +55,39 @@ test('W8 场景1 图域真实键撤/重做位移，撤至 reader 顶从图页按
     const nodeId = await card.getAttribute('data-node-id')
     expect(nodeId).toBeTruthy()
 
-    // 图 B 受控正向位移（旧 W3 无自由拖 x/y）；此后焦点留画布，全部真实键
-    await moveNodeViaHook(win, nodeId!, 25, 35)
-    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]).toMatchObject({ x: 25, y: 35 })
+    // [W12-E1① 批三] 图 B 受控正向位移→真实拖卡（全局图卡→全局图卡二右半，
+    // node-move 退役后由 slot-reroute 承载；x/y 断言换槽位断言——等强换面）；
+    // 此后焦点留画布，全部真实键
+    await ensureEditMode(win)
+    await dragCardOntoCard(win, NODE_TITLE, NODE_TITLE_2, 0.75)
+    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(1)
+    await exitToBrowse(win)
     const snap2 = await topicSnapshot(win)
     expect(snap2).toMatchObject({ version: 2, future: [] })
     expect(snap2.past.map((unit) => `${unit.domain}/${unit.command}`))
-      .toEqual(['reader/annotation-create', 'lineage/node-move'])
+      .toEqual(['reader/annotation-create', 'lineage/slot-reroute'])
 
-    // 真实 Ctrl+Z 撤本图位移（reader 顶不越顶）：SQLite 端态回自动布局
+    // 真实 Ctrl+Z 撤本图重排（reader 顶不越顶）：SQLite 端态回种子槽位
     await win.keyboard.press('Control+z')
-    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]).toMatchObject({ x: null, y: null })
+    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(0)
     expect((await topicSnapshot(win)).version).toBe(3)
     // S4 定位（R13 双置位）：目标卡被选中且卡题真实可见（非仅几何）
     await expect(win.locator('.tl-card.sel')).toHaveCount(1)
     await expect(win.locator('.tl-card.sel')).toContainText(NODE_TITLE)
 
-    // Ctrl+Shift+Z 与 Ctrl+Y 两枚重做键分别覆盖（X/Y 回写不等于槽位断言——用 SQL 行态）
+    // Ctrl+Shift+Z 与 Ctrl+Y 两枚重做键分别覆盖（回写不等于槽位断言——用 SQL 行态）
     await win.keyboard.press('Control+Shift+Z')
-    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]).toMatchObject({ x: 25, y: 35 })
+    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(1)
     expect((await topicSnapshot(win)).version).toBe(4)
     await win.keyboard.press('Control+z')
-    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]).toMatchObject({ x: null, y: null })
+    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(0)
     await win.keyboard.press('Control+y')
-    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]).toMatchObject({ x: 25, y: 35 })
+    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(1)
     expect((await topicSnapshot(win)).version).toBe(6)
 
     // 再撤至 reader 顶仍从图页按键：读/写/定位只归 reader，本图零写
     await win.keyboard.press('Control+z')
-    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]).toMatchObject({ x: null, y: null })
+    await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(0)
     await win.keyboard.press('Control+z')
     await expect.poll(async () => (await annotationRowsOf(userData, PAPER_ID)).length).toBe(0)
     // 跨页定位：reader 视图真实打开，看到目标 PDF 实字而非仅 activeTab 改了
@@ -82,7 +97,7 @@ test('W8 场景1 图域真实键撤/重做位移，撤至 reader 顶从图页按
     expect(snapEnd.version).toBe(8)
     expect(snapEnd.past).toEqual([])
     expect(snapEnd.future.map((unit) => `${unit.domain}/${unit.command}`))
-      .toEqual(['reader/annotation-create', 'lineage/node-move'])
+      .toEqual(['reader/annotation-create', 'lineage/slot-reroute'])
   } finally {
     await app.close()
   }

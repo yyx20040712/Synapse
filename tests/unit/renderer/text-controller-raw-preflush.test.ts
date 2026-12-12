@@ -30,6 +30,9 @@ import {
   peekTextUndo
 } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { enqueueTabTask, laneDrain, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const PAPER = 'p-raw-preflush'
 const TARGET = { paperId: PAPER, kind: 'paper-note' } as const

@@ -13,12 +13,14 @@ makeApiStub({
 
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
 import {
   configureReaderHistoryBackend,
   resetReaderHistoryBackendForTests,
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
-import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { prepareTopicHistoryUnitReverse, resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import {
   topicHistoryResponseSchema,
   topicHistorySnapshotSchema
@@ -28,22 +30,16 @@ const generation = 'page-admission:1'
 const submitted: number[] = []
 
 function installApi(): void {
+  // [批二 C16] 载荷样本换保留成员 edge-label（mock 桥件只需 schema 合法——真实
+  // 成员信封形状：forward=冻结业务形状+新名，inverse=pending 由 main 结算面重建）
   const unit = {
-    unitId: 'move', domain: 'lineage' as const, scopeId: ['__main__'], command: 'node-move',
+    unitId: 'label', domain: 'lineage' as const, scopeId: ['__main__'], command: 'edge-label',
     forward: {
-      kind: 'node-move', workspaceId: 'default', folderId: '__main__', nodeId: 'n',
-      before: { x: 1, y: 2 }, after: { x: 3, y: 4 }
+      kind: 'edge-label', workspaceId: 'default', folderId: '__main__', edgeId: 'e-a',
+      expected: { id: 'e-a', fromNode: 'n', toNode: 'n2', label: '原边名', dashed: false, color: '#1e3a8a', via: null, fromAnchor: null, toAnchor: null },
+      label: '改新名'
     },
-    inverse: {
-      undo: {
-        kind: 'node-move', workspaceId: 'default', folderId: '__main__', nodeId: 'n',
-        before: { x: 3, y: 4 }, after: { x: 1, y: 2 }
-      },
-      redo: {
-        kind: 'node-move', workspaceId: 'default', folderId: '__main__', nodeId: 'n',
-        before: { x: 1, y: 2 }, after: { x: 3, y: 4 }
-      }
-    }
+    inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
   }
   const snapshot = topicHistorySnapshotSchema.parse({
     status: 'active', generation, version: 1, past: [unit], future: [],
@@ -114,13 +110,27 @@ afterEach(async () => {
   delete window.apiHistoryIsolation
 })
 
+/** [批二 T5] runGlobalHistory 图分支三段的真实入口同径封装：未决核账门→读顶→
+ *  prepare 冻结身份→store.isolationHistoryFromTop。 */
+async function undoFromTop(): Promise<boolean> {
+  const reconciled = await lineageGlobalHistoryPort.reconcileUnresolved('undo')
+  if (reconciled !== null) return reconciled
+  const s = useLineageStore.getState()
+  const identity = { folderId: s.folderId, sessionGeneration: s.sessionGeneration, invalidationEpoch: s.invalidationEpoch }
+  const top = await readTopicReverseTop('undo')
+  if (!top.done) return false
+  const prepared = await prepareTopicHistoryUnitReverse({ workspaceId: 'default', domain: 'lineage', scopeId: identity.folderId, direction: 'undo', originInstance: String(identity.sessionGeneration), top: top.top })
+  if (!prepared.done) return false
+  return useLineageStore.getState().isolationHistoryFromTop(prepared.prepared, identity)
+}
+
 it('离开脉络页后隔离逆向零派发，回到页面后恢复准入', async () => {
   await mountPage()
   await unmountPage()
-  await expect(useLineageStore.getState().isolationHistory('undo')).resolves.toBe(false)
+  await expect(undoFromTop()).resolves.toBe(false)
   expect(submitted).toEqual([])
 
   await mountPage()
-  await expect(useLineageStore.getState().isolationHistory('undo')).resolves.toBe(true)
+  await expect(undoFromTop()).resolves.toBe(true)
   expect(submitted).toEqual([1])
 })

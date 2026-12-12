@@ -21,7 +21,7 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import {
   FOLDER_A, noteCommitCount, setupW8Scope, teardownW8Scope, reverseSubmits,
-  holdMain, releaseMain, dbNode, snap, requestIds, forwardMove, runKeyboard,
+  holdMain, releaseMain, dbNames, snap, requestIds, forwardNames, namesSeeded, NAMES_DEFAULT, runKeyboard,
   failSubmitPreMain, setSnapshotHook, snapshotCount
 } from './w8-lineage-scope-fixture'
 
@@ -44,7 +44,7 @@ function armSnapshotGate(limit: number): Array<() => void> {
 }
 
 it('R2-3 图域 running 同向领取共享执行：回执在途时第二按同向——单次提交无新号', async () => {
-  await forwardMove(FOLDER_A, 10, 20) // #1：正向位移（v1，past=[u]）
+  await forwardNames(FOLDER_A, '一') // #1：正向建栈（v1，past=[u]）
   holdMain() // #2 提交在途（main 处理被扣住，回执未回）
   const first = runKeyboard('undo')
   await vi.waitFor(() => expect(reverseSubmits()).toHaveLength(1))
@@ -54,14 +54,14 @@ it('R2-3 图域 running 同向领取共享执行：回执在途时第二按同�
   expect(await second).toBe(true) // 等待者随原执行终态落定
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([2]) // 无 #3
   expect(requestIds()).toEqual([1, 2]) // 无新号分配
-  expect(dbNode('n-a')).toMatchObject({ x: 1, y: 2 }) // 撤销生效恰一次
+  expect(dbNames(FOLDER_A)).toEqual(NAMES_DEFAULT) // 撤销生效恰一次
   expect(snap()).toMatchObject({ version: 2, past: [], future: [{ domain: 'lineage' }] })
   // 受理副作用（悬浮笔记草稿提交）随原意图执行过一次；领取等待者不重复触发
   expect(noteCommitCount()).toBe(1)
 })
 
 it('R2-3 图域反向安全拒绝：undo #2 传输失败未抵 main，Ctrl+Y 不重发旧 undo', async () => {
-  await forwardMove(FOLDER_A, 10, 20) // #1（v1，past=[u]）
+  await forwardNames(FOLDER_A, '一') // #1（v1，past=[u]）
   failSubmitPreMain([2])
   expect(await runKeyboard('undo')).toBe(false) // 传输异常：lane 内捕获，命令 false
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([2]) // 已派发（记录在案）未抵 main
@@ -70,32 +70,32 @@ it('R2-3 图域反向安全拒绝：undo #2 传输失败未抵 main，Ctrl+Y 不
   expect(await runKeyboard('redo')).toBe(false)
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([2]) // #2 未被重发执行
   expect(requestIds()).toEqual([1, 2]) // 无新号
-  expect(dbNode('n-a')).toMatchObject({ x: 10, y: 20 }) // 节点不动（undo 未被执行、redo 零写）
+  expect(dbNames(FOLDER_A)).toEqual(namesSeeded('一')) // 行名不动（undo 未被执行、redo 零写）
   expect(snap()).toMatchObject({ version: 1, past: [{ domain: 'lineage' }], future: [] })
 })
 
 it('R2-4 图域反向拒绝后解卡：同向原号核账完成，反向键恢复正常读顶执行', async () => {
-  await forwardMove(FOLDER_A, 10, 20)
+  await forwardNames(FOLDER_A, '一')
   failSubmitPreMain([2])
   expect(await runKeyboard('undo')).toBe(false)
   expect(await runKeyboard('redo')).toBe(false) // 反向安全拒绝
   expect(await runKeyboard('undo')).toBe(true) // 同向：原号核账完成
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([2, 2])
-  expect(dbNode('n-a')).toMatchObject({ x: 1, y: 2 }) // 核账送达：撤销生效
+  expect(dbNames(FOLDER_A)).toEqual(NAMES_DEFAULT) // 核账送达：撤销生效
   expect(snap()).toMatchObject({ version: 2 })
   expect(await runKeyboard('redo')).toBe(true) // 反向键恢复正常读顶执行（#3 redo）
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([2, 2, 3])
   expect(reverseSubmits()[2]).toMatchObject({ requestId: 3, direction: 'redo' })
-  expect(dbNode('n-a')).toMatchObject({ x: 10, y: 20 }) // 重做回写
+  expect(dbNames(FOLDER_A)).toEqual(namesSeeded('一')) // 重做回写
   expect(snap()).toMatchObject({ version: 3, past: [{ domain: 'lineage' }], future: [] })
 })
 
 /** [W8 返工 r3 图域对称一] 双同向快照窗：两个 Ctrl+Z 均在无 entry 时入门、快照
  * 交错放行（第一键 #3 提交后再放第二快照）。修法后第二键在入口并入同一执行；
- * r2 现状=第二键读 fresh top 误发第二个撤销（u1 也被撤，n-a 回自动布局、v4）。 */
+ * r2 现状=第二键读 fresh top 误发第二个撤销（u1 也被撤、行名回种前、v4）。 */
 it('R3-G1 图域双同向快照窗：第二键并入在途执行——单次撤销、无 stale 新号', async () => {
-  await forwardMove(FOLDER_A, 10, 20) // #1（v1）
-  await forwardMove(FOLDER_A, 30, 40) // #2（v2，past=[u1,u2]，n-a(30,40)）
+  await forwardNames(FOLDER_A, '一') // #1（v1）
+  await forwardNames(FOLDER_A, '二') // #2（v2，past=[u1,u2]，行名=「?二」组）
   const base = snapshotCount() // 建栈位移各含投影读——门只作用于其后的命令读顶
   const release = armSnapshotGate(2)
   const first = runKeyboard('undo')
@@ -109,7 +109,7 @@ it('R3-G1 图域双同向快照窗：第二键并入在途执行——单次撤�
   expect(await second).toBe(true) // 等待者随同一执行终态落定
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([3]) // 无 stale #4
   expect(requestIds()).toEqual([1, 2, 3]) // 无新号分配
-  expect(dbNode('n-a')).toMatchObject({ x: 10, y: 20 }) // 只撤一层（红态=回自动布局）
+  expect(dbNames(FOLDER_A)).toEqual(namesSeeded('一')) // 只撤一层（红态=回种子前行名）
   expect(snap()).toMatchObject({ version: 3 }) // 红态=v4
   expect(noteCommitCount()).toBe(1) // 受理副作用随原意图恰一次
 })
@@ -119,7 +119,7 @@ it('R3-G1 图域双同向快照窗：第二键并入在途执行——单次撤�
  * 反向键读顶照常派发 stale redo（未决 undo 在途时执行了 redo）。解卡=未决意图
  * 落账后反向键恢复正常读顶执行。 */
 it('R3-G2 图域双向快照窗：反向键在未决意图在途时安全拒绝，落账后恢复正常', async () => {
-  await forwardMove(FOLDER_A, 10, 20) // #1（v1，past=[u]）
+  await forwardNames(FOLDER_A, '一') // #1（v1，past=[u]）
   const base = snapshotCount() // 建栈位移含投影读——门只作用于其后的命令读顶
   const release = armSnapshotGate(2)
   const first = runKeyboard('undo')
@@ -136,6 +136,6 @@ it('R3-G2 图域双向快照窗：反向键在未决意图在途时安全拒绝�
   expect(await runKeyboard('redo')).toBe(true) // 解卡：反向键恢复正常读顶执行（#3）
   expect(reverseSubmits().map((entry) => entry.requestId)).toEqual([2, 3])
   expect(reverseSubmits()[1]).toMatchObject({ requestId: 3, direction: 'redo' })
-  expect(dbNode('n-a')).toMatchObject({ x: 10, y: 20 }) // 重做回写
+  expect(dbNames(FOLDER_A)).toEqual(namesSeeded('一')) // 重做回写
   expect(snap()).toMatchObject({ version: 3 })
 })

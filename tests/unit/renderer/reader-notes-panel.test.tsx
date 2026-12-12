@@ -28,6 +28,9 @@ import { ReaderNotesPanel } from '../../../src/renderer/features/reader/panels/R
 import { FragmentNotesList } from '../../../src/renderer/features/reader/panels/FragmentNotesList'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
+import { configureReaderHistoryBackend as __pinBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+__pinBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；未显式配置的用例维持旧档(off)语义
+
 
 function ann(id: string, page: number, off: number, kind: AnnotationKind, comment: string): Annotation {
   return {
@@ -171,6 +174,7 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
       expect(host?.textContent).toContain('已保存')
     } finally {
       resetReaderHistoryBackendForTests()
+      configureReaderHistoryBackend('off') // [W12-E1②] reset 后回到新缺省 lineage——本档用例维持旧档语义
     }
   })
 

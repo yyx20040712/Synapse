@@ -5,17 +5,19 @@
  * mock「已预写」）、真实双播与按篇重读、真实隔离桥（回执扣留=先调真实
  * coordinator 捕获已提交响应再挂住交付）。
  *
- * - A 命令前触及（W4 comment＋W3 坐标两例）：导入改保护字段到第三值→双播与
+ * - A 命令前触及（W4 comment＋W9⑦ 槽序两例）：导入改保护字段到第三值→双播与
  *   按篇重读完成→权威顶逆写→main 端态拒绝、SQL 0、两侧/版本不动、DB/DOM
- *   实字=导入值。
+ *   实字=导入值。[W12-E1②] 图域例由 W3 坐标换 slot-reroute 槽序建栈（专链退役）。
  * - B 命令前未触及：导入改另一篇→零增减 W1 单元、不换课题代、未触及顶可撤
  *   一次、库值与新顶匹配（不越过既有拒绝下层试撤）。
  * - C 预写已提交逆写未执行：篇链闸前冻结的意图在结构代推进后取消原号（R6
  *   薄补丁承载）、未派发零逆写、栈不移（main 排队跨导入变体在
  *   w7-topic-snapshot-crosscut.test.ts）。
  * - D 逆写已提交回显未应用：F7=断言结构 epoch 推进先于旧回执交付；W4
- *   comment／W2 重做／W3 node 三旁路分别检，DB/DOM 仍导入值、无二次 SQL、
- *   版本只计逆写一次、原号同号取已提交、ackThrough 连续水位成功。
+ *   comment／W2 重做两旁路分别检，DB/DOM 仍导入值、无二次 SQL、版本只计逆写
+ *   一次、原号同号取已提交、ackThrough 连续水位成功。[W12-E1②] W3 node 旁路
+ *   随 node-move 专链退役删除（其 epoch 跳过语义由 w3-epoch-reconcile 行名例
+ *   与回显判读件三道门单源承载）。
  * - 对照格：applied 双播序 folders→lineage；同卷二次 noop 零双播零代际；
  *   未配对密钥拒收零副作用。
  */
@@ -25,7 +27,6 @@ vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATIO
 
 import {
   annotationInput,
-  eventStubs,
   MAIN,
   setupInterleavingsFixture,
   teardownInterleavingsFixture,
@@ -37,10 +38,13 @@ import { dispatchCommentSave } from '../../../src/renderer/features/reader/inter
 // [W11-T] W2 受控对象退役：reader 逆向经 H=runGlobalHistorySurface（真实钮/键
 // 同一生产入场槽）；W3 格的图域入口原样保留。
 import { runGlobalHistorySurface } from '../../../src/renderer/app/topic-history/global-history-surface'
+import { prepareTopicHistoryUnitReverse } from '../../../src/renderer/shared/history/topic-history-client'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { normalizeTextRawWriteResult } from '../../../src/renderer/shared/history/text-history-command-context'
 import { enqueueTabTask } from '../../../src/renderer/shared/tab-write-lane'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { exportVol, makeSnapshotSide } from '../../utils/snapshot-lineage-sides'
@@ -64,6 +68,21 @@ afterEach(() => {
 function boot(paperId: string): InterleavingsHarness {
   h = setupInterleavingsFixture(paperId)
   return h
+}
+
+/** [批二 T8] runGlobalHistory 图分支三段的真实入口同径封装（lane 版）：未决核账门
+ *  →读顶→prepare 冻结身份→lane.isolationHistoryFromTop。 */
+async function undoFromTop(): Promise<boolean> {
+  const lane = lineageRegistry.lane(MAIN)
+  const reconciled = await lane.isolationReconcileUnresolved('undo')
+  if (reconciled !== null) return reconciled
+  const data = lineageRegistry.entry(MAIN)!.data
+  const identity = { folderId: data.folderId, sessionGeneration: data.sessionGeneration, invalidationEpoch: data.invalidationEpoch }
+  const top = await readTopicReverseTop('undo')
+  if (!top.done) return false
+  const prepared = await prepareTopicHistoryUnitReverse({ workspaceId: WS, domain: 'lineage', scopeId: data.folderId, direction: 'undo', originInstance: String(data.sessionGeneration), top: top.top })
+  if (!prepared.done) return false
+  return lane.isolationHistoryFromTop(prepared.prepared, identity)
 }
 
 function seedTab(harness: InterleavingsHarness, rows: Annotation[]): void {
@@ -117,15 +136,19 @@ describe('W7b 快照×W1 四格', () => {
     expect(harness.coordinator.queryRequest(harness.generation, 2).reason).toBe('request-reclaimed')
   })
 
-  it('A 命令前触及（W3 坐标）：导入第三坐标后图顶逆写端态拒绝零 SQL', async () => {
+  it('A 命令前触及（W9⑦ 槽序）：导入第三坐标后图顶逆写端态拒绝零 SQL', async () => {
     const harness = boot('p-cell-a2')
     harness.seedGraphNode(harness.target, 'n-a2', 1, 1)
+    harness.seedGraphNode(harness.target, 'n-a2b', 2, 2)
     harness.seedGraphNode(harness.source, 'n-a2', 50, 60, VOL_AT)
     harness.mountGraph()
-    lineageRegistry.lane(MAIN).commands.moveNode('n-a2', 2, 2)
+    // [W12-E1②] 正向建栈换保留成员 slot-reroute（拖放落位生产链——导入会重写
+    // 节点行使逆向条件写核对必不符，端态拒绝语义与原坐标例等强）
+    const generation = lineageRegistry.entry(MAIN)!.data.sessionGeneration
+    useLineageStore.getState().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'w7b-reroute' }, ['n-a2b', 'n-a2'], 'n-a2b')
     await vi.waitFor(() => {
       const node = harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-a2')
-      if (node?.x !== 2) throw new Error('正向未提交')
+      if (node?.slot !== 1) throw new Error('正向未提交')
     })
     const before = harness.coordinator.getSnapshot(harness.generation)
     expect(harness.importWithBroadcast(harness.buildVolume()).outcome).toBe('applied')
@@ -133,7 +156,7 @@ describe('W7b 快照×W1 四格', () => {
       const node = lineageRegistry.entry(MAIN)?.data.nodes.find((n) => n.id === 'n-a2')
       if (node?.x !== 50) throw new Error('图权威和解未完成')
     })
-    expect(await lineageRegistry.lane(MAIN).isolationHistory('undo')).toBe(false)
+    expect(await undoFromTop()).toBe(false)
     expect(harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-a2')?.x).toBe(50)
     expect(lineageRegistry.entry(MAIN)?.data.nodes.find((n) => n.id === 'n-a2')?.x).toBe(50)
     const after = harness.coordinator.getSnapshot(harness.generation)
@@ -256,45 +279,6 @@ describe('W7b 快照×W1 四格', () => {
     expect(harness.coordinator.getSnapshot(harness.generation).version).toBe(3)
     expect(harness.coordinator.queryRequest(harness.generation, 3).reason).toBe('request-reclaimed')
     expect(harness.coordinator.acknowledgeThrough(harness.generation, 3)).toBe(true)
-  })
-
-  it('D 逆写已提交回显未应用（W3 node）：迟到图回执跳过旧坐标', async () => {
-    const harness = boot('p-cell-d3')
-    harness.seedGraphNode(harness.target, 'n-d3', 1, 1)
-    harness.seedGraphNode(harness.source, 'n-d3', 50, 60, VOL_AT)
-    harness.mountGraph()
-    lineageRegistry.lane(MAIN).commands.moveNode('n-d3', 2, 2)
-    await vi.waitFor(() => {
-      if (harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-d3')?.x !== 2) throw new Error('正向未提交')
-    })
-    harness.holdDeliveryIds.add(2)
-    const undoPromise = lineageRegistry.lane(MAIN).isolationHistory('undo')
-    await vi.waitFor(() => {
-      if (harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-d3')?.x !== 1) throw new Error('逆写未提交')
-    })
-    expect(harness.coordinator.getSnapshot(harness.generation).version).toBe(2)
-    expect(harness.importWithBroadcast(harness.buildVolume()).outcome).toBe('applied')
-    // 回执挂起期会话写未落定（非 ioClean）——导入的重读挂起为 needsReload 位（真实行为）；
-    // 库已更新（真实双播已驱动 reader 权威轴）＋F7：结构（invalidationEpoch＋reader 权威代）
-    // 推进先于旧回执交付
-    expect(harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-d3')?.x).toBe(50)
-    expect(harness.readerEpoch()).toBeGreaterThan(0)
-    expect((lineageRegistry.entry(MAIN)?.data.invalidationEpoch ?? 0)).toBeGreaterThan(0)
-    harness.releaseDelivery(2)
-    expect(await undoPromise).toBe(true)
-    expect(harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-d3')?.x).toBe(50)
-    // 鉴别断言：迟到图回执不得写旧坐标（未补丁形态=回显 x=1 即刻覆盖会话，本断言转红）
-    expect(lineageRegistry.entry(MAIN)?.data.nodes.find((n) => n.id === 'n-d3')?.x).not.toBe(1)
-    // 写落定后重放真实结构事件→活动会话和解收敛到导入值（导入期挂起的 needsReload 位）
-    const structureCb = eventStubs.folders.mock.calls.at(-1)?.[0] as (() => void) | undefined
-    structureCb?.()
-    await vi.waitFor(() => {
-      const node = lineageRegistry.entry(MAIN)?.data.nodes.find((n) => n.id === 'n-d3')
-      if (node?.x !== 50) throw new Error('图权威和解未完成')
-    })
-    expect(harness.coordinator.getSnapshot(harness.generation).version).toBe(2)
-    expect(harness.coordinator.queryRequest(harness.generation, 2).reason).toBe('request-reclaimed')
-    expect(harness.coordinator.acknowledgeThrough(harness.generation, 2)).toBe(true)
   })
 
   it('对照格：applied 双播 folders→lineage；同卷二次 noop 零双播零代际；拒收零副作用', async () => {

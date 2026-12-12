@@ -27,8 +27,8 @@ export function peekTopicFinalizeBoundary(generation: string): TopicFinalizeBoun
  * [W8 返工 F2] 迟到回执导航判读单源：同代边界存在且提交版本≤封口版本=该回执
  * 已被定稿封口覆盖——只结算不导航（S4「已被定稿覆盖的迟到回执，只结算不导航」）。
  * 提交版本>封口版本、代际不匹配（peek 为 null）或缺提交版本=边界后新业务/无边界，
- * 不抑制。W5 图域回显判读（applyTopicNodeEcho 另含投影推进条件——回写覆盖风险）
- * 口径不同，不共用本谓词。
+ * 不抑制。W5 图域回显判读（topicEchoAdmitted 三道门单源另含 epoch 与投影推进条件
+ * ——回写覆盖风险）口径不同，不共用本谓词。
  */
 export function commitCoveredByFinalizeBoundary(generation: string, committedVersion: number | undefined): boolean {
   if (committedVersion === undefined) return false

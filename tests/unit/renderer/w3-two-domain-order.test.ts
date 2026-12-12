@@ -16,12 +16,14 @@ import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from
 import {
   prepareTopicAnnotationCreate,
   prepareTopicHistoryUnitReverse,
-  prepareTopicNodeMove,
   resetTopicHistoryClientForTests,
   submitPreparedTopicHistoryUnitReverse,
-  submitPreparedTopicNodeMove,
   submitPreparedTopicAnnotationCreate
 } from '../../../src/renderer/shared/history/topic-history-client'
+// [批二 C17] 图域正向样本换保留成员 edge-label——W3 client builder 退役后改走
+// 保留成员的手势冻结/提交对（lineage-topic-edge-intent，isolatedEdge 同链）。
+import { prepareTopicEdgeIntent, submitPreparedTopicEdgeIntent } from '../../../src/renderer/features/lineage/lineage-topic-edge-intent'
+import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 
 let root: string
@@ -30,6 +32,7 @@ let repos: ReturnType<typeof createRepos>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
 let generation: string
 let node: ReturnType<ReturnType<typeof createRepos>['lineage']['upsertNode']>
+let edge: ReturnType<ReturnType<typeof createRepos>['lineage']['upsertEdge']>
 const submitted: number[] = []
 const delivered: number[] = []
 let holdReaderReverse = false
@@ -46,6 +49,8 @@ beforeEach(() => {
   node = repos.lineage.upsertNode({
     id: 'node-b', paperId: 'moved-b', title: 'B 图卡', year: 2026, month: 1, slot: 0, x: null, y: null
   })
+  repos.lineage.upsertNode({ id: 'node-b2', paperId: null, title: 'B2 图卡', year: 2026, month: 1, slot: 1, x: null, y: null })
+  edge = repos.lineage.upsertEdge({ id: 'edge-b', fromNode: 'node-b', toNode: 'node-b2', label: '原名' })
   const reader = createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })
   const lineage = createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })
   coordinator = createTopicHistoryCoordinator({
@@ -141,13 +146,13 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   const lateUndo = submitPreparedTopicHistoryUnitReverse(staleUndo.prepared)
   await vi.waitFor(() => expect(resolveHeld).not.toBeNull())
 
-  const move = await prepareTopicNodeMove({
-    kind: 'node-move', workspaceId: 'default', folderId: node.folderId, nodeId: node.id,
-    before: { x: null, y: null }, after: { x: 30, y: 40 }
-  }, 'graph-order')
+  const move = await prepareTopicEdgeIntent({
+    payload: { kind: 'edge-label', workspaceId: 'default', folderId: node.folderId, edgeId: 'edge-b', expected: lineageEdgeStateOf(edge), label: '改B名' },
+    epochAtFreeze: 0, generation: 1, folderId: node.folderId, session: null
+  })
   expect(move.done).toBe(true)
   if (!move.done) return
-  const moveOutcome = await submitPreparedTopicNodeMove(move.prepared)
+  const moveOutcome = await submitPreparedTopicEdgeIntent(move.prepared)
 
   expect(moveOutcome).toMatchObject({ done: true, response: { status: 'committed', requestId: 3 } })
   expect(delivered).toEqual([3])
@@ -155,7 +160,7 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   const annotationOutcome = await forwardA
   expect(annotationOutcome).toMatchObject({ done: true, annotation: { id: oldAnnotationId } })
   expect(delivered).toEqual([3, 1])
-  expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: 30, y: 40 })
+  expect(repos.lineageHistory.getEdge('edge-b')!.label).toBe('改B名')
   expect(repos.annotations.findById(oldAnnotationId)).not.toBeNull()
   expect(coordinator.getSnapshot(generation).past.at(-1)?.unitId).not.toBe(staleUndo.prepared.expectedUnitId)
   expect(coordinator.getSnapshot(generation).version).toBe(2)
@@ -169,7 +174,7 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
 
   const undoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'undo', originInstance: 'graph-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(undoB)).done).toBe(true)
-  expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: null, y: null })
+  expect(repos.lineageHistory.getEdge('edge-b')!.label).toBe('原名')
   const undoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo', originInstance: 'tab-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(undoA)).done).toBe(true)
   expect(repos.annotations.findById(oldAnnotationId)).toBeNull()
@@ -181,6 +186,6 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   expect(rebuilt[0]!.id).not.toBe(oldAnnotationId)
   const redoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'redo', originInstance: 'graph-order' })
   expect((await submitPreparedTopicHistoryUnitReverse(redoB)).done).toBe(true)
-  expect(repos.lineage.listGraph().nodes.find(item => item.id === node.id)).toMatchObject({ x: 30, y: 40 })
+  expect(repos.lineageHistory.getEdge('edge-b')!.label).toBe('改B名')
   expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 6, past: [expect.anything(), expect.anything()], future: [] })
 })

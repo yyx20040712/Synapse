@@ -12,8 +12,9 @@
  *   可达：桥在场⟹同束构建宏为真；本格锁「业务面不因测试开关缺席而缺席」）。
  * - 两端不同档=装配失败：evicted 订阅安装遇「桥在场但测试开关缺席」直接抛
  *   「课题历史隔离传输不可用」，不在同一会话试另一写路（fail-fast 合约）。
- * - 篡改 URL query 不能增加授权：query 非 IPC 授权——越上限/非法值解析恒回
- *   reader/off，renderer 不存在 query 自升档路径。
+ * - 篡改 URL query 不能增加授权也不能关闭业务面：query 非 IPC 授权——[W12 §2]
+ *   越上限/非法值（含 off）解析恒回唯一交付档 lineage＋诊断，renderer 不存在
+ *   query 自升档/关闭路径（query 消费面随 E2 删除）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,7 +30,6 @@ vi.mock('../../../src/renderer/app/quit-flush-bridge', () => ({ installQuitFlush
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeLoadingTab } from '../../../src/renderer/features/reader/state/tab-state'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { installLineageTopicHistoryCommands } from '../../../src/renderer/features/lineage/topic-isolation-commands'
 import { installTopicBusinessSurfaces } from '../../../src/renderer/app/topic-business-assembly'
 import {
   installNoteTopicBridgeFromAssembly,
@@ -62,7 +62,6 @@ beforeEach(() => {
   resetReaderHistoryBackendForTests()
   configureReaderHistoryBackend('reader')
   delete window.apiHistoryIsolation
-  delete window.__synapseW3TopicHistory
   useReaderStore.setState({ tabs: { 'p-1': makeLoadingTab('p-1', undefined) } })
   // main.tsx 组合根挂载点（动态 import 前必须在场）
   if (document.getElementById('root') === null) {
@@ -80,7 +79,6 @@ afterEach(() => {
   resetTopicLifecycleForTests()
   resetReaderHistoryBackendForTests()
   delete window.apiHistoryIsolation
-  delete window.__synapseW3TopicHistory
   useReaderStore.setState({ tabs: {} })
   window.history.replaceState(null, '', '/')
 })
@@ -93,7 +91,7 @@ describe('真常规态（无桥）：零业务面零驱动', () => {
     await import('../../../src/renderer/main')
     expect(noteTopicTabInstanceId('p-1')).toBeUndefined()
     expect(Object.prototype.hasOwnProperty.call(window, '__synapseW2TopicHistory')).toBe(false)
-    expect(window.__synapseW3TopicHistory).toBeUndefined()
+    expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined()
     expect((window as unknown as Record<string, unknown>).__synapseW5FinalizeTestHooks).toBeUndefined()
   })
 
@@ -109,16 +107,15 @@ describe('真常规态（无桥）：零业务面零驱动', () => {
 })
 
 describe('解耦锚：业务面不读测试构建开关', () => {
-  it('桥在场＋backend reader：业务单件照常安装总评桥；测试开关仍挡住 W2/W3 驱动', () => {
+  it('桥在场＋backend reader：业务单件照常安装总评桥；测试开关仍挡住 W2 驱动（W3 已退役）', () => {
     installBridge()
     installNoteTopicBridgeFromAssembly()
     expect(noteTopicTabInstanceId('p-1')).toBe(useReaderStore.getState().tabs['p-1']?.instanceId)
-    installLineageTopicHistoryCommands()
     // [W11-T] W2 已退役：混档格旁证（该格真实构建不可达——组合根在桥在场＋
-    // 测试开关缺席时 fail-fast 抛装配失败，由下例锁定；W2/W3 判别锁在真常规
-    // 态实际组合根序列）。安装器级调用亦零 W2/W3 全局（开关挡住残余驱动）
+    // 测试开关缺席时 fail-fast 抛装配失败，由下例锁定；W2 判别锁在真常规
+    // 态实际组合根序列）。[W12-E1②] W3 端口已物理退役：缺席断言保留（退役终态）
     expect(Object.prototype.hasOwnProperty.call(window, '__synapseW2TopicHistory')).toBe(false)
-    expect(window.__synapseW3TopicHistory).toBeUndefined()
+    expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined()
   })
 
   it('两端不同档（桥在场但测试开关缺席）：evicted 安装抛装配失败，不试另一写路', () => {
@@ -138,26 +135,24 @@ describe('解耦锚：业务面不读测试构建开关', () => {
 })
 
 describe('篡改 URL query 不能增加授权（query 非 IPC 授权）', () => {
-  it('越上限值（undoRollout=all）解析恒回 reader＋诊断；非法值回 off', () => {
+  it('[W12 §2] 越上限值（undoRollout=all）解析恒回 lineage＋诊断；非法值同口径', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     window.history.replaceState(null, '', '/?undoRollout=all')
     const over = resolveStartupUndoRollout(window.location.search)
-    expect(over.rollout).toBe('reader')
+    expect(over.rollout).toBe('lineage')
     expect(over.diagnostic).not.toBeNull()
     window.history.replaceState(null, '', '/?undoRollout=not-a-tier')
     const illegal = resolveStartupUndoRollout(window.location.search)
-    expect(illegal.rollout).toBe('off')
+    expect(illegal.rollout).toBe('lineage')
     expect(illegal.diagnostic).not.toBeNull()
     expect(warn).toHaveBeenCalledTimes(0) // 解析不打印；打印责任在装配点
     warn.mockRestore()
   })
 
-  it('query 注 off：桥在场亦零业务桥零驱动（档位来自 main 已解析值）', () => {
-    installBridge()
+  it('query 注 off：按普通非法输入回退 lineage（query 不能关闭业务面——无关闭开关）', () => {
     window.history.replaceState(null, '', '/?undoRollout=off')
-    configureReaderHistoryBackend(resolveStartupUndoRollout(window.location.search).rollout)
-    installTopicBusinessSurfaces()
-    expect(noteTopicTabInstanceId('p-1')).toBeUndefined()
-    expect(Object.prototype.hasOwnProperty.call(window, '__synapseW2TopicHistory')).toBe(false)
+    const resolved = resolveStartupUndoRollout(window.location.search)
+    expect(resolved.rollout).toBe('lineage')
+    expect(resolved.diagnostic).not.toBeNull()
   })
 })

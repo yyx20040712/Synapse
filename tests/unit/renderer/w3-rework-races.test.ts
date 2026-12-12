@@ -3,10 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
-const api = makeApiStub({ lineage: { graph: vi.fn(), patchNode: vi.fn() } })
+makeApiStub({ lineage: { graph: vi.fn(), patchNode: vi.fn() } })
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
+import { prepareTopicHistoryUnitReverse } from '../../../src/renderer/shared/history/topic-history-client'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import {
   configureReaderHistoryBackend,
   setReaderHistoryWorkspaceId
@@ -14,6 +17,7 @@ import {
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
 import { makeLineageDb, seedPaper } from '../../utils/lineage-history-db'
+import { defaultLineTypeNames } from '../../../src/shared/models/lineage'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import {
@@ -65,6 +69,10 @@ function installApi(input: {
 
 function resetGraph(nodeFolderId: string, x: number | null, y: number | null): void {
   useLineageStore.setState({
+    // 行名整组与会话同缝复位：registry 条目跨用例存活（模块级单例），残留行名
+    // 会泄入正向意图冻结的 expected 载荷（新库默认行≠残留值=提交必拒）。其余
+    // 字段按原口径（[W12-E1 回炉 F2] 新增负测同缝需要，既有两例值恒等不受影响）
+    lineTypeNames: defaultLineTypeNames(),
     nodes: [{
       id: 'n', paperId: 'p', title: '图卡文本', year: 2026, month: 1, slot: 0,
       folderId: nodeFolderId, x, y, createdAt: '', updatedAt: ''
@@ -110,43 +118,24 @@ async function beginIsolation(_generation: string): Promise<void> {
   expect(window.apiHistoryIsolation).toBeDefined()
 }
 
-it('正向位移回执丢失后，同一意图复用原请求并补齐投影确认', async () => {
-  const f = fixture()
-  try {
-    const submitCalls: SubmitCall[] = []
-    installApi({ generation: f.generation, coordinator: f.coordinator, dropRequestIds: [1], submitCalls })
-    await beginIsolation(f.generation)
-    resetGraph(f.folderId, null, null)
-    useLineageStore.getState().moveNode('n', 10, 20)
-    await useLineageStore.getState().save()
+/** [批二 T6] runGlobalHistory 图分支三段的真实入口同径封装：未决核账门→读顶→
+ *  prepare 冻结身份→store.isolationHistoryFromTop（retained 同号核账=真实入口同门）。 */
+/** [W12-E1②] 正向建栈换保留成员 line-type-names 的整组种子（恰六行契约）。 */
+const NAMES_A = ['甲', '乙', '丙', '丁', '戊', '己']
+const NAMES_B = ['甲b', '乙b', '丙b', '丁b', '戊b', '己b']
+const NAMES_DEFAULT = ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名']
 
-    // 同图还有结果未知的正向请求；不同隔离意图必须等待，不得另选栈顶。
-    expect(await useLineageStore.getState().isolationHistory('undo')).toBe(false)
-    expect(submitCalls.map((call) => call.requestId)).toEqual([1])
-
-    useLineageStore.getState().moveNode('n', 10, 20)
-    await useLineageStore.getState().save()
-
-    expect(submitCalls.map((call) => call.requestId)).toEqual([1, 1])
-    expect(f.repos.lineage.listGraph().nodes[0]).toMatchObject({ x: 10, y: 20 })
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ x: 10, y: 20 })
-    expect(f.coordinator.getSnapshot(f.generation)).toMatchObject({ version: 1 })
-    expect(f.coordinator.getSnapshot(f.generation).past).toHaveLength(1)
-    expect(useLineageStore.getState().saveStatus).toBe('clean')
-
-    // 同端点再次调用走 no_change；已结算回执不得第二次推进 editRevision。
-    useLineageStore.getState().moveNode('n', 10, 20)
-    await useLineageStore.getState().save()
-    expect(submitCalls.map((call) => call.requestId)).toEqual([1, 1, 2])
-    expect(f.coordinator.getSnapshot(f.generation)).toMatchObject({ version: 1 })
-    expect(useLineageStore.getState().editRevision).toBe(1)
-  } finally {
-    f.db.close()
-    delete window.apiHistoryIsolation
-    configureReaderHistoryBackend('off')
-    resetTopicHistoryClientForTests()
-  }
-})
+async function undoFromTop(): Promise<boolean> {
+  const reconciled = await lineageGlobalHistoryPort.reconcileUnresolved('undo')
+  if (reconciled !== null) return reconciled
+  const s = useLineageStore.getState()
+  const identity = { folderId: s.folderId, sessionGeneration: s.sessionGeneration, invalidationEpoch: s.invalidationEpoch }
+  const top = await readTopicReverseTop('undo')
+  if (!top.done) return false
+  const prepared = await prepareTopicHistoryUnitReverse({ workspaceId: 'default', domain: 'lineage', scopeId: identity.folderId, direction: 'undo', originInstance: String(identity.sessionGeneration), top: top.top })
+  if (!prepared.done) return false
+  return useLineageStore.getState().isolationHistoryFromTop(prepared.prepared, identity)
+}
 
 it('逆向回执丢失后，同一方向复用原请求，不撤下一条历史', async () => {
   const f = fixture()
@@ -155,18 +144,21 @@ it('逆向回执丢失后，同一方向复用原请求，不撤下一条历史'
     installApi({ generation: f.generation, coordinator: f.coordinator, dropRequestIds: [2], submitCalls })
     await beginIsolation(f.generation)
     resetGraph(f.folderId, null, null)
-    useLineageStore.getState().moveNode('n', 10, 20)
+    // [W12-E1②] 正向建栈换保留成员 line-type-names（node-move 专链退役——库实字
+    // 代理由节点坐标换色行名整组；逆向重试语义不变）
+    useLineageStore.getState().saveLineTypeNames(NAMES_A)
     await useLineageStore.getState().save()
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ x: 10, y: 20 })
+    await vi.waitFor(() => expect(JSON.stringify(f.repos.lineage.getLineTypeNames(f.folderId))).toBe(JSON.stringify(NAMES_A)))
+    expect(useLineageStore.getState().lineTypeNames).toEqual(NAMES_A)
 
-    expect(await useLineageStore.getState().isolationHistory('undo')).toBe(false)
+    expect(await undoFromTop()).toBe(false)
     await useLineageStore.getState().save()
-    expect(f.repos.lineage.listGraph().nodes[0]).toMatchObject({ x: null, y: null })
+    expect(f.repos.lineage.getLineTypeNames(f.folderId)).toEqual(NAMES_DEFAULT)
 
-    expect(await useLineageStore.getState().isolationHistory('undo')).toBe(true)
+    expect(await undoFromTop()).toBe(true)
     expect(submitCalls.map((call) => call.requestId)).toEqual([1, 2, 2])
-    expect(f.repos.lineage.listGraph().nodes[0]).toMatchObject({ x: null, y: null })
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ x: null, y: null })
+    expect(f.repos.lineage.getLineTypeNames(f.folderId)).toEqual(NAMES_DEFAULT)
+    expect(useLineageStore.getState().lineTypeNames).toEqual(NAMES_DEFAULT)
     expect(f.coordinator.getSnapshot(f.generation)).toMatchObject({ version: 2 })
     expect(f.coordinator.getSnapshot(f.generation).future).toHaveLength(1)
     expect(useLineageStore.getState().unfinalized).toBe(true)
@@ -189,7 +181,7 @@ it('已提交撤销切图后，迟到回显入原会话且后续位移可通过�
     installApi({ generation: f.generation, coordinator: f.coordinator, submitCalls })
     await beginIsolation(f.generation)
     resetGraph(f.folderId, null, null)
-    useLineageStore.getState().moveNode('n', 10, 20)
+    useLineageStore.getState().saveLineTypeNames(NAMES_A)
     await useLineageStore.getState().save()
 
     const submit = window.apiHistoryIsolation!.submit
@@ -205,7 +197,7 @@ it('已提交撤销切图后，迟到回显入原会话且后续位移可通过�
       return { ok: true, data: committed }
     }
 
-    const undo = useLineageStore.getState().isolationHistory('undo')
+    const undo = undoFromTop()
     await vi.waitFor(() => expect(releaseUndo).not.toBeNull())
     // 图仍存活且代际未换；真实业务已在事务内提交。
     useLineageStore.getState().setFolder('graph-b')
@@ -215,11 +207,11 @@ it('已提交撤销切图后，迟到回显入原会话且后续位移可通过�
     lineageRegistry.activate('__main__')
     await vi.waitFor(() => expect(useLineageStore.getState().flushing).toBe(false))
 
-    useLineageStore.getState().moveNode('n', 30, 40)
+    useLineageStore.getState().saveLineTypeNames(NAMES_B)
     await useLineageStore.getState().save()
 
-    expect(f.repos.lineage.listGraph().nodes[0]).toMatchObject({ x: 30, y: 40 })
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ x: 30, y: 40 })
+    expect(f.repos.lineage.getLineTypeNames(f.folderId)).toEqual(NAMES_B)
+    expect(useLineageStore.getState().lineTypeNames).toEqual(NAMES_B)
     expect(f.coordinator.getSnapshot(f.generation)).toMatchObject({ version: 3 })
     expect(useLineageStore.getState().unfinalized).toBe(true)
     expect(useLineageStore.getState().editRevision).toBe(3)
@@ -233,64 +225,33 @@ it('已提交撤销切图后，迟到回显入原会话且后续位移可通过�
   }
 })
 
-it('逆向选顶快照异常走方向错误反馈且零派发', async () => {
+// [W12-E1 回炉 F2] HEAD :236「逆向选顶快照异常走方向错误反馈且零派发」负测经
+// FromTop 真实路径承接（W2 受控入口已退役）。现产品合同：读顶失败在共享读顶
+// （readTopicReverseTop）按失败原因收口→命令以拒绝语义结算（resolve false），
+// 不写图域错误面、不滞留 IO 相位——方向错误反馈=rejected/false 语义；可派发
+// 顶在场仍零 submit 派发（放宽拒绝语义变异下此例取红）。
+it('逆向选顶快照异常零派发且按拒绝语义结算（FromTop 真实路径）', async () => {
   const f = fixture()
   try {
     const submitCalls: SubmitCall[] = []
     installApi({ generation: f.generation, coordinator: f.coordinator, submitCalls })
     await beginIsolation(f.generation)
     resetGraph(f.folderId, null, null)
+    // 正向可撤顶在场（真实提交）——「零派发」非空栈平凡真
+    useLineageStore.getState().saveLineTypeNames(NAMES_A)
+    await useLineageStore.getState().save()
+    await vi.waitFor(() => expect(JSON.stringify(f.repos.lineage.getLineTypeNames(f.folderId))).toBe(JSON.stringify(NAMES_A)))
+    submitCalls.length = 0
+
     window.apiHistoryIsolation!.snapshot = async () => {
       throw new Error('权威快照读取失败')
     }
-    await expect(useLineageStore.getState().isolationHistory('undo')).resolves.toBe(false)
-    expect(submitCalls).toEqual([])
-    expect(useLineageStore.getState().lastWriteError).toBe('权威快照读取失败')
-    expect(useLineageStore.getState().lastWriteErrorSource).toBe('history-undo')
-    expect(useLineageStore.getState().saveStatus).toBe('error')
-  } finally {
-    f.db.close()
-    delete window.apiHistoryIsolation
-    configureReaderHistoryBackend('off')
-    resetTopicHistoryClientForTests()
-  }
-})
-
-
-it('正向回执丢失后真实 load 同代刷新，同目标复用完整冻结请求并只结算一次', async () => {
-  const f = fixture()
-  try {
-    const submitCalls: SubmitCall[] = []
-    const confirmations: number[] = []
-    const writes = vi.spyOn(f.repos.lineage, 'upsertNode')
-    installApi({ generation: f.generation, coordinator: f.coordinator, dropRequestIds: [1], submitCalls })
-    const acknowledge = window.apiHistoryIsolation!.acknowledge
-    window.apiHistoryIsolation!.acknowledge = async req => {
-      confirmations.push(req.requestId)
-      return await acknowledge(req)
-    }
-    await beginIsolation(f.generation)
-    resetGraph(f.folderId, null, null)
-    const generation = useLineageStore.getState().sessionGeneration
-    useLineageStore.getState().moveNode('n', 10, 20)
-    await useLineageStore.getState().save()
-    expect(useLineageStore.getState().editRevision).toBe(0)
-    expect(confirmations).toEqual([])
-    api.lineage.graph.mockImplementation(async () => ({ ok: true, data: f.repos.lineage.listGraph() }))
-    await useLineageStore.getState().load()
-    expect(useLineageStore.getState().sessionGeneration).toBe(generation)
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ x: 10, y: 20 })
-    useLineageStore.getState().moveNode('n', 10, 20)
-    await useLineageStore.getState().save()
-    expect(submitCalls.map(call => call.requestId)).toEqual([1, 1])
-    expect(confirmations).toEqual([1])
-    expect(writes).toHaveBeenCalledTimes(1)
-    expect(f.coordinator.getSnapshot(f.generation)).toMatchObject({ version: 1 })
-    const past = f.coordinator.getSnapshot(f.generation).past
-    expect(past).toHaveLength(1)
-    expect(past[0]?.forward).toMatchObject({ before: { x: null, y: null }, after: { x: 10, y: 20 } })
-    expect(f.repos.lineage.listGraph().nodes[0]).toMatchObject({ x: 10, y: 20 })
-    expect(useLineageStore.getState()).toMatchObject({ unfinalized: true, editRevision: 1, undoStack: [] })
+    await expect(undoFromTop()).resolves.toBe(false)
+    expect(submitCalls).toEqual([]) // 读顶失败零派发（不占请求号）
+    // 拒绝语义结算：不写图域错误面、IO 相位不滞留（saveStatus 停留 clean）
+    expect(useLineageStore.getState().saveStatus).toBe('clean')
+    expect(useLineageStore.getState().lastWriteError).toBeNull()
+    expect(useLineageStore.getState().lastWriteErrorSource).toBeNull()
   } finally {
     f.db.close()
     delete window.apiHistoryIsolation

@@ -66,6 +66,9 @@ import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-
 import { lineageFolderReconcile } from '../../../src/renderer/features/lineage/lineage-folder-reconcile'
 import { createLineageService } from '../../../src/main/services/lineage/lineage.service'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const P = 'p-characterization'
 const TARGET: TextTargetKey = { paperId: P, kind: 'paper-note' }

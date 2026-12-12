@@ -19,7 +19,7 @@
  *    同体——嵌套 unit()=savepoint 外层单 COMMIT，探针 graph-atomic-closure
  *    ⑦ A 相实证）──
  * - slot-reroute-result：结算 forward=本方向实际端态（nodes=有效 slot delta
- *   成员的服务器行、edges=已清 via 边的服务器行；echo 判读单源，W3 node-move
+ *   成员的服务器行、edges=已清 via 边的服务器行；echo 判读单源，图域各执行体
  *   同约定）；nodeId/dragId 随载荷供 W8 逆向定位实际拖卡。
  * - slot-reroute-apply：undo/redo 三槽同一规范时序形（changes=node/edge delta
  *   数组，方向决定核对端与写端——④ edge 族同构；整组一个物理事务）；

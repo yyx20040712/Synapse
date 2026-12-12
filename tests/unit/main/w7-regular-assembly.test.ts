@@ -1,12 +1,14 @@
 /**
- * [F-UNDOHIST-02 W7 返工 F9] main 侧组合根零装配断言（沿 w2-rework-bootstrap
- * 产物级证据形态——renderer mock 升级为 bootstrap 装配 spy）。常规根（隔离位
- * false）与隔离构建显式 off 两形态下：删除足迹 repo 零实例化零 prepare、
- * historyDelete 端口零创建、隔离协调器/scope-boundary 服务零装配、隔离 IPC
- * 零注册、evicted 单向发送口零接线。
+ * [W12-E1② 重写] main 侧组合根常规构建（隔离构建宏 false）装配断言——原
+ * 「常规根零装配」随四条件门删除翻转为默认完整装配（沿 w2-rework-bootstrap
+ * 产物级证据形态）。锁面：无条件装配不读构建宏（本件 HISTORY_ISOLATION_BUILD
+ * 恒 false 仍全量装配）；每库必建删除足迹端口（首装＋课题切换各建一次——
+ * footprintRepo/deletePort 按装库次数调用）；协调器单例（换代不重建）；
+ * 异课题 switch 成功才换代。旧 off 格迁出至 assembly-matrix 普通非法输入格，
+ * 不留 off/reader 字面量。
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { App } from 'electron'
@@ -46,7 +48,11 @@ vi.mock('../../../src/main/services/history/topic-scope-boundary', () => ({
 vi.mock('../../../src/main/services/history/topic-history-coordinator', () => ({
   createTopicHistoryCoordinator: (...args: unknown[]) => {
     captured.coordinator(...args)
-    throw new Error('常规根不得创建隔离协调器（装配即失败——零实例化硬证据）')
+    let sessionSeq = 0
+    return {
+      newSession: (workspaceId: string) => ({ workspaceId, sessionGeneration: `gen:${workspaceId}:${++sessionSeq}` }),
+      evict: () => undefined
+    }
   }
 }))
 vi.mock('../../../src/main/protocol/app-file.protocol', () => ({ registerAppFileProtocol: () => {} }))
@@ -59,8 +65,14 @@ let root: string
 let context: Awaited<ReturnType<typeof bootstrap>> | undefined
 function app() { return { isPackaged: false, getPath: () => root, setPath: () => {}, getAppPath: () => root } as unknown as App }
 
+/** 合法课题目录（workspaces/<id>/＋meta.json——listWorkspaceIds 目录序单源）。 */
+function makeWorkspace(id: string): void {
+  mkdirSync(join(root, 'workspaces', id), { recursive: true })
+  writeFileSync(join(root, 'workspaces', id, 'meta.json'), JSON.stringify({ name: id, createdAt: '' }))
+}
+
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'w7-regular-assembly-'))
+  root = join(mkdtempSync(join(tmpdir(), 'w7-regular-assembly-')), 'profile')
   captured.handlers = null
   captured.isolation = null
   captured.footprintRepo.mockClear()
@@ -68,6 +80,7 @@ beforeEach(() => {
   captured.scopeBoundary.mockClear()
   captured.coordinator.mockClear()
   captured.evictedSend.mockClear()
+  isolationBuild.value = false
   vi.stubEnv('SYNAPSE_USER_DATA', root)
 })
 
@@ -76,28 +89,34 @@ afterEach(() => {
   context = undefined
   vi.unstubAllEnvs()
   isolationBuild.value = false
-  rmSync(root, { recursive: true, force: true })
+  rmSync(join(root, '..'), { recursive: true, force: true })
 })
 
-it('常规根（隔离位 false）：足迹 repo/删除端口/边界服务/协调器/隔离 IPC 全零装配', async () => {
-  isolationBuild.value = false
+it('常规构建（隔离宏 false）：默认完整装配——宏不再构成门', async () => {
   context = await bootstrap(app())
-  expect(captured.footprintRepo).not.toHaveBeenCalled()
-  expect(captured.deletePort).not.toHaveBeenCalled()
-  expect(captured.scopeBoundary).not.toHaveBeenCalled()
-  expect(captured.coordinator).not.toHaveBeenCalled()
-  expect(captured.isolation).toBeNull()
-  // 删除域接线面（services 注入）：隔离档端口缺席=常规根零删除历史接线
+  expect(captured.coordinator).toHaveBeenCalledTimes(1)
+  expect(captured.footprintRepo).toHaveBeenCalledTimes(1)
+  expect(captured.deletePort).toHaveBeenCalledTimes(1)
+  expect(captured.scopeBoundary).toHaveBeenCalledTimes(1)
+  expect(captured.isolation).not.toBeNull()
+  expect(captured.isolation!.generation()).toBe('gen:default:1')
+  // 装配只接线 evicted 出口；不触发真实发送（零 eviction 事件）
   expect(captured.evictedSend).not.toHaveBeenCalled()
 })
 
-it('隔离构建显式 off（rollout=off）：装配面同样全零', async () => {
-  isolationBuild.value = true
-  vi.stubEnv('SYNAPSE_UNDO_ROLLOUT', 'off')
+it('每库必建删除端口：课题 switch 后足迹 repo/端口各建第二次；协调器单例不重建', async () => {
+  makeWorkspace('alpha')
+  makeWorkspace('beta')
   context = await bootstrap(app())
-  expect(captured.footprintRepo).not.toHaveBeenCalled()
-  expect(captured.deletePort).not.toHaveBeenCalled()
-  expect(captured.scopeBoundary).not.toHaveBeenCalled()
-  expect(captured.coordinator).not.toHaveBeenCalled()
-  expect(captured.isolation).toBeNull()
+  // 目录序首课题=alpha（首代绑定 alpha 库——首装已建第一次端口）
+  expect(captured.isolation!.generation()).toBe('gen:alpha:1')
+  expect(captured.footprintRepo).toHaveBeenCalledTimes(1)
+  expect(captured.deletePort).toHaveBeenCalledTimes(1)
+  const isolation = captured.isolation!
+  await captured.handlers!.workspaces.switch({ id: 'beta' })
+  // 每库必建：switch 装新库=足迹 repo/端口第二次创建；换代不重建协调器
+  expect(captured.footprintRepo).toHaveBeenCalledTimes(2)
+  expect(captured.deletePort).toHaveBeenCalledTimes(2)
+  expect(captured.coordinator).toHaveBeenCalledTimes(1)
+  expect(isolation.generation()).toBe('gen:beta:2')
 })

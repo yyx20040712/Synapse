@@ -30,6 +30,9 @@ import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { clearStack, pushUndo } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { clearAllTextHistory } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { enqueueTabTask, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const P = 'p-op-notes-host'
 const A: Annotation = { ...makeAnnotation('a'), id: 'a-op-notes', paperId: P }

@@ -26,6 +26,9 @@ import { clearAllTextHistory } from '../../../src/renderer/features/reader/state
 import { clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const P = 'p-toolbar-save-race'
 let root: Root | null = null

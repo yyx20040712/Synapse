@@ -11,7 +11,7 @@ import { lineTypeNamesApplySchema } from '@shared/history/lineage-style-contract
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import { topicEchoAdmitted, type TopicNodeEchoDeps } from './lineage-topic-node-echo'
 
-/** 结算单元→色行名端态载荷（非本族单元=null——node-move/边族由各自判读件消费）。 */
+/** 结算单元→色行名端态载荷（非本族单元=null——边族由各自判读件消费）。 */
 export function lineNamesEchoOf(unit: TopicHistoryUnit | undefined): { before: string[]; after: string[] } | null {
   if (unit === undefined) return null
   const parsed = lineTypeNamesApplySchema.safeParse(unit.forward)

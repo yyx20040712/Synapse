@@ -38,7 +38,10 @@ export const HISTORY_E2E_SPECS: readonly HistorySpecEntry[] = [
   { group: 'w7', phase: 'regular', spec: 'tests/e2e/w7-lifecycle-regular.spec.ts' },
   { group: 'w7', phase: 'regular', spec: 'tests/e2e/w7-snapshot-regular.spec.ts' },
   { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-global-history-isolation.spec.ts' },
-  { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-graph-scope-isolation.spec.ts' }
+  { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-graph-scope-isolation.spec.ts' },
+  // [W12-E1① 批三拆件申报] 错图注入两格自 w8-graph-scope-isolation.spec 迁出
+  // （原件 498/500 行硬上限，错图前置例外必增行）；tests/CI 变更随批申报理由。
+  { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-wrong-graph-isolation.spec.ts' }
 ]
 
 interface SpecRegistration {

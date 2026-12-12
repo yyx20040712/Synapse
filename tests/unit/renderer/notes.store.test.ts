@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { guardedDescribe } from '../../utils/guard'
 // [B4-A R1 迁移] 节拍常量 AUTOSAVE_DEBOUNCE_MS(600s)→IDLE_FLUSH_MS(1.5s，批注/总评共用单源)
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
-
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 /** [B4-A R1 迁移·async 调用] 写体经 per-tab lane 入链——API 派发在微任务：冲恰一拍
  *  （链任务起步=API 已派发、回包未处理——saving 在途窗口）再断言派发 */
@@ -12,6 +13,7 @@ async function laneTick(): Promise<void> {
 
 async function loadStore(api: unknown) {
   vi.resetModules()
+  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off') // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义，重钉
   vi.stubGlobal('window', { api })
   const mod = await import('../../../src/renderer/features/notes/notes.store')
   return mod.useNotesStore
@@ -517,7 +519,6 @@ describe('notes.store 1.5s 节拍与可等待收口面（F-VISFB-11→B4-A R1）
     expect(settled).toBe(true)
     expect(useStore.getState().noteByPaper['p-1']?.pending).toBe(false)
   })
-
   it('flushAll：快照遍历逐篇收口——error 篇立即重试、dirty 篇 timer 通道承接', async () => {
     const save = vi.fn()
       .mockImplementationOnce(async () => ({ ok: false as const, error: { code: 'E', message: '写盘失败' } }))
@@ -546,7 +547,6 @@ describe('notes.store 1.5s 节拍与可等待收口面（F-VISFB-11→B4-A R1）
     expect(save.mock.calls[2]?.[0]).toMatchObject({ paperId: 'p-2', contentMd: '乙' })
     expect(useStore.getState().noteByPaper['p-2']?.pending).toBe(false)
   })
-
   it('flushAll 串行：前篇收口完成才处理后篇（无 Promise.all 并发派发）', async () => {
     let resolveThird!: (v: unknown) => void
     const save = vi.fn()

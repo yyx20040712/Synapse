@@ -14,7 +14,7 @@
  * 逆向：结算面合成的三可执行形状经既有 history-unit 同体执行（floating-note
  * delta 原生支持——指纹/归属图/恢复时戳/精确恢复逐字同源，不复制该路径；嵌套
  * unit()=同一连接 savepoint——探针 graph-atomic-closure A 相实证外层单 COMMIT）。
- * 结算 forward 恒携带本方向实际端态（echo 判读单源——W3 node-move 同约定）。
+ * 结算 forward 恒携带本方向实际端态（echo 判读单源——图域各执行体同约定）。
  * deps（事实重建，不信 renderer 指定值）：graph(folderId)+floating-note(noteId)
  * ——不是 notes 或 AI 笔记；W7a 删除足迹按同键命中整项。域错误折叠 rejected
  * （不降级普通 IPC）。

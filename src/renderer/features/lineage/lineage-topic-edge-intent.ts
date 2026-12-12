@@ -4,7 +4,7 @@
  * - freeze/gesture→payload：lineage-edit-commands 传手势原参，本件按手势捕获
  *   会话身份（workspace/folder/代/epoch）并构造 strict 载荷（expected=冻结业务
  *   形状，null 归一；draw 的 UUID 已由命令层捕获一次）。
- * - prepare：分配请求号即冻结载荷（同 W3 prepareTopicNodeMove 形态；originInstance=
+ * - prepare：分配请求号即冻结载荷（同 topic-reader-request prepare 族形态；originInstance=
  *   图会话身份字符串形，strict 必填）；同号同载荷重试复用原冻结请求。
  * - submit：pending 逆side（main 结算面从实际行重建）。
  * - runTopicEdgeIntent：lane.edge 的执行体——意图键、在途 owner 占用、chainTask

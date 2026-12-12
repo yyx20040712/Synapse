@@ -37,9 +37,12 @@ import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+
   deriveSaveButtonView,
   deriveSaveUiState
 } from '../../../src/renderer/shared/save-status'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 const mocks = vi.hoisted(() => ({
   apiUpdate: vi.fn(),
@@ -508,7 +511,6 @@ describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy
     expect(flag!.querySelector('svg')).not.toBeNull()
     expect(stateTextSpan(flag!, '保存失败').classList.contains('sr-only')).toBe(true)
   })
-
   it('busy 互斥：busy 在途→局部保存入口不在场，删除/取消禁用', () => {
     renderEditor(annoOf('f13-b1'), { busy: true })
     expect(host!.querySelector('[data-testid="annotation-editor-save"]')).toBeNull()
@@ -516,7 +518,6 @@ describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy
     expect(buttonByLabel('取消').disabled).toBe(true)
   })
 })
-
 describe('F-VISFB-13 ④ P2 闸 N-1 —— failed 态逃生径两径（always-active）', () => {
   it('删除钮逃生：failed 不收层时点删除→api 删除派发+收层+草稿零复活', async () => {
     const a = annoOf('f13-n1')
@@ -541,7 +542,6 @@ describe('F-VISFB-13 ④ P2 闸 N-1 —— failed 态逃生径两径（always-ac
     expect(takeAnnotationDraft(a.id)).toBeNull()
     confirmSpy.mockRestore()
   })
-
   it('切目标 fire-first：failed 态点他条标注→注册表承接立存第二发+菜单即开', async () => {
     const a = annoOf('f13-l1')
     const b = annoOf('f13-l2')

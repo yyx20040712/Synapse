@@ -155,17 +155,19 @@ describe('W7 返工防线（F3/F4/F6/F7）', () => {
 
   it('F4：正向请求不可携带第二身份——strict schema 拒绝；结算身份=信封 originInstance 且 expire 该身份命中', async () => {
     // schema 层：正向 draft 携带 sourceInstance=请求不可携带，strict 拒绝
+    // [批二 C4] 载荷样本换保留成员 edge-label（保留成员信封同受 strict 第二身份拒绝）
     const drafted = topicHistoryRequestSchema.safeParse({
       requestId: 1,
       originInstance: 'inst-a',
       unit: {
-        unitId: 'u-two-id', domain: 'lineage', scopeId: ['folder-1'], command: 'node-move',
+        unitId: 'u-two-id', domain: 'lineage', scopeId: ['folder-1'], command: 'edge-label',
         sourceInstance: 'inst-b',
-        forward: { kind: 'node-move', workspaceId: 'default', folderId: 'folder-1', nodeId: 'n', before: { x: null, y: null }, after: { x: 1, y: 2 } },
-        inverse: {
-          undo: { kind: 'node-move', workspaceId: 'default', folderId: 'folder-1', nodeId: 'n', before: { x: 1, y: 2 }, after: { x: null, y: null } },
-          redo: { kind: 'node-move', workspaceId: 'default', folderId: 'folder-1', nodeId: 'n', before: { x: 1, y: 2 }, after: { x: null, y: null } }
-        }
+        forward: {
+          kind: 'edge-label', workspaceId: 'default', folderId: 'folder-1', edgeId: 'e-1',
+          expected: { id: 'e-1', fromNode: 'n', toNode: 'n2', label: '原', dashed: false, color: '#1e3a8a', via: null, fromAnchor: null, toAnchor: null },
+          label: '新'
+        },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
       }
     })
     expect(drafted.success).toBe(false)

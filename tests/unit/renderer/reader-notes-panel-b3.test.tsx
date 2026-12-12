@@ -16,6 +16,9 @@ import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 // [B4-A R1 迁移] 节拍常量 IDLE_FLUSH_MS(600s)→IDLE_FLUSH_MS(1.5s，批注/总评共用单源)
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const stubApi = makeApiStub({ notes: { get: vi.fn(), save: vi.fn() } })
 const notesGet = vi.fn()
@@ -27,6 +30,7 @@ stubApi.notes.save = notesSave
  *  pendingEdit/timer 干净起点——静态导入跨用例残留） */
 async function loadPanel() {
   vi.resetModules()
+  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off') // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义，重钉
   const [panelMod, notesMod, readerMod] = await Promise.all([
     import('../../../src/renderer/features/reader/panels/ReaderNotesPanel'),
     import('../../../src/renderer/features/notes/notes.store'),

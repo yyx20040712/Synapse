@@ -41,7 +41,7 @@ import { createHistoryDeleteFootprintRepo } from './db/repos/history-delete-foot
 import { createFileStore } from './services/import_/file-store'
 import { createServices } from './services'
 import { createHistoryDeletePort } from './services/history/history-delete-boundary'
-import { parseUndoRollout } from '../shared/undo-rollout'
+import { parseUndoRollout, DELIVERED_UNDO_ROLLOUT } from '../shared/undo-rollout'
 import { assembleTopicHistoryCapability } from './composition/topic-history-assembly'
 import { runStartupRecovery } from './services/ai/ai-recovery'
 import { AI_SENSOR_DIR_NAME } from './services/ai_sensor/ai-sensor.service'
@@ -138,8 +138,16 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
   //    busy 不参与（两进程面各自独立）。C-3 N1 转正：闭包计数拆 createImportGate
   //    模块（并发中间态 2→1→0 语义入测试锚），行为逐位一致 ──
   const importGate = createImportGate()
+  // [W12 §2] 启动档单次解析：缺省/显式 lineage 无诊断；off/reader/非法/超档
+  // 一律按普通非法或超档输入回退唯一交付档 lineage＋统一诊断（无专用兼容分支，
+  // 任何输入不能关闭撤销）。诊断只在此打印；结果不再传窗口（W12-E1②）。
   const undoRollout = parseUndoRollout(process.env.SYNAPSE_UNDO_ROLLOUT)
   if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
+  // 唯一档断言：交付构建的解析结果必须恒为唯一交付档；违反=解析器契约破坏，
+  // 启动失败向上抛（不静默带病运行）。
+  if (undoRollout.rollout !== DELIVERED_UNDO_ROLLOUT) {
+    throw new Error(`启动档位解析异常：唯一交付档 ${DELIVERED_UNDO_ROLLOUT}，实际 ${undoRollout.rollout}`)
+  }
 
   // ── 数据层容器（课题级可重建；与库无关项=闭包外参——票面 P1）──
   const container = createDataLayerContainer({
@@ -158,12 +166,12 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       // 缺席才生成、在场永不覆写；同闭包单路径覆盖默认库首装+课题切换）
       repos.snapshot.ensureSyncKey()
       const fileStore = createFileStore(filesDir)
-      // [W7a] 隔离档为当次 assemble 的同一 db 装删除足迹 repo（常规根零创建零
-      // prepare）；惰性 binding 见下方能力清单 historyDeleteTarget
-      const historyDeletePort =
-        topicHistoryCapability.historyDeleteTarget !== null
-          ? createHistoryDeletePort(createHistoryDeleteFootprintRepo(db), topicHistoryCapability.historyDeleteTarget)
-          : undefined
+      // [W7a/W12-E1②] 每次装库（首装＋课题切换）都以能力清单绑定装删除足迹
+      // repo 与端口——每库必建；惰性 binding 见下方能力清单 historyDeleteTarget
+      const historyDeletePort = createHistoryDeletePort(
+        createHistoryDeleteFootprintRepo(db),
+        topicHistoryCapability.historyDeleteTarget
+      )
       const services = createServices({
         repos,
         fileStore,
@@ -213,20 +221,17 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       return { db, repos, fileStore, services }
     }
   })
-  // [W11-A] 课题业务历史能力清单=组合根单件（composition/topic-history-assembly）：
-  // 四条件门、删除足迹绑定、协调器首代、换代与隔离 IPC 注册的唯一决定源；窗口
-  // preload argv/renderer query/preload 暴露全部由本清单驱动（一份决定驱动各端）。
+  // [W11-A/W12-E1②] 课题业务历史能力清单=组合根单件（composition/topic-history-
+  // assembly）：无条件装配（四条件门已删）——删除足迹绑定、协调器首代、换代与
+  // 隔离 IPC 注册的唯一决定源；窗口 preload argv 仍由本清单驱动（E2.1 删链）。
   // 位置在容器创建后、首装前——上方 assemble 闭包经闭包引用本清单（TDZ 不可能
   // 触发：删除足迹端口在 assembleInto 执行时才消费）。
   const topicHistoryCapability = assembleTopicHistoryCapability({
-    rollout: undoRollout.rollout,
-    userDataOverride: override,
-    isPackaged: app.isPackaged,
     currentWorkspaceId: () => currentWorkspaceId,
     container
   })
   await container.assembleInto(layout.dataDir)
-  // [W11-A] 首装成功装配后创建协调器并绑定首代（门关闭=零创建零代——清单内聚）
+  // [W11-A/W12-E1②] 首装成功装配后创建协调器并绑定首代（异常向上抛）
   topicHistoryCapability.attachCoordinator()
 
   // 课题域服务（workspace 管理面在容器外——管理的是容器本身；空库迁移经
@@ -245,7 +250,7 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       // [F-VISFB-65] 恢复服务根随课题装配原子切换（B-05 workspaceId 校验源——
       // legacy-fresh 数据目录=userData，工作区 id 归一 default）
       currentWorkspaceId = dataDir === userDataDir ? DEFAULT_WS_ID : basename(dataDir)
-      // [W11-A] 换代由能力清单承载（课题实际变化才换；未装配=零行为）
+      // [W11-A] 换代由能力清单承载（课题实际变化才换）
       topicHistoryCapability.rotateGeneration(currentWorkspaceId)
     }
   })
@@ -294,8 +299,8 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
     workspaces: workspaceService
   }
   registerIpc(ipcHandlers)
-  // [W11-A] 隔离 IPC 注册由能力清单承载（门关闭=零注册；scopeBoundary 业务端口
-  // 恒随装配提供——topic 完整装配不可缺的业务面）
+  // [W11-A/W12-E1②] 隔离 IPC 注册由能力清单承载，先于窗口创建（scopeBoundary
+  // 业务端口恒随装配提供——topic 完整装配不可缺的业务面）；协调器未装配=抛错
   topicHistoryCapability.registerIpc()
   applyCsp(session.defaultSession)
 
@@ -323,8 +328,9 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       preloadScript: join(__dirname, '../preload/index.cjs'),
       isDev,
       startupTheme,
-      isolationHistoryEnabled: topicHistoryCapability.enabled,
-      undoRollout: topicHistoryCapability.rollout
+      // [W12-E1②] rollout 解析结果不再传窗口（renderer 无 query 自升档/降档路径）；
+      // preload argv 链暂由 enabled 驱动（E2.1 删业务 isolationHistoryEnabled）
+      isolationHistoryEnabled: topicHistoryCapability.enabled
     },
     {
       x: clamped.x,

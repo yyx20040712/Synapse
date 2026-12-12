@@ -11,7 +11,7 @@ import { singleKindKey } from '../../../src/shared/history/topic-entity-deps'
 import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
-  count, createViaHistory, makeHarness, nodeMovePayload,
+  count, createViaHistory, edgeLabelPayload, makeHarness,
   probe, seedPaperRow, undoTop, type Harness
 } from './w7-delete-boundary-fixture'
 
@@ -20,14 +20,16 @@ beforeEach(() => {
 })
 
 describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
-  it('正侧：W2 建批注撤到 future＋W3 邻端位移在 past→删篇双侧清除、邻端单元原序可撤、级联/FTS/删事件落账、标签定义保留', async () => {
+  it('正侧：W2 建批注撤到 future＋邻端存活边改名在 past→删篇双侧清除、邻端单元原序可撤、级联/FTS/删事件落账、标签定义保留', async () => {
     const h = makeHarness()
     h.db.prepare("INSERT INTO collections (id, name, position) VALUES ('f-a','甲夹',1)").run()
     seedPaperRow(h, 'p-a', 'f-a', '文献p-a')
     seedPaperRow(h, 'p-keep', 'f-a')
     const nA = h.repos.lineage.upsertNode({ paperId: 'p-a', title: '节点A', year: 2024, x: 1, y: 1, folderId: 'f-a' })
     const nK = h.repos.lineage.upsertNode({ paperId: 'p-keep', title: '节点K', year: 2024, x: 1, y: 2, folderId: 'f-a' })
+    const nK2 = h.repos.lineage.upsertNode({ paperId: null, title: '节点K2', year: 2024, x: 2, y: 1, folderId: 'f-a' })
     h.repos.lineage.upsertEdge({ fromNode: nA.id, toNode: nK.id, label: '邻边' })
+    const keepEdge = h.repos.lineage.upsertEdge({ fromNode: nK.id, toNode: nK2.id, label: '存活边' })
     h.db.prepare("INSERT INTO tags (id, name, folder_id) VALUES ('t-a','域标签','f-a')").run()
     h.db.prepare("INSERT INTO tags (id, name, folder_id) VALUES ('t-a2','域标签2','f-a')").run()
     h.db.prepare("INSERT INTO paper_tags (paper_id, tag_id) VALUES ('p-a','t-a')").run()
@@ -36,13 +38,13 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
     h.db.prepare("INSERT INTO ai_notes (id, paper_id, role, question, model, content_md, created_at, updated_at) VALUES ('ai-a','p-a','first-read','Q','m','语料','t','t')").run()
     h.db.prepare("INSERT INTO figure_jobs (paper_id, updated_at) VALUES ('p-a','t')").run()
     expect(count(h, 'papers_fts', ' WHERE papers_fts MATCH ?', '"文献p-a"')).toBe(1)
-    // 无关 B 域真单元：邻端存活节点的位移占 past 顶
-    const moveUnit: TopicHistoryUnit = {
-      unitId: 'move-keep', domain: 'lineage', scopeId: ['f-a'], command: 'node-move',
-      forward: nodeMovePayload('move-keep', 'f-a', nK.id, 2),
+    // [批二 C10] 对照真单元换保留成员：邻端存活边（p-keep 域）改名占 past 顶——篇删不触及、行与单元存活可撤
+    const keepUnit: TopicHistoryUnit = {
+      unitId: 'label-keep', domain: 'lineage', scopeId: ['f-a'], command: 'edge-label',
+      forward: edgeLabelPayload('f-a', keepEdge, '存活改名'),
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 9, unit: moveUnit })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 9, unit: keepUnit })).status).toBe('committed')
     // W2 真建批注→真撤到 future
     const createId = await createViaHistory(h, 1, 'p-a')
     expect((await undoTop(h, 2, createId)).status).toBe('committed')
@@ -58,20 +60,22 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
     expect(count(h, 'figure_jobs')).toBe(0)
     expect(count(h, 'lineage_nodes', ' WHERE id=?', nA.id)).toBe(0)
     expect(count(h, 'lineage_nodes', ' WHERE id=?', nK.id)).toBe(1)
-    expect(count(h, 'lineage_edges')).toBe(0)
+    expect(count(h, 'lineage_edges', ' WHERE from_node=?', nA.id)).toBe(0) // 篇删级联清本篇端点边
+    expect(count(h, 'lineage_edges', ' WHERE id=?', keepEdge.id)).toBe(1) // 存活域边行不在篇删足迹
     expect(count(h, 'papers_fts', ' WHERE papers_fts MATCH ?', '"文献p-a"')).toBe(0)
     expect(count(h, 'deletion_events', ' WHERE entity=? AND id=?', 'papers', 'p-a')).toBe(1)
     // 多标签：挂接随篇灭，标签定义行保留（篇删只摘挂）
     expect(count(h, 'paper_tags', ' WHERE paper_id=?', 'p-a')).toBe(0)
     expect(count(h, 'tags', ' WHERE id IN (?,?)', 't-a', 't-a2')).toBe(2)
-    // 命中 unitId 双核：future 侧恰为建批注单元；邻端位移不动
+    // 命中 unitId 双核：future 侧恰为建批注单元；邻端边单元不动
     expect(h.evictOutcomes).toHaveLength(1)
     expect(h.evictOutcomes[0]).toMatchObject({ status: 'evicted', removedPastUnitIds: [], removedFutureUnitIds: [createId], removedGrantIds: [] })
-    expect(h.coordinator.getSnapshot(h.generation).past.map((u) => u.unitId)).toEqual(['move-keep'])
+    expect(h.coordinator.getSnapshot(h.generation).past.map((u) => u.unitId)).toEqual(['label-keep'])
     // 拒绝表已登记：声明篇键的新单元终态拒绝（零 SQL）
     expect(await probe(h, 3, [singleKindKey('paper', 'p-a')])).toMatchObject({ status: 'rejected', reason: 'history-entity-missing' })
-    // 无关 B 域原序可执行：邻端位移仍可撤
-    expect((await undoTop(h, 4, 'move-keep')).status).toBe('committed')
+    // 无关 B 域原序可执行：邻端边改名仍可撤（行指纹在=真实逆写）
+    expect((await undoTop(h, 4, 'label-keep')).status).toBe('committed')
+    expect(h.repos.lineageHistory.getEdge(keepEdge.id)!.label).toBe('存活边')
     expect(h.evictOutcomes).toHaveLength(1)
     h.db.close()
   })

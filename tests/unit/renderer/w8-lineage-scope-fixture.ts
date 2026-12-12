@@ -82,6 +82,8 @@ export async function setupW8Scope(): Promise<void> {
   seedPaper(db, 'pa', FOLDER_A); seedPaper(db, 'pb', FOLDER_B); seedPaper(db, 'q')
   repos = createRepos(db)
   repos.lineage.upsertNode({ id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: FOLDER_A, x: 1, y: 2 })
+  // [W12-E1②] A 图第二帧内成员（forwardReroute 的 slot-reroute 种子——定位正例换保留成员手势）
+  repos.lineage.upsertNode({ id: 'n-a2', paperId: null, title: 'A2 图卡', year: 2026, month: 1, slot: 1, folderId: FOLDER_A, x: 5, y: 6 })
   repos.lineage.upsertNode({ id: 'n-b', paperId: 'pb', title: 'B 图卡', year: 2026, month: 1, slot: 0, folderId: FOLDER_B, x: 3, y: 4 })
   faulted = false; holdSubmit = false; releaseSubmit = null; snapshotHook = null; snapshotCalls = 0
   loseAfterCommitIds = []
@@ -163,6 +165,8 @@ export async function submitProbe(request: { requestId: number; originInstance: 
   return { status: data.status }
 }
 export const dbHandle = (): SqliteDb => db
+/** [批二 C19] 保留成员换形需按适配器备真实种子行——暴露仓储面（只读/种子用）。 */
+export const dbRepos = (): ReturnType<typeof createRepos> => repos
 export const snapshotDelta = (before: number): number => snapshotCalls - before
 export const submitDelta = (before: number): number => submitCalls.length - before
 export const patchNodeCalls = (): number => (api.lineage.patchNode as unknown as { mock: { calls: unknown[] } }).mock.calls.length
@@ -184,10 +188,31 @@ export function show(folderId: string): void {
   })
 }
 
-/** 正向隔离位移建栈（写链串行——save 等隔离位移 submit 落定后再返回）。 */
-export async function forwardMove(folderId: string, x: number, y: number): Promise<void> {
+/** [W12-E1②] 色行名种子与读面（正向建栈换保留成员 line-type-names——node-move 专链
+ *  已退役；恰六行契约=NAMES_SEED 长度单源）。 */
+export const NAMES_SEED = ['甲', '乙', '丙', '丁', '戊', '己']
+export const NAMES_DEFAULT = ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名']
+export const namesSeeded = (tag: string): string[] => NAMES_SEED.map((n) => `${n}${tag}`)
+export const dbNames = (folderId: string): string[] => repos.lineage.getLineTypeNames(folderId)
+
+/** 正向隔离建栈（保留成员 line-type-names；写链串行——save 等隔离 submit 落定后再返回）。
+ *  同夹二次建栈须换 tag（同值=noop 不产生单元）。 */
+export async function forwardNames(folderId: string, tag: string): Promise<void> {
   show(folderId)
-  useLineageStore.getState().moveNode(folderId === FOLDER_A ? 'n-a' : 'n-b', x, y)
+  useLineageStore.getState().saveLineTypeNames(namesSeeded(tag))
+  await useLineageStore.getState().save()
+}
+
+/** 正向隔离建栈（保留成员 slot-reroute——定位三形状之一；手势=生产拖放落位链
+ *  reorderMonthSlots，定位目标=实际被拖卡 n-a2；写链串行同上）。 */
+export async function forwardReroute(folderId: string): Promise<void> {
+  show(folderId)
+  if (folderId === FOLDER_A) {
+    // 冻结读会话投影（lane.freezeReroute 按帧成员形状核对）——投影须含全帧成员
+    useLineageStore.setState({ nodes: [structuredClone(dbNode('n-a')), structuredClone(dbNode('n-a2'))] })
+  }
+  const generation = lineageRegistry.entry(folderId)!.data.sessionGeneration
+  useLineageStore.getState().reorderMonthSlots({ folderId, generation, dragId: 'w12-reroute' }, ['n-a2', 'n-a'], 'n-a2')
   await useLineageStore.getState().save()
 }
 

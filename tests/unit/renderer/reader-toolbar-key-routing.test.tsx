@@ -25,6 +25,9 @@ import { ReaderToolbar } from '../../../src/renderer/features/reader/view/Reader
 import { useReaderShortcutHandlers } from '../../../src/renderer/features/reader/view/reader-shortcut-handlers'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { clearStack, pushUndo, settleUndo } from '../../../src/renderer/features/reader/state/annotation-undo'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const stubApi = makeApiStub({ reader: {}, notes: { get: vi.fn(), save: vi.fn() } })
 void stubApi

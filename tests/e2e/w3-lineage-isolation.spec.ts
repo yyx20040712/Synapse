@@ -1,6 +1,9 @@
 /**
- * W3 隔离验收：显式隔离构建 + 临时课题目录。真实阅读器批注后，经受控入口调用
- * 现有图 store.moveNode；断言真实图卡文本、SQLite 坐标、批注留存和课题栈。
+ * W3 隔离验收：显式隔离构建 + 临时课题目录。真实阅读器批注后，正向位移经真实
+ * 拖卡（编辑态拖卡入槽=slot-reroute，W9⑦ 同型 mouse 链），撤重经工具栏撤销/
+ * 重做钮（真实入口——[W12-E1① 批一] W3 专口 `__synapseW3TopicHistory` 消费者
+ * 迁离，专口退役前提=消费者清零）；断言真实图卡文本、SQLite 槽位、批注留存和
+ * 课题栈。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
@@ -20,14 +23,9 @@ import { launchSynapse } from '../utils/e2e-launch'
 
 const PAPER_ID = 'w3-isolation-paper'
 const NODE_TITLE = 'W3 隔离图卡'
-
-interface IsolationTestWindow {
-  __synapseW3TopicHistory?: {
-    moveNode(nodeId: string, x: number, y: number): void
-    undo(): Promise<boolean>
-    redo(): Promise<boolean>
-  }
-}
+// [W12-E1① 批一] 拖卡落点第二卡（真实拖卡=slot-reroute 需同组落点卡——W9⑦ 同型）
+const PAPER_B_ID = 'w3-isolation-paper-b'
+const NODE_B_TITLE = 'W3 隔离落点卡'
 
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
@@ -44,12 +42,14 @@ async function launchIsolation(userData: string): Promise<ElectronApplication> {
   })
 }
 
-async function graphRows(userData: string, title: string = NODE_TITLE): Promise<Array<{ id: string; title: string; x: number | null; y: number | null }>> {
+// [W12-E1① 批一] 位移断言换面：node-move 的 x/y 随成员退役消失，改锁 slot 列
+// （等强换面——SQLite 行写入、行数、两侧顺序保留；坐标语义退役已申报）
+async function graphRows(userData: string, title: string = NODE_TITLE): Promise<Array<{ id: string; title: string; slot: number | null }>> {
   return await liveDbScript(
     userData, 'all',
-    'SELECT id, title, x, y FROM lineage_nodes WHERE title = ?',
+    'SELECT id, title, slot FROM lineage_nodes WHERE title = ?',
     [title]
-  ) as Array<{ id: string; title: string; x: number | null; y: number | null }>
+  ) as Array<{ id: string; title: string; slot: number | null }>
 }
 
 async function edgeRows(userData: string): Promise<Array<{ id: string; from_node: string; to_node: string; label: string; via: string | null }>> {
@@ -92,8 +92,14 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
   mkdirSync(dirname(abs), { recursive: true })
   writeFileSync(abs, bytes)
   await seedPaperRow(userData, fileRef, sha, NODE_TITLE, PAPER_ID)
+  await seedPaperPdf(userData, PAPER_B_ID, NODE_B_TITLE, `${PDF_KNOWN_TEXT} W3B`)
+  // slot 显式 0 基（W9⑦ 同因：seed-lineage 缺省补号=组内 max+1 的 1 基，与
+  // slot-reroute 重排写的 0 基序错位——隐式种子会令槽位断言错值）
   await seedLineageGraph(userData, {
-    nodes: [{ paperId: PAPER_ID, title: NODE_TITLE, year: 2026 }]
+    nodes: [
+      { paperId: PAPER_ID, title: NODE_TITLE, year: 2026, slot: 0 },
+      { paperId: PAPER_B_ID, title: NODE_B_TITLE, year: 2026, slot: 1 }
+    ]
   })
 
   const app = await launchIsolation(userData)
@@ -115,38 +121,48 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     await expect(card).toContainText(NODE_TITLE)
     const nodeId = await card.getAttribute('data-node-id')
     expect(nodeId).toBeTruthy()
-    await win.evaluate(async (id) => {
-      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
-      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
-      commands.moveNode(id, 25, 35)
-    }, nodeId!)
-    await expect.poll(async () => (await graphRows(userData))[0]).toMatchObject({ id: nodeId, x: 25, y: 35 })
+    // [W12-E1① 批一] 正向位移迁真实拖卡：编辑态拖目标卡至落点卡右半（W9⑦ :430-436
+    // 同型 mouse 链）→恰一 slot-reroute（图帧无边——无伴随单元，版本算术不变）。
+    // 拖卡为编辑态专属（browse pointerdown 即拒），先真实入编辑态。
+    await win.getByTestId('lineage-mode-edit').click()
+    const boxOf = async (title: string): Promise<{ x: number; y: number; width: number; height: number }> => {
+      const c = win.locator('.tl-card[data-node-id]').filter({ hasText: title })
+      await c.scrollIntoViewIfNeeded()
+      const b = await c.boundingBox()
+      if (b === null) throw new Error(`卡不可见：${title}`)
+      return b
+    }
+    const aBox = await boxOf(NODE_TITLE)
+    const bBox = await boxOf(NODE_B_TITLE)
+    await win.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2)
+    await win.mouse.down()
+    await win.mouse.move(bBox.x + bBox.width * 0.75, bBox.y + bBox.height / 2, { steps: 8 })
+    await expect(win.locator('.drag-slot:not(.cand)')).toHaveText('置 入', { timeout: 5_000 })
+    await win.mouse.up()
+    // 拖甲（slot0）至乙右半=插乙后→新序 [乙,甲]：甲 0→1、乙 1→0（slot-reroute
+    // 0 基重排写；两侧同翻=两侧顺序强度）
+    await expect.poll(async () => (await graphRows(userData))[0], { timeout: 10_000 }).toMatchObject({ id: nodeId, slot: 1 })
+    await expect.poll(async () => (await graphRows(userData, NODE_B_TITLE))[0], { timeout: 10_000 }).toMatchObject({ slot: 0 })
     expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
     expect(await annotationCount(userData)).toBe(1)
     // [W11 片 U] 隔离档 lineage 撤销/重做钮与 W8 键面同头：钮态=课题级方向可执
-    // 行态——本图顶在场（node-move，可见图同图）撤销有顶可点、重做无顶禁。旧负
+    // 行态——本图顶在场（slot-reroute，可见图同图）撤销有顶可点、重做无顶禁。旧负
     // 锚「B8 本地栈未入项/不启第二头」等价保有：隔离位移零 recorder 入栈（B8 栈
     // 深恒 0 锁在单元件 w11-u-lineage-toolbar-topic-history）；下方 W3 驱动逆向
     // 仍走唯一课题头（版本恰进 1）。
     await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
     await expect(win.getByTitle('重做')).toBeDisabled()
 
-    const undone = await win.evaluate(async () => {
-      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
-      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
-      return commands.undo()
-    })
-    expect(undone).toBe(true)
-    await expect.poll(async () => (await graphRows(userData))[0]).toMatchObject({ x: null, y: null })
+    // [W12-E1① 批一] 逆向迁工具栏撤销钮（真实入口——点击走 runGlobalHistory
+    // 同一入场槽；可用性断言承接原端口 undo()==true 返回值强度）
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTitle('撤销').click()
+    await expect.poll(async () => (await graphRows(userData))[0], { timeout: 10_000 }).toMatchObject({ id: nodeId, slot: 0 })
     expect(await annotationCount(userData)).toBe(1)
 
-    const redone = await win.evaluate(async () => {
-      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
-      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
-      return commands.redo()
-    })
-    expect(redone).toBe(true)
-    await expect.poll(async () => (await graphRows(userData))[0]).toMatchObject({ id: nodeId, x: 25, y: 35 })
+    await expect(win.getByTitle('重做')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTitle('重做').click()
+    await expect.poll(async () => (await graphRows(userData))[0], { timeout: 10_000 }).toMatchObject({ id: nodeId, slot: 1 })
     await expect(card).toContainText(NODE_TITLE)
     expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 0 })
     expect(await annotationCount(userData)).toBe(1)
@@ -155,7 +171,7 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     // 文本+SQLite；B8 本地栈零入项由版本恰进与单元件共同承载）。
     await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
     await win.getByTitle('撤销').click()
-    await expect.poll(async () => (await graphRows(userData))[0]).toMatchObject({ id: nodeId, x: null, y: null })
+    await expect.poll(async () => (await graphRows(userData))[0], { timeout: 10_000 }).toMatchObject({ id: nodeId, slot: 0 })
     expect(await annotationCount(userData)).toBe(1)
     expect(await topicStack(win)).toEqual({ version: 5, past: 1, future: 1 })
   } finally {
@@ -231,27 +247,20 @@ test('W9④ 隔离真实边编辑删除与双击加点（菜单实字＋SQLite �
     await expect.poll(async () => (await edgeRows(userData))[0]?.via).not.toBeNull()
     await win.keyboard.press('Escape') // 收编辑态/弹层（双击首拍开的线型选择器）——后续右键直达命中层
     expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
-    // 菜单删除→行消失；seam 撤销→原行恢复（改名保留）；重做再删
+    // 菜单删除→行消失；工具栏撤销→原行恢复（改名保留）；重做再删
+    // （[W12-E1① 批一] 撤重入口迁工具栏真实钮——原专口 undo()/redo() 消费者迁离）
     // 双击点已落新路点（中点）——右键点位避开顶点柄（菜单须为线态才有「删除连线」）
     const delPoint = await edgePointAt(12)
     await win.mouse.click(delPoint.x, delPoint.y, { button: 'right' })
     await win.getByRole('menuitem', { name: '删除连线' }).click()
     await expect.poll(async () => (await edgeRows(userData)).length).toBe(0)
     expect(await topicStack(win)).toEqual({ version: 3, past: 3, future: 0 })
-    const undone = await win.evaluate(async () => {
-      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
-      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
-      return commands.undo()
-    })
-    expect(undone).toBe(true)
+    await expect(win.getByTitle('撤销')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTitle('撤销').click()
     await expect.poll(async () => (await edgeRows(userData))[0]?.label).toBe('改名边名')
     expect(await topicStack(win)).toEqual({ version: 4, past: 2, future: 1 })
-    const redone = await win.evaluate(async () => {
-      const commands = (window as IsolationTestWindow).__synapseW3TopicHistory
-      if (commands === undefined) throw new Error('W3 图隔离入口缺失')
-      return commands.redo()
-    })
-    expect(redone).toBe(true)
+    await expect(win.getByTitle('重做')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTitle('重做').click()
     await expect.poll(async () => (await edgeRows(userData)).length).toBe(0)
     expect(await topicStack(win)).toEqual({ version: 5, past: 3, future: 0 })
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A })).toContainText(NODE_A)

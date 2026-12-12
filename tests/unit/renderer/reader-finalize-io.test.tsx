@@ -55,6 +55,9 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
 

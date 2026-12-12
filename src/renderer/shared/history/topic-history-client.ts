@@ -34,14 +34,11 @@ import { verifyEchoRow } from './topic-echo-row-verify'
 export {
   prepareTopicAnnotationCreate,
   prepareTopicHistoryReverseFromTop,
-  prepareTopicNodeMove,
   prepareTopicHistoryUnitReverse
 } from './topic-reader-request'
 export type {
   PreparedTopicAnnotationCreate,
   PreparedTopicHistoryReverse,
-  FrozenTopicNodeMove,
-  PreparedTopicNodeMove,
   PreparedTopicHistoryUnitReverse,
   PreparedTopicHistoryUnitResult
 } from './topic-reader-request'
@@ -55,7 +52,6 @@ export type { TopicHistoryReverseDetailedResult, TopicHistoryReverseApply } from
 import type {
   PreparedTopicAnnotationCreate,
   PreparedTopicHistoryReverse,
-  FrozenTopicNodeMove,
   PreparedTopicHistoryUnitReverse
 } from './topic-reader-request'
 
@@ -359,46 +355,6 @@ export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicH
   // 精确返回形态逐位保留（done:false 折叠与 apply 三型不变）。
   const outcome = await submitPreparedTopicHistoryReverseDetailed(prepared)
   return outcome.done ? { done: true, apply: outcome.apply } : outcome
-}
-
-export async function submitPreparedTopicNodeMove(
-  prepared: FrozenTopicNodeMove
-): Promise<TopicHistoryUnitOutcome> {
-  const session = prepared.session
-  const request = prepared.request ?? {
-    generation: session.generation,
-    request: {
-      requestId: allocateTopicHistoryRequestId(session),
-      // W7c/R3-补编：来源实例身份随正向信封（strict 必填——main 结算面据此登
-      // 记单元 sourceInstance，恢复替换边界按它等值匹配清除）
-      originInstance: prepared.originInstance,
-      unit: {
-        unitId: crypto.randomUUID(),
-        domain: 'lineage',
-        command: 'node-move',
-        scopeId: [prepared.change.folderId],
-        forward: structuredClone(prepared.change),
-        inverse: {
-          undo: structuredClone(prepared.change),
-          redo: structuredClone(prepared.change)
-        }
-      } satisfies TopicHistoryUnit
-    }
-  }
-  prepared.request = request
-  const response = await unwrap(api().submit(request))
-  await observeAndRefresh(session, response).catch(() => undefined)
-  if (response.currentGeneration !== session.generation) return { done: false, reason: 'stale' }
-  const confirmationOk = await acknowledgeReady(session).catch(() => false)
-  void confirmationOk
-  if (response.status === 'committed' || response.status === 'no_change') return { done: true, response }
-  return {
-    done: false,
-    reason: response.status === 'stale' || response.status === 'cancelled'
-      ? 'stale'
-      : response.status === 'rejected' ? 'rejected' : 'failed',
-    ...(response.reason === undefined ? {} : { detail: response.reason })
-  }
 }
 
 export async function submitPreparedTopicHistoryUnitReverse(

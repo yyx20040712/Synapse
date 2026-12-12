@@ -70,6 +70,9 @@ import {
 import { undoTabOperations as annotationUndo } from '../../../src/renderer/features/reader/state/reader-history-commands'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import type { FloatingNote } from '../../../src/shared/models/lineage'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 async function drain(turns = 8): Promise<void> {
   for (let i = 0; i < turns; i++) await Promise.resolve()

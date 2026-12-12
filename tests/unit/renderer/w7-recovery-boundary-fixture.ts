@@ -18,6 +18,7 @@ import {
 import { topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -32,15 +33,21 @@ import {
 import {
   ensureTopicHistorySession,
   prepareTopicAnnotationCreate,
+  prepareTopicHistoryUnitReverse,
   submitPreparedTopicAnnotationCreate,
   resetTopicHistoryClientForTests
 } from '../../../src/renderer/shared/history/topic-history-client'
+import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { resetTopicScopeBoundaryForTests } from '../../../src/renderer/shared/history/topic-scope-boundary'
 import { defaultLineTypeNames, type LineageNode } from '@shared/models/lineage'
 import type { LineageRecoveryPayload } from '@shared/recovery/schemas'
 
 const WS = 'default'
 const MAIN = '__main__'
+/** [W12-E1②] 建栈手势种子（恰六行契约——line-type-names 整组成员）。 */
+const NAMES_OTHER = ['乙1', '乙2', '乙3', '乙4', '乙5', '乙6']
+const NAMES_MAIN = ['甲1', '甲2', '甲3', '甲4', '甲5', '甲6']
+export const NAMES_MAIN_SECOND = ['甲二1', '甲二2', '甲二3', '甲二4', '甲二5', '甲二6']
 const OTHER = 'f-other'
 
 export function graphNode(id: string, folderId: string = MAIN, patch: Partial<LineageNode> = {}): LineageNode {
@@ -157,20 +164,30 @@ export async function setupRecoveryBoundaryHarness(askImpl: (kind: string) => bo
     undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, needsReload: false, saveStatus: 'clean', lastWriteError: null
   })
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
-  // 旁图真实 W1 单元（对照面——域限定保留）
+  // 旁图真实 W1 单元（对照面——域限定保留）；[W12-E1②] 建栈手势换保留成员
+  // line-type-names（node-move 专链退役——域限定对照面不变）
   lineageRegistry.ensure(OTHER)
   lineageRegistry.update(OTHER, { nodes: [graphNode('B1', OTHER)], status: 'ready' })
-  lineageRegistry.lane(OTHER).commands.moveNode('B1', 5, 5)
+  lineageRegistry.lane(OTHER).commands.saveLineTypeNames(NAMES_OTHER)
   await lineageRegistry.lane(OTHER).save()
   // W2 reader 单元（同夹域限定保留面——真实 reader 适配器实写）
   const readerPrepared = await prepareTopicAnnotationCreate({ workspaceId: WS, paperId: 'p-reader', originInstance: 'tab-recovery-probe', annotation: annInput })
   if (!readerPrepared.done) throw new Error('reader prepare failed')
   const readerOutcome = await submitPreparedTopicAnnotationCreate(readerPrepared.prepared)
   if (!readerOutcome.done) throw new Error('reader create failed')
-  // 目标图（主图）真实 W1 双侧：位移 past＋撤顶 future（origin=图会话身份）
-  useLineageStore.getState().moveNode('A1', 10, 10)
+  // 目标图（主图）真实 W1 双侧：行名 past＋撤顶 future（origin=图会话身份）
+  useLineageStore.getState().saveLineTypeNames(NAMES_MAIN)
   await useLineageStore.getState().save()
-  expect(await useLineageStore.getState().isolationHistory('undo')).toBe(true)
+  // [批二 T7] 逆向真实入口同径：未决核账门（新建置无未决=null）→读顶→prepare→FromTop
+  expect(await lineageGlobalHistoryPort.reconcileUnresolved('undo')).toBeNull()
+  // identity=lane 所查 registry entry 的现时三键（store 投影的 sessionGeneration
+  // 可能滞留模块初始化期值——FromTop 同代门以会话真相为准，防夹具假红）
+  const identity = ((d) => ({ folderId: d.folderId, sessionGeneration: d.sessionGeneration, invalidationEpoch: d.invalidationEpoch }))(lineageRegistry.entry(MAIN)!.data)
+  const reverseTop = await readTopicReverseTop('undo')
+  if (!reverseTop.done) throw new Error(`读顶失败：${reverseTop.reason}`)
+  const reversePrepared = await prepareTopicHistoryUnitReverse({ workspaceId: WS, domain: 'lineage', scopeId: identity.folderId, direction: 'undo', originInstance: String(identity.sessionGeneration), top: reverseTop.top })
+  if (!reversePrepared.done) throw new Error(`逆向准备失败：${reversePrepared.reason}`)
+  expect(await useLineageStore.getState().isolationHistoryFromTop(reversePrepared.prepared, identity)).toBe(true)
 
   const saveCalls: LineageRecoveryPayload[] = []
   let savePending = false

@@ -8,7 +8,6 @@
  * Reverse 指名入口与键盘变体 prepareTopicHistoryReverseFromTop 共用；变体只
  * 消费上游已冻结的顶描述符，不重读顶。
  */
-import type { LineageNodeMove } from '../../../shared/history/lineage-topic-contract'
 import type { AnnotationInput } from '../../../shared/models/annotation'
 import type { TopicHistoryIpcUnit } from '../../../shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../shared/history/topic-contract'
@@ -122,26 +121,6 @@ export async function prepareTopicHistoryReverseFromTop(input: {
   })
 }
 
-/** W3 与 reader 共用请求序号、投影及连续确认；请求号留给图链内实际提交。 */
-export interface FrozenTopicNodeMove {
-  change: LineageNodeMove
-  /** W7c/R3-补编：来源图会话身份（strict 必填——随冻结对象复用，同号同载荷）。 */
-  originInstance: string
-  session: TopicHistoryClientState
-  request?: { generation: string; request: TopicHistoryRequest }
-}
-
-export type PreparedTopicNodeMove =
-  | { done: true; prepared: FrozenTopicNodeMove }
-  | { done: false; reason: 'stale'; detail?: string }
-
-export async function prepareTopicNodeMove(change: LineageNodeMove, originInstance: string): Promise<PreparedTopicNodeMove> {
-  const frozen = structuredClone(change)
-  const session = await ensureTopicHistorySession()
-  if (session.workspaceId !== frozen.workspaceId) return { done: false, reason: 'stale' }
-  return { done: true, prepared: { change: frozen, originInstance, session } }
-}
-
 export interface PreparedTopicHistoryUnitReverse {
   session: TopicHistoryClientState
   direction: 'undo' | 'redo'
@@ -171,9 +150,10 @@ export async function prepareTopicHistoryUnitReverse(input: {
   /**
    * W8/S2：已冻结顶描述符（readTopicReverseTop 单读结果，见 topic-reverse-top）。
    * 有它不 restack、不另读一次顶——上层选择与 prepare 间栈推进时仍以冻结旧
-   * id/版本提交，冲突由 main 的 history-top-conflict 拒绝；W3 无参数仍自行 sync
-   * （原路径行为逐位不变）。domain+单项 scope+scopeId===调用方传入 scopeId 是
-   * 唯一所属图判断：错图立即 empty，不占请求号、不查较深层。
+   * id/版本提交，冲突由 main 的 history-top-conflict 拒绝；W12-E1② 起 lane 级
+   * 逆向统一走冻结顶（无参自行 sync 分支仅 builder 层锁测承载）。domain+单项
+   * scope+scopeId===调用方传入 scopeId 是唯一所属图判断：错图立即 empty，不占
+   * 请求号、不查较深层。
    */
   top?: FrozenReverseTop
 }): Promise<PreparedTopicHistoryUnitResult> {

@@ -14,6 +14,7 @@ import {
   topicHistoryRequestSchema,
   topicHistoryResponseSchema
 } from '../../../src/shared/history/topic-isolation-surface'
+import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
 import type {
   TopicHistoryEvent,
@@ -394,28 +395,27 @@ describe('W4 局部文本和解结算', () => {
     expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
   })
 
-  it('两域联验（简报 #6）：批注 A→B、节点 X、B→C 同序；局部撤回 A 一次逆写、X 顺序保持、可执行顶=X、同值失焦零写；中插 X 的全局撤销依次 C→B、X、B→A', async () => {
+  it('两域联验（简报 #6）：批注 A→B、边 X、B→C 同序；局部撤回 A 一次逆写、X 顺序保持、可执行顶=X、同值失焦零写；中插 X 的全局撤销依次 C→B、X、B→A', async () => {
     repos.lineage.upsertNode({ id: 'node-x', paperId, title: '图卡X', year: 2026, month: 1, slot: 0, x: null, y: null })
+    repos.lineage.upsertNode({ id: 'node-x2', paperId: null, title: '图卡X2', year: 2026, month: 1, slot: 1, x: null, y: null })
     const row = insertAnnotation('A')
     const { unit: unitAB } = await saveComment(row, 'B')
+    // [批二 C3] 载荷样本换保留成员 edge-label（真协调器件——实边行冻结形状）
+    const edgeExpected = lineageEdgeStateOf(repos.lineage.upsertEdge({ id: 'edge-x', fromNode: 'node-x', toNode: 'node-x2', label: '原名' }))
     const moveX = {
       requestId: nextRequestId++,
-      // W7c/R3-补编：lineage 正向信封 originInstance strict 必填（夹具补字段）
-      originInstance: 'graph-reconcile',
+      originInstance: 'graph-reconcile', // W7c/R3-补编：lineage 正向信封 strict 必填
       unit: {
-        unitId: 'node-x-move',
-        domain: 'lineage' as const,
-        scopeId: ['__main__'],
-        command: 'node-move',
-        forward: { kind: 'node-move', workspaceId: workspace, folderId: '__main__', nodeId: 'node-x', before: { x: null, y: null }, after: { x: 10, y: 20 } },
-        inverse: { undo: { kind: 'node-move', workspaceId: workspace, folderId: '__main__', nodeId: 'node-x', before: { x: 10, y: 20 }, after: { x: null, y: null } }, redo: { kind: 'node-move', workspaceId: workspace, folderId: '__main__', nodeId: 'node-x', before: { x: null, y: null }, after: { x: 10, y: 20 } } }
+        unitId: 'edge-x-label', domain: 'lineage' as const, scopeId: ['__main__'], command: 'edge-label',
+        forward: { kind: 'edge-label', workspaceId: workspace, folderId: '__main__', edgeId: 'edge-x', expected: edgeExpected, label: '改X名' },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
       }
     }
     const moved = await submitParsed(moveX)
     expect(moved.status).toBe('committed')
-    expect(repos.lineage.listGraph().nodes.find((n) => n.id === 'node-x')).toMatchObject({ x: 10, y: 20 })
+    expect(repos.lineageHistory.getEdge('edge-x')!.label).toBe('改X名')
     const { unit: unitBC } = await saveComment(row, 'C')
-    expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([unitAB.unitId, 'node-x-move', unitBC.unitId])
+    expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([unitAB.unitId, 'edge-x-label', unitBC.unitId])
     // 局部撤回 C→B：恰一次 SQLite 逆写，和解移除 C 项
     repos.annotations.update({ ...row, comment: 'B', updatedAt: new Date().toISOString() })
     const removed = await submitParsed(reconcileRequest({
@@ -426,7 +426,7 @@ describe('W4 局部文本和解结算', () => {
       expectedHistoryVersion: 3
     }))
     expect(removed.status).toBe('committed')
-    expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([unitAB.unitId, 'node-x-move'])
+    expect(coordinator.getSnapshot(generation).past.map((item) => item.unitId)).toEqual([unitAB.unitId, 'edge-x-label'])
     // 可执行顶=X；同值失焦零写（comment 已等于当前端态 → no_change）
     const sameValueBlur = await submitParsed(reconcileRequest({
       annotationId: row.id,
@@ -437,10 +437,10 @@ describe('W4 局部文本和解结算', () => {
     }))
     expect(sameValueBlur.status).toBe('no_change')
     expect(coordinator.getSnapshot(generation).version).toBe(4)
-    // 全局撤销按真实顶连续推进：先 X（图回原位），再 B→A
-    const undoX = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'node-x-move', expectedHistoryVersion: 4 , originInstance: 'tab-w4' })
+    // 全局撤销按真实顶连续推进：先 X（边回原名），再 B→A
+    const undoX = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'edge-x-label', expectedHistoryVersion: 4 , originInstance: 'tab-w4' })
     expect(undoX.status).toBe('committed')
-    expect(repos.lineage.listGraph().nodes.find((n) => n.id === 'node-x')).toMatchObject({ x: null, y: null })
+    expect(repos.lineageHistory.getEdge('edge-x')!.label).toBe('原名')
     const undoText = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitAB.unitId, expectedHistoryVersion: 5 , originInstance: 'tab-w4' })
     expect(undoText.status).toBe('committed')
     expect(rowOfComment(row.id)).toBe('A')
@@ -452,7 +452,7 @@ describe('W4 局部文本和解结算', () => {
     const undoC = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: unitBC2.unitId, expectedHistoryVersion: 9 , originInstance: 'tab-w4' })
     expect(undoC.status).toBe('committed')
     expect(rowOfComment(row2.id)).toBe('B')
-    const undoX2 = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'node-x-move', expectedHistoryVersion: 10 , originInstance: 'tab-w4' })
+    const undoX2 = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: 'edge-x-label', expectedHistoryVersion: 10 , originInstance: 'tab-w4' })
     expect(undoX2.status).toBe('committed')
     const undoA = await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: row2CommentUnitId(row2.id), expectedHistoryVersion: 11 , originInstance: 'tab-w4' })
     expect(undoA.status).toBe('committed')

@@ -39,6 +39,8 @@ import { SelectionLayer } from '../../../src/renderer/features/reader/interact/S
 import { clearAffinityShortcut } from '../../../src/renderer/features/reader/interact/selection-evaluate'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import { createReaderStoreInitialState, useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
@@ -482,7 +484,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     expect(parseFloat(firstRect()!.style.top), '终局 echo settle 路零重评估（两路均吸收实证）').toBeCloseTo((20 / 120) * 100, 2)
     expect(toolbar()).not.toBeNull()
   })
-
   it('W1b settle 路同步残余（微回炉 W-1）：S5 窗内程序化改选 B 被 visual 吞（签名不更新）→settle full(false) 完成 B 权威帧→窗外同签名 B echo 零重画', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()
@@ -516,7 +517,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     expect(parseFloat(firstRect()!.style.top), 'settle 权威帧后同签名 echo 零重画（保持 zoom1）').toBeCloseTo((20 / 120) * 100, 2)
     expect(toolbar()).not.toBeNull()
   })
-
   it('W2 invalidate 后空选区事件正常清理（回炉轮1——null 双义修复锚）：mousedown invalidate→外部 removeAllRanges 的 selectionchange 须清 paint/pending（残留即红）', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()

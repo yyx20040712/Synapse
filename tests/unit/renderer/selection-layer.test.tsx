@@ -27,6 +27,9 @@ import {
 } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import type { Annotation } from '@shared/models/annotation'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })

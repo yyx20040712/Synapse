@@ -36,7 +36,8 @@ import { bandFromMetrics } from '../../../src/renderer/features/reader/anchors/a
 import { PAGE_LAYER_Z } from '../../../src/renderer/features/reader/state/page-layer-z'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
-
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
@@ -497,7 +498,6 @@ describe('F-A5 —— band 单源自绘（a 面）+水平夹取+层序常量（c
     })
     expect(paintLayer()!.style.zIndex).toBe(String(PAGE_LAYER_Z.selectionPaint))
   })
-
   it('c2 层序常量单源（防回归序）：text < canvas < 色块 < 自绘最上', () => {
     expect(PAGE_LAYER_Z.text).toBeLessThan(PAGE_LAYER_Z.canvas)
     expect(PAGE_LAYER_Z.canvas).toBeLessThan(PAGE_LAYER_Z.colorBlocks)

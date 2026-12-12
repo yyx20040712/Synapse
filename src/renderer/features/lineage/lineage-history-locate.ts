@@ -11,7 +11,6 @@
  * 轴（INV-34，ensure-node-visible 单源），不使用月框定位/drag-autoscroll/数据库
  * x/y/原生 scrollIntoView。
  */
-import { lineageNodeMoveSchema } from '@shared/history/lineage-topic-contract'
 import { slotRerouteResultSchema } from '@shared/history/lineage-slot-reroute-contract'
 import { removeNodeResultSchema } from '@shared/history/lineage-remove-node-contract'
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
@@ -64,8 +63,7 @@ export function captureVisibleGraphIdentity(): LineageGraphIdentity | undefined 
  *  在场判读承担），不存在不假选邻居。 */
 function targetOfSettledUnit(settledUnit: TopicHistoryUnit | undefined): { folderId: string; nodeId: string } | null {
   if (settledUnit === undefined) return null
-  const move = lineageNodeMoveSchema.safeParse(settledUnit.forward)
-  if (move.success) return { folderId: move.data.folderId, nodeId: move.data.nodeId }
+  // W12-E1②：node-move 定位分支已随 W3 专链退役——定位形状剩 slot-reroute/remove-node
   const reroute = slotRerouteResultSchema.safeParse(settledUnit.forward)
   if (reroute.success) return { folderId: reroute.data.folderId, nodeId: reroute.data.nodeId }
   const removed = removeNodeResultSchema.safeParse(settledUnit.forward)

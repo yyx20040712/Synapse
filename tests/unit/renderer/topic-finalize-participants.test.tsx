@@ -31,6 +31,9 @@ import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { settleFloatingNoteDraft } from '../../../src/renderer/features/lineage/lineage-closeout-port'
 import type { SessionLane } from '../../../src/renderer/features/lineage/lineage-session-lane'
 import type { SessionEntry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 beforeEach(() => {
   vi.clearAllMocks()

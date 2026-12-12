@@ -112,7 +112,7 @@ import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { useGlobalHistoryShortcuts } from '../../../src/renderer/app/topic-history/global-history-shortcuts'
 import { useReaderShortcuts } from '../../../src/renderer/features/reader/view/ReaderShortcuts'
 import { useLineageHistoryShortcuts } from '../../../src/renderer/features/lineage/use-lineage-history-shortcuts'
-import type { LineageNode } from '../../../src/shared/models/lineage'
+import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 
 export const FOLDER_A = 'folder-a'
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true // mountHooks act 语义（既有先例同款）
@@ -226,21 +226,30 @@ export function dropBridge(): void {
 
 const dbNode = (id: string): LineageNode =>
   repos.lineage.listGraph().nodes.find((n) => n.id === id)!
+const dbEdge = (id: string): LineageEdge => repos.lineageHistory.getEdge(id)!
 
-/** 激活 folder 并把该图当前库态植入为 ready 活动会话（w8-lineage-scope 同型）。 */
+/** 激活 folder 并把该图当前库态植入为 ready 活动会话（w8-lineage-scope 同型；
+ * 投影恒单卡 n-a 零边——见 seedSecondNode 头注的零扰动契约）。 */
 export function show(folderId: string): void {
   lineageRegistry.activate(folderId)
   useLineageStore.setState({
-    nodes: [structuredClone(dbNode('n-a'))], folderId, status: 'ready',
+    nodes: [structuredClone(dbNode('n-a'))], edges: [], folderId, status: 'ready',
     queue: [], undoStack: [], redoStack: [], saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null,
     flushing: false, inflight: null, unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false
   })
 }
 
-/** 正向隔离位移建图顶（写链串行——save 等隔离位移 submit 落定后再返回）。 */
-export async function forwardMove(folderId: string, x: number, y: number): Promise<void> {
+/** [批二 §3.3] 正向隔离边改名建图顶（保留成员手势——isolatedEdge 同链；写链串行
+ *  ——save 等隔离改名 submit 落定后再返回）。原 forwardMove（node-move 专口正向）随
+ *  W3 载荷退役删除。e-a 边行与第二卡惰性种入本入口：共享 setup/show 保持零边契约
+ * ——w11-g 的 B8 画边（n-a→n-b）依赖空 store pair 与 DB UNIQUE(from_node,to_node)
+ * 不撞种子行（批二首版把种入放 setup曾 使该件 3 例红，见 batch2 偏离申报）。 */
+export async function forwardEdgeLabel(folderId: string, label: string): Promise<void> {
+  seedSecondNode()
+  repos.lineage.upsertEdge({ id: 'e-a', fromNode: 'n-a', toNode: 'n-b', label: '边A' })
   show(folderId)
-  useLineageStore.getState().moveNode('n-a', x, y)
+  useLineageStore.setState({ edges: [structuredClone(dbEdge('e-a'))] })
+  useLineageStore.getState().editManualEdgeLabel('e-a', label)
   await useLineageStore.getState().save()
 }
 

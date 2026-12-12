@@ -5,7 +5,7 @@
  * 实际端态：nodes=有效 slot delta 成员服务器行、edges=已清 via 边服务器行）：
  * 回显**一次应用全部 touched**（服务器行整行替换、nodes 按 lineageOrder 重排
  * ——INV-75 store 数组序=渲染序单源），同图定位实际拖卡由 locate 件按载荷
- * nodeId 判读（非本族单元=null——node-move/边族等由各自判读件消费）。
+ * nodeId 判读（非本族单元=null——边族等由各自判读件消费）。
  * 门序与 node/edge 回显一致：本图同代准入 → 结构失效 epoch 未推进（旧回执跳过
  * 旧 UI 上下文，权威值随图和解重读）→ 定稿边界前且投影已推进的提交回执不回
  * 写。非本图/非本代/过期=零回显不反改业务。

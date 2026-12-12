@@ -192,8 +192,6 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** 撤销/重做（flush-then-unit；true=完整动作成功——#12 no-op/失败=false） */
   undo(): Promise<boolean>
   redo(): Promise<boolean>
-  /** W3 隔离构建受控课题历史入口；不接常规图历史按钮。 */
-  isolationHistory(direction: 'undo' | 'redo'): Promise<boolean>
   /** [W8/S2] 键盘形隔离逆向：prepared 与冻结图会话身份同批过错图前置门后入同一 entry 的图
    *  lane（实现按 identity.folderId 解析同一会话 entry——不得 await 后另找 activeEntry 代执行）。 */
   isolationHistoryFromTop(prepared: PreparedTopicHistoryUnitReverse, identity: LineageGraphIdentity): Promise<boolean>

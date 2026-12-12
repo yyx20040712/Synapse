@@ -53,6 +53,9 @@ import {
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import type { Annotation } from '../../../src/shared/models/annotation'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const noteResult = (paperId: string, contentMd: string) => ({
   ok: true as const,

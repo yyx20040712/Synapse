@@ -113,40 +113,43 @@ describe('G 生产适配器实写后的 entityDeps', () => {
     )
   })
 
-  it('W3 node-move 登记 graph+node；真实节点有 paperId 时加 paper', async () => {
+  it('W9⑦ slot-reroute 登记 graph+node＋条件 paper 键（paperId 非空成员才有——两节点其一非空其一 null）', async () => {
     const lineage = makeLineageDb()
     try {
       seedPaper(lineage.db, 'p-1')
-      const node = lineage.repos.lineage.upsertNode({ id: 'n-move', paperId: 'p-1', title: '可撤节点', year: 2026, month: 1, slot: 0, x: null, y: null })
-      const themeNode = lineage.repos.lineage.upsertNode({ id: 'n-theme', paperId: null, title: '主题节点', year: null, month: 1, slot: 0, x: null, y: null, folderId: node.folderId })
+      const node = lineage.repos.lineage.upsertNode({ id: 'n-paper', paperId: 'p-1', title: '有Paper卡', year: 2026, month: 1, slot: 0, x: null, y: null })
+      const themeNode = lineage.repos.lineage.upsertNode({ id: 'n-theme', paperId: null, title: '主题节点', year: 2026, month: 1, slot: 1, x: null, y: null, folderId: node.folderId })
       const scoped = createTopicHistoryCoordinator({
         processEpoch: 'deps-lineage',
         domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos: lineage.repos, currentWorkspaceId: () => workspace })]]),
         withTransaction: <T>(fn: () => T): T => lineage.repos.withTransaction(fn)
       })
       const gen = scoped.newSession(workspace).sessionGeneration
-      const move = (nodeId: string) => ({
-        kind: 'node-move' as const, workspaceId: workspace, folderId: node.folderId, nodeId,
-        before: { x: null, y: null }, after: { x: 10, y: 20 }
+      // deps 面=slotRerouteEntityKeys（lineage-topic-slot-reroute.ts）：graph＋涉及
+      // node＋条件 paper（paperId 非空才加）——expectedViaEdges 空=零 edge/pair 键
+      const intent = {
+        kind: 'slot-reroute' as const, workspaceId: workspace, folderId: node.folderId,
+        dragId: 'drag-deps-1', nodeId: node.id,
+        frame: { year: 2026, month: 1 },
+        expectedSlots: [ { nodeId: node.id, slot: 0 }, { nodeId: themeNode.id, slot: 1 } ],
+        order: [themeNode.id, node.id],
+        expectedViaEdges: []
+      }
+      const moved = await scoped.submit(gen, {
+        requestId: 1,
+        unit: {
+          unitId: 'u-slot-deps', domain: 'lineage', scopeId: [node.folderId], command: 'slot-reroute',
+          forward: intent, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+        }
       })
-      const submitMove = (requestId: number, unitId: string, nodeId: string) =>
-        scoped.submit(gen, {
-          requestId,
-          unit: {
-            unitId, domain: 'lineage', scopeId: [node.folderId], command: 'node-move',
-            forward: move(nodeId), inverse: { undo: move(nodeId), redo: move(nodeId) }
-          }
-        })
-      const moved = await submitMove(1, 'u-move', node.id)
       expect(moved.status).toBe('committed')
       expect(depTexts(moved.settledUnit)).toEqual(
-        [singleKindKey('graph', node.folderId), singleKindKey('node', node.id), singleKindKey('paper', 'p-1')].map(entityKeySetId).sort()
-      )
-      // 主题节点（paperId null）不加 paper 键
-      const themeMoved = await submitMove(2, 'u-theme-move', themeNode.id)
-      expect(themeMoved.status).toBe('committed')
-      expect(depTexts(themeMoved.settledUnit)).toEqual(
-        [singleKindKey('graph', node.folderId), singleKindKey('node', themeNode.id)].map(entityKeySetId).sort()
+        [
+          singleKindKey('graph', node.folderId),
+          singleKindKey('node', node.id),
+          singleKindKey('node', themeNode.id),
+          singleKindKey('paper', 'p-1')
+        ].map(entityKeySetId).sort()
       )
     } finally {
       lineage.db.close()

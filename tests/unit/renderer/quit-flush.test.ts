@@ -33,11 +33,15 @@ import {
   unregisterDraftFlush
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import {
+
   noteDraftPending,
   registerNoteDraftFlush,
   setNoteDraftPending,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
+
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 const mocks = vi.hoisted(() => ({
   notesGet: vi.fn(),

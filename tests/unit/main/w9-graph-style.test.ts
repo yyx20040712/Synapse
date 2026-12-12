@@ -188,12 +188,15 @@ describe('W9⑤ 颜色/行名合约（往返面）', () => {
     expect(metaOf(FOLDER)![0]).toBe('旁路写')
     // W7a 删夹足迹（graph+graph-meta 实键）：names 单元整项清除仍失效；meta 不复活；另一图无关单元不受累
     repos.lineage.upsertNode({ id: 'n-b2', paperId: null, title: '另图主题节点', year: 2026, month: 1, slot: 0, folderId: FOLDER_B, x: null, y: null })
-    const moveUnit: TopicHistoryUnit = {
-      unitId: 'u-move-other', domain: 'lineage', command: 'node-move', scopeId: [FOLDER_B],
-      forward: { kind: 'node-move', workspaceId: WS, folderId: FOLDER_B, nodeId: 'n-b2', before: { x: null, y: null }, after: { x: 7, y: 8 } },
-      inverse: { undo: { kind: 'node-move', workspaceId: WS, folderId: FOLDER_B, nodeId: 'n-b2', before: { x: null, y: null }, after: { x: 7, y: 8 } }, redo: { kind: 'node-move', workspaceId: WS, folderId: FOLDER_B, nodeId: 'n-b2', before: { x: null, y: null }, after: { x: 7, y: 8 } } }
+    // [批二 C8] 异图对照单元换保留成员 edge-label（FOLDER_B scope——对照语义不变）
+    repos.lineage.upsertNode({ id: 'n-b3', paperId: null, title: '另图第二节点', year: 2026, month: 1, slot: 1, folderId: FOLDER_B, x: null, y: null })
+    const otherEdge = repos.lineage.upsertEdge({ id: 'e-style-b', fromNode: 'n-b2', toNode: 'n-b3', label: '另图边' })
+    const labelUnit: TopicHistoryUnit = {
+      unitId: 'u-label-other', domain: 'lineage', command: 'edge-label', scopeId: [FOLDER_B],
+      forward: { kind: 'edge-label', workspaceId: WS, folderId: FOLDER_B, edgeId: 'e-style-b', expected: lineageEdgeStateOf(otherEdge), label: '另图改名' },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await submitParsed({ requestId: nextRequestId++, originInstance: String(generation), unit: moveUnit })).status).toBe('committed')
+    expect((await submitParsed({ requestId: nextRequestId++, originInstance: String(generation), unit: labelUnit })).status).toBe('committed')
     const namesUnitId = coordinator.getSnapshot(generation).past.at(-2)!.unitId
     const outcome = coordinator.evict(generation, {
       kind: 'delete-entities',
@@ -201,7 +204,7 @@ describe('W9⑤ 颜色/行名合约（往返面）', () => {
     })
     expect(outcome.status).toBe('evicted')
     expect(outcome.removedPastUnitIds).toContain(namesUnitId)
-    expect(outcome.removedPastUnitIds).not.toContain('u-move-other')
+    expect(outcome.removedPastUnitIds).not.toContain('u-label-other')
     expect((await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: namesUnitId, expectedHistoryVersion: version(), originInstance: String(generation) })).status).toBe('rejected')
     expect(metaOf(FOLDER)![0]).toBe('旁路写') // 拒恢复旧 meta——库行不被清除语义伪造复活
     expect(metaOf(FOLDER_B)![1]).toBe('乙夹独立名')

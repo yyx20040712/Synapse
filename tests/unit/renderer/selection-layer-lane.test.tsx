@@ -27,6 +27,9 @@ import { chooseCloseTabDecision, requestCloseTab } from '../../../src/renderer/f
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { clearStack, stackDepth } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { enqueueTabTask, laneDepth, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null

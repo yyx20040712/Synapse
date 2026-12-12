@@ -19,7 +19,7 @@
  *    同体——LineageEntityDelta floating-note kind 单源复用）──
  * - floating-note-create：精确恢复原 id/createdAt；floating-note-delete：严格
  *   期望删除；floating-note-update：全行 before/after。结算 forward 恒携带本
- *   方向实际端态（echo 判读单源——W3 node-move 同约定）。
+ *   方向实际端态（echo 判读单源——图域各执行体同约定）。
  */
 import { z } from 'zod'
 import { floatingNoteSchema, type FloatingNote } from '../models/lineage'

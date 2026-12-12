@@ -27,6 +27,8 @@ import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import type { AnnotationRect } from '../../../src/shared/models/annotation'
 import { clearAllTextHistory, TEXT_HISTORY_DEPTH_MAX } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { AnnotationEditor } from '../../../src/renderer/features/reader/view/AnnotationEditor'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 /** 完整形态最小标注（comment 可覆写——lastSaved 语义用例需非空初值） */
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
@@ -485,7 +487,6 @@ describe('F-A11 ② 撤销/重做值栈 —— AnnotationEditor', () => {
     expect(ta.value).toBe('我是奶龙')
   })
 })
-
 /** 容器/按钮上派发 pointerdown（jsdom 无 PointerEvent 构造器——MouseEvent 同名
  *  形态，split-pane.test ptrAct 先例；React 按事件类型名委托） */
 function ptrDown(target: Element): void {
@@ -518,7 +519,6 @@ describe('F-RDR-02 IME 守卫 + 点击重聚焦 —— AnnotationEditor', () => 
     expect(zEvt.defaultPrevented).toBe(false)
     expect(ta.value).toBe('a')
   })
-
   it('D6 点击弹层空白重聚焦输入框；点击按钮不抢焦', () => {
     renderEditor()
     const ta = textarea()

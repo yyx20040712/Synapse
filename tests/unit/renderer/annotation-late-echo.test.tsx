@@ -28,6 +28,9 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import type { Annotation } from '../../../src/shared/models/annotation'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const A = 'p-late-a'
 const B = 'p-late-b'

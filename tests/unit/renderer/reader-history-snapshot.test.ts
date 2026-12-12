@@ -238,10 +238,10 @@ afterEach(() => {
 })
 
 describe('reader 快照三时点', () => {
-  it('本版启动默认启用 reader 并保留显式 off 回滚', () => {
-    expect(DELIVERED_UNDO_ROLLOUT).toBe('reader')
-    expect(resolveStartupUndoRollout('').rollout).toBe('reader')
-    expect(resolveStartupUndoRollout('?undoRollout=off').rollout).toBe('off')
+  it('[W12 §2] 本版唯一交付档 lineage；query 注 off 按普通非法输入回退 lineage（无关闭开关）', () => {
+    expect(DELIVERED_UNDO_ROLLOUT).toBe('lineage')
+    expect(resolveStartupUndoRollout('').rollout).toBe('lineage')
+    expect(resolveStartupUndoRollout('?undoRollout=off').rollout).toBe('lineage')
   })
 
   it('预写后逆写派发前导入：superseded(false)，零逆写，权威重读', async () => {

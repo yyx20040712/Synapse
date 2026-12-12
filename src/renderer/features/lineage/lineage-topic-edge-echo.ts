@@ -1,7 +1,7 @@
 /**
  * W9④ 独立边编辑的类型化回显判读件（正向提交与 W8 双向逆向共用单源；结构门
  * 复用 lineage-topic-node-echo 的准入谓词——不复制 per-graph owner）。
- * 判读单源=结算单元 forward（main 恒携带本方向实际端态——W3 node-move 同约定）：
+ * 判读单源=结算单元 forward（main 恒携带本方向实际端态——图域各执行体同约定）：
  * - edge-create{edge}：边以该服务器行在场（精确恢复后=恢复时戳新 updatedAt）；
  * - edge-remove{edgeId}：该边缺席（删除后不选替代物）；
  * - edge-update{after}：边以 after 服务器行在场。
@@ -17,7 +17,7 @@ import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import type { LineageEdge } from '@shared/models/lineage'
 import { topicEchoAdmitted, type TopicNodeEchoDeps } from './lineage-topic-node-echo'
 
-/** 结算单元→边端态载荷（非本族单元=null——node-move 等由各自判读件消费）。 */
+/** 结算单元→边端态载荷（非本族单元=null——由各自判读件消费）。 */
 export function edgeEchoOf(unit: TopicHistoryUnit | undefined): LineageEdgeExecutable | null {
   if (unit === undefined) return null
   const parsed = lineageEdgeExecutableSchema.safeParse(unit.forward)

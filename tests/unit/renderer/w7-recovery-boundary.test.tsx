@@ -28,7 +28,8 @@ import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-
 import {
   setupRecoveryBoundaryHarness,
   teardownRecoveryBoundaryHarness,
-  type RecoveryBoundaryHarness
+  type RecoveryBoundaryHarness,
+  NAMES_MAIN_SECOND
 } from './w7-recovery-boundary-fixture'
 
 let h: RecoveryBoundaryHarness
@@ -135,7 +136,7 @@ describe('W7c 恢复替换边界（renderer 旅程）', () => {
     // 全流程不经此例：落定步会等待在途写（既有行为）——端口是本例被测面。
     const oldMainGen = lineageRegistry.entry('__main__')!.data.sessionGeneration
     h.holdRequestIds.add(5)
-    useLineageStore.getState().moveNode('A1', 12, 12)
+    useLineageStore.getState().saveLineTypeNames(NAMES_MAIN_SECOND)
     await new Promise((r) => setTimeout(r, 0))
     for (let i = 0; i < 40; i++) await Promise.resolve()
     expect(snapshot().version).toBe(5) // 提交已入账（回执挂起不阻塞 main 结算）

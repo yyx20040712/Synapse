@@ -34,6 +34,8 @@ import {
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import type { TabState } from '../../../src/renderer/features/reader/state/reader.store'
 import type { AnnotationRect } from '../../../src/shared/models/annotation'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 const mocks = vi.hoisted(() => ({
   notesGet: vi.fn(),
@@ -512,7 +514,6 @@ describe('F-VISFB-15 ①面1/面2 —— 切 tab fire-first / 关 ACTIVE tab awa
     await expect(closing).resolves.toBe(true)
   })
 })
-
 /** confirm/error 相 Dialog 直挂（不经 TabBar——决策注入面用例共用） */
 function mountDialogHostProbe(): void {
   const probeHost = document.createElement('div')
@@ -538,7 +539,6 @@ afterEach(() => {
     h.remove()
   }
 })
-
 /** tab 项节点（TabBar 装配用例消费） */
 function tabItems(): HTMLElement[] {
   return [...(host?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]

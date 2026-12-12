@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { counters, editableTargets, press } from './w8-key-routing-steps'
 import {
-  FOLDER_A, dropBridge, finalizeCount, forwardMove, isolationOn, leaveLineagePage,
+  FOLDER_A, dropBridge, finalizeCount, forwardEdgeLabel, isolationOn, leaveLineagePage,
   mountHooks, noteCommitCount, publishedReaderTop, readerActions,
   setupW8Keys, spyLineageHistory, teardownW8Keys
 } from './w8-key-routing-fixture'
@@ -62,7 +62,7 @@ it('(1) 挂载次序反转与切页卸载再挂：仍唯一课题路径', async 
 })
 
 it('(1) 隔离档图页：Ctrl+Z／Ctrl+Shift+Z 仅课题路径一次，B8 与草稿提交零触发', async () => {
-  await forwardMove(FOLDER_A, 10, 20)
+  await forwardEdgeLabel(FOLDER_A, '键面改名')
   const spies = spyLineageHistory()
   const unmount = mountHooks(['app', 'lineage'])
   try {
@@ -107,7 +107,7 @@ it('(4) 隔离档库页 reader 顶：一次顶读后经共享执行体跨页执�
 })
 
 it('(4) 隔离档库页图顶：无可见图零 submit、图与焦点不动', async () => {
-  await forwardMove(FOLDER_A, 10, 20)
+  await forwardEdgeLabel(FOLDER_A, '键面改名')
   leaveLineagePage()
   const nodesBefore = useLineageStore.getState().nodes
   const unmount = mountHooks(['app'])

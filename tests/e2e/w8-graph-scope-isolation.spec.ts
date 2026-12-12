@@ -1,12 +1,12 @@
 /**
- * W8 隔离联验二（场景 3/4——W5 定稿、W6 切换门、错图）：显式隔离构建＋临时课题
- * 目录（w8-history-fixture 单源；每例独立 mkdtemp=独立进程/临时库）。B→A 定稿
- * 切换链（W6b 拦→真实定稿→双侧空→放行→A 实字→旧记录不可逆→A 新项可撤→失败窗
- * 仍拦）；错图注入（高位探针号 900003 先例、正确 B scope/来源实例探针身份，A
- * 可见 B 顶一次判定：0 submit 0 切图 0 选择；拒绝原因=scope/top 而非
- * request-payload-conflict——注入响应必为 committed）。断言真实图名/卡题/坐标
- * 与双侧完整单元顺序。R10：每个 test 函数体首条可执行语句=启用守卫；无
- * suite 级钩子，一切 mkdtemp/launch 只在守卫后经夹具执行。
+ * W8 隔离联验二（场景 3/3b——W5 定稿、W6 切换门；W9⑥⑦⑧ 宿主业务例）：显式
+ * 隔离构建＋临时课题目录（w8-history-fixture 单源；每例独立 mkdtemp=独立进程/
+ * 临时库）。B→A 定稿切换链（W6b 拦→真实定稿→双侧空→放行→A 实字→旧记录不可
+ * 逆→A 新项可撤→失败窗仍拦）。[W12-E1① 批三] 错图注入两格迁独立件
+ * w8-wrong-graph-isolation.spec.ts（拆件申报：本件 498/500 行硬上限，错图前
+ * 置例外必增行）。断言真实图名/卡题与双侧完整单元顺序。R10：每个 test 函数
+ * 体首条可执行语句=启用守卫；无 suite 级钩子，一切 mkdtemp/launch 只在守卫
+ * 后经夹具执行。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
@@ -15,11 +15,9 @@ import { switchLineageGraph, liveDbScript, seedAnnotation } from './e2e-env'
 import { annotationIdOf, armAnnotationWriteRejection, assertRejectionsAttributed, disarmAnnotationWriteRejection,
   installFinalizeIoGate, sessionGenerationOf, waitAnnotationRejectionObserved } from './helpers/w11-t-finalize-io'
 import {
-  highlightOnce, moveNodeViaHook, nodeRows, scalarQuery, seedGraph, seedPaperPdf, setupStage, topicSnapshot,
-  submitForwardMoveProbe, submitUndoProbe
+  highlightOnce, scalarQuery, seedGraph, seedPaperPdf, setupStage, topicSnapshot
 } from './helpers/w8-history-fixture'
-// [W8 返工 r1 非阻断收口] 错图键的独立证据面：完整单元比对＋低号无登记终态（见该件头注）。
-import { fullSnapshot, lowNumberUnregistered } from './helpers/w8-topic-bridge-audit'
+import { dragCardOntoCard, ensureEditMode, exitToBrowse, renameEdgeViaMenu } from './helpers/w8-graph-gestures'
 import { runRemoveNodeJourney } from './w9-remove-node-journey'
 
 const PAPER_A = 'w8-scope-paper-a'
@@ -29,26 +27,40 @@ async function noteRows(userData: string, content: string): Promise<Array<{ id: 
 }
 
 const PAPER_B = 'w8-scope-paper-b'
+const PAPER_A2 = 'w8-scope-paper-a2'
+const PAPER_B2 = 'w8-scope-paper-b2'
 const TITLE_A = 'W8 甲卡'
+const TITLE_A2 = 'W8 甲二卡'
 const TITLE_B = 'W8 乙卡'
+const TITLE_B2 = 'W8 乙二卡'
 const FOLDER_A = 'w8-folder-a'
 const FOLDER_B = 'w8-folder-b'
 const GRAPH_A = 'W8 甲图'
 const GRAPH_B = 'W8 乙图'
 const W6B_BLOCKED = '请先定稿课题，再切换'
-const PROBE_UNIT = 'w8-probe-inj-b'
-const PROBE_ORIGIN = 'w8-scope-probe'
 
-/** 两夹各一节点（aInMain=甲卡落主图——错图例保持 A 可见零切图）。两篇 PDF 文本
- *  必须不同——papers.sha256 唯一约束（W6 seedTwoFolderPapers 同款规避）。 */
-async function seedTwoGraphs(u: Parameters<typeof seedPaperPdf>[0], aInMain: boolean): Promise<void> {
+/** 槽位读数（活库单源；[W12-E1① 批三] 拖卡迁移后 x/y 断言面换 slot 断言面）。 */
+async function slotOf(userData: string, title: string): Promise<number | null> {
+  const row = (await liveDbScript(userData, 'get', 'SELECT slot FROM lineage_nodes WHERE title = ?', [title])) as { slot: number | null } | null
+  return row === null ? null : row.slot
+}
+
+/** 两夹各两节点（A2/B2=[W12-E1① 批三] 真实拖卡的落点卡——slot-reroute 月组
+ *  重排需第二卡；slot 显式 0 基=断言确定性；场景4 错图两格已迁独立件，原
+ *  aInMain 参数随迁出删除）。各篇 PDF 文本必须不同——papers.sha256 唯一约束
+ *  （W6 seedTwoFolderPapers 同款规避）。 */
+async function seedTwoGraphs(u: Parameters<typeof seedPaperPdf>[0]): Promise<void> {
   await seedPaperPdf(u, PAPER_A, 'W8 甲文献', PDF_KNOWN_TEXT)
   await seedPaperPdf(u, PAPER_B, 'W8 乙文献', `${PDF_KNOWN_TEXT} B`)
+  await seedPaperPdf(u, PAPER_A2, 'W8 甲二文献', `${PDF_KNOWN_TEXT} A2`)
+  await seedPaperPdf(u, PAPER_B2, 'W8 乙二文献', `${PDF_KNOWN_TEXT} B2`)
   await seedGraph(u, {
     folders: [{ id: FOLDER_A, name: GRAPH_A }, { id: FOLDER_B, name: GRAPH_B }],
     nodes: [
-      { paperId: PAPER_A, title: TITLE_A, year: 2026, ...(aInMain ? {} : { folderId: FOLDER_A }) },
-      { paperId: PAPER_B, title: TITLE_B, year: 2026, folderId: FOLDER_B }
+      { paperId: PAPER_A, title: TITLE_A, year: 2026, slot: 0, folderId: FOLDER_A },
+      { paperId: PAPER_A2, title: TITLE_A2, year: 2026, slot: 1, folderId: FOLDER_A },
+      { paperId: PAPER_B, title: TITLE_B, year: 2026, slot: 0, folderId: FOLDER_B },
+      { paperId: PAPER_B2, title: TITLE_B2, year: 2026, slot: 1, folderId: FOLDER_B }
     ]
   })
 }
@@ -75,29 +87,38 @@ async function pickGraph(win: Page, name: string): Promise<void> {
 
 test('W8 场景3 B→A 定稿切换链：W6b 拦→定稿清双侧→放行→A 实字→A 新项可撤', async () => {
   guardHistoryCase()
-  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, false) })
+  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u) })
   try {
     await gotoLineage(win)
     await switchLineageGraph(win, FOLDER_B, GRAPH_B) // 空课题换图放行
-    const nodeB = await gotoGraphCard(win, TITLE_B)
-    await moveNodeViaHook(win, nodeB, 10, 10)
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
-    await moveNodeViaHook(win, nodeB, 20, 20)
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 20, y: 20 })
-    await win.keyboard.press('Control+z')
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
+    // [W12-E1① 批三] B 正向位移×2→两次真实拖卡（乙二卡=落点；0.75 右半插其后
+    // /0.25 左半插其前）→恰两条 slot-reroute；x/y 断言换槽位断言（等强换面）
+    await gotoGraphCard(win, TITLE_B)
+    await ensureEditMode(win)
+    await dragCardOntoCard(win, TITLE_B, TITLE_B2, 0.75) // 乙→乙二右半：[乙二,乙]
+    await expect.poll(async () => await slotOf(userData, TITLE_B), { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => await slotOf(userData, TITLE_B2), { timeout: 10_000 }).toBe(0)
+    await dragCardOntoCard(win, TITLE_B, TITLE_B2, 0.25) // 乙→乙二左半：回[乙,乙二]
+    await expect.poll(async () => await slotOf(userData, TITLE_B), { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => await slotOf(userData, TITLE_B2), { timeout: 10_000 }).toBe(1)
+    await exitToBrowse(win)
+    await win.keyboard.press('Control+z') // 撤第二次拖卡→回第一次拖卡后布局
+    await expect.poll(async () => await slotOf(userData, TITLE_B), { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => await slotOf(userData, TITLE_B2), { timeout: 10_000 }).toBe(0)
     const beforeBlock = await topicSnapshot(win)
     expect(beforeBlock.past).toHaveLength(1)
+    expect(beforeBlock.past[0]).toMatchObject({ command: 'slot-reroute', domain: 'lineage', scopeId: [FOLDER_B] })
     expect(beforeBlock.future).toHaveLength(1)
+    expect(beforeBlock.future[0]).toMatchObject({ command: 'slot-reroute' })
 
-    // 异图 picker 先被 W6b 拦：图名/卡题/B 坐标与双侧 id 顺序不变
+    // 异图 picker 先被 W6b 拦：图名/卡题/槽位与双侧 id 顺序不变
     await pickGraph(win, GRAPH_A)
     await expect(win.getByText(W6B_BLOCKED)).toBeVisible({ timeout: 5_000 })
     await expect(win.getByTestId('lineage-nav-graph')).toContainText(GRAPH_B)
     await expect(win.locator('[data-testid="lineage-nav-graph-menu"]')).toHaveCount(0)
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_B })).toBeVisible()
-    expect(await nodeRows(userData, TITLE_B)).toHaveLength(1)
-    expect((await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
+    expect(await slotOf(userData, TITLE_B)).toBe(1)
+    expect(await slotOf(userData, TITLE_B2)).toBe(0)
     expect(await topicSnapshot(win)).toMatchObject({ past: beforeBlock.past, future: beforeBlock.future })
 
     // 经真实定稿（图页 Ctrl+S=W5 命令）成功；切前断言双方为空
@@ -110,28 +131,32 @@ test('W8 场景3 B→A 定稿切换链：W6b 拦→定稿清双侧→放行→A 
     // 同一 picker 放行：在 A 看到 A 实字（W6 凭证捕获向量=封口时活动会话集——
     // 放行一次后再换图会因新图会话不在捕获集而被拦，故回乙图核对不在本链）
     await switchLineageGraph(win, FOLDER_A, GRAPH_A)
-    const nodeA = await gotoGraphCard(win, TITLE_A)
-    expect(await nodeRows(userData, TITLE_A)).toHaveLength(1)
-    // A 未新增前两方向键 0 有效写：双侧仍空、A 行不变；B 撤态保持且不入 A 栈
-    // （B 行=(10,10)+栈空=旧记录不可逆的证据面）
+    await gotoGraphCard(win, TITLE_A)
+    // A 未新增前两方向键 0 有效写：双侧仍空、A/B 组槽位不变；B 撤态保持且不入
+    // A 栈（B 组=(乙1,乙二0)+栈空=旧记录不可逆的证据面）
     await win.keyboard.press('Control+z')
     await win.keyboard.press('Control+y')
     const emptySides = await topicSnapshot(win)
     expect(emptySides.past).toEqual([])
     expect(emptySides.future).toEqual([])
-    expect((await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: null, y: null })
-    expect((await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
+    expect(await slotOf(userData, TITLE_A)).toBe(0)
+    expect(await slotOf(userData, TITLE_A2)).toBe(1)
+    expect(await slotOf(userData, TITLE_B)).toBe(1)
+    expect(await slotOf(userData, TITLE_B2)).toBe(0)
 
-    // 再造 A 本图新项仍可撤（B 记录不带入：栈内只有 A 的新单元）
-    await moveNodeViaHook(win, nodeA, 20, 30)
-    await expect.poll(async () => (await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: 20, y: 30 })
+    // 再造 A 本图新项仍可撤（B 记录不带入：栈内只有 A 的新单元）——真实拖卡
+    await ensureEditMode(win)
+    await dragCardOntoCard(win, TITLE_A, TITLE_A2, 0.75)
+    await expect.poll(async () => await slotOf(userData, TITLE_A), { timeout: 10_000 }).toBe(1)
+    await exitToBrowse(win)
     await win.keyboard.press('Control+z')
-    await expect.poll(async () => (await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: null, y: null })
+    await expect.poll(async () => await slotOf(userData, TITLE_A), { timeout: 10_000 }).toBe(0)
     const snapEnd = await topicSnapshot(win)
     expect(snapEnd.past).toEqual([])
     expect(snapEnd.future).toHaveLength(1)
-    expect(snapEnd.future[0]).toMatchObject({ command: 'node-move', domain: 'lineage', scopeId: [FOLDER_A] })
-    expect((await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
+    expect(snapEnd.future[0]).toMatchObject({ command: 'slot-reroute', domain: 'lineage', scopeId: [FOLDER_A] })
+    expect(await slotOf(userData, TITLE_B)).toBe(1)
+    expect(await slotOf(userData, TITLE_B2)).toBe(0)
   } finally {
     await app.close()
   }
@@ -143,7 +168,7 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
   // 不能在两移动及 future 就位后用成功新业务项造脏——会真清 redo）
   const SEED_COMMENT = 'W8 乙批注原值'
   const { app, win, userData } = await setupStage(async (u) => {
-    await seedTwoGraphs(u, false)
+    await seedTwoGraphs(u)
     await seedAnnotation(u, {
       id: 'w8-scope-b-seed', paperId: PAPER_B, page: 0, kind: 'highlight', color: 'yellow',
       quoteText: `${PDF_KNOWN_TEXT} B`, prefixText: '', suffixText: '', startOffset: 0,
@@ -153,11 +178,15 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
   try {
     await gotoLineage(win)
     await switchLineageGraph(win, FOLDER_B, GRAPH_B)
-    const nodeB = await gotoGraphCard(win, TITLE_B)
-    await moveNodeViaHook(win, nodeB, 10, 10)
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 10, y: 10 })
-    await moveNodeViaHook(win, nodeB, 20, 20)
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 20, y: 20 })
+    await gotoGraphCard(win, TITLE_B)
+    // [W12-E1① 批三] B 两次正向位移→两次真实拖卡（乙二卡落点）→两条 slot-reroute
+    await ensureEditMode(win)
+    await dragCardOntoCard(win, TITLE_B, TITLE_B2, 0.75)
+    await expect.poll(async () => await slotOf(userData, TITLE_B), { timeout: 10_000 }).toBe(1)
+    await dragCardOntoCard(win, TITLE_B, TITLE_B2, 0.25)
+    await expect.poll(async () => await slotOf(userData, TITLE_B), { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => await slotOf(userData, TITLE_B2), { timeout: 10_000 }).toBe(1)
+    await exitToBrowse(win)
     // 先真实高亮（tab 在场＋批注在案——失败窗前置：干净空 tab 不进 flush
     // 参与面；正向新单元按栈语义清空 redo——故撤销新增置于高亮之后）
     await win.getByRole('button', { name: '文献库', exact: true }).click()
@@ -193,16 +222,17 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
     // 失败写零新增/零改：种子批注 comment 保持库内旧值
     const seedRow = (await liveDbScript(userData, 'all', 'SELECT comment FROM annotations WHERE id = ?', ['w8-scope-b-seed'])) as Array<{ comment: string }>
     expect(seedRow[0]?.comment).toBe(SEED_COMMENT)
-    // 失败窗：仍在 B（卡/图名不变）、双侧保持（past=两位移、future=撤回的新增）、
-    // B 坐标不变、无定位无切换
+    // 失败窗：仍在 B（卡/图名不变）、双侧保持（past=两拖卡重排、future=撤回的
+    // 新增）、B 组槽位不变、无定位无切换
     await expect(win.getByTestId('lineage-nav-graph')).toContainText(GRAPH_B)
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_B })).toBeVisible()
     const kept = await topicSnapshot(win)
     expect(kept.past).toHaveLength(2)
-    expect(kept.past.every((u) => u.command === 'node-move' && u.scopeId[0] === FOLDER_B)).toBe(true)
+    expect(kept.past.every((u) => u.command === 'slot-reroute' && u.scopeId[0] === FOLDER_B)).toBe(true)
     expect(kept.future).toHaveLength(1)
     expect(kept.future[0]).toMatchObject({ command: 'annotation-create' })
-    expect((await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 20, y: 20 })
+    expect(await slotOf(userData, TITLE_B)).toBe(0)
+    expect(await slotOf(userData, TITLE_B2)).toBe(1)
     await pickGraph(win, GRAPH_A)
     await expect(win.getByText(W6B_BLOCKED)).toBeVisible({ timeout: 5_000 })
     expect(await topicSnapshot(win)).toMatchObject({ past: kept.past, future: kept.future })
@@ -214,107 +244,13 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
   }
 })
 
-test('W8 场景4 错图注入（undo 侧）：A 可见 B 顶，一次键判定拒绝零写零切图', async () => {
-  guardHistoryCase()
-  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, true) })
-  try {
-    // 保持 A 可见（主图缺省），不调用 setFolder、不绕过 W6 正常导航
-    const nodeA = await gotoGraphCard(win, TITLE_A)
-    await moveNodeViaHook(win, nodeA, 5, 5) // A 同域低位项=越顶诱饵（renderer 低位序列）
-    await expect.poll(async () => (await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: 5, y: 5 })
-    const base = await topicSnapshot(win)
-    const nodeB = (await nodeRows(userData, TITLE_B))[0]!.id
-    // 高位探针号正向注入（W7 900003 先例）：真实存在 B 节点、正确 B scope/来源实例
-    const probe = await submitForwardMoveProbe(win, base.generation, 900003, PROBE_ORIGIN, {
-      unitId: PROBE_UNIT, workspaceId: base.workspaceId, folderId: FOLDER_B, nodeId: nodeB,
-      before: { x: null, y: null }, after: { x: 40, y: 60 }
-    })
-    // 注入必为 committed（拒绝原因为 scope/top 的对照面：排除 request-payload-conflict 假阳）
-    expect(probe).toMatchObject({ status: 'committed', committedVersion: 2 })
-    expect(probe.reason).toBeUndefined()
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 40, y: 60 })
-    const injected = await topicSnapshot(win)
-    expect(injected.version).toBe(2)
-    expect(injected.past.map((u) => u.unitId)).toEqual([base.past[0]!.unitId, PROBE_UNIT])
-    expect(injected.past[1]).toMatchObject({ command: 'node-move', domain: 'lineage', scopeId: [FOLDER_B] })
-
-    // 真实键一次判定：B≠可见 A → scope/top 拒绝——全部状态不变
-    const fullBefore = await fullSnapshot(win) // 完整单元基线（含 forward/inverse 载荷）
-    await win.keyboard.press('Control+z')
-    await win.waitForTimeout(1500)
-    const after = await topicSnapshot(win)
-    expect(after.version).toBe(2)
-    expect(after.past.map((u) => u.unitId)).toEqual([base.past[0]!.unitId, PROBE_UNIT])
-    expect(after.future).toEqual([])
-    // [W8 返工 r1] 按键前后两侧完整单元逐字段一致（载荷/版本；非仅 unitId 序列）
-    expect(await fullSnapshot(win)).toEqual(fullBefore)
-    // [W8 返工 r1] 低号无可确认终态：renderer 低位序列下一号=2（甲图位移占 #1，
-    // 探针为高位 900003）——acknowledgeThrough(2)=false=该键无可确认终态的账本
-    // 证据（不单独证明零派发；零提交计数由单元级 w8-lineage-direction 等承载）
-    expect(await lowNumberUnregistered(win, base.generation, 2)).toBe(true)
-    expect((await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: 5, y: 5 })
-    expect((await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: 40, y: 60 })
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
-    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_A })).toBeVisible()
-    await expect(win.locator('.tl-card.sel')).toHaveCount(0) // 0 选择
-  } finally {
-    await app.close()
-  }
-})
-
-test('W8 场景4 对称 redo 侧：测试桥先撤 B 至 future 首，真实键拒绝零写零切图', async () => {
-  guardHistoryCase()
-  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, true) })
-  try {
-    const nodeA = await gotoGraphCard(win, TITLE_A)
-    await moveNodeViaHook(win, nodeA, 5, 5)
-    await expect.poll(async () => (await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: 5, y: 5 })
-    const base = await topicSnapshot(win)
-    const nodeB = (await nodeRows(userData, TITLE_B))[0]!.id
-    const probe = await submitForwardMoveProbe(win, base.generation, 900003, PROBE_ORIGIN, {
-      unitId: PROBE_UNIT, workspaceId: base.workspaceId, folderId: FOLDER_B, nodeId: nodeB,
-      before: { x: null, y: null }, after: { x: 40, y: 60 }
-    })
-    expect(probe).toMatchObject({ status: 'committed', committedVersion: 2 })
-    expect(probe.reason).toBeUndefined()
-    // 测试桥原号核账：把注入单元撤至 future 首（真实 B 行回自动布局）
-    const undone = await submitUndoProbe(win, base.generation, 900004, PROBE_ORIGIN, PROBE_UNIT, 2)
-    expect(undone).toMatchObject({ status: 'committed' })
-    await expect.poll(async () => (await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: null, y: null })
-    const shifted = await topicSnapshot(win)
-    expect(shifted.version).toBe(3)
-    expect(shifted.future.map((u) => u.unitId)).toEqual([PROBE_UNIT])
-    expect(shifted.future[0]).toMatchObject({ scopeId: [FOLDER_B] })
-
-    // 真实 Ctrl+Y：future 首=错图 B → scope/top 拒绝——全部状态不变
-    const fullBeforeRedo = await fullSnapshot(win) // 完整单元基线（含 forward/inverse 载荷）
-    await win.keyboard.press('Control+y')
-    await win.waitForTimeout(1500)
-    const after = await topicSnapshot(win)
-    expect(after.version).toBe(3)
-    expect(after.future.map((u) => u.unitId)).toEqual([PROBE_UNIT])
-    expect(after.past.map((u) => u.unitId)).toEqual([base.past[0]!.unitId])
-    // [W8 返工 r1] 按键前后两侧完整单元逐字段一致（载荷/版本；非仅 unitId 序列）
-    expect(await fullSnapshot(win)).toEqual(fullBeforeRedo)
-    // [W8 返工 r1] 低号无登记终态：renderer 低位序列下一号=2（同 undo 侧口径）
-    expect(await lowNumberUnregistered(win, base.generation, 2)).toBe(true)
-    expect((await nodeRows(userData, TITLE_A))[0]).toMatchObject({ x: 5, y: 5 })
-    expect((await nodeRows(userData, TITLE_B))[0]).toMatchObject({ x: null, y: null })
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
-    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_A })).toBeVisible()
-    await expect(win.locator('.tl-card.sel')).toHaveCount(0)
-  } finally {
-    await app.close()
-  }
-})
-
 // [W9⑥] 悬浮笔记（建/改正文/删）入隔离链：真实右键菜单创建→定案文本 blur 提交
 // →原图 SQLite 行；W8 键盘撤/重各行同步（undo 撤 edit 正文回空→再撤删行，redo
 // 对称恢复）；菜单删除=remove 单元且 undo 恢复同 id。真实笔记文字断言（非几何
 // 全绿）；1024×768 下右键点内容区右下空白避卡。
 test('W9⑥ 悬浮笔记：创建/编辑入链、键盘撤重与原图 SQLite 行同步、菜单删除往返', async () => {
   guardHistoryCase()
-  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u, false) })
+  const { app, win, userData } = await setupStage(async (u) => { await seedTwoGraphs(u) })
   try {
     await gotoLineage(win)
     await switchLineageGraph(win, FOLDER_A, GRAPH_A)
@@ -364,17 +300,29 @@ test('W9⑥ 悬浮笔记：创建/编辑入链、键盘撤重与原图 SQLite �
   }
 })
 
-// [W9⑦] 拖放重排（独立 reorder——非 W3 node-move）：真实指针链拖放（1024×768
-// 拖前滚动锚定、拖拽时点实测 rect——禁拖前快照）→隔离链恰一条 slot-reroute 单
-// 元＋SQLite slot/via 同步；对比 W3 位移=slot 变而 x/y 保持 null（node-move 路
-// 径零参与）；真实卡题序断言（非几何全绿）；W8 键盘撤重恢复冻结原 slot/via。
-test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比 W3 位移、键盘撤重往返', async () => {
+// [W9⑦] 拖放重排（独立 reorder）：真实指针链拖放（1024×768 拖前滚动锚定、
+// 拖拽时点实测 rect——禁拖前快照）→隔离链恰一条 slot-reroute 单元＋SQLite
+// slot/via 同步；[W12-E1① 批三] 对比 W3 位移迁保留成员 edge-label（乙→丙对
+// 照边真实改名——重排边经 via 预置为 blocked 路由命中层不渲染，见例内偏离
+// 申报；edge-label 不动 slot、slot-reroute 不动边行标签=互不越族；丙卡 x/y
+// 断言随 node-move 退役删除，申报）；真实卡题序断言（非几何全绿）；W8 键盘
+// 撤重恢复冻结原 slot/via。
+test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比边改名族、键盘撤重往返', async () => {
   guardHistoryCase()
   const TITLES = ['W9 重排甲卡', 'W9 重排乙卡', 'W9 重排丙卡']
-  const slotOf = async (title: string): Promise<{ slot: number | null; x: number | null; y: number | null }> =>
-    await liveDbScript(userData, 'get', 'SELECT slot, x, y FROM lineage_nodes WHERE title = ?', [title]) as { slot: number | null; x: number | null; y: number | null }
+  const R_EDGE = 'W9 重排边'
+  // [W12-E1① 批三偏离申报] 对照族改名目标=另种乙→丙无 via 边「W9 对照边」：
+  // 重排边（甲→乙）经活库直写 via 预置即 blocked 路由（W11-G 同型布局注释先
+  // 例——直写坐标折线穿卡），blocked 线/命中区不渲染（EdgeOverlay 头注）——
+  // 命中层改名手势无几何可点。改名族语义不变：同图真实边改名→恰一 edge-label。
+  const R_MIRROR = 'W9 对照边'
+  const R_MIRROR_NEW = 'W9 对照边改'
+  const slotOf = async (title: string): Promise<number | null> =>
+    ((await liveDbScript(userData, 'get', 'SELECT slot FROM lineage_nodes WHERE title = ?', [title])) as { slot: number | null } | null)?.slot ?? null
+  const edgeIdOf = async (label: string): Promise<string | null> =>
+    ((await liveDbScript(userData, 'get', 'SELECT id FROM lineage_edges WHERE label = ?', [label])) as { id: string } | null)?.id ?? null
   const viaRaw = async (): Promise<string | null> =>
-    ((await liveDbScript(userData, 'get', 'SELECT via FROM lineage_edges WHERE label = ?', ['W9 重排边'])) as { via: string | null } | null)?.via ?? null
+    ((await liveDbScript(userData, 'get', 'SELECT via FROM lineage_edges WHERE label = ?', [R_EDGE])) as { via: string | null } | null)?.via ?? null
   // [W9⑦ 定位适配] 卡题读用 page.evaluate（locator.evaluateAll 的注入 eval 在
   // 本 runner×Electron 组合会同步触发主进程 BrowserWindow close——见
   // /tmp/s7-dbg.log 栈：UtilityScript.evaluate→eval→BrowserWindow.emit('close')；
@@ -390,7 +338,7 @@ test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比 
       )
     })
   const { app, win, userData } = await setupStage(async (u) => {
-    await seedTwoGraphs(u, false)
+    await seedTwoGraphs(u)
     // ⑦专属独立夹：三卡同年月（month=null 组）＋甲→乙 manual 边（via 面预置）
     const R_PAPERS = ['w9-reorder-p1', 'w9-reorder-p2', 'w9-reorder-p3']
     const R_FOLDER = 'w9-folder-r'
@@ -402,10 +350,14 @@ test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比 
       // slot 显式 0 基（seed-lineage 缺省补号=组内 max+1 的 1 基——隐式会给
       // 甲=1/乙=2/丙=3，令本例 0 基槽位断言错位；显式传值照用=INV-75 全序）
       nodes: R_PAPERS.map((paperId, i) => ({ paperId, title: TITLES[i]!, year: 2026, month: null, slot: i, folderId: R_FOLDER })),
-      edges: [{ from: R_PAPERS[0]!, to: R_PAPERS[1]!, label: 'W9 重排边', kind: 'manual' as const }]
+      edges: [
+        { from: R_PAPERS[0]!, to: R_PAPERS[1]!, label: R_EDGE, kind: 'manual' as const },
+        // 对照族改名边（乙→丙无 via——unblocked 路由命中层可点，见上方偏离申报）
+        { from: R_PAPERS[1]!, to: R_PAPERS[2]!, label: R_MIRROR, kind: 'manual' as const }
+      ]
     })
     // seed-lineage 无 via 面——活库单源直写预置（测试预置条件，非运行时写点）
-    await liveDbScript(u, 'run', 'UPDATE lineage_edges SET via = ? WHERE label = ?', ['[{"x":1,"y":1}]', 'W9 重排边'])
+    await liveDbScript(u, 'run', 'UPDATE lineage_edges SET via = ? WHERE label = ?', ['[{"x":1,"y":1}]', R_EDGE])
   })
   try {
     await gotoLineage(win)
@@ -413,52 +365,44 @@ test('W9⑦ 拖放重排：真实拖放入链、SQLite slot/via 同步、对比 
     await win.getByTestId('lineage-mode-edit').click()
     // 布防卫：初序=种子序
     await expect.poll(async () => await frameTitles().then((t) => t.join('|')), { timeout: 10_000 }).toBe(`${TITLES[0]!}|${TITLES[1]!}|${TITLES[2]!}`)
-    // 对比 W3 位移：先做一次真实 W3 位移（丙卡 x/y=30,20——W1 node-move 单元、
-    // 会话未定稿），再拖甲乙重排 slot——两族单元同栈可分、互不吞并
-    const nodeC = (await nodeRows(userData, TITLES[2]!))[0]!.id
-    await moveNodeViaHook(win, nodeC, 30, 20)
-    await expect.poll(async () => (await slotOf(TITLES[2]!)).x, { timeout: 10_000 }).toBe(30)
-    await expect((await topicSnapshot(win)).past.at(-1)).toMatchObject({ command: 'node-move', scopeId: ['w9-folder-r'] })
+    // [W12-E1① 批三] 对比族换真实边改名（node-move 随退役消失）：乙→丙对照边
+    // 真实改名——恰一 edge-label 单元、不动槽位；再拖甲乙重排 slot——两族单元
+    // 同栈可分、互不吞并（互不越族：edge-label 不动 slot、slot-reroute 不动边行
+    // 标签——重排边与对照边标签均保持）
+    const reEdgeId = (await edgeIdOf(R_MIRROR))!
+    await renameEdgeViaMenu(win, reEdgeId, R_MIRROR, R_MIRROR_NEW)
+    await expect.poll(async () => await edgeIdOf(R_MIRROR_NEW), { timeout: 10_000 }).toBe(reEdgeId)
+    expect(await edgeIdOf(R_MIRROR)).toBeNull()
+    await expect((await topicSnapshot(win)).past.at(-1)).toMatchObject({ command: 'edge-label', domain: 'lineage', scopeId: ['w9-folder-r'] })
+    await expect.poll(async () => await slotOf(TITLES[0]!), { timeout: 10_000 }).toBe(0) // 改名不动槽位
     // 拖甲（slot0）至乙右半（slot0→1）——拖拽时点实测 rect，无拖前快照
-    const boxOf = async (title: string) => {
-      const card = win.locator('.tl-card[data-node-id]').filter({ hasText: title })
-      await card.scrollIntoViewIfNeeded()
-      const b = await card.boundingBox()
-      if (b === null) throw new Error(`卡不可见：${title}`)
-      return b
-    }
-    const aBox = await boxOf(TITLES[0]!)
-    const bBox = await boxOf(TITLES[1]!)
-    await win.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2)
-    await win.mouse.down()
-    await win.mouse.move(bBox.x + bBox.width * 0.75, bBox.y + bBox.height / 2, { steps: 8 })
-    await expect(win.locator('.drag-slot:not(.cand)')).toHaveText('置 入', { timeout: 5_000 })
-    await win.mouse.up()
+    await dragCardOntoCard(win, TITLES[0]!, TITLES[1]!, 0.75)
     await expect
       .poll(async () => await frameTitles(), { timeout: 10_000 })
       .toEqual([TITLES[1]!, TITLES[0]!, TITLES[2]!]) // 真实卡题序=新序
-    await expect.poll(async () => (await slotOf(TITLES[0]!)).slot, { timeout: 10_000 }).toBe(1)
-    await expect.poll(async () => (await slotOf(TITLES[1]!)).slot, { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => await slotOf(TITLES[0]!), { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => await slotOf(TITLES[1]!), { timeout: 10_000 }).toBe(0)
     await expect.poll(async () => viaRaw(), { timeout: 10_000 }).toBe(null) // 变化帧 manual via 整清
-    expect((await slotOf(TITLES[2]!)).slot).toBe(2) // 未变成员同值不写
-    expect((await slotOf(TITLES[0]!)).x).toBe(null) // 对比 W3 位移：slot 重排不产生 x/y
-    expect((await slotOf(TITLES[1]!)).y).toBe(null)
+    expect(await slotOf(TITLES[2]!)).toBe(2) // 未变成员同值不写
+    // 互不越族对照（等强换面申报）：slot-reroute 不动边行标签（改名值保持）；
+    // 原丙卡 x/y 断言随 node-move 退役删除（坐标语义不再存在）
+    expect(await edgeIdOf(R_MIRROR_NEW)).toBe(reEdgeId)
     expect((await topicSnapshot(win)).past.at(-1)).toMatchObject({ command: 'slot-reroute', domain: 'lineage', scopeId: ['w9-folder-r'] })
     // 键盘撤=恢复冻结原 slot/via；重做按原组操作（不跑 UI 清线启发式）。
     // [W9⑦ 续派修复] Z1 与后续键间留一拍 settle 等待：undo 的 observeAndRefresh/
     // acknowledge 尾链在桥上多走两轮，紧贴的下一键会撞上 owner/游标未释放窗。
     await win.keyboard.press('Control+z')
-    await expect.poll(async () => (await slotOf(TITLES[0]!)).slot, { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => await slotOf(TITLES[0]!), { timeout: 10_000 }).toBe(0)
     await expect.poll(async () => viaRaw(), { timeout: 10_000 }).toBe('[{"x":1,"y":1}]')
     await expect.poll(async () => await frameTitles(), { timeout: 10_000 }).toEqual(TITLES)
     await win.waitForTimeout(1200)
     await win.keyboard.press('Control+y')
-    await expect.poll(async () => (await slotOf(TITLES[0]!)).slot, { timeout: 10_000 }).toBe(1)
+    await expect.poll(async () => await slotOf(TITLES[0]!), { timeout: 10_000 }).toBe(1)
     await expect.poll(async () => viaRaw(), { timeout: 10_000 }).toBe(null)
     await expect.poll(async () => await frameTitles(), { timeout: 10_000 }).toEqual([TITLES[1]!, TITLES[0]!, TITLES[2]!])
     const snapEnd = await topicSnapshot(win)
-    expect(snapEnd.past.map((u) => u.command)).toEqual(['node-move', 'slot-reroute']) // 两族单元同栈分立
-    expect((await slotOf(TITLES[2]!)).x).toBe(30) // W3 位移不被拖放撤重吞并
+    expect(snapEnd.past.map((u) => u.command)).toEqual(['edge-label', 'slot-reroute']) // 两族单元同栈分立
+    expect(await edgeIdOf(R_MIRROR_NEW)).toBe(reEdgeId) // 改名族不被拖放撤重吞并
     expect(snapEnd.future).toEqual([])
   } finally {
     await app.close()
@@ -474,7 +418,7 @@ test('W9⑧ 删节点级联：真实节点菜单入链、SQLite 三集合同步�
   const TITLES = ['W9 删除甲卡', 'W9 删除乙卡', 'W9 删除丙卡'] as [string, string, string]
   const R_PAPERS = ['w9-rm-p1', 'w9-rm-p2', 'w9-rm-p3']
   const { app, win, userData } = await setupStage(async (u) => {
-    await seedTwoGraphs(u, false)
+    await seedTwoGraphs(u)
     // ⑧专属独立夹（混入 FOLDER_A 会与 W8 甲卡互扰——⑦独立夹同理由）
     for (let i = 0; i < 3; i += 1) {
       await seedPaperPdf(u, R_PAPERS[i]!, `W9 删除文献${'一二三'[i]}`, `${PDF_KNOWN_TEXT} D${i}`)

@@ -22,7 +22,7 @@ import { lineageOrder } from '@shared/models/lineage'
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import { topicEchoAdmitted, type TopicNodeEchoDeps } from './lineage-topic-node-echo'
 
-/** 结算单元→删节点端态载荷（非本族单元=null——node-move/边族等由各自判读件消费） */
+/** 结算单元→删节点端态载荷（非本族单元=null——边族等由各自判读件消费） */
 export function removeNodeEchoOf(unit: TopicHistoryUnit | undefined): RemoveNodeResult | null {
   if (unit === undefined) return null
   const parsed = removeNodeResultSchema.safeParse(unit.forward)

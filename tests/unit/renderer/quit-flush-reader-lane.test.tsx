@@ -40,6 +40,9 @@ import {
 } from '../../../src/renderer/features/reader/interact/annotation-popups-actions'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import type { Annotation } from '../../../src/shared/models/annotation'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 /** 微任务排空（async 链逐跳） */
 async function drain(turns = 30): Promise<void> {

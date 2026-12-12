@@ -141,22 +141,24 @@ describe('W9④ 独立边编辑合约（拒绝面）', () => {
   })
 
   it('W7a：永久删键（paper/节点）下边单元整项清除仍失效；另一图无关单元不受累', async () => {
-    // 图 A：画边（deps 含 paper:p1/p2+两节点键）；另一图 B：同批一条 node-move 单元
+    // 图 A：画边（deps 含 paper:p1/p2+两节点键）；另一图 B：同批一条保留成员单元
     expect((await submitParsed(edgeRequest('edge-draw', drawPayload('e-w7', 'n1', 'n2'), 'u-w7'))).status).toBe('committed')
     repos.lineage.upsertNode({ id: 'n-b2', paperId: null, title: '另图主题节点', year: 2026, month: 1, slot: 0, folderId: 'f-other', x: null, y: null })
-    const moveUnit: TopicHistoryUnit = {
-      unitId: 'u-move-other', domain: 'lineage', command: 'node-move', scopeId: ['f-other'],
-      forward: { kind: 'node-move', workspaceId: WS, folderId: 'f-other', nodeId: 'n9', before: { x: null, y: null }, after: { x: 7, y: 8 } },
-      inverse: { undo: { kind: 'node-move', workspaceId: WS, folderId: 'f-other', nodeId: 'n9', before: { x: null, y: null }, after: { x: 7, y: 8 } }, redo: { kind: 'node-move', workspaceId: WS, folderId: 'f-other', nodeId: 'n9', before: { x: null, y: null }, after: { x: 7, y: 8 } } }
+    // [批二 C6] 异图对照单元换保留成员 edge-label（f-other scope——scope 拒绝语义不变）
+    const otherEdge = repos.lineage.upsertEdge({ id: 'e-other', fromNode: 'n9', toNode: 'n-b2', label: '另图边' })
+    const labelUnit: TopicHistoryUnit = {
+      unitId: 'u-label-other', domain: 'lineage', command: 'edge-label', scopeId: ['f-other'],
+      forward: { kind: 'edge-label', workspaceId: WS, folderId: 'f-other', edgeId: 'e-other', expected: lineageEdgeStateOf(otherEdge), label: '另图改名' },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
     expect((await submitParsed({
-      requestId: nextRequestId++, originInstance: String(generation), unit: moveUnit
+      requestId: nextRequestId++, originInstance: String(generation), unit: labelUnit
     })).status).toBe('committed')
     const drawUnitId = coordinator.getSnapshot(generation).past.at(-2)!.unitId
     const outcome = coordinator.evict(generation, { kind: 'delete-entities', keys: [singleKindKey('paper', 'p1')] })
     expect(outcome.status).toBe('evicted')
     expect(outcome.removedPastUnitIds).toContain(drawUnitId) // 边单元按 deps（含端点 paper）整项清除
-    expect(outcome.removedPastUnitIds).not.toContain('u-move-other') // 另一图无关项在
+    expect(outcome.removedPastUnitIds).not.toContain('u-label-other') // 另一图无关项在
     expect((await submitParsed({
       requestId: nextRequestId++, direction: 'undo', expectedUnitId: drawUnitId,
       expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation)

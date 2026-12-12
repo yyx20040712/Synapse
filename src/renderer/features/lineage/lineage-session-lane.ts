@@ -127,8 +127,6 @@ export interface SessionLane {
   /** [回炉 W-B2·D-3] 草稿内容变更沿：活动会话重排 idle timer（草稿属活动图） */
   draftChanged(): void
   historyCommand(direction: LineageHistoryDirection): Promise<boolean>
-  /** W3 受控入口：走课题历史权威顶；不接入常规图历史按钮。 */
-  isolationHistory(direction: LineageHistoryDirection): Promise<boolean>
   /** [W8/S2] 键盘形隔离逆向：错图前置门先于草稿提交/idle 取消（见实现处头注）。 */
   isolationHistoryFromTop(prepared: PreparedTopicHistoryUnitReverse, identity: LineageGraphIdentity): Promise<boolean>
   /** [W8 返工 F1→r2] 本图已派发未决逆向意图三态分派＋方向门（null=无未决；实现处头注）。 */
@@ -283,12 +281,6 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
     })
   }
   const commands = createEditCommands({ get, enqueue: wq.enqueue, editUnit,
-    isolatedMove(node, x, y) {
-      // F-UNDOHIST-02：普通 B8 由 editUnit 保留 settleEdit 同步放行语义。
-      if (!topicHistoryIsolationActive()) return false
-      if (get().flushing || deps.dragPending() || frozen()) return true
-      return topicIsolation.move(node, x, y)
-    },
     // [W9④] 独立边编辑五子型隔离路由（闸拒绝=false——不尝试 B8 兜底；冻结在
     // lane.edge 薄壳完成，owner 槽=lane 既有 per-graph 单槽）
     isolatedEdge(gesture) {
@@ -350,13 +342,6 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       if (deps.isActive()) fireLineageNoteCommit() // #13：先提交悬浮笔记草稿
       idle.cancel() // §9.2：undo/redo 前 flush——取消旧 idle timer（命令接管写链）
       return chainTask(() => history.run(direction))
-    },
-    async isolationHistory(direction) {
-      const s = get()
-      if (s.status !== 'ready' || frozen() || deps.dragPending() || !deps.pageVisible()) return false
-      if (deps.isActive()) fireLineageNoteCommit()
-      idle.cancel()
-      return topicIsolation.history(direction)
     },
     /**
      * [W8/S2] 键盘形隔离逆向——错图前置门，不是提交后补救：唯一所属图判断

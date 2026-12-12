@@ -50,11 +50,10 @@ export interface EditCommandHost {
 }
 
 export interface EditCommandsDeps {
-  isolatedMove?(node: LineageNode, x: number, y: number): boolean
   /**
    * [W9④] 独立边编辑五子型（画边/改标签/设或清 via/换端/独立删边）隔离路由钩子：
    * undefined=隔离未装配（落回既有 B8 路径）；true=已接纳入链（手势终结）；false=
-   * 闸拒绝/busy（同 isolatedMove 语义——不尝试 B8 兜底）。冻结（会话身份/载荷）在
+   * 闸拒绝/busy（不尝试 B8 兜底）。冻结（会话身份/载荷）在
    * lane.edge 完成，本层只传手势原参——一次手势多个 UI 事件经 lane owner 槽只接纳
    * 一次。
    */
@@ -154,8 +153,7 @@ export function createEditCommands(deps: EditCommandsDeps): EditCommands {
 
   return {
     moveNode(id, x, y) {
-      const node = mustNode(get().nodes, id)
-      if (deps.isolatedMove?.(node, x, y)) return
+      mustNode(get().nodes, id) // 拒写零副作用前置（节点不在图即抛——隔离路由删除后仍为语义校验）
       editUnit('moveNode', (u) => {
         u.watchNode(id)
         enqueue({ kind: 'patch-node', id, patch: { x, y } })

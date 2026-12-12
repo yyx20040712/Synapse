@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import {
-  FOLDER_A, FOLDER_B, setupW8Scope, teardownW8Scope, forwardMove, show, dbNode,
+  FOLDER_A, FOLDER_B, setupW8Scope, teardownW8Scope, forwardReroute, show, dbNode,
   holdMain, releaseMain, submitCount, submitDelta, reverseSubmits
 } from './w8-lineage-scope-fixture'
 import { notifyLineageHistorySettled, setLineageHistorySelectSink, setLineageTimelineHost, setLineageEnsureVisibleDisabled } from '../../../src/renderer/features/lineage/lineage-history-locate'
@@ -22,7 +22,6 @@ import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-
 import { runGlobalHistory } from '../../../src/renderer/app/topic-history/global-history-command'
 import { TOPIC_HISTORY_COMMITTED_ZERO_WRITE } from '../../../src/shared/history/topic-contract'
 import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
-
 let rafQueue: Array<() => void> = []
 const selectSink = vi.fn()
 const genA = (): number => lineageRegistry.entry(FOLDER_A)!.data.sessionGeneration
@@ -44,10 +43,12 @@ afterEach(() => {
   teardownW8Scope()
 })
 
-/** W3 node-move 结算单元（settledUnit.forward=实际本次终态）。 */
+/** W9⑧ slot-reroute 结算单元（settledUnit.forward=实际本次终态——定位三形状之一；
+ *  原例=node-move，随 W3 载荷退役换保留成员形状）。 */
 function settledUnit(folderId: string, nodeId: string): TopicHistoryUnit {
-  const change = { kind: 'node-move' as const, workspaceId: 'default', folderId, nodeId, before: { x: 1, y: 2 }, after: { x: 11, y: 22 } }
-  return { unitId: 'u1', domain: 'lineage', command: 'node-move', scopeId: [folderId], forward: change, inverse: { undo: change, redo: change } }
+  const node = { id: nodeId, paperId: null, title: '卡', year: 2026, month: 1, slot: 0, x: 1, y: 2, folderId, createdAt: 't', updatedAt: 't' }
+  const result = { kind: 'slot-reroute-result' as const, workspaceId: 'default', folderId, dragId: 'drag-1', nodeId, nodes: [node], edges: [] }
+  return { unitId: 'u1', domain: 'lineage', command: 'slot-reroute', scopeId: [folderId], forward: result, inverse: { undo: result, redo: result } }
 }
 
 function runKeyboardOfScope(): Promise<boolean> {
@@ -168,7 +169,8 @@ it('⑤ 滚动独立可禁用：禁用后仍双置位、零 rAF；宿主缺席�
 
 it('④ 已派发后切图（真键盘链）：原会话合法回显、显示图与聚焦集不变、零定位', async () => {
   await setupW8Scope()
-  await forwardMove(FOLDER_A, 10, 20)
+  // [W12-E1②] 正向建栈换保留成员 slot-reroute（拖放落位生产链；定位形状=三形状之一）
+  await forwardReroute(FOLDER_A)
   show(FOLDER_A)
   holdMain()
   const command = runKeyboardOfScope()
@@ -176,30 +178,35 @@ it('④ 已派发后切图（真键盘链）：原会话合法回显、显示图
   show(FOLDER_B)
   releaseMain()
   expect(await command).toBe(true)
-  // 回显落原会话（后台 A）；显示图=B；定位（focusSet/sink）零效果
-  expect(dbNode('n-a')).toMatchObject({ x: 1, y: 2 })
+  // 回显落原会话（后台 A）：undo 恢复原槽序（n-a=0/n-a2=1 种子值）；显示图=B；定位零效果
+  expect(dbNode('n-a')).toMatchObject({ slot: 0 })
+  expect(dbNode('n-a2')).toMatchObject({ slot: 1 })
   expect(useLineageViewStore.getState().focusSet).toEqual([])
   expect(selectSink).not.toHaveBeenCalled()
 })
 
 it('④ 可见同图真键盘链：一次逆写一次移栈一次双置位（零额外业务写）', async () => {
   await setupW8Scope()
-  await forwardMove(FOLDER_A, 10, 20)
+  // [W12-E1②] 同上换 slot-reroute 建栈：undo 定位=实际被拖卡 n-a2（reroute 载荷 nodeId）
+  await forwardReroute(FOLDER_A)
   show(FOLDER_A)
   const submitBefore = submitCount()
   expect(await runKeyboardOfScope()).toBe(true)
   expect(submitDelta(submitBefore)).toBe(1) // 恰一次逆写提交
-  expect(dbNode('n-a')).toMatchObject({ x: 1, y: 2 })
-  expect(useLineageViewStore.getState().focusSet).toEqual(['n-a'])
+  expect(dbNode('n-a')).toMatchObject({ slot: 0 }) // undo 恢复原槽序
+  expect(dbNode('n-a2')).toMatchObject({ slot: 1 })
+  expect(useLineageViewStore.getState().focusSet).toEqual(['n-a2'])
   expect(selectSink).toHaveBeenCalledTimes(1)
-  expect(useLineageDataStore.getState().nodes.find((n) => n.id === 'n-a')).toMatchObject({ x: 1, y: 2 })
+  expect(selectSink).toHaveBeenCalledWith('n-a2')
+  expect(useLineageDataStore.getState().nodes.find((n) => n.id === 'n-a')).toMatchObject({ slot: 0 })
 })
 
 // [W11-G] R3 负证（ADR-0034 决策 15/16/17 口径：边族/色行名/悬浮笔记=只结算不导航
 // ——「成功后定位对边族=只结算不导航（不发明新视觉反馈）」「定位对两族=只结算不
 // 导航」「定位=只结算不导航（无既裁笔记定位面，不选代理不开编辑框）」）。这三族
 // 的 settledUnit.forward（边=规范时序三形状、行名=before/after 整组、笔记=create/
-// update/delete delta）都不是定位三形状（node-move/slot-reroute/remove-node）：
+// update/delete delta）都不是定位三形状（slot-reroute/remove-node；本件定位正例已
+// 随 W3 载荷退役由 node-move 换 slot-reroute——node-move 定位分支删除归批四）：
 // 上下文全匹配仍零双置位零 rAF——不发明边/行名/笔记导航面、不选邻居。
 it('[W11-G] 边/色行名/悬浮笔记结算单元：只结算不导航（上下文全匹配仍零双置位零 rAF）', async () => {
   await setupW8Scope()

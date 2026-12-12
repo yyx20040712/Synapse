@@ -12,9 +12,9 @@ const W5_SPEC = 'tests/e2e/w5-topic-finalize-isolation.spec.ts'
 const W6_REG_SPEC = 'tests/e2e/w6-switch-gate-regular.spec.ts'
 
 describe('history-e2e-manifest 单一清单', () => {
-  it('清单登记 15 条组档条目、14 个 spec 文件、10 个组档格', () => {
-    expect(HISTORY_E2E_SPECS).toHaveLength(15)
-    expect(historySpecPaths()).toHaveLength(14)
+  it('清单登记 16 条组档条目、15 个 spec 文件、10 个组档格', () => {
+    expect(HISTORY_E2E_SPECS).toHaveLength(16)
+    expect(historySpecPaths()).toHaveLength(15)
     const cells = [...new Set(HISTORY_E2E_SPECS.map((e) => `${e.group}:${e.phase}`))]
     expect(cells).toHaveLength(10)
   })

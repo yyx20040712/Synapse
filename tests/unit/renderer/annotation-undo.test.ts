@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import type { Annotation } from '../../../src/shared/models/annotation'
 import { guardedDescribe } from '../../utils/guard'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 function ann(id: string, paperId = 'p-1', comment = ''): Annotation {
   return {
@@ -26,6 +29,7 @@ function ann(id: string, paperId = 'p-1', comment = ''): Annotation {
  *  [B4-A R1 迁移] undo/redo 执行自 annotation-undo 外迁驻 reader-history-commands */
 async function loadModule(api: unknown) {
   vi.resetModules()
+  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off') // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义，重钉
   vi.stubGlobal('window', { api })
   const undoMod = await import('../../../src/renderer/features/reader/state/annotation-undo')
   const cmdMod = await import('../../../src/renderer/features/reader/state/reader-history-commands')

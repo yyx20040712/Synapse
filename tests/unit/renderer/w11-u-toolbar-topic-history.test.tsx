@@ -157,7 +157,8 @@ it('边界清史纯投影沿立即更新：main 已撤而渲染层零 store 写�
 
 it('投影快照变更通知：applied 改写同同步段通知，未改写/退订后零通知', async () => {
   const { TopicHistoryProjection, subscribeTopicHistoryProjectionChanges } = await import('../../../src/renderer/shared/history/topic-history-projection')
-  const unit = { unitId: 'u1', domain: 'lineage', command: 'node-move', scopeId: ['f1'], forward: {}, inverse: {} }
+  // [批二 C13] 快照样本单元换保留成员 edge-label（投影通知面与命令字面量无关）
+  const unit = { unitId: 'u1', domain: 'lineage', command: 'edge-label', scopeId: ['f1'], forward: {}, inverse: {} }
   const snapshotOf = (version: number, past: unknown[]): never =>
     ({
       status: 'active', generation: 'g1', version, past, future: [], currentGeneration: 'g1', currentVersion: version

@@ -22,6 +22,9 @@ import { useAnnotationPopupActions, type AnnotationPopupActions } from '../../..
 import { stackDepth } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { enqueueTabTask, laneDepth, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { clearAllTextHistory } from '../../../src/renderer/features/reader/state/reader-text-history'
+import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+
 
 const mocks = vi.hoisted(() => ({ update: vi.fn(), remove: vi.fn(), notesGet: vi.fn(), notesSave: vi.fn() }))
 makeApiStub({ reader: { updateAnnotation: mocks.update, deleteAnnotation: mocks.remove }, notes: { get: mocks.notesGet, save: mocks.notesSave } })

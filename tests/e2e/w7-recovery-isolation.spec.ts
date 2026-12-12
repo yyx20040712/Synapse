@@ -1,11 +1,13 @@
 /**
  * W7c 恢复替换隔离验收（F-UNDOHIST-02 W7c；显式隔离构建+临时课题目录，F5 纪律：
  * 逐例独立 test＋每例独立 setupStage＋1024×768 滚动锚定）。c 旅程：seed 槽带可
- * 见目标文字→defer→受控端口造真实目标位移（真实协调器 W3 单元）＋不相关
- * reader 历史→reopen→先取消替换确认（旧文字与历史仍在）→确认→目标恢复文字/
- * W1 target gone（lineage 域双侧清零）/旁项仍可撤/真实队列可保存。多图前置不
- * 靠普通切图（W6 门）——本例目标=主图，位移经受控入口明示造（真实图链）。
- * 断言一律真实文本＋隔离桥权威快照＋真实库回读。[W11-T] reader 旁项撤销改真实 U键。
+ * 见目标文字→defer→真实拖卡造目标位移（编辑态拖目标卡入槽=真实协调器
+ * slot-reroute 单元——[W12-E1① 批一] W3 专口消费者迁离）＋不相关 reader 历史→
+ * reopen→先取消替换确认（旧文字与历史仍在；恢复门在场=工具栏撤销钮禁用负证）
+ * →defer 后工具栏钮真撤→确认→目标恢复文字/W1 target gone（lineage 域双侧清
+ * 零）/旁项仍可撤/真实队列可保存。多图前置不靠普通切图（W6 门）——本例目标=
+ * 主图，位移=主图内真实拖卡明示造。断言一律真实文本＋隔离桥权威快照＋真实库
+ * 回读。[W11-T] reader 旁项撤销改真实 U键。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
@@ -19,14 +21,10 @@ import { pressReaderUndoKey } from './helpers/w11-t-history-controls'
 const PAPER_A = 'w7c-iso-paper'
 const TITLE_A = 'W7C 旁项文献'
 const NODE_TITLE = 'W7C 目标图卡'
+// [W12-E1① 批一] 拖卡落点第二卡（slot-reroute 需同组落点卡）
+const PAPER_B = 'w7c-iso-paper-b'
+const TITLE_B = 'W7C 落点卡'
 const COPY_NOTE = '旧副本正文丁'
-
-interface W3Window {
-  __synapseW3TopicHistory?: {
-    moveNode(nodeId: string, x: number, y: number): void
-    undo(): Promise<boolean>
-  }
-}
 /** 槽带可见目标文字＋真实节点 id 的副本队列（节点 id=seedGraph 实际行——预检
  *  零冲突，替换确认单框直达）。 */
 async function seedSlotWithCopy(userData: string, nodeId: string): Promise<void> {
@@ -62,13 +60,23 @@ async function gotoLineage(win: Page): Promise<void> {
   await expect(win.getByText(NODE_TITLE).first()).toBeVisible({ timeout: 15_000 })
 }
 
-/** 受控 W3 真实位移（真实图链——origin=当前图会话身份）。 */
-async function controlledMove(win: Page, nodeId: string): Promise<void> {
-  await win.evaluate((id) => {
-    const commands = (window as unknown as W3Window).__synapseW3TopicHistory
-    if (commands === undefined) throw new Error('W3 受控入口缺失')
-    commands.moveNode(id, 300, 200)
-  }, nodeId)
+/** 真实拖卡位移（编辑态拖目标卡至落点卡右半=slot-reroute 正向——W9⑦ 同型
+ *  mouse 链；拖卡为编辑态专属，调用方先真实入编辑态）。 */
+async function dragCardToSlot(win: Page, dragTitle: string, ontoTitle: string): Promise<void> {
+  const boxOf = async (title: string): Promise<{ x: number; y: number; width: number; height: number }> => {
+    const card = win.locator('.tl-card[data-node-id]').filter({ hasText: title })
+    await card.scrollIntoViewIfNeeded()
+    const b = await card.boundingBox()
+    if (b === null) throw new Error(`卡不可见：${title}`)
+    return b
+  }
+  const from = await boxOf(dragTitle)
+  const onto = await boxOf(ontoTitle)
+  await win.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await win.mouse.down()
+  await win.mouse.move(onto.x + onto.width * 0.75, onto.y + onto.height / 2, { steps: 8 })
+  await expect(win.locator('.drag-slot:not(.cand)')).toHaveText('置 入', { timeout: 5_000 })
+  await win.mouse.up()
 }
 
 /** 隔离桥权威快照：lineage 域主图单元是否仍在（W1 target gone 断言面）。 */
@@ -100,7 +108,14 @@ test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→�
   guardHistoryCase()
   const { app, win, userData } = await setupStage(async (u) => {
     await seedPaperPdf(u, PAPER_A, TITLE_A, `${PDF_KNOWN_TEXT} A`)
-    await seedGraph(u, { nodes: [{ paperId: PAPER_A, title: NODE_TITLE, year: 2026 }] })
+    await seedPaperPdf(u, PAPER_B, TITLE_B, `${PDF_KNOWN_TEXT} B`)
+    // slot 显式 0 基（W9⑦ 同因：缺省补号 1 基与 slot-reroute 0 基重排写错位）
+    await seedGraph(u, {
+      nodes: [
+        { paperId: PAPER_A, title: NODE_TITLE, year: 2026, slot: 0 },
+        { paperId: PAPER_B, title: TITLE_B, year: 2026, slot: 1 }
+      ]
+    })
     const seeded = (await liveDbScript(u, 'get', 'SELECT id FROM lineage_nodes WHERE title = ?', [NODE_TITLE])) as { id: string }
     await seedSlotWithCopy(u, seeded.id)
   })
@@ -109,14 +124,21 @@ test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→�
     await expect(win.getByTestId('recovery-bar')).toBeVisible({ timeout: 20_000 })
     await win.getByTestId('recovery-defer').click()
     await expect(win.getByTestId('recovery-reopen')).toBeVisible({ timeout: 5_000 })
-    // 不相关 reader 历史＋真实目标位移（受控端口明示造——真实图链 W3 正向；
-    // 先 reader 后位移=位移居全局撤销顶，取消段 defer 后 W3 顶可真实撤销）
+    // 不相关 reader 历史＋真实目标位移（编辑态真实拖卡明示造——真实图链
+    // slot-reroute 正向；先 reader 后位移=位移居全局撤销顶，取消段 defer 后
+    // 工具栏钮可真实撤销）
     await highlightPaper(win)
     await gotoLineage(win)
-    const nodes = (await liveDbScript(userData, 'all', 'SELECT id, x, y FROM lineage_nodes WHERE title = ?', [NODE_TITLE])) as Array<{ id: string; x: number | null; y: number | null }>
+    await win.getByTestId('lineage-mode-edit').click()
+    const nodes = (await liveDbScript(userData, 'all', 'SELECT id, slot FROM lineage_nodes WHERE title = ?', [NODE_TITLE])) as Array<{ id: string; slot: number | null }>
     const nodeId = nodes[0]!.id
-    const seededPos = { x: nodes[0]!.x, y: nodes[0]!.y }
-    await controlledMove(win, nodeId)
+    const seededSlot = nodes[0]!.slot
+    // 拖目标卡（slot0）至落点卡右半=插乙后→新序 [乙,甲]：甲 0→1、乙 1→0（0 基重排写）
+    await dragCardToSlot(win, NODE_TITLE, TITLE_B)
+    await expect.poll(async () => {
+      const row = (await liveDbScript(userData, 'get', 'SELECT slot FROM lineage_nodes WHERE id = ?', [nodeId])) as { slot: number | null }
+      return row.slot
+    }, { timeout: 10_000 }).toBe(1)
     await expect.poll(() => lineageMainUnits(win), { timeout: 10_000 }).toBe(1)
     // reopen：chip 重开确认条→恢复请求→替换确认框（目标可替换）
     await win.getByTestId('recovery-reopen').click()
@@ -124,21 +146,29 @@ test('W7c 恢复旅程：先取消替换确认（旧文字与历史仍在）→�
     await win.getByTestId('recovery-restore').click()
     await expect(win.getByText('用副本替换当前图？')).toBeVisible({ timeout: 5_000 })
     // 先取消：条保留（确认窗在场=图写冻结——恢复门正确拦 lane 逆写的负证），
-    // 旧文字（位移后坐标在库）与历史仍在（W1 旧单元双侧仍在、槽保留）
+    // 旧内容（位移后槽位在库）与历史仍在（W1 旧单元双侧仍在、槽保留）
     await win.getByRole('button', { name: '取消', exact: true }).click()
     await expect(win.getByTestId('recovery-bar')).toBeVisible({ timeout: 5_000 })
     expect(await lineageMainUnits(win)).toBe(1)
-    const displaced = (await liveDbScript(userData, 'get', 'SELECT x, y FROM lineage_nodes WHERE id = ?', [nodeId])) as { x: number; y: number }
-    expect(displaced.x).toBe(300)
-    expect(await win.evaluate(() => (window as unknown as W3Window).__synapseW3TopicHistory!.undo())).toBe(false)
-    // defer 开门→真实撤销落库（目标历史仍在的可撤证据）→reopen 再确认
+    const displaced = (await liveDbScript(userData, 'get', 'SELECT slot FROM lineage_nodes WHERE id = ?', [nodeId])) as { slot: number | null }
+    expect(displaced.slot).toBe(1)
+    // [W12-E1① 批一] 冻结窗负证换面（原「端口 undo()==false」）：恢复确认框在场=
+    // 恢复门关闭（recoveryBlocked）→工具栏撤销钮禁用（use-topic-history-toolbar
+    // directionExecutable 首查恢复冻结）——钮态断言保「恢复门拦逆写」负锚
+    await expect(win.getByTestId('lineage-undo')).toBeDisabled()
+    // defer 开门→工具栏撤销钮恢复可用→真实撤销落库（目标历史仍在的可撤证据）→
+    // reopen 再确认
     await win.getByTestId('recovery-defer').click()
     await expect(win.getByTestId('recovery-reopen')).toBeVisible({ timeout: 5_000 })
-    expect(await win.evaluate(() => (window as unknown as W3Window).__synapseW3TopicHistory!.undo())).toBe(true)
-    // 撤销恢复种子位（真实逆写）
-    const restoredPos = (await liveDbScript(userData, 'get', 'SELECT x, y FROM lineage_nodes WHERE id = ?', [nodeId])) as { x: number | null; y: number | null }
-    expect(restoredPos.x).toBe(seededPos.x)
-    expect(restoredPos.y).toBe(seededPos.y)
+    await expect(win.getByTestId('lineage-undo')).toBeEnabled({ timeout: 5_000 })
+    await win.getByTestId('lineage-undo').click()
+    // 撤销恢复种子槽位（真实逆写——目标卡回原槽、落点卡回原槽，两侧同翻）
+    await expect.poll(async () => {
+      const row = (await liveDbScript(userData, 'get', 'SELECT slot FROM lineage_nodes WHERE id = ?', [nodeId])) as { slot: number | null }
+      return row.slot
+    }, { timeout: 10_000 }).toBe(seededSlot)
+    const restoredB = (await liveDbScript(userData, 'get', 'SELECT slot FROM lineage_nodes WHERE title = ?', [TITLE_B])) as { slot: number | null }
+    expect(restoredB.slot).toBe(1)
     // 确认：替换并恢复→目标恢复文字可见、W1 target gone、旁项仍可撤
     await win.getByTestId('recovery-reopen').click()
     await expect(win.getByTestId('recovery-bar')).toBeVisible({ timeout: 5_000 })

@@ -23,6 +23,8 @@ import { createFoldersService } from '../../../src/main/services/folders.service
 import { createImportGate, type ImportGate } from '../../../src/main/import-gate'
 import type { SqliteDb } from '../../../src/main/db/connection'
 import type { TopicHistoryDomainAdapter, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
+import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
+import type { LineageEdge } from '../../../src/shared/models/lineage'
 import { createProbeAdapter, setTopicHistoryFixtureDb, type ProbeControl } from '../main/topic-history-coordinator-fixtures'
 
 export const WS = 'default'
@@ -161,6 +163,8 @@ export function probe(h: Harness, requestId: number, deps: unknown[], opts: { sc
   })
 }
 
-export function nodeMovePayload(unitId: string, folderId: string, nodeId: string, y: number) {
-  return { kind: 'node-move' as const, workspaceId: WS, folderId, nodeId, before: { x: 1, y }, after: { x: 5, y: 6 } }
+/** [批二 C11] 保留成员换形：删除边界样本单元载荷=edge-label（expected=调用方实行的
+ *  冻结业务形状；原 nodeMovePayload 随 W3 载荷退役删除）。 */
+export function edgeLabelPayload(folderId: string, row: LineageEdge, label: string) {
+  return { kind: 'edge-label' as const, workspaceId: WS, folderId, edgeId: row.id, expected: lineageEdgeStateOf(row), label }
 }

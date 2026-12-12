@@ -9,23 +9,26 @@ afterEach(() => {
   resetReaderHistoryBackendForTests()
 })
 
-describe('reader history 后端档位', () => {
-  it('测试进程缺省 off；显式 off/reader 与更高档按注入口固定', () => {
-    expect(currentReaderHistoryBackend()).toBe('off')
-    configureReaderHistoryBackend('off')
-    expect(currentReaderHistoryBackend()).toBe('off')
-    configureReaderHistoryBackend('reader')
-    expect(currentReaderHistoryBackend()).toBe('reader')
-    configureReaderHistoryBackend('lineage')
+describe('reader history 后端档位（W12 §2：过渡期缺省与测试复位=lineage）', () => {
+  it('过渡期缺省 lineage（不得再初始化为 off）', () => {
     expect(currentReaderHistoryBackend()).toBe('lineage')
   })
 
-  it('不同后端选择互不继承；测试复位恢复 off', () => {
-    configureReaderHistoryBackend('reader')
+  it('显式注入按注入值固定（阶梯档位字面量合法）', () => {
+    configureReaderHistoryBackend('lineage')
+    expect(currentReaderHistoryBackend()).toBe('lineage')
+    configureReaderHistoryBackend('library-basic')
+    expect(currentReaderHistoryBackend()).toBe('library-basic')
+    configureReaderHistoryBackend('all')
+    expect(currentReaderHistoryBackend()).toBe('all')
+  })
+
+  it('测试复位恢复 lineage；不同注入互不继承', () => {
+    configureReaderHistoryBackend('library-composite')
     resetReaderHistoryBackendForTests()
-    expect(currentReaderHistoryBackend()).toBe('off')
-    configureReaderHistoryBackend('off')
+    expect(currentReaderHistoryBackend()).toBe('lineage')
+    configureReaderHistoryBackend('library-basic')
     resetReaderHistoryBackendForTests()
-    expect(currentReaderHistoryBackend()).toBe('off')
+    expect(currentReaderHistoryBackend()).toBe('lineage')
   })
 })

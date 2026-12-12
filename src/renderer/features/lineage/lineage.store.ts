@@ -153,7 +153,6 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
     saveActiveFolder: () => activeEntry().lane.finalize(),
     undo: () => activeEntry().lane.historyCommand('undo'),
     redo: () => activeEntry().lane.historyCommand('redo'),
-    isolationHistory: (direction) => activeEntry().lane.isolationHistory(direction),
     /** [W8/S2] 按冻结身份 folderId 解析同一 entry 入图 lane（不另找 activeEntry 代执行）。 */
     isolationHistoryFromTop(prepared, identity) {
       const entry = registry.entry(identity.folderId)

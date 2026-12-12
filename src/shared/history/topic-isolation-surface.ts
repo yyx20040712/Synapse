@@ -28,7 +28,7 @@ import { topicForwardUnitBaseSchema, topicHistoryUnitSchema, topicPendingInverse
 export { topicHistoryChangeSchema, topicHistoryUnitSchema } from './topic-forward-unit-base'
 
 export const topicHistoryRequestSchema = z.union([
-  // W3/W9④-⑧：lineage 图域正向成员全集（node-move＋边编辑五子型＋颜色/行名
+  // W3/W9④-⑧：lineage 图域正向成员全集（边编辑五子型＋颜色/行名
   // ＋悬浮笔记三子型＋slot-reroute＋remove-node——信封与载荷单源在
   // lineage-surface-members 及各 lineage-*-contract 分文件；来源实例=图会话
   // 身份、pending 逆side=main 结算面重建，构造器头注同口径）

@@ -24,7 +24,6 @@ import {
 } from './w8-key-routing-fixture'
 import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { installLineageTopicHistoryCommands } from '../../../src/renderer/features/lineage/topic-isolation-commands'
 
 beforeEach(async () => {
   await setupW8Keys()
@@ -73,7 +72,6 @@ it('reader 档（无桥＝常规构建同形）：桥缺席、零驱动、图原
   isolationOn(false)
   configureReaderHistoryBackend('reader')
   dropBridge()
-  installLineageTopicHistoryCommands() // 装配单件静默零安装（topic-business-surface-regular 同判）
   expect(window.apiHistoryIsolation).toBeUndefined() // 业务桥不装
   expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined() // 常规包零驱动
   await drawViaB8AndAssertLocalSemantics()
@@ -83,7 +81,6 @@ it('reader 档（无桥＝常规构建同形）：桥缺席、零驱动、图原
 it('reader 档（桥在场）：档位驱动非桥存在性驱动——手势仍走 B8、topic 层零接触（可计而计为零）', async () => {
   isolationOn(false) // 隔离构建标志 false＝常规构建同形；桥为夹具桩（在场可计）
   configureReaderHistoryBackend('reader')
-  installLineageTopicHistoryCommands()
   expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined() // 测试开关仍挡驱动（解耦锚同判）
   await drawViaB8AndAssertLocalSemantics()
   await assertTopicCountersZero()
@@ -93,7 +90,6 @@ it('显式 off 档：与 reader 档同口径（backend off 不改图域 B8 语�
   isolationOn(false)
   configureReaderHistoryBackend('off')
   dropBridge()
-  installLineageTopicHistoryCommands()
   expect(window.apiHistoryIsolation).toBeUndefined()
   expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined()
   await drawViaB8AndAssertLocalSemantics()

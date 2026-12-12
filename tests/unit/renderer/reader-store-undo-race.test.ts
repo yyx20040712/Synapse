@@ -32,6 +32,9 @@ const annBase: Annotation = {
 async function loadStores(api: unknown) {
   vi.resetModules()
   vi.stubGlobal('window', { api })
+  // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义（零
+  // op-history scope），重钉 off
+  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off')
   const undoMod = await import('../../../src/renderer/features/reader/state/annotation-undo')
   const storeMod = await import('../../../src/renderer/features/reader/state/reader.store')
   return { undoMod, storeMod }
