@@ -4,9 +4,10 @@
  * 真 IPC 双观测（main 测试世界包装原 handler——w7 installSubmitHold 先例；参数/返回原样
  * 透传，upsert 托管扣住保住未冲刷窗）。逐项断言（回执按证据来源认领）：一次用户点击恰
  * 一次 history-unit 请求；请求载荷携 upsert 回显再锚 createdAt（非乐观时戳）；无 stale
- * 告警/丢弃口；undo→redo 一次恢复原 id/createdAt/双锚/字段（SQLite 只读行）；启动档同步
- * 核=窗口实际解析 undoRollout（main 装配 query——resolveStartupUndoRollout 的输入）恒等
- * 请求档。
+ * 告警/丢弃口；undo→redo 一次恢复原 id/createdAt/双锚/字段（SQLite 只读行）；启动档同步核
+ * =undoRollout query 恒缺席（E1② 终态：唯一交付档 lineage，bootstrap 不再向窗口传
+ * undoRollout；旧 reader/off env 仅产生统一诊断）。完整迁移（唯一 topic 首撤例＋旧
+ * history-unit 零请求锁）归 E3-A2（w12-impl-plan §3 E3）。
  */
 import { test, expect, type ElectronApplication } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
@@ -65,8 +66,10 @@ for (const rollout of ['reader', 'off'] as const) {
     const edgeRow = async (): Promise<Record<string, unknown> | null> =>
       liveDbScript(userData, 'get', 'SELECT id, from_node, to_node, label, dashed, color, via, from_anchor, to_anchor, created_at FROM lineage_edges', []) as Promise<Record<string, unknown> | null>
     try {
-      // 启动档同步核（F2）：窗口实际解析档=location.search undoRollout（main 装配）恒等请求档
-      expect(await win.evaluate(() => new URLSearchParams(window.location.search).get('undoRollout'))).toBe(rollout)
+      // 启动档同步核（E1② 终态，取代旧 F2 合同）：off/reader 已移出阶梯，旧档 env 一律
+      // 解析回唯一交付档 lineage；bootstrap 不再向窗口传 undoRollout，query 恒缺席——
+      // 两档循环收敛为「旧 env 值不破坏唯一档启动与首撤行为」的重复锁定
+      expect(await win.evaluate(() => new URLSearchParams(window.location.search).get('undoRollout'))).toBe(null)
       await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
       await importPdfsViaButton(app, win, userData, TITLES) // 真实导入钮：两卡零边；不做定稿
       await installIpcGate(app)
