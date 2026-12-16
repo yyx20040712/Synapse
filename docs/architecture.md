@@ -687,10 +687,14 @@ runner=`scripts/run-history-e2e.mjs --group w8`（历史 e2e 单一串行入口�
 
 ## 4. 部署与横切约定
 
-### 4.1 质量关卡链（本地 verify 与 CI 共有检查同口径；CI 另跑覆盖率/e2e/依赖审计/提交尾注检查）
+### 4.1 本地 verify 与 CI 的质量关卡
 
-本地 `npm run verify` 六段链（不含 e2e 与覆盖率）：quality → tickets →
-lint → typecheck → test → build。
+本地 `npm run verify` 依次执行 quality → tickets → lint → typecheck → test →
+build，与 CI 的共有检查同口径，不含 e2e 和覆盖率。
+
+`test` 调用 Vitest 2.1.9。`vitest.config.ts` 以 `fileParallelism: Boolean(CI)`
+控制并发：非 CI 环境为 false，逐文件串行且保持文件隔离，以降低本地内存峰值；
+CI 环境为 true，启用 Vitest 文件并行，不另设第二份测试配置。
 
 - quality 多段：占位/乱码/跨域/行数分级（repo≤300·组件≤250·CSS 450·测试件
   ≤500 物理行＋存量锁定清单 scripts/test-len-locks.json——F-TESTLEN-01，62 件
@@ -701,9 +705,12 @@ lint → typecheck → test → build。
 - tickets：工单号一致性/绑定对账/已裁决域对账（规则 6 以 ROADMAP 退役页
   `### P7-X：` 锚段集为已裁决域；done 票的 file 指向已删除文件时降级为
   note 观测——机制退役遗留定位符不卡 CI）。
-- 独立快跑入口：`npm run lint:model-names`；CI 在共有检查之外另跑覆盖率
-  （vitest --coverage）、e2e（reader 回滚门＋Playwright 全量＋历史显式档
-  十格，均需先 build）、npm audit 与 [dep-change] 提交尾注检查。
+- 独立快跑入口：`npm run lint:model-names`。CI 在 windows-latest 上于共有检查
+  之外另跑单测覆盖率、首屏 chunk 边界、`npm audit --omit=dev --audit-level=high`
+  和 [dep-change] 提交尾注检查；e2e 覆盖 reader-text 专项、Playwright 全量及
+  `scripts/run-history-e2e.mjs --group all` 的十格历史套件。workflow 中保留的
+  `SYNAPSE_UNDO_ROLLOUT=off` reader 步骤与“历史显式档”只是测试入口名称和
+  覆盖装置，不是生产选档；实际生产解析与装配始终只有统一课题历史。
 - e2e 证据链（F-TESTSYS-01 ④批升门）：reader/full 两轮 PW 步后即时取件、
   历史十格逐格取件（run-history-e2e.mjs 经 SYNAPSE_CI_E2E_EVIDENCE_STAGING
   装配）进作业级暂存根（一次性，随作业环境处置）；末位取件完整性检查逐枚
@@ -802,6 +809,7 @@ flowchart TB
 | 0031 | zod 3→4 安全升级 | docs/adr/ |
 | 0032 | 两域保存/撤销核心（定稿≠落库·可逆历史·per-folder 会话——B4） | docs/adr/ |
 | 0034 | 统一撤销历史契约与 reader 装配（共享栈/registry/run/reader 条件写） | docs/adr/ |
+| 0035 | Linux 真窗测试使用私有窗口管理器 | [ADR-0035](adr/0035-linux-e2e-window-manager.md) |
 
 跨模块不变量=docs/invariants.md（「什么必须永远成立」；ADR 记「为什么」）。
 

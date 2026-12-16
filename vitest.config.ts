@@ -17,6 +17,8 @@ export default defineConfig({
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
     exclude: ['tests/e2e/**', 'node_modules/**'],
     environment: 'node',
+    // 本地逐文件执行，避免多个 jsdom/SQLite worker 同时驻留；文件隔离仍开启。
+    fileParallelism: Boolean(process.env.CI),
     reporters: ['default'],
     coverage: {
       provider: 'v8',

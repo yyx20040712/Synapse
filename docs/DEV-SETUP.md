@@ -85,17 +85,26 @@ node scripts/local-state.mjs import synapse-local-state-*.tar.gz   # 应用进�
 
 ## 5. 基线核对（达到预期口径才算环境就绪）
 
+Linux 依次运行以下命令。分别保留日志和退出码，两条命令都退出 0 才算通过，
+用例数以实际输出为准。日常定向测试与排错见 [DEVELOPMENT §1、§5](DEVELOPMENT.md)。
+
 ```bash
-npm run verify               # 预期 exit 0（用例数随批次浮动，以实际输出为准；e2e 不含在 verify 里，须单独跑）
-bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口：后台私有 1024×768 会话（Xvfb＋独立 D-Bus＋私有 XDG/TMP），不占用户桌面；预期全量用例以实际输出为准
+npm run verify
+bash scripts/run-e2e-1024.sh npm run test:e2e
 ```
 
-- verify 红：先看是否 Node 版本≠24（版本守卫在 quality 段）。
-- Linux 基线真窗只走上面的包装入口。不带包装的 `npm run test:e2e`（自带
-  build，只跑 `app`）会在宿主显示起窗、占用用户桌面，不作为本机顺序步骤。
-  无 Bash/Xvfb 的 Windows 本机可直接跑 `npm run test:e2e`；已有普通 `out/`
-  的 Windows CI 按工作流先 `npm run build` 再直接 `npx playwright test`
-  （产物已就绪不重复构建）。
+- `verify` 和 Vitest 都不套 Xvfb。`verify` 已含全量 Vitest，不含 e2e；失败时
+  先核对 Node 版本是否为 24（quality 段检查）。
+- Linux 常规 Electron 真窗只用第二条命令。`xvfb-run`、`Xvfb`、`dbus-run-session`、
+  `xauth`、`openbox`、`xprop` 须在 PATH。Ubuntu 的 `openbox` 包提供窗口管理器，
+  `x11-utils` 包提供 `xprop`。包装在后台私有 1024×768 Xvfb 中启动 Openbox，
+  核对窗口管理器身份和最大化能力后才执行测试。缺工具、私有目录无法创建或
+  窗口管理器未就绪均非零退出，不回落宿主桌面。详见 [ADR-0035](adr/0035-linux-e2e-window-manager.md)。
+- 若本机有资源保护入口，放在整条命令最外层（真窗时放在 `bash` 前）。项目
+  不依赖个人路径或 systemd。
+- Windows 本机直接跑 `npm run test:e2e`。Linux 和 Windows 的 `test:e2e` 都
+  自带 build，只跑 `app`；无需重复构建，也不借用其他工作树的 `out/`。
+  Windows CI 在 `npm run build` 后直接跑 `npx playwright test`。
 - **Windows CI 准入现状（F-TESTSYS-01 ④批升门，2026-12-06）**：windows-latest
   的 CI 门已是全链——共有六段＋reader 回滚门＋Playwright 全量＋历史显式档
   十格（`node scripts/run-history-e2e.mjs --group all`）＋逐轮证据取件与
@@ -103,11 +112,6 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   先经试验实证再升门（windows-latest 全链含历史十格；2026-12-05 升门量时
   三组达标＋独立审核 PASS）。发布（`npm run dist`→installer smoke）不在
   CI 准入面，分界不变。
-- 真窗包装前提：xvfb-run、Xvfb、dbus-run-session、xauth 在 PATH（Ubuntu 24.04
-  桌面机随系统包装于 /usr/bin）。缺失或私有目录创建失败时包装非零退出并写明
-  缺什么——环境阻断，不回落宿主桌面。`test:e2e` 已先 build，勿再手拼
-  `npm run build &&` 双构建；本机日常构建产物来自当前树，不借其他树的陈旧
-  `out/`。
 - 受保护面纪律：`tests/**`、`src/shared/**`、migrations、CI/lint/构建/测试
   配置的变更须在提交说明中显式申报理由（原 sha256 锁机制已退役，凭申报与
   diff 审查承载——AGENTS.md 测试纪律）。

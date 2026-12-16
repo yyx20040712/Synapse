@@ -6,20 +6,26 @@
 
 | 场景 | 入口 | 判据与边界 |
 | --- | --- | --- |
-| 定向测试：改纯逻辑、IPC 契约、安全策略、repo/service、组件交互 | `npm test -- <实际测试文件路径...>`；类型另跑 `npm run typecheck` | 核对文件、用例名与执行数（路径拼错会零执行假绿）。契约=`tests/contracts/`；安全=`tests/security/`；真实 SQLite 事务=`tests/unit/services/folders-delete-domain.test.ts`；组件交互在 jsdom 测用户可读状态（如 `tests/unit/renderer/split-pane.test.tsx`） |
-| 提交前 | `npm run verify` | quality → tickets → lint → typecheck → Vitest → build 六段，看最后退出码；verify 不含真窗、覆盖率、依赖审计 |
-| 常规真窗：改跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | Linux 后台私有 1024×768 会话（每轮新建 Xvfb＋独立 D-Bus＋私有 XDG/TMP；正常退出路径结束即清理，SIGKILL 等强杀可能留置 `/tmp/run-e2e-1024.*`，按 INV-199 记名人工处置），不占用户桌面；`test:e2e` 自带 build，只跑 `app` project；跑后查 `test-results/round-summary-latest.json`（轮小摘要）与 `test-results/first-failure-latest/`（首败档——下一有首败轮替换，见 §5「查首败与重试」） |
+| 定向测试：纯逻辑、IPC 契约、安全策略、repo/service、组件交互 | `npm test -- <实际测试文件路径...>`；类型另跑 `npm run typecheck` | 契约见 `tests/contracts/`，安全见 `tests/security/`，真实 SQLite 事务见 `tests/unit/services/folders-delete-domain.test.ts`；组件交互在 jsdom 测用户可读状态（如 `tests/unit/renderer/split-pane.test.tsx`） |
+| 全量 Vitest | `npm run test` | 非 CI 默认用 1 个 worker 串行执行测试文件，文件间仍相互隔离；CI 沿用 Vitest 默认并行度 |
+| 提交前 | `npm run verify` | quality → tickets → lint → typecheck → 全量 Vitest → build；不含真窗、覆盖率和依赖审计 |
+| Linux 常规真窗：跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | 后台私有 1024×768 Xvfb 和 Openbox，独立 D-Bus 和私有 XDG/TMP，不占用户桌面。`test:e2e` 自带 build，只跑 `app`；跑后查 `test-results/round-summary-latest.json` 和 `test-results/first-failure-latest/`（下一有首败轮替换，见 §5「查首败与重试」） |
 | 专项：显式历史回归 | `node scripts/run-history-e2e.mjs --group w2`（w3…w8 单选同式）或 `--group all`（W2–W8 单一串行入口，Linux 内部逐 PW 调用自套 `run-e2e-1024` 包装）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计；入口排他建包根 `.e2e-history-builds/`（已存在即使为空即停、退出码 3，失败/中断留置按名人工处置），每格证据在 `test-results/history-e2e/<runId>/<组档>/`（判据见 §5「历史 e2e 串行入口」） |
 | CI e2e 证据取回（Windows CI 门，无需本地命令） | push/PR 自动跑 `.github/workflows/ci.yml`；取回=GitHub Actions run 页下载 artifact `e2e-evidence-verify-<run_id>-<attempt>`（保留 7 天） | artifact=已核证据包：reader/full/历史各轮经即时取件＋末位完整性检查后才上传（构建前失败无 PW 轮则不传）；包内含逐轮小摘要与首败指针（INV-200），成功轮仍可能有首败（retryPass 面——首败档绝不改写为通过） |
 | 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
 
 开发模式（HMR）：`npm run dev`。
 
-真窗包装的边界：缺系统工具（xvfb-run/Xvfb/dbus-run-session/xauth）或私有目录
-创建失败=环境阻断，非零退出并写明缺什么，不回落宿主桌面；内层命令真实退出码
-与外层会话状态一起报告，两者都成功才算成功。`npm run verify`、Vitest、Windows
-不套此壳——verify 内含的 T1 专项对私有根路径有 67 字节 UTF-8 预算，外层再加一
-层 TMP 重定向会撞预算。
+先跑定向测试，核对实际执行的文件、用例名和数量，零执行不算通过。再跑全量；
+提交前跑 `npm run verify` 即可，不必另跑 `npm run test`。各轮（含真窗）串行。
+
+将标准输出和标准错误写入日志，命令结束后立即把原始退出码记入日志。`verify`
+以日志中记录的退出码为准。只对已写完的日志用 `grep`、`head`，避免管道提前关闭
+导致测试父进程过早退出；筛选结果不能代替退出码。
+
+Xvfb 只用于 Linux Electron 真窗，内层命令和外层会话都成功才算通过。Windows、
+`npm run verify` 和 Vitest 不套此包装：额外重定向 TMP 可能让 Vitest 中的 T1
+专项私有根路径超过 67 个 UTF-8 字节。
 
 ## 2. 领工单流程（弱模型）
 
@@ -58,13 +64,15 @@
 
 ## 5. 排错
 
-- vitest 报 window 未定义：renderer store 测试须先 `vi.stubGlobal('window', { api: 桩 })` 再动态 import。
-- e2e 起不来：常规真窗入口=`bash scripts/run-e2e-1024.sh npm run test:e2e`
-  （`test:e2e` 自带 build，勿再手拼 `npm run build` 双构建；包装每轮新建私有
-  显示/总线/临时目录，正常退出路径结束即清理，SIGKILL 等强杀可能留置
-  `/tmp/run-e2e-1024.*`，按 INV-199 记名人工核对处置）。缺
-  xvfb-run/Xvfb/dbus-run-session/xauth 或私有目录创建失败=环境阻断，非零退出
-  并写明缺什么，不回落宿主桌面。e2e 用 `SYNAPSE_USER_DATA` 隔离数据。
+- 内存不足（OOM）：保留失败日志和退出码，先查可用内存和并发任务，排除资源
+  争用后从定向测试恢复，不原样重跑全量。
+- Vitest 报 window 未定义：renderer store 测试须先 `vi.stubGlobal('window', { api: 桩 })` 再动态 import。
+- Linux 真窗启动失败：按 [DEV-SETUP §5](DEV-SETUP.md) 核对工具和私有目录。
+  Xvfb 只提供显示，最大化和还原由本轮 Openbox 执行。窗口管理器未就绪或异常
+  退出时检查包装的错误信息和内外退出码，不改用宿主桌面或裸 Xvfb 重跑。
+  历史回归入口已逐次调用包装，不再外套。正常退出时包装停止本轮 Openbox 并
+  清理本轮私有目录；SIGKILL 等强杀可能留置 `/tmp/run-e2e-1024.*`，按 INV-199
+  记名人工核对处置。
 - e2e 的 `SYNAPSE_USER_DATA` 是一次性 mkdtemp 目录，用例级不回收；跨轮自动清扫
   已退役（INV-199）：be57caef 时期「每轮 e2e 启动删 /tmp synapse-* 陈旧目录」的
   调用不再执行。24h/前缀纯函数与其合约测试原样保留于 tests/utils/e2e-userdata-sweep.ts
