@@ -810,6 +810,7 @@ flowchart TB
 | 0032 | 两域保存/撤销核心（定稿≠落库·可逆历史·per-folder 会话——B4） | docs/adr/ |
 | 0034 | 统一撤销历史契约与 reader 装配（共享栈/registry/run/reader 条件写） | docs/adr/ |
 | 0035 | Linux 真窗测试使用私有窗口管理器 | [ADR-0035](adr/0035-linux-e2e-window-manager.md) |
+| 0036 | 页面写入权限、当前文件夹与定稿范围（提议） | [ADR-0036](adr/0036-active-folder-scope.md) |
 
 跨模块不变量=docs/invariants.md（「什么必须永远成立」；ADR 记「为什么」）。
 

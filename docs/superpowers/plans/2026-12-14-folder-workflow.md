@@ -1,0 +1,351 @@
+# Synapse 文件夹工作流与数据保护 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 取消脉络图磁盘恢复副本，保留可靠的本地保存和单篇关闭语义，将定稿与浏览边界收窄到文件夹，以课题只读检索代替混合浏览，为后续单写同步划清接口。
+
+**Architecture:** 保留每课题一库、一套主进程历史协调器和统一的提交次序。由主进程核实文件夹归属，所有进入请求在改变页面之前做同一判定；检索结果与可编辑列表分离。同步是独立工程，不成为本地保存的前提。
+
+**Tech Stack:** Electron 44、TypeScript、React 18、better-sqlite3 / SQLite FTS5、Zod、Vitest、Playwright；开发以 Node 24 为准。
+
+**Spec:** [更新版需求 R01–R31、决策 D1–D6、验收 V01–V12](../../design/2026-12-14_folder-workflow-requirements.md)
+
+## Global Constraints
+
+- 需求正文决定目标和验收；本计划安排先后，不记录运行进度。执行 [AGENTS.md](../../../AGENTS.md#文档) 与 DevTroupe 工作流。续接先核 `.zcode/dev-troupe/folder-workflow/CURRENT.md` 的基线、授权和下一项；缺交接按[开工规则](../../DEV-SETUP.md#6-首会话开工)处理。复选框用于提取任务，不凭勾选、历史报告或任务编号重派工作。
+- D1–D3 及 R01–R26 是已确认的本地需求。实施方案须按现有入口细化并独审，获准后才实施。新冲突只暂停受影响的步骤。D4–D6 不阻塞本地版本。路径以仓库根为基准；拟新增项不是现有实现。
+- 不新增依赖，不降低 Electron 隔离；renderer 仅通过 `window.api`，共享契约单源在 `src/shared/`。SQL 预编译绑定，FTS 使用 `escapeFtsQuery`。本地批次不新增网络请求、服务端、后台同步、密钥迁移或数据库迁移。
+- 源文件 ≤500 行、repo ≤300 行、renderer 组件 ≤250 行、测试件 ≤500 物理行；存量行数锁只降不升，拆分时连带迁出对应注释。一个文件一个主要写入者。
+- 既有测试是合约。与新产品规则互斥的断言先逐条呈报；旧断言、共享面、脚本和锁文件未经裁决不得改。新行为先红后绿，既有保护先做特征核对，不能通过删断言、跳过测试或放宽守卫取得通过。
+- 正常退出、失败留稿、结果未知核实、历史调用身份、课题隔离、总评先读后写和输入法保护贯穿所有批次。没有真实生产路径的防御性扩展，不进入实现。
+
+---
+
+## 1. 分期、依赖与停点
+
+| 阶段 | 可交验的结果 | 前置条件 |
+| --- | --- | --- |
+| L0 基线 | 现状证据、未验事项和旧合约逐项归类 | 开发前核对当前树，不套用旧验收结论 |
+| L1 运行期保护 | 编辑契约、保稿和磁盘载入逻辑分开 | L0；保留无盘保稿依据 |
+| L3b 总评与 #29 调序 | 保存结果可核实，结构写回滚由原真窗入口验证 | 分别按 Task 2、Task 3 串行执行；不依赖磁盘恢复退役 |
+| L2 磁盘恢复退役 | 停止全部副本读写，移除专用入口，不清理存量文件 | 按 Task 4 逐项验证保留义务，不整体删除混合测试 |
+| L3 其余本篇生命周期 | 关闭、单篇确认、灰点提示和历史按实例一致 | 接续总评修复；与 L2 不并写共享退出面 |
+| Task 6（L4–L5）文件夹工作流 | R16：文献库只显示当前夹。打开、写入、撤销和定稿使用同一归属 | L1–L3；先验证未经允许不能跨夹，再启用来源夹定稿与成功切换。执行 D1、D2 |
+| Task 7（L6）课题检索 | R17–R19：只读定位，打开结果复用 Task 6 的进入流程 | Task 6 交付当前夹查询和统一导航；不重新实现文件夹选择或定稿 |
+| Task 8（L7）工具栏 | 三个视图共用文件夹定稿，阅读器另保留本篇保存 | Task 6 的命令、Task 7 的检索范围、Task 5 的本篇状态；执行 D3 |
+| Task 9（L8）同版验收 | 同一版本核验本地功能和交付要求 | 本地批次全部集成，未验项目分列 |
+| Task 10（SYNC）独立同步工程 | 单写交接、完整重建、增量传送、手动交换退出条件 | 不阻塞本地验收；另需 D4–D6、网络与安全决策、单独授权 |
+
+取消「全部文献」属于建立单一当前夹的工作，不以后续检索界面为前提。任务可分别评审，
+但 Task 6–8 必须合并验收：不得发布旧入口仍可绕过、主进程仍全课题清史或检索替代尚未提供的版本。
+不引入长期双轨或发布开关。子步骤用 `T6.1` 等带任务号的标识；同步工作只用 `SYNC-` 前缀。
+
+**任务共用的执行顺序：** 核实当前入口和相邻声明 → 列出状态、输入和迁移 → 跑受影响模块基线 → 用真实入口增加红例并核对失败原因 → 最小实现 → 同例复绿与邻接回归 → 逐条核文档、工单、文件范围 → 独立审查。每项交验时给出真实命令、退出码、执行数、未验项和残留；获提交授权后才按逻辑单元显式列文件提交，不把其他未提交改动带入。
+
+## 2. L0：锁定工作基线与合约差异
+
+**输入：** 当前未提交树及本计划的 `folder-workflow/CURRENT.md` 交接。历史资料只作证据索引，旧任务的暂停清单不是本计划的入口。**输出：** 可复核的起点、保留/替换/退役清单及分批写入范围。
+
+- [ ] 主控核对 `git status --short --branch`、`git diff --stat`、`git diff --cached --stat` 和 `git ls-files --others --exclude-standard`。记录受影响文件的起点指纹，保留上轮未提交成果；不覆盖、重置或把仓外迁移候选整体复制回来。
+- [ ] 将真实保存失败、结构写回滚、调线锚点、标题栏环境、总评先读后写、首次编辑焦点和真关闭列为保留项。#29 以原路径的拖拽与真实回执为准，不拿恢复替换旅程代证。旧恢复弹窗、释放计数与接管按 R23–R26 处理。局部结果不能替代 Task 9。
+- [ ] 逐项核对 `tickets/registry.ts` 中 `F-UNDOHIST-02`、`F-DRAFTQUIT-01`、`F-RECOV-03`、`F-NOTEREADY-01`、`F-NOTEFOCUS-01`、`F-EDGEDBL-01`、`F-UNDOHIST-ALLTYPES-01`、`F-UNDOHIST-STALETOP-01` 的剩余义务。恢复确认条文案票按功能退役处理，不标成已实现。新增行为由主控按项目规则登记，不在规划阶段改票。
+- [ ] 先读 [开发指南](../../DEVELOPMENT.md)、[架构](../../architecture.md)、[不变量](../../invariants.md) 和 ADR-0026、0027、0032、0033、0034。下表中的冲突未裁决时只做基线，不改断言。任何新发现的真实互斥都停在受影响批次报告。
+
+| 当前约束或测试 | 实施边界与验收要求 |
+| --- | --- |
+| INV-156–175 中磁盘专项、`tests/unit/services/recovery-files.test.ts` 的高版本保留及孤儿目录清理 | 按 R24 撤销旧扫描、提升与递归清理，不增加升级删除实现；以不访问、不改动旧文件验证保护。共享运行期义务逐项保留，不整段删除。 |
+| INV-50、106、141、187；`tests/e2e/w7-close-isolation.spec.ts` 的关页文案 | R08 改关页确认文字和按钮。R21 保留原灰点和显示判据，只改悬浮提示和无障碍名称。保留保存、取消、失败、重开和同实例清史断言。 |
+| INV-182、195–198；`tests/unit/renderer/switch-gate-isolation.test.ts:153,192–199,285` | 打开页、换实例、有图内容不再单独构成未定稿。保留真实新修订、仅重做侧、失败、忙碌和迟到回执的拒绝测试。 |
+| `tests/unit/main/topic-history-finalize.test.ts`、W5/W6 真窗 | 由课题全清改为当前夹定稿；版本、连续确认、幂等、重挂资格、混夹隔离、真实页面和数据库均要验证。 |
+| `tests/unit/renderer/folder-nav.test.tsx`、`tests/e2e/library-explorer.spec.ts` 等 | Task 6 锁定当前夹列表、回退及不可跨夹编辑，Task 7 再验证跨夹只读检索与进入。保留排序、标签、导入、定位及真实文字断言。 |
+
+## 3. 保存、写入失败和磁盘恢复退役（R05–R08、R10、R15、R23–R26）
+
+### Task 1: L1 先迁出仍然在用的逻辑
+
+**文件与接口：** `src/shared/recovery/schemas.ts` 的 `WriteAction`、`NoteDraftSnapshot` 及对应校验迁至拟新增 `src/shared/models/lineage-edit.ts`，按实际消费者保留类型与校验，禁止复制两份。`src/renderer/features/lineage/` 下 `recovery-clean-lifecycle.ts` 的 `hasUnsettledWrites` 迁到现行写状态模块，供 `lineage.store.ts` 的离场保存使用。
+
+- [ ] 以 `tests/unit/renderer/lineage-note-draft-leave-residue.test.tsx` 的 A1、B1b、B1b-2、B4、B8 和 `lineage-forward-retry.test.ts` 为基线；新增真写入场景：无磁盘服务时离页、写失败、回页输入更新正文、旧回执到达。核对新稿仍在、原篇原图正确、数据库最终只出现确认后的内容。
+- [ ] 拆开 `lineage-note-draft.ts` 的内存残稿与磁盘载入，核对 `use-note-draft-restore-ctl.ts`、`lineage-session-lane.ts` 和 `lineage-note-draft-identity.ts`。现有 `recovery-replay` 也可能承接同进程非空残稿，先证实来源，保留实际需要的入队与不重复记历史语义，不把它改成新的普通用户动作。
+- [ ] 保留 `lineage-write-queue.ts` 的串行、失败停留、冲突处理，保留 `needsReload` 的权威重读和输入法组词保护。把编辑中、已交接、在途、明确失败、结果未知、更新稿、已结算逐项对照进程内稿件身份。新稿不能被旧写结算清除。
+- [ ] 复测 `tests/unit/renderer/quit-flush.test.ts`、`lineage-forward-exits.test.tsx`、`workspace-switch-multi-folder.test.ts`。纯迁移不制造假红；若运行期来源无法证明，暂停该分支的删除。
+
+### Task 2: L3b-r3 总评保存的未决请求与同轮失败
+
+**目标：** R07、R15、V04。先解决本篇显示已保存却不能继续定稿、已提交后再点保存被拒绝两种问题。与图恢复功能解耦。下面的版本同时包含首次异步前捕获和同轮判定，不能退回只在总评模块中改请求号的做法。
+
+**范围：** `src/renderer/features/notes/` 的 `notes-topic-write.ts`、`notes.persistence.ts`、`notes.write-host.ts`、`notes.store.ts`，按职责拆出私有请求与本轮结果件。`src/renderer/app/topic-finalize/{finalize-coordinator,participants}.ts` 负责全局轮次。`src/renderer/features/reader/state/` 的 `reader-save-coordinator.ts`、`reader-finalize-port.ts`、`reader-close-tab.ts`、`reader-text-controller-model.ts`、`reader-text-controller.ts` 以及同域 `interact/use-annotation-draft.ts`、`panels/ReaderNotesPanel.tsx` 负责传参及错误归因。既有 `reader-close-tab.ts` 是跨域转接口；不扩白名单。保留本地文本逆写、主进程和共享 IPC、确认水位、定稿门、图域、灰点及原测试断言。
+
+- [ ] **先验基线。** 按本地交接的历史证据指针核对 L3a 的探针、原日志、`test-matrix.tsv` 和 `confirm-contracts.log`，不在原件上运行。以当前工作树复核受影响的预写、结构、关页、退出、切换测试。按 §8 的 `run_logged` 在隔离副本执行。例如：
+
+```bash
+run_logged l3b-before npm test -- tests/unit/renderer/reader-toolbar-note-retry.test.tsx tests/unit/renderer/w9-paper-note-isolation.test.tsx tests/unit/renderer/reader-save-coordinator.test.ts tests/unit/renderer/topic-finalize-participants.test.tsx tests/unit/main/topic-history-coordinator.test.ts tests/unit/main/topic-history-finalize.test.ts
+```
+
+- [ ] **先写能失败的测试。** 拟新增 `tests/unit/renderer/reader-note-request-reconcile.test.tsx`、`tests/unit/renderer/reader-note-finalize-round.test.tsx`，必要时拆私有夹具。复用 `tests/utils/w4-isolation-fixture.ts` 的真实协调器和迁移 SQLite；核实注入命中、真实 UI 按钮、物理写与业务历史，不把桥调用次数当作 SQL 写次数。正常、明确回滚应保持通过；未达和丢回执应先在下列业务断言失败。不能把旧版有缺陷的请求序列写成永久期望。
+
+```ts
+// 观测字段与 L3a 一致：本篇终态先采样，再单独执行全局定稿。
+expect(saved.writes).toBe(1)
+expect(saved.past).toBe(1)
+expect(saved.display).toBe('已保存')
+expect(saved.rendererUnsettled).toBe(false)
+expect(saved.ack).toBe(maxSent)
+expect(outcome.outcome).toBe('success')
+```
+
+- [ ] **冻结并核实原操作。** 按课题代、篇、打开实例保存一笔未决原件。接纳时冻结身份、输入修订、权威读取代和历史上下文；篇链实际执行时按已结算的前驱基线冻结 `expectedRow`、正文、`requestId`、`unitId`。同修订并发共享，异篇独立。普通写和命令前预写共用核实逻辑，不将预写再次排入自己的篇链。实现前逐项核下表和相邻声明。
+
+| 当前状态与输入 | 结果与下一步 |
+| --- | --- |
+| 空闲，接纳编辑 | 进入篇链；先处理同身份的未决前驱，再写当前修订。首次传输失败只用原号原件重交一次。 |
+| 两次都未取得终态 | 保留原请求、待写稿、未确认标记和全局未决意图；本次篇级等待返回失败，不无限等待，不自动换号。 |
+| 下次独立保存、卸载收口或后稿入链 | 先用原号原件调用既有底层 `cancel` 核实。不能直接用会先确认回收、只返回布尔的 `cancelTopicHistoryRequest`。 |
+| 确认未达或未派发，已登记取消 | 观察原终态，按连续前缀确认，再允许新号存当前稿。原工具栏测试中只有 submit 被拦截，取消可达；不得改掉卸载和下次显式保存各取新号的断言。 |
+| 已提交 | 取消响应不含结算行。先不确认回收，用原号原件 `submit` 复领真实 `settledUnit`，核身份和提交版本，按原路径一次登记关联、回显及确认。同修订不重复写。 |
+| 无变化、明确回滚或拒绝 | 无变化按原权威行核对；明确失败仍算本次失败，独立重试沿用原业务前提，不能降低条件写要求。 |
+| 核实失败、仍未知、未登记或缺可信结算 | 留原件与意图，不新取号，不用正文相等推断已提交；确认通信单独失败时保留可补确认的终态，不把已提交改判为回滚。 |
+| 续写、换实例、换代、结构变化 | 先结原稿再按新修订独立处理。同字新修订也不由旧回执清除。旧实例不回填新实例；换代不复用旧请求；保留原权威代、结构冲突及预写起步票据。 |
+
+- [ ] **区分一次操作内的多次检查与后一次用户重试。** 在 renderer 内按原身份记单调失败序号。普通新全局定稿通过入口门并排除 `unknownFlight` 后，在 `phase = 'capturing'`、发布忙态及首次 `await ensureTopicHistorySession()` **之前**同步记录当前序号 `cut` 和涉及身份，涵盖打开篇、在途及未打开的待写篇。与稍后捕获的身份合并。忙碌返回、已有定稿待核实均不另抓稿。本篇显式保存也在准入后、通知与第一次等待之前取起点。仅直接调用未传起点时才在收口入口取默认值。
+- [ ] 将本轮起点贯穿 `settleParticipants` → `flushAllNow`、逐篇 `flushTabForFinalize` 和未开篇 `flushNotesForTab`，以及 `flush`、`flushNow`、`persistNow`。在等待已有任务后和实际派发前复查。普通写或预写实际失败、核实未决时，先按原身份记失败再发布、释放；成功不抹掉本轮已发生的失败。未通过结构门且根本没尝试写不是这一轮的写失败；保留后续显式入口依法复核一次。没有实例不得编造身份。末次检查遍历本轮涉及身份，不能只看最新 pending。
+
+```ts
+// 单个参与者的本轮判据；不能代替已有修订、权威版本和在途检查。
+const failedThisRound = (lastFailure: number, cut: number): boolean => lastFailure > cut
+```
+
+- [ ] 挂载句柄沿 `TextFlushOptions`、`writeNow`、`ports.persist` 第四参、`onAutosave` 第六参（第五参仍为 attempt）、`ReaderNotesPanel`、`notes.store.persistNow` 第四参传可选起点。无参和批注原有调用形状不变；超行先拆件。总评待核实或保存失败不能一概报作「标注写失败」。不改变退出、普通卸载、关页及切换各自的重试语义。
+- [ ] **复测并独立审核。** 除四格外，覆盖取消也断线、复领回执再断、同字续写、旧实例迟到、跨篇、离体及重挂、局部关联可逆、预写、结构门。专测捕获期在途写失败后环境恢复、全局首阶段失败后再次检查：本轮没有额外业务尝试、零封口，下一次独立操作才可成功。核对确认连续、原错误可见和重试唯一写。复跑原基线、类型与质量检查；主控更新 INV-197、ADR-0034 决策 14 及相关工单。不得把本项通过当成整套关页或文件夹定稿验收。
+
+### Task 3: #29-r1 调序回滚与退出真窗
+
+**范围：** 仅 `tests/e2e/lineage.spec.ts` 的 T3、相关导入和头注，拟新增 `tests/e2e/helpers/lineage-t3-journey.ts`、`lineage-t3-observe.ts`。原件净减，新件各不超过 500 物理行。禁止改产品、其他用例、共享助手、检查脚本或行数锁。原始红证和独立正控见历史交接中 L0 的 #29 证据，不直接回填仓外候选。
+
+- [ ] 从原入口取得基线。保持用例名称、守卫、慢例配置、独立种子、1024×768、`SYNAPSE_E2E_QUIT_AUTOCONFIRM=0`。保留真实重复画边拒绝文字、两边、零保存错误、零 `edge-draw` 和全部旧通道零到达；安装与实际断言都包含 `lineage/patch-node`。
+- [ ] 乙卡即时滚动至横向末端、纵向居中，重取乙和根卡坐标，核可视及命中。乙中心拖至根左四分之一处，落点避开两轴边缘滚动带。核「置 入」、无横滚及实际顺序甲乙根，不运行时换点。只在本例隔离库用固定 SQL 触发器中止调序事务，核触发条件与回滚，不伪造返回值。
+- [ ] 第一笔在委托前扣留，核乐观序与库、双栈版本，点定稿后先忙而不封口。放行后核真实同号同代 `failed/rolled-back`、可见操作失败、权威重读恢复原序。已和解不留假错误，本次定稿仍失败；下一次显式定稿才成功，不重发原操作。
+- [ ] 第二笔同代新号再次真实回滚，只对随后原图读取持续注入错误。核失败实字和「重新读取」。复用 L2a 的可信点击与只读标记判据，严格核首次读失败 → 点击标记 → 唯一第二次读失败；定稿拒绝、无新封口、告警保留。使用真实脏态推送而非固定睡眠。
+- [ ] 复用 `quitInterceptTwoState`。两次关闭使用不同帧号，各自同号 `stillDirty=true` 回执先于确认且未超最短期限，取消同号中止、留一窗，确认后才归零。Linux 核受控对话框和零原生委托，Windows 沿原路径。核最终库态、仅调序/定稿/调序三次业务提交。失败清理不算退出证据；先放闸，再按逆序恢复观测和移除本例触发器。
+- [ ] 仓外分别撤触发器、撤读取故障、可信点击前多读，核各自目标断言失败；改后仍从原 T3 入口运行，检查非零执行、退出码和邻接回归。切勿以独立正控代签原入口。
+
+```bash
+run_logged t3-after bash scripts/run-e2e-1024.sh npm run test:e2e -- tests/e2e/lineage.spec.ts -g 'T3 重复加边拒绝' --workers=1 --retries=0
+```
+
+### Task 4: L2 停止磁盘恢复读写，保留运行期保护
+
+**分批前提：** 以 R23–R26 为准。先复核 L0 合约索引、L1 迁移及 L2b 真窗，再拆分实现范围并独立审核。既有测试数据不构成正式版升级清理需求；不新增旧格式解析或删除服务。
+
+- [ ] 先按 V09、V10 新增隔离目录启动与重启测试。对空根和混合旧目录登记实际访问与前后文件身份、内容；先在旧实现证明存在扫描、写入或提升，再核新版本不启用任何磁盘恢复读写。不能只看最后文件不存在。保留应用数据根正常迁移，不为旧恢复文件追加专用操作。
+- [ ] 保留同进程非空残稿在原笔记缺席时按新 ID 进入普通队列的路径，不因 `recovery-replay` 名称删除。保留单次写入、不重记用户历史、失败留队、互斥、权威重读、撤销失败分流、输入法和退出复核。L2b 只证受控单笔自动保存来源，不证明自然用户路径、失败留队或显式保存。
+- [ ] `tests/e2e/lineage-b5-toolbar.spec.ts` E07、`lineage-conflict-stale-exit.spec.ts` E08 后半优先沿单笔来源做真实失败与重试；保留 E08 前半历史拒绝对照。`lineage-conflict.spec.ts` C1/C2 另证非主图、夹已删除、改存与放弃、二次显式定稿。C3 先证同一已删除夹内双笔同时待写；若确无可验证的无槽双笔来源，按裁决改用真实组件、普通队列和 SQLite 联验，核三联判据、只询问一次、两个身份、可见正文和库态，明示缺少该格真窗证据。先建立替代验证，再迁原断言。不得拿单笔或模拟成功替代。
+- [ ] 同批移除 `src/main/bootstrap.ts` 的旧 `startupScan`、`src/main/ipc/recovery.ts`、`src/main/services/recovery/` 专用服务与 `src/shared/ipc/api-surface.ts`、`src/preload/index.ts` 的 `recovery` 四接口。删除失去消费者的恢复专用类型和调度、接管、释放路径，保留编辑模型单源。旧文件一律不处理，包括临时文件和已移除课题目录。
+- [ ] 移除 `src/renderer/app/RecoveryBarHost.tsx`、`src/renderer/features/recovery/` 及图恢复载入。`quit-flush.ts`、`ViewHost.tsx`、`workspace.store.ts` 只撤副本回调。仅关闭 `topic-history/scope-boundary` 的图替换请求，主进程、共享校验与 preload 同步；保留 reader 真关闭、原实例、幂等续试及日常图操作来源身份。手动快照、密钥、AI 任务恢复、普通写确认不变。
+- [ ] `tests/contracts/{api-surface-closure,api-surface,preload-surface,preload-isolation-surface}.test.ts` 保持精确闭合，独立证明旧域不可达。复核 W7 两种启动条件、跨域历史存续、删篇删夹、关页和快照；`tests/e2e/recovery*.spec.ts` 等混合件逐项保留非磁盘义务，核 `tests/utils/history-e2e-manifest.ts` 与 `scripts/test-len-locks.json`，不放宽门槛。回写 ADR-0027、0026、0032、0034 及相关不变量；恢复条文案工单只可按功能退役结算。
+
+## Task 5: §4 L3 保存本篇、真关闭和统一历史（R05–R08、R11–R13）
+
+**文件与接口：** `src/renderer/features/reader/state/reader-save-coordinator.ts` 的 `finalizeTab(paperId)` 继续负责本篇；`reader-close-tab.ts` 的 `requestCloseTab` 决定关页许可；`src/renderer/features/reader/view/TabBar.tsx` 的 `scopeHandover` 在真关闭后提交原实例；`src/main/services/history/topic-history-eviction.ts` 继续按域、来源实例和实体依赖移除，不改为按裸文献 ID 删除。
+
+- [ ] 先核 `tests/unit/renderer/close-tab-flush.test.tsx`、`reader-toolbar-save-race.test.tsx`、`tests/unit/main/topic-scope-boundary.test.ts`。新增 A/B/图交错、A 位于重做侧及延迟关闭回执后重开 A；核对其他操作的标识、顺序及数据库内容。不得让后续撤销去重开 A。
+- [ ] `src/renderer/features/reader/view/CloseTabDialogHost.tsx` 在自动保存已确认且尚未主动确认时展示 R08 的实际后果；写失败显示原错误，未知结果先核实。只浏览、主动保存后无新编辑或夹定稿已覆盖时免询问。同步核对 `close-tab-flush.test.tsx`、`reader-text.spec.ts`、`reader-scroll.spec.ts`、`w7-regular-env.ts` 中的原文与按钮，不改变原关闭、取消和失败处置义务。
+- [ ] `src/renderer/features/reader/view/TabBar.tsx` 保留 `tab.unfinalized`、`tab-dirty-dot` 和样式，按 R21 只更新 `title` 与 `aria-label`，两处复用同一提示常量。先在 `tests/unit/renderer/tab-dirty.test.tsx` 补提示断言，原灰点存在性、自动保存后仍在、显式保存清除、新修订不被旧回执清除的测试不删。真窗复核 `tests/e2e/reader-text.spec.ts` 并在 L7 核悬浮文字。同步核正 INV-50、106、141、187 及 ADR-0034 中关页传输耗尽后的续试语义，不把它改成全局锁。
+- [ ] 固定关闭许可、当前标签移除、其他标签激活和原实例清史的关系。真正关闭才清本次实例；撤销定位在执行和显示时均核同一实例。关页后选中哪一篇由 L5 的同夹规则处理，不引入第二条激活路径。
+- [ ] 按 R08 迁移 `tests/e2e/w7-close-isolation.spec.ts` 的文案和按钮断言，保留「取消不清、确认后 B 可撤、重开 A 数据在且旧撤不可用」；补 `tests/e2e/reader-close-draft-retry.spec.ts` 的失败后重试结果。例：
+
+```ts
+// 在 w7-close-isolation 既有测试的关闭叉点击后，使用现有 win、TITLE_A。
+await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible()
+await win.getByRole('button', { name: '取消', exact: true }).click()
+await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toHaveCount(1)
+```
+
+**出口：** V02–V04；本篇保存成功仍能撤销，关闭后才结束这次实例。单篇保存不会使夹定稿自动通过。更新 INV-106、141、187、195–198 和 ADR-0032/0034 的相关语义。
+
+## Task 6: §5 L4–L5 当前文件夹、导航与定稿（R01–R04、R06、R09–R16）
+
+**交付条件：** 一个课题内只有当前夹可浏览正文和编辑。主图对应一个真实文件夹，不代表全库。切换前按 D1 判断来源夹的工作，切换后库、图、阅读器指向同一范围。Task 7 只调用本任务交付的进入流程，不负责消除混合浏览。
+
+**为什么先做 R16。** 旧库的默认查询没有 `folderScope`。从「全部文献」先后双击分属两夹的文献，走 `PaperRow` → `PaperList` → `library.store.openPaper` → `requestOpenPaper`，不经过 `FolderNavRows` 的点击选夹检查。两篇总评都能提交；撤销后新写会清掉另一夹的重做。要取消的是这条编辑路径，不是支持多夹同时编辑。保留旧路径作为回归反例，不为其另建分夹历史栈。
+
+**实施顺序：** T6.1 → T6.2 → T6.3 → 验收点「进入限制」 → T6.4 → T6.5 → 验收点「完整切换」。各步为同一交付的内部验证单元。前者不依赖成功定稿，后者才要求完整成功路径。不能把临时禁用合法操作、测试专用开关或先清掉历史当作通过。
+
+**每步的测试约束：** 先跑原入口基线，再让新增用例在原实现因目标行为失败，改后同题复绿。旧测试迁移逐项写明原义务、替代观察点、未变负例和授权依据，独审并先建等强保护。按打开页数判工作、要求先去图页定稿课题、主图回全库、关闭后自动选异夹邻篇、多夹同时可编辑等前提与目标互斥；不据此批量删除断言。检查 `tests/unit/renderer/switch-gate-isolation.test.ts` 和 W6 两档的真实失败、待写、在途和重做反例。授权范围看本任务交接，不明确时停在该项。
+
+### T6.1 确定当前夹，移除混合浏览（R02、R03、R16、D2）
+
+- [ ] **先锁定原入口。** 用同课题甲夹 A/B、乙夹 C 和另一个课题的同名夹。记录首次普通列表请求、主图回库、删当前夹与目录失效回退的实际 `folderScope`。在 `tests/unit/renderer/` 的 `folder-nav.test.tsx`、`library-store-scope-clear.test.ts`、`lineage-page-goto.test.tsx` 中核对。新增反例先见无范围请求、错误列表或旧正文，再改实现。没有可复现的故障不补推测性通道。
+- [ ] **先审接口，再改动。** 对照 [ADR-0036 提议](../../adr/0036-active-folder-scope.md)、生效的 ADR-0018、0021、0032–0034 与 INV-35、87、88、93、195–198。逐项列出受影响的共享定义、主进程、桥、调用者、精确形状测试和负例，独审后在同一批迁移。`src/shared/history/{topic-contract,topic-isolation-surface,topic-forward-unit-base}.ts` 为跨进程定义入口，严格校验并推导类型。下面是拟议的范围值，不是现有 API 或页面写权凭证。
+
+```ts
+const folderContextSchema = z.object({
+  workspaceId: z.string().min(1), generation: z.string().min(1),
+  folderId: z.string().min(1), folderEpoch: z.number().int().nonnegative()
+}).strict()
+type FolderContext = z.infer<typeof folderContextSchema>
+```
+
+- [ ] **从实际装配取值。** `src/main/composition/topic-history-assembly.ts`、`src/main/services/history/topic-history-coordinator.ts` 核实课题、会话代和夹。优先恢复同课题仍有效的当前夹，否则按 `MAIN_GRAPH_ID` 核实主图文件夹；不可按名称、列表首项或空字符串猜测。真实切夹或结构回退才推进切夹序号，改名、同夹重选、清单刷新不推进。甲→乙→甲后旧请求仍属原次进入。课题清单就绪不是写权限。夹不能核实时不展示业务正文，给出原因和重试，保留窗控、退出及必要的课题故障回选。
+- [ ] **限定普通查询。** 在 `src/renderer/features/library/` 的 `library.store.ts`、`LibraryPage.tsx`、`FolderNav.tsx`、`FolderNavRows.tsx`、`useFolderDelete.ts` 及 `src/renderer/features/lineage/goto-library-plan.ts` 统一处理首入、返回和回退。移除「全部文献」行及隐式全库回退。未核实夹不发普通列表请求；范围变化时旧行、详情、右键菜单、拖放和迟到响应不能继续打开或改写对象。已有清单的同范围刷新失败不卸载页面或丢输入。保留当前夹筛选、排序、标签、导入和引导态，保留合法全课题计数及只读查询能力。
+
+```ts
+// 针对普通列表的首次请求和主图回库分别断言；核实当前夹前另断言调用次数为零。
+expect(firstQuery.folderScope).toEqual({ kind: 'folder', folderId: 'folder-a' })
+expect(gotoLibraryPlan(null, MAIN_GRAPH_ID).folderScope).toEqual({ kind: 'folder', folderId: MAIN_GRAPH_ID })
+```
+
+- [ ] **迁移旧观测点。** 查 `tests/e2e/{workspaces-l2-fixture.ts,library-explorer.spec.ts,folders-crud.spec.ts,lineage-disk-free-startup.spec.ts}` 及 `libraryTotal` 的调用者。区分整课题篇数与当前夹篇数：前者在课题管理页核真实数值，后者检查当前夹及可见文献，不把全课题计数偷换为夹内计数。保留空库引导、无盘保护、切库回读和真文字断言。先建等强对照，未经裁决的旧断言不能直接改。
+
+### T6.2 在进入目标前统一判定（R03、R04、R06、R10、R14、D1、D2）
+
+拟在 `src/renderer/app/folder-navigation.ts` 提供 `requestFolderNavigation(target)`。目标包括课题、目标夹和可选的篇、定位、标签实例；返回 `entered | cancelled | blocked | failed`。调用者提交进入意图，不先广播、选中、激活或切视图。主进程核实目标实际归属，调用方传来的夹名、列表项和缓存都不是授权。`src/renderer/app/topic-finalize/folder-verdict.ts` 只作判定，不负责写入。
+
+| 起态和操作 | 结果与下一状态 |
+| --- | --- |
+| 未核清来源、目标或会话，或目标无效 | 保持原选择和输入，说明原因；不展示异夹正文，不提前发布打开事件。 |
+| 同项重选；同夹换篇、换图或换页 | 重选不定稿。离开编辑处立即尝试保存，不等待防抖。保留原对象写入身份；输入或组词无法安全保留时留在原处。换页不是真关闭。 |
+| 跨夹或跨课题，有未完成输入、在途写、失败稿或未知结果 | 等待已接收的操作或交回原入口处理，再按真实结果重判。本轮失败不自动重试后继续切换。 |
+| 跨夹或跨课题，已查净且没有剩余工作 | 复核目标后直接进入，不发空定稿。仅浏览、打开页数、存量图或单独灰点均不算工作。 |
+| 来源夹有未确认业务修改、有效撤销、仅重做或仍可恢复的重做资格 | 原地提供「取消」「定稿并切换」。取消保留原查询、选择、标签、输入和历史；确认仅执行一次 T6.4。 |
+| 定稿或切换中再次操作，或退出 | 不并发发起冲突命令，不缓存导航待重放；已接收输入按原身份处理。退出按 R10，取消退出不丢稿。 |
+| 定稿结束，目标被移走、删除或失效 | 提交前目标已失效则不提交；已定稿才发现失效时分别报告定稿成功和进入失败，不恢复已结束的历史，不按同名对象跳转。 |
+| 进入成功 | 一次发布一致的库、图和阅读器范围。旧标签可保留但不能查看正文或编辑；旧回执不能激活旧目标或确认新稿。 |
+
+- [ ] 在拟新增 `tests/unit/renderer/folder-verdict.test.ts` 覆盖上表，并在真实 App 验证未获准时零提前广播、零目标激活、零异夹正文和业务写。判定必须区分同夹离场、等待、拒绝、确认、直入，不用只返回一个布尔值的旧门包办新流程。
+- [ ] 在 `App.tsx`、`ViewHost.tsx`、`useViewBridges.ts` 和 `view-flush.ts` 组合入口。沿现有注入方向接线，检查 `src/renderer/shared/open-{paper,lineage,library}-bus.ts` 的发送、暂存与消费，不让先广播再拦截成为第二条路径。根据下表逐项核对，先测再改。
+
+| 入口 | 要保留或改变的行为 | 定向回归（相对 `tests/`） |
+| --- | --- | --- |
+| 文献库 `FolderNav`、`PaperList`、`PaperRow`、`DrActions`、详情和菜单 | 选夹、双击、回车、右键进图、打开详情前按相同归属判断。列表加载和失败时不允许旧行继续操作。 | `unit/renderer/folder-nav-switch-gate.test.tsx`、`unit/renderer/library-store-switch-gate.test.tsx`、`e2e/library-explorer.spec.ts` |
+| 脉络 `nav-graph-picker.tsx`、`LineageSidePanel.tsx`、`goto-library-plan.ts` | 选图、侧板定位和图回库复用同一入口；主图只回主图文件夹。 | `unit/renderer/lineage-switch-gate.test.tsx`、`unit/renderer/lineage-page-goto.test.tsx` |
+| 阅读器 `reader.store.ts`、`reader-store-load.ts`、`tab-dirty.ts`、`TabBar.tsx`、`anchor-locate.ts` | 新开、复用、重试、切旧标签和定位均先核目标。真关活动篇只选同夹有效邻篇，否则回当前夹库；关闭非活动篇不改当前项。历史定位不重开已关闭实例。 | `unit/renderer/reader.store.test.ts`、`unit/renderer/close-tab-flush.test.tsx`、`unit/renderer/w8-reader-history-locate.test.tsx`、`e2e/w8-wrong-graph-isolation.spec.ts` |
+| `workspace-switch.ts`、`workspace.store.ts`、`WorkspacesPage.tsx`、`quit-flush.ts` | 选卡和创建即切在来源夹处置后仍须全量保存和补确认检查。取消不删除已建课题，补确认后不自动续切。成功才清内存并重载；装配失败不能承诺原连接仍可用。 | `unit/renderer/workspace-switch-multi-folder.test.ts`、`unit/renderer/workspace-switch-navigation.test.tsx`、`e2e/workspaces.spec.ts`、`e2e/workspace-switch-ack.spec.ts` |
+
+### T6.3 核实写入归属，验证单一可编辑夹（R01–R03、R11–R14）
+
+- [ ] `src/main/services/history/` 下的 `topic-history-domain-admission.ts`、`topic-history-domain-runner.ts`、`reader-topic-adapter.ts`、`lineage-topic-adapter.ts` 在接纳和事务写前复核实际业务行、会话代、夹和原实例。沿用图节点、连线和悬浮笔记的真实归属检查。阅读器 `scopeId` 是文献标识，不是夹。新意图过期则拒绝，原号同载荷只核原结果，不改签来源。
+- [ ] 按 INV-196 逐项核 `src/shared/ipc/schemas.ts`、`reader.service.ts`、`notes.service.ts` 及调用者。现有部分 `expected` 仍为可选；按已定规则，标注和总评普通写缺条件须拒绝且零写。明确预期缺行与省略条件不同。先审原无该字段的总评删除入口，不能直接把它改成必填后留空调用方。保留冲突、合法请求的原拒因及明确缺行的幂等删除。核 `tests/unit/services/reader-conditional-write.test.ts`、`tests/contracts/schemas.test.ts` 和 `tests/e2e/w10-side-fragments.spec.ts`。
+- [ ] 核对图普通写、元数据、星标、标签与异步回写，后几类不加入撤销。移动、删除、拖放导入和手动快照按实际来源与合法目标执行，不能一概禁止跨夹目标。`structural-write-gate.ts` 的全量保护独立于 D1，保留撤销失效、导入互斥及原有失败处置。`structure-events.ts` 收到通知后核实真实变化，不能把通知本身视为切夹成功。删当前夹或移动已开篇后，先阻止旧对象继续写入，按 R16/D2 选择可用目标。保留原图失效时的改存或放弃、进度回写、提取及导出。
+- [ ] 检查 `src/main/ipc/topic-isolation.ts`、`src/preload/topic-isolation.ts`、`src/renderer/shared/history/topic-history-client.ts` 与共享模型是否一致。保留只读、无载荷的 `start()` 和精确回包、同代首次从已连续确认的末号加一取号、旧号核账、严格解析及坏桥负例。不能用历史版本代替请求号。同代重载、旧页失效与回执缺失先核已有保护和真实触发链，再决定是否需要新增页面交接协议，不默认立为前置工程。
+
+**验收点「进入限制」：不借助清史证明独占。** 在隔离副本先跑下面两组的原版基线，再补新测。使用 §8 的 `run_logged`，按实际涉及的文件扩充，核对执行题名。W6 两档和 W7 快照入口按现有专项入口另核。
+
+```bash
+run_logged t6-entry-before npm test -- tests/unit/renderer/workspace-initial-load.test.tsx tests/unit/renderer/folder-nav.test.tsx tests/unit/renderer/library-store-scope-clear.test.ts tests/unit/renderer/lineage-page-goto.test.tsx tests/unit/renderer/reader.store.test.ts
+run_logged t6-guard-before npm test -- tests/unit/renderer/switch-gate-isolation.test.ts tests/unit/renderer/paper-move-gate.test.ts tests/unit/renderer/w7-snapshot-gate-regular.test.tsx tests/unit/main/topic-history-finalize.test.ts tests/unit/main/topic-recovery-eviction.test.ts
+```
+
+- [ ] 同夹读写和无工作直入均可用；有工作时只验到出现确认、取消或失败，核对来源的数据库、选择、历史顺序、重做与重挂资格不被误改。不要求此时完成成功定稿。用原来从「全部文献」打开两夹两篇的路径验证旧入口已消失，再从旧标签、菜单、定位和移动后的旧行尝试绕行。仅断言按钮消失不够。
+- [ ] 在拟新增 `tests/unit/main/folder-history-scope.test.ts` 注入异夹、假归属、过期和甲→乙→甲旧请求，检查错误目标零业务写、零历史变化。受控混合输入是保护性反例，不是要支持的工作模式。若正常入口仍能产生两夹有效工作，停在产生它的最早入口修正；不得跳过有效顶、挤走异夹资格、依赖旧全清或另建多套历史。未经独审确认「进入限制」，不启用新的清史行为。
+
+### T6.4 只结束来源夹的工作（R06、R09–R15、D1）
+
+- [ ] **先测后改。** 当前 `TopicHistoryStack` 新写清空重做侧，`runFinalizeSettlement` 清空课题历史和重挂资格，`captureParticipants` 捕获整个课题。以 `tests/unit/main/topic-history-finalize.test.ts`、`tests/unit/renderer/topic-finalize-{participants,races,late-echo}.test.tsx` 建立仅重做、仅有效重挂、异夹混入、在途失败、旧回执与新稿交错的反例。
+- [ ] `src/renderer/app/topic-finalize/` 的 `participants.ts`、`finalize-coordinator.ts`、`association-boundary.ts`、`result-store.ts` 先冻结来源、参与者实例、修订与本轮已接收的操作。覆盖挂起编辑、离体总评、批注、原图草稿、正逆向和失败稿。等待后复查；本轮失败、归属不明或另夹仍有未决工作则保稿，不以只筛显示页、灰点或打开数量代替判定。退出和课题切换继续全量检查。
+- [ ] `topic-history-{state,stack,finalize,eviction,settlement}.ts` 继续使用一套课题顺序、版本、容量与连续确认。定稿前复核会话、来源、预期版本、请求前缀、未决命令及发布故障。无法证明独占就拒绝，不改变任何夹的历史或资格。成功只结束来源夹双侧和关联资格，不重写业务数据。新写、逆向、局部和解、容量截断和重挂不能误伤异夹。真实删除、真关页仍按依赖及原实例处理。
+- [ ] 调用方与协议同步替换 `finalize-topic` 的全清语义，不并存两套命令。等候保存 → 核实参与者 → 提交来源夹定稿 → 核实结果与连续确认 → 重判目标和新修改 → 进入。未知结果只核首次请求，不能分配新号重复定稿；已提交的业务写不因另一笔失败而回滚。若原件已失且无法证明结果，暂停编辑、定稿和切换，允许重试核实；仍不明时按 R10 明示风险、允许取消或退出重启，不跳号、不代确认、不自动重交。
+
+### T6.5 验证完整切换，处理未读主图误拦
+
+- [ ] 在来源夹清史受限后，复测「先访问另一空图 → 回库修改标题或年月 → 定稿」的可达等价路径，不恢复已删除的全库入口。区分从未读写的空图与真实在途、已读失效、失败和残稿。只在仍有误报时修正结构失效的产生处；不得在定稿端跳过所有主图或忽略 `needsReload`。旧组合若已被上游阻断，记录证据，不为它另补逻辑。
+- [ ] 拟新增 `tests/e2e/folder-navigation.spec.ts`，同版复验 V01–V06：库、图、标签和定位分别覆盖直接进入、取消、失败、确认成功；核实文字、实际归属、数据、历史及进入次数。仅剩重做也须确认；目标失效、迟到请求和旧标签不能误入。回归 `move-paper.spec.ts`、`workspaces.spec.ts`、W6 选夹、W7 快照、W8 定位。检索入口随 Task 7 接入后再跑 V05、V07。
+
+**验收点「完整切换」：用户能完成切换。** 未定稿时可就地取消或确认，成功只定稿一次；同夹不要求定稿，跨夹无工作不发空定稿。真关页、移动、快照、取消退出、失败保稿和同课题回选均保持原保护。核对 INV-35、87、88、93、182、187、195–198、201–203 及受影响 ADR，记录技术决定的实际生效范围。只有同时通过两个验收点，才能把统一导航交给检索和工具栏使用。
+
+## Task 7: §6 L6 课题检索与结果进入（R17–R19、D3）
+
+**输入：** Task 6 已提供当前夹列表、真实归属校验和统一进入流程。这里只增加定位，不再负责移除「全部文献」，不改变活动夹或复制切换规则。复用 `FilterBar.tsx`、`src/shared/models/paper.ts` 的 `LibraryQuery` 和 `src/main/db/repos/papers.queries.ts`。不改 PDF 页内搜索，不建新索引。
+
+- [ ] **先测查询。** 拟新增 `tests/unit/renderer/topic-search.test.ts`。默认查当前夹；课题检索去首尾空白，空词不请求全课题。保留排序、年份和输入上限，移除夹内标签条件；沿现有标题、作者及至少三个字符时的摘要匹配。切换范围、换词或换课题时废弃旧请求；新查询从第一页开始，下一页使用同次查询的偏移和 `total`，不得覆盖原夹列表。
+
+```ts
+// 拟新增 src/renderer/features/library/topic-search.ts；仅供只读检索，不写普通列表的 query。
+export function buildTopicQuery(base: LibraryQuery, raw: string, offset: number): LibraryQuery | null {
+  const search = raw.trim()
+  if (!search) return null
+  return { search, sort: base.sort, year: base.year, offset, limit: base.limit, folderScope: { kind: 'all' } }
+}
+const local: LibraryQuery = { sort: 'added_desc', limit: 50, offset: 0, tagIds: ['tag-A'], folderScope: { kind: 'folder', folderId: 'A' } }
+expect(buildTopicQuery(local, '  ', 0)).toBeNull()
+expect(buildTopicQuery(local, 'abc', 0)?.tagIds).toBeUndefined()
+expect(buildTopicQuery(local, ' abc ', 50)?.offset).toBe(50)
+expect(local.folderScope).toEqual({ kind: 'folder', folderId: 'A' })
+```
+
+- [ ] **只读结果。** `LibraryPage.tsx` 在课题检索态显示独立的 `TopicSearchResults.tsx`（拟新增），不复用可编辑的详情或普通列表命令。空态 → 查询中 → 结果、无结果或失败可重试。只展示定位信息和所属夹，不预览正文，不允许星标、编辑、标签、移动、删除、拖放或批量写。清空或退出检索恢复原夹、原筛选和选择。
+- [ ] **进入结果。** 双击、回车、右键和详情入口只提交 T6.2 的目标，进入前复核课题和实际归属。本夹遵守 R06，异夹遵守 R14；取消切换仍在原检索，保留词和选中项。定稿成功后进入失败要说明实际结果，不能假装没有定稿。
+- [ ] **交验。** 拟新增 `tests/e2e/topic-search.spec.ts`，按 V05、V07 验证同名跨夹、快速换词、超首批分页、空查询、换课题迟到响应、取消与成功进入。检查真实标题与所属夹、相应数据库和历史不被查询改动。回归 `library-explorer.spec.ts`、`folders-crud.spec.ts`、`reader-search.spec.ts` 和 Task 6 的导航用例。
+
+## Task 8: §7 L7：工具栏和可见反馈（R20–R22）
+
+**输入：** Task 5 的本篇保存与灰点、Task 6 的来源夹定稿命令、Task 7 的只读检索与范围选择。文献库、阅读器和脉络图共用「定稿当前文件夹」，不各自计算参与者。图页 Ctrl+S 调此命令，阅读器 Ctrl+S 只保存本篇；检索态不得把结果所在夹当作当前夹。
+
+**文件：** `src/renderer/shared/ui/SaveStateButton.tsx`，`src/renderer/features/reader/view/{ReaderToolbarCommands,TabBar}.tsx`，`src/renderer/features/lineage/{LineageSaveButton,LineageToolbar,lineage-finalize-ui}.tsx`，文献库 `FilterBar.tsx`，`src/renderer/app/use-save-aggregates.ts`。
+
+- [ ] 在 `tests/unit/renderer/reader-toolbar-commands.test.tsx`、`toolbar-finalize-routing.test.tsx`、`ui-iconify-buttons.test.tsx` 锁定本篇保存与夹定稿各自的无障碍名和行为；本篇命令不触发文件夹清史。输入框、非编辑区、悬浮笔记和组词期验证快捷键冲突。
+- [ ] 复用图标和保存状态组件，分离本地写入、文件夹定稿与未来远端状态。沿用 Task 5 的灰点、R21 提示和逐篇确认判据；不得用灰点推断待写或整个文件夹的定稿状态。失败与结果不明有可见文字、原对象及处理入口，不依赖悬浮。未交付同步前不显示虚假云端状态。
+- [ ] V08：用私有窄视口验证悬浮、键盘聚焦、禁用、错误提示、文字不截断。断言提示已真实渲染，不只看 `title`、隐藏辅助文本或坐标；核看实际截图后才作美观结论。回归 `tests/unit/renderer/save-state-button.test.tsx`、`reader-toolbar-key-routing.test.tsx`。同批更新 ADR-0033、INV-106/187/198 和用户入口说明。
+
+```ts
+// 真实阅读器窗口：确认两个不同后果的操作可区分。
+const save = win.getByRole('button', { name: '保存本篇', exact: true })
+await expect(save).toBeVisible()
+await save.hover()
+await expect(win.getByRole('tooltip')).toContainText('保存本篇')
+await expect(win.getByRole('button', { name: '定稿当前文件夹', exact: true })).toBeVisible()
+```
+
+## Task 9: §8 L8：同版验收与发布限制
+
+- [ ] 先核 V01–V10，前后分别跑受影响核心测试；阶段中只选定向集。不改现有环境隔离或预算，Linux 任何重活均在项目目录配置 Node 24 后用本机统一测试保护入口串行运行。`TEST_GUARD` 由执行环境指向该入口，`EVIDENCE` 指向新建的仓外证据目录。禁止绕过保护入口或并行争用，退出码及报告完整性都要核实。
+
+```bash
+set -euo pipefail
+: "${TEST_GUARD:?需指定本机统一测试保护入口}" "${EVIDENCE:?需指定本次仓外证据目录}"
+run_logged() {
+  local name="$1" rc=0; shift
+  "$TEST_GUARD" "$@" >"$EVIDENCE/$name.log" 2>&1 || rc=$?
+  printf '\nEXIT=%s\n' "$rc" >>"$EVIDENCE/$name.log"
+  return "$rc"
+}
+# 示例：按所在批次单独执行；每次用新的日志名，基线与终态不能覆盖。
+run_logged close-before npm test -- tests/unit/renderer/close-tab-flush.test.tsx tests/unit/main/topic-scope-boundary.test.ts
+```
+
+- [ ] 在同一版本重走完整旅程：普通列表只有当前夹 → 课题检索只列定位信息 → 打开异夹结果 → 取消保留检索或确认后只定稿来源夹一次 → 目标夹实际可用。另核清空搜索、主图回库、删夹回退、关闭邻篇、只剩重做和在途失败。不得拿 Task 6 的内部验证代替这组联验。
+- [ ] 主控逐条执行下列命令。真窗前核实可用槽位，结束后核用例、每次启动的实际退出证据与留置记录；未经按名授权不处置。核日志内真实退出码、非零执行数、目标无跳过和每个历史组的结果。`verify` 已含全量单测，不叠跑全量单测。非确定失败按项目台账规则处理，不能用定向通过替代整轮。
+
+```bash
+run_logged verify npm run verify
+run_logged app bash scripts/run-e2e-1024.sh npm run test:e2e
+run_logged history node scripts/run-history-e2e.mjs --group all
+```
+
+- [ ] 主控核对暂存、未暂存、新增文件、工单、引用、UTF-8、行数、禁用占位标记和 `git diff --check`。按 [AGENTS 文档规则](../../../AGENTS.md#文档)核对需求、计划与实际交付；现状、约束和已生效决定在对应行为批次更新，不把待办写进历史路线图。旧测试替换逐一记录原义务、新入口和理由。
+- [ ] 本机验收、Windows 真窗与输入法、正式包、远端 CI 分列。未获授权不提交、推送或发布。允许推送后核实 CI 最终结果；任何未执行项均明确列出，不把本规划视为已交付代码。
+
+## Task 10: §9 SYNC：远端同步的独立规划（R26–R31）
+
+**前提：** 下表只规定后续批次要回答的问题、试验和交付，不选服务商或部署形态，不借本地重构预埋网络代码。D4–D6 未定时，不可据此发出实施任务。现有 `src/main/services/snapshot/export-snapshot.service.ts` 输出的是结构数据和 PDF 引用，`import-snapshot.service.ts` 是跨库合并，不适合作为单写同步或同库完整恢复协议。
+
+| 批次 | 设计和验证任务 | 准入结果 |
+| --- | --- | --- |
+| SYNC-0 数据与权限 | 在 ADR 中明确账号、课题与设备身份，业务表与原件清单、保留期限、密钥与撤销、初次绑定多份旧库、断网/遗失设备处理。核 `src/shared/constants.ts`、`src/main/http/http-client.ts`、`src/renderer/features/settings/DataCategory.tsx` 及 `docs/security.md` 的本地承诺。 | 先通过隐私、联网与出网域名决策，再单独授权；未启用同步的本地用户不受影响。 |
+| SYNC-1 单写交接 | 隔离模拟服务先验证编辑权代次、同账号竞争、过期请求和只读旁路；覆盖直接写、导入、删除、后台任务。原设备停止接收新编辑，保存并上传至确认位置，再交接；新设备追平后才可写。 | 旧设备迟到请求始终拒绝；同步服务不可达时不得产生两个合法写者。 |
+| SYNC-2 完整初始化 | 核 `src/main/services/import_/file-store.ts`、`src/main/workspace-layout.ts` 和 `src/main/db/repos/snapshot.repo.ts`，建立一致的数据起点、文件清单、内容摘要与后续变更起点。首次重建在隔离目标校验后再启用，不复制运行中的 SQLite 单文件。 | 新设备离线能打开实际 PDF、批注与图，漏件可续传；已有同内容原件不重复上传。 |
+| SYNC-3 同事务增量 | 先列全写入矩阵，包括不进撤销历史的业务写。事务内登记稳定操作标识、顺序、数据归属与变更；提交后发送，确认后才回收。撤销、重做、删除、移动各按最终变化登记，不上传输入草稿、按键或撤销栈。 | 模拟回滚、提交后崩溃、断网、乱序、重复投递、丢回执、删除后重放。V11：所有端业务数据与文件一致，读端和旧写者均不能提交。 |
+| SYNC-4 备份与旧交换退出 | 分开验证设备损坏重建和误删回退。若需要独立恢复点，先明确版本保留、恢复范围与覆盖确认。评估 `SyncKeySection.tsx`、`SnapshotImportButton.tsx` 与已导出文件和密钥的过渡方案。 | V12：先证明可用替代能力，明确旧用户数据的读取去向，再决定退役手动同步入口。没有独立版本不得宣称能恢复同步删除。 |
+
+## 10. 需求覆盖索引
+
+| 需求 | 主责批次 | 交验场景 |
+| --- | --- | --- |
+| R01–R04 | Task 6：当前夹与实际归属 | V01、V05 |
+| R05–R08 | Task 1、2、5；Task 6 接离页与关页后的选择 | V02–V04、V10 |
+| R09–R15 | Task 2–6：写入结果、退出、历史和来源夹定稿；Task 7 复用 R14 | V01–V06、V10，另核移动、删除和导入保护 |
+| R16 | Task 6（T6.1）：首次进入、主图回库、删夹回退和取消混合浏览 | V01、V05、V09，Task 7 联验 V07 |
+| R17–R19 | Task 7：只读课题检索与结果进入 | V05、V07 |
+| R20–R22 | Task 5 保留灰点语义；Task 8 统一命令和反馈 | V04、V08 |
+| R23–R26 | Task 1、4：保留运行期和手动交换能力，不处理旧副本 | V09、V10 |
+| R27–R31 | Task 10（SYNC-0 至 SYNC-4）另案；涉及 R26 的替代须先满足 D4 | V11、V12 |

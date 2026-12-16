@@ -3,8 +3,20 @@
 本地学术文献管理 + PDF 阅读标注桌面应用（「智慧水务」课程科研工具）。
 
 - 技术栈：Electron + TypeScript（单语言）+ React 18 + better-sqlite3（FTS5）+ pdfjs-dist v4
-- 架构与流程：见 `docs/architecture.md`；AI 协作规则：见 `AGENTS.md`（先读它）
-- 测试与质量：测试顺序见 [开发指南 §1](docs/DEVELOPMENT.md)，本地与 CI 的检查范围见 [架构 §4.1](docs/architecture.md)
+- 开发前先读[项目规则](AGENTS.md)，新设备按[环境指南](docs/DEV-SETUP.md)准备。
+
+## 文档导航
+
+| 要了解的内容 | 从这里读 |
+| --- | --- |
+| 文件夹工作流与数据保护的产品决定 | [需求与验收场景](docs/design/2026-12-14_folder-workflow-requirements.md)。本地版本与后续同步分开，已确认的目标不等于现有功能。 |
+| 如何实施这组需求 | [实施计划](docs/superpowers/plans/2026-12-14-folder-workflow.md)。按任务查依赖和验收，不用任务编号判断进度。 |
+| 当前版本的运行方式与约束 | [架构和决策索引](docs/architecture.md)、[不变量及验证方式](docs/invariants.md)、[安全约束](docs/security.md)。决策是否生效看正文状态。 |
+| 如何验证和维护 | [开发指南](docs/DEVELOPMENT.md)、[文档维护规则](AGENTS.md#文档)、[工单注册表](tickets/registry.ts)。 |
+
+本机续接文件夹工作流时，读 `.zcode/dev-troupe/folder-workflow/CURRENT.md`。
+该文件不随仓库分发；缺失时按[首会话开工](docs/DEV-SETUP.md#6-首会话开工)核实进度，
+不要用旧交接或历史路线图推定下一项。
 
 ## 常用命令
 
@@ -29,7 +41,7 @@ src/renderer    React SPA（features 按域组织：library/reader/notes/tags/se
 tools/          ai-sensor 伴随进程 CLI（zcode 技能域——应用永不 spawn；自述见 tools/ai-sensor/README.md）
 tickets/        工单注册表（开发控制面）
 tests/          锁定的测试系统（e2e + 契约 + 安全 + 单测）
-docs/           活文档群（architecture/security/DEVELOPMENT/DEV-SETUP/ROADMAP 等）+ adr + design
+docs/           工程现状、需求、决策和计划（入口见文档导航）；ROADMAP 保留历史和工单检查所需标题
 ```
 
 测试数、覆盖率等一切数字以 CI 输出为准，本文档不写具体数字。
