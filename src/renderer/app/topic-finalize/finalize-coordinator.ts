@@ -19,6 +19,13 @@
  *   ——同号核账不再重新捕获/收口，复用原向量仅确认原封口；重试窗口中的新修
  *   订按新修订保留，不补认作已定稿、不扩大关联清理范围（关联按边界判读）。
  *
+ * ── 写入轮次（L3b-r3；renderer/shared/history/write-round）──
+ * 普通新全局定稿通过入口门、排除 unknownFlight 后，在 capturing、发布忙态和
+ * 第一次 await 之前同步取严格轮起点与涉及身份（打开篇、在途及未打开的待写篇），
+ * 与稍后捕获的身份合并，沿 settleParticipants 下传：轮内某篇实际写失败后同轮
+ * 收口不再为该篇派发；封口前末次按轮检查，本轮失败过的篇不被稍后转净的状态
+ * 遮住。忙碌返回与同号核账路径不另取起点（不重新捕获/收口）。
+ *
  * ── sealing 短窗口 ──
  * 最后修订核对、取号冻结与请求组装在同一无 await 段完成（renderer→main 的最后
  * 窗口）；等待 IPC 回执期间的新用户编辑按原归属保留——响应 committed 仅确认
@@ -48,6 +55,14 @@ import {
   type TopicHistorySubmitResponseData
 } from '../../shared/history/topic-history-client'
 import { settleTopicFinalizeIntent } from '../../shared/history/topic-finalize-intent-registry'
+import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import {
+  beginStrictWriteRound,
+  endWriteRound,
+  mergeWriteRoundIdentities,
+  papersFailedInRound,
+  type WriteRound
+} from '../../shared/history/write-round'
 import { recordTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
 import { clearTopicAssociationsBeforeBoundary } from './association-boundary'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
@@ -58,6 +73,7 @@ import {
 } from '@shared/history/topic-isolation-surface'
 import {
   captureParticipants,
+  captureRoundIdentities,
   recaptureParticipants,
   settleParticipants,
   clearParticipantUnfinalized,
@@ -111,6 +127,8 @@ interface UnknownFlight {
   sealedVersion?: number
 }
 let unknownFlight: UnknownFlight | null = null
+/** 本轮写入轮次起点（普通新全局定稿取；结论出具后随 flight 结束注销）。 */
+let activeRound: WriteRound | null = null
 /** 当前相位（呈现/测试钩子读面）。 */
 let phase: 'idle' | 'capturing' | 'settling' | 'checking' | 'sealing' | 'outcome-unknown' = 'idle'
 
@@ -160,6 +178,8 @@ export function resetTopicFinalizeCoordinatorForTests(): void {
   flight = null
   credential = null
   unknownFlight = null
+  if (activeRound !== null) endWriteRound(activeRound)
+  activeRound = null
   phase = 'idle'
 }
 
@@ -317,6 +337,10 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
     const reason = response.reason !== undefined ? response.reason : '定稿被拒绝'
     return { outcome: 'failed', message: `课题未定稿：${reason}` }
   }
+  // L3b-r3：本轮起点——capturing、忙态与第一次 await 之前同步取（首个异步窗口内
+  // 落定的失败同样属于本轮）；涉及身份先取同步快照，稍后与捕获的身份合并
+  const round = beginStrictWriteRound(captureRoundIdentities(currentReaderHistoryWorkspaceId()))
+  activeRound = round
   phase = 'capturing'
   setTopicFinalizeView({ kind: 'busy' })
   // #7：启动/捕获失败（未发令）=受控失败终态，可显式重试
@@ -328,10 +352,14 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
   } catch {
     return { outcome: 'failed', message: '课题历史会话不可用，请重试' }
   }
+  mergeWriteRoundIdentities(
+    round,
+    capture.readerTabs.map((tab) => ({ workspaceId: capture.workspaceId, paperId: tab.paperId, instanceId: tab.instanceId }))
+  )
   phase = 'settling'
   let settled
   try {
-    settled = await settleParticipants(capture)
+    settled = await settleParticipants(capture, round)
   } catch {
     return { outcome: 'failed', message: '课题定稿：收口过程异常，请重试' }
   }
@@ -349,6 +377,11 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
       return { outcome: 'partial', message: `课题未定稿：${label}${detail}；已写入的修改已保留` }
     }
     return { outcome: 'failed', message: `课题未定稿：${label}${detail}` }
+  }
+  // L3b-r3：封口前末次按轮检查——本轮涉及篇有实际写失败即不封口（参与者收口
+  // 已逐篇报失败；此处拦收口未报到的转净状态）
+  if (papersFailedInRound(round).size > 0) {
+    return { outcome: 'failed', message: '课题未定稿：本轮有保存失败的修改，请重试' }
   }
   // sealing：最后核对、取号冻结与请求组装在同一无 await 段完成（最后修订核对
   // 与取号之间不 await——renderer→main 的最后窗口；发令前最后取消复核——#6）
@@ -429,5 +462,10 @@ export async function runTopicGlobalFinalize(): Promise<TopicFinalizeOutcome> {
   } finally {
     flight = null
     phase = 'idle'
+    // L3b-r3：结论已出具，本轮注销（其后落定的失败不归本轮）
+    if (activeRound !== null) {
+      endWriteRound(activeRound)
+      activeRound = null
+    }
   }
 }

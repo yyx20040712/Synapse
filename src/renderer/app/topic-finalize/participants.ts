@@ -13,6 +13,11 @@
  *   端口）→ lineage 每 entry 只收口不清账（挂起图用 registry 原 entry 原 lane）。
  *   篇与图并行，失败也等待已启动分支，不短路；手持无主失败草稿/意图结果未知
  *   不静默丢。anySuccess 只认实际提交（收口前确有待写且收口成功）。
+ *   [L3b-r3] 可选写入轮次起点沿 notes 立存、逐篇 flush-only 段与未开篇收口下传
+ *   （轮内已失败的篇不再派发）；收口后按轮末次检查——本轮涉及篇中实际失败过的
+ *   篇补失败凭据，不只看最新 pending。
+ * - captureRoundIdentities（[L3b-r3] 同步快照）：课题定稿在本轮起点取值刻的涉及
+ *   身份——打开 tab、在途与未打开的待写/失败总评篇；没有实例不编造身份。
  * - recaptureParticipants（checking 重枚举）：修订向量比对——任一参与者修订
  *   前进（含改回原值）或新增/消失未收口对象=changed；意图未终态=不得清。
  * - clearParticipantUnfinalized：定稿成功后按捕获身份清参与者 U（reader 面核
@@ -28,7 +33,8 @@ import { useReaderStore } from '../../features/reader/state/reader.store'
 import {
   flushTabForFinalize,
   readerTabCloseoutVerdict,
-  clearReaderTabUnfinalized
+  clearReaderTabUnfinalized,
+  noteCloseoutFailureReason
 } from '../../features/reader/state/reader-finalize-port'
 import { flushNotesForTab, tabNotePending } from '../../features/reader/state/reader-close-tab'
 import {
@@ -43,6 +49,7 @@ import {
   hasUnsettledTopicFinalizeIntents
 } from '../../shared/history/topic-finalize-intent-registry'
 import { laneDrain } from '../../shared/tab-write-lane'
+import { papersFailedInRound, writeIdentityKey, type WriteIdentity, type WriteRound } from '../../shared/history/write-round'
 import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
 import { ioUnsettled } from '../../features/lineage/lineage-io-phase'
 import { hasOutstandingForward } from '../../features/lineage/lineage-forward-state'
@@ -97,6 +104,26 @@ export function captureParticipants(workspaceId: string, generation: string, wit
   }
 }
 
+/**
+ * 本轮起点取值刻的涉及身份（[L3b-r3]，同步快照）：打开 tab（实例取 tab）、在途
+ * 与未打开的待写/失败总评篇（实例取其 tab，未打开=空段）。在途写的草稿恒为
+ * pending，故按 pending/saveFailed 镜像覆盖。
+ */
+export function captureRoundIdentities(workspaceId: string): WriteIdentity[] {
+  const reader = useReaderStore.getState()
+  const notes = useNotesStore.getState().noteByPaper
+  const identities = new Map<string, WriteIdentity>()
+  const add = (paperId: string): void => {
+    const identity: WriteIdentity = { workspaceId, paperId, instanceId: reader.tabs[paperId]?.instanceId }
+    identities.set(writeIdentityKey(identity), identity)
+  }
+  for (const paperId of reader.order) add(paperId)
+  for (const [paperId, draft] of Object.entries(notes)) {
+    if (draft.pending || draft.saveFailed) add(paperId)
+  }
+  return [...identities.values()]
+}
+
 export interface SettleFailure {
   kind: 'reader' | 'lineage' | 'floating-note' | 'notes' | 'intent'
   /** 失败对象标识（篇名/图键/悬浮笔记）——呈现用。 */
@@ -138,8 +165,9 @@ function mergeForwardWaits(target: Map<string, Promise<boolean>>, current: Map<s
  * 参与者收口（settling 相位）。notes 先全量立存（未开 tab 的待写篇在此落库；
  * flushNow 幂等——挂载总评不双写）；reader/lineage 并行、失败也等待全部已启动
  * 分支；收口后再等意图终态（等待窗口内新写入的请求在 drain/收口落定）。
+ * round=本轮起点（[L3b-r3]；未传=各收口面默认轮，语义不变）。
  */
-export async function settleParticipants(capture: FinalizeCapture): Promise<SettleOutcome> {
+export async function settleParticipants(capture: FinalizeCapture, round?: WriteRound): Promise<SettleOutcome> {
   const failures: SettleFailure[] = []
   let anySuccess = false
   // W5r1（审核 #4）：悬浮笔记交接先行——编辑中草稿 fire-first 入暂存、卸载残
@@ -164,7 +192,7 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
     capture.noteDraft = noteDraftSnapshot()
   }
   // notes 全量立存（workspace-switch ① 同源语义——未开 tab 的待写篇在此收口）
-  await useNotesStore.getState().flushAllNow().catch(() => undefined)
+  await useNotesStore.getState().flushAllNow(round).catch(() => undefined)
   // reader 各打开 tab 的收口（并行；每篇=flush-only 段+comment 收口凭据）。
   // actualWork=收口前确有待写（dirty/notePending/修订推进）——W5r1 审核 W2/D：
   // 部分成功的成功分支必须来自实际提交，不接受无待办 clean 替代。
@@ -174,7 +202,7 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
     capture.readerTabs.map(async (participant) => {
       const tabBefore = useReaderStore.getState().tabs[participant.paperId]
       const hadWork = tabBefore?.dirty === true || tabNotePending(participant.paperId)
-      const flush = await flushTabForFinalize(participant.paperId, participant.editRevision)
+      const flush = await flushTabForFinalize(participant.paperId, participant.editRevision, round)
       if (!flush.ok) {
         return {
           ok: false,
@@ -244,13 +272,21 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
     if (draft.pending || draft.saveFailed) {
       const opened = capture.readerTabs.some((tab) => tab.paperId === paperId)
       if (!opened) {
-        await flushNotesForTab(paperId, { bypassStructureConflict: true })
+        await flushNotesForTab(paperId, { bypassStructureConflict: true }, round)
         const after = useNotesStore.getState().noteByPaper[paperId]
         if (after !== undefined && (after.pending || after.saveFailed)) {
           failures.push({ kind: 'notes', label: paperId, message: '笔记尚未落库' })
         }
       }
     }
+  }
+  // [L3b-r3] 末次检查：本轮涉及篇中实际失败过的篇（逐身份遍历，不只看最新
+  // pending）——逐篇路径未报失败的（失败后被新编辑清了失败态等）在此补凭据
+  for (const paperId of papersFailedInRound(round)) {
+    const reported = failures.some(
+      (failure) => (failure.kind === 'reader' || failure.kind === 'notes') && failure.label === paperId
+    )
+    if (!reported) failures.push({ kind: 'notes', label: paperId, message: noteCloseoutFailureReason(paperId) })
   }
   // 在途课题历史意图终态（结果未知不得清）
   const intentsSettled = await waitForIntentsSettled()

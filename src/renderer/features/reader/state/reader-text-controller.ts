@@ -37,6 +37,7 @@ import {
   ordinaryTextHistoryContext
 } from './reader-text-ordinary-context'
 import { TextPreflushSettleCoordinator, type TextPreflushSettleHost } from './reader-text-preflush-settle'
+import type { WriteRound } from '../../../shared/history/write-round'
 import type { RawPreflush, TextControllerPorts, TextFlushOptions, TextSaveState, TextView, TextHistoryCommandContext } from './reader-text-controller-model'
 
 // [F-SLIMB4A-01 拆件] 契约类型迁驻 reader-text-controller-model——原名再导出，既有导入面零改动
@@ -218,7 +219,9 @@ export class TextController {
   }
 
   /** 收口面：闭合单元→等在途→有待存立即派发写；返回终态（兑现≠已落库）。
-   *  finalize 传 retryFailed=false；其他收口不传，保持失败后的原有自动重试。 */
+   *  finalize 传 retryFailed=false；其他收口不传，保持失败后的原有自动重试。
+   *  [L3b-r3] 以 failed 终态返回时按目标上报（options.reportFailure），并沿
+   *  options.round 把写入轮次起点交给宿主落库通道。 */
   async flush(options?: TextFlushOptions): Promise<TextSaveState> {
     this.machine.close()
     this.emit()
@@ -227,10 +230,18 @@ export class TextController {
     // flush 内自动重试。其他收口维持原语义，失败后仍待写则立即重试。
     if (inflight !== null) {
       const settled = await inflight.catch(() => 'failed' as const)
-      if (settled === 'failed' && options?.retryFailed === false) return this.state
+      if (settled === 'failed' && options?.retryFailed === false) return this.reportFlush(this.state, options)
     }
-    if (this.value !== this.lastSaved) return this.writeNow(options?.bypassStructureConflict)
-    return this.state
+    if (this.value !== this.lastSaved) {
+      return this.reportFlush(await this.writeNow(options?.bypassStructureConflict, options?.round), options)
+    }
+    return this.reportFlush(this.state, options)
+  }
+
+  /** flush 终态上报：failed 时按目标上报（收口编排据此归因），返回原终态。 */
+  private reportFlush(state: TextSaveState, options?: TextFlushOptions): TextSaveState {
+    if (state === 'failed') options?.reportFailure?.(this.target)
+    return state
   }
 
   /** 卸载收口（宿主草稿另有卸载收口通道时用）：闭合打开单元并立存未尝试 dirty
@@ -334,8 +345,10 @@ export class TextController {
     if (!this.disposed) this.ports.onChange()
   }
 
-  /** 立即派发写（空闲/blur/flush 共用）：已落库→零写；在途→重排空闲不并发 */
-  private writeNow(bypassStructureConflict?: boolean): Promise<TextSaveState> {
+  /** 立即派发写（空闲/blur/flush 共用）：已落库→零写；在途→重排空闲不并发。
+   *  [L3b-r3] round=写入轮次起点（flush 传入；空闲/blur 缺省）——经 ports.persist
+   *  第四参透传，缺省时保持原三参调用形状。 */
+  private writeNow(bypassStructureConflict?: boolean, round?: WriteRound): Promise<TextSaveState> {
     const value = this.value
     if (value === this.lastSaved) return Promise.resolve(this.state)
     if (this.inflight !== null) {
@@ -353,7 +366,10 @@ export class TextController {
     this.state = 'saving'
     this.emit()
     const context = ordinaryTextHistoryContext(this.target, value, this.editSeq, this.deferredCommits)
-    const flight = this.ports.persist(value, context, bypassStructureConflict).then(
+    const persisting = round === undefined
+      ? this.ports.persist(value, context, bypassStructureConflict)
+      : this.ports.persist(value, context, bypassStructureConflict, round)
+    const flight = persisting.then(
       (ok) => this.settleWrite(value, ok),
       () => this.settleWrite(value, false)
     )

@@ -13,6 +13,8 @@
  *   写体自身经 per-tab lane 入链（单层入链契约——tab-write-lane 头注）。
  * - attempt（末位可选参数，[F-CLOSERETRY-01]）：本次写绑定的重试身份——仅批注 comment
  *   宿主且 tab 有实例时在场，透传给写体两端（离体重试时写体据其在 IPC 前/回执前核对）。
+ * - round（第六参，[L3b-r3]）：写入轮次起点——收口句柄经 TextFlushOptions 传入，
+ *   第五参仍为 attempt；仅总评宿主消费（同轮失败后不再派发），批注宿主缺省。
  * - onAutosaveRaw(value, key)/onHistoryWriteRaw(value, key)：裸写体（[B4-A 回炉 R5]
  *   history 命令的预 flush/反向写）——控制器在自己的链任务体内直调，不自行入链。
  *   必选：缺省回落到自入链的 onAutosave 会在链任务体内再次入链（循环等待）。
@@ -41,6 +43,7 @@ import {
 } from '../state/reader-text-controller'
 import { textTargetId, type TextTargetKey } from '../state/reader-text-history'
 import { useReaderStore } from '../state/reader.store'
+import type { WriteRound } from '../../../shared/history/write-round'
 
 export type SaveState = TextSaveState
 
@@ -68,8 +71,10 @@ export interface AnnotationDraft {
 }
 
 export interface TextDraftOptions {
-  /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全） */
-  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, attempt?: DraftWriteAttempt): Promise<boolean>
+  /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全）。
+   *  [L3b-r3] 第六参 round=写入轮次起点（收口句柄经 TextFlushOptions 传入；第五参
+   *  仍为 attempt） */
+  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, attempt?: DraftWriteAttempt, round?: WriteRound): Promise<boolean>
   /** [B4-A 回炉 R5] 落库裸写体（控制器 history 命令的预 flush——链任务体内直调，
    *  不自行入链）；必选（回落到自入链的 onAutosave=链任务体内再入链，循环等待）。
    *  [F-NOTESRAW-01] rawStart=命令起步宿主票据（结算按起步凭据） */
@@ -157,11 +162,14 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       // 自己的写任务里已清一次，此处为幂等重复）。原缺陷：清除调用只在批注 comment 写路径，总评（笔记
       // 正文）写在途时离开阅读器→条目在写落库后仍留在表里→课题切换 prepare 判脏静默取消、退出被判有
       // 未保存修改（B4-A 遗留；B4-B 的 A2 e2e 发现）
-      persist: async (v, historyContext, bypassStructureConflict) => {
+      persist: async (v, historyContext, bypassStructureConflict, round) => {
         // [F-CLOSERETRY-01] 派发时绑定原身份与所写值；回执经身份结算（等值清随之——身份已被
         // 重挂替换的迟到回执不清新身份的条目；写体已先报真实原因时此处兜底不覆盖）
         const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
-        const saved = await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt)
+        // [L3b-r3] 起点在场才传第六参——无起点的写保持原五参调用形状
+        const saved = round === undefined
+          ? await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt)
+          : await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt, round)
         settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
         return saved
       },

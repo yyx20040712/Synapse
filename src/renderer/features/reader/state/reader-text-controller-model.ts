@@ -21,6 +21,7 @@ import type {
   TextHistoryCommandContext,
   TextRawWriteResult
 } from '../../../shared/history/text-history-command-context'
+import type { WriteRound } from '../../../shared/history/write-round'
 export type { RawWriteStartTicket, TextHistoryCommandContext, TextRawWriteEcho, TextRawWriteResult } from '../../../shared/history/text-history-command-context'
 export { normalizeTextRawWriteResult } from '../../../shared/history/text-history-command-context'
 
@@ -36,12 +37,19 @@ export interface TextFlushOptions {
   retryFailed?: boolean
   /** 显式定稿允许总评使用已取得的权威基线重试。 */
   bypassStructureConflict?: boolean
+  /** [L3b-r3] 写入轮次起点：经 writeNow→ports.persist 第四参传给宿主落库通道
+   *  （总评宿主据此在同轮失败后不再派发）；批注宿主缺省——无参调用形状不变 */
+  round?: WriteRound
+  /** [L3b-r3] 本次 flush 以 failed 终态返回时上报失败目标（标注/总评）——收口
+   *  编排据此归因，不把总评待核实或保存失败报作标注写失败 */
+  reportFailure?(target: TextTargetKey): void
 }
 
 export interface TextControllerPorts {
   /** 落库写（单元/blur/flush 的普通写路径）：true=该值已在库。写体由宿主适配器
-   *  经 per-tab lane 自行入链（控制器在链外调用） */
-  persist(value: string, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean): Promise<boolean>
+   *  经 per-tab lane 自行入链（控制器在链外调用）。[L3b-r3] 第四参=写入轮次起点
+   *  （TextFlushOptions.round 透传；缺省不传） */
+  persist(value: string, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, round?: WriteRound): Promise<boolean>
   /** [B4-A 回炉 R5] 裸预 flush 写：true=该值已在库。仅供链任务体内直调——单层入链
    *  契约：不自行入链、直调 API 写（任务体内再入链=循环等待，命令永久挂起且该 tab
    *  写链堵死）；调用方=本控制器的 history 链任务或操作层 history 命令的复合链任务。

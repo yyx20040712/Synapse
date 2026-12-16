@@ -40,6 +40,8 @@
  * - export function chooseCloseTabDecision(paperId, decision): void
  * - export function tabFlushError(paperId): string | null
  * - export function tabNotePending(paperId): boolean
+ * - export function tabNoteAwaitingVerify(paperId): boolean（[L3b-r3] 未决原请求只读面）
+ * - export function flushNotesForTab(paperId, options?, round?)（[L3b-r3] 可选写入轮次起点）
  *
  * ── 架构层 ──
  * - reader/state 域（reader.store/notes.store 经既有组合白名单消费——
@@ -50,6 +52,7 @@
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { laneDrain } from '../../../shared/tab-write-lane'
 import { markTopicScopeBoundaryFault } from '../../../shared/history/topic-scope-boundary'
+import type { WriteRound } from '../../../shared/history/write-round'
 import { useNotesStore } from '../../notes/notes.store'
 import {
   DETACHED_DRAFT_REASONS,
@@ -107,16 +110,27 @@ export function tabNotePending(paperId: string): boolean {
   return useNotesStore.getState().noteByPaper[paperId]?.pending === true
 }
 
+/** [L3b-r3] 该篇总评有未决原请求（已发出、终态未核实）——收口失败归因的白名单面：
+ *  待核实不同于保存失败，不得报作「标注写失败」。 */
+export function tabNoteAwaitingVerify(paperId: string): boolean {
+  return useNotesStore.getState().noteSaveAwaitingVerify(paperId)
+}
+
 /**
  * [B6 返工 4] finalize 的总评结算白名单面：复用 notes.flushNow 的在途收敛、
  * 失败重试与 clean no-op 语义；协调器不直引 notes.store。
+ * [L3b-r3] round=写入轮次起点（课题定稿/显式保存传入：本轮已失败的篇不再派发）；
+ * 未传=notes 收口入口取默认轮（关页、退出、切换的重试语义不变）。
  */
 export async function flushNotesForTab(
   paperId: string,
-  options?: { bypassStructureConflict?: boolean }
+  options?: { bypassStructureConflict?: boolean },
+  round?: WriteRound
 ): Promise<void> {
   try {
-    await useNotesStore.getState().flushNow(paperId, options)
+    const flushNow = useNotesStore.getState().flushNow
+    if (round === undefined) await flushNow(paperId, options)
+    else await flushNow(paperId, options, round)
   } catch {
     // flushNow rejection=收口失败——按后续 IO 查态呈现，禁未处理 rejection。
   }

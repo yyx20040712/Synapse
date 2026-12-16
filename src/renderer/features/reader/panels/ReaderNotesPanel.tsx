@@ -105,8 +105,8 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
 
   // 写通道按 key（本控制器 target）寻址：宿主回调不读渲染帧的 paperId
   const draft = useAnnotationDraft(paperId === null ? null : { paperId, kind: 'paper-note' }, entry?.contentMd ?? '', {
-    onAutosave: (_value, key, historyContext, bypassStructureConflict) =>
-      useNotesStore.getState().persistNow(key.paperId, historyContext, bypassStructureConflict),
+    onAutosave: (_value, key, historyContext, bypassStructureConflict, _attempt, round) =>
+      useNotesStore.getState().persistNow(key.paperId, historyContext, bypassStructureConflict, round),
     onAutosaveRaw: (value, key, commandContext, _attempt, rawStart) =>
       useNotesStore.getState().persistNowRaw(key.paperId, value, commandContext, rawStart),
     captureHistoryContext: (key, direction) => useNotesStore.getState().historyCommandContext(key.paperId, direction),

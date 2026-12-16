@@ -8,6 +8,20 @@
  *   saving 格）。[B4-A R1 §2.2] 写体经 per-tab lane 入链——与同 tab 批注文本写、
  *   操作层 undo/redo 反向写共用一条串行链（同篇在途写不再并发；单层入链契约：
  *   写体内不再入链）。
+ * - [L3b-r3] 接纳刻冻结身份（课题、篇、打开实例）、输入修订与权威读取代；
+ *   [L3b-r3] 同修订并发共享：同身份、同输入修订、同正文且无历史上下文的普通
+ *   保存在途只派一笔，后到的接纳共用其结果（异篇各自独立）。
+ * - [L3b-r3] 未决前驱：写体先经 notes-topic-request 处理同篇未决原请求（原号
+ *   cancel 核实、已提交则原号复领结算行）再写当前修订；前驱结算的回显经
+ *   ports.onSettledPrior 回喂（后继已在途，不另启防抖）。
+ *   [L3b-r3 返工 1] 前驱结算后请求单口以接纳刻权威代际复查：代际已进=过期操作
+ *   （过期信号不是写失败——不记本轮失败，沿过期回执落定：onFailed 由宿主按代际
+ *   分流、in-flight 复位在本笔落定钩子；不回显旧前驱、不分配后继请求）。
+ * - [L3b-r3] 写轮次：实际写失败或核实未决先按原身份记失败（write-round），再
+ *   经 ports.onFailed 发布；收口面带起点时在等待已有任务后与实际派发前复查
+ *   failedThisRound——严格轮内已失败的篇本轮不再派发（失败态保持可见供显式
+ *   重试），成功不抹掉本轮已发生的失败。换代判废门与结构门拦截（根本没尝试
+ *   写）不记失败。未传起点的直接收口调用取默认轮（非严格），重试语义不变。
  * - [B4-A 回炉 R5] 裸写体（不自行入链——reader 文本控制器把 history 命令做成
  *   复合链任务，任务体内直调；再入链=循环等待）：writeDraftRaw=写传入的起步待写
  *   正文 S（命令的预 flush）；[F-NOTESRAW-01] 结算凭据=调用方传入的命令起步票据
@@ -18,7 +32,8 @@
  *   无待写草稿——notes.store.historyWriteNow）。
  *   两者**不入在途表**：表按「最新一笔」语义供 persistNow/收口面等待，裸写在链上先于
  *   其后入链的普通写落定——记入会使早记录、晚落定的普通写出表（收口面丢失等待）；
- *   裸写自身由调用方的链位承载（收口面的 laneDrain 等它落定）。
+ *   裸写自身由调用方的链位承载（收口面的 laneDrain 等它落定）。预写不排入自己的
+ *   篇链（[L3b-r3] 前驱核实同样在裸写体内完成）。
  * - [F-NOTESRAW-01] 同代因果基线：本件确认的物理回显行按篇记账（lastEchoRow）；
  *   普通写在本件某笔回显之后才轮到执行时（派发早于回显），expected 取该已因果确认
  *   的回显行——不重读服务器、不把权威读当回显（权威读不入此账）；代际门与严格
@@ -33,7 +48,7 @@
  *   flush=卸载面收口（在途完成后 pending 立即落盘/error 立即重试一次/普遍
  *   dirty no-op——timer 通道承接）；flushAll=遍历 pending 快照逐篇串行；flushNow=
  *   flush 后仍 pending 即立存（防抖 timer 不承接关 tab/退出面）；flushAllNow=
- *   逐篇 flushNow+纯在途面兜底等待。
+ *   逐篇 flushNow+纯在途面兜底等待。四面的可选起点=写入轮次（write-round）。
  *
  * ── 接口层 ──
  * - export interface NotesDispatchCtx / NotesDispatchResult / NotesPersistPorts
@@ -42,15 +57,24 @@
  * - export function createNotesCloseout(deps): NotesCloseout
  *
  * ── 架构层 ──
- * - notes 域内部件；只 import api/client、shared 模型与 renderer/shared 的
- *   tab-write-lane（分层单向不破；不 import reader 域件）。
+ * - notes 域内部件；import api/client、shared 模型、renderer/shared 的
+ *   tab-write-lane/history 面（分层单向不破；不 import reader 域件）。
  */
 import { api, unwrap } from '../../api/client'
 import { enqueueTabTask } from '../../shared/tab-write-lane'
 import type { Note } from '@shared/models/note'
 import { noteAuthorityWriteBlocked, noteWriteExpectation, recordNoteAuthorityEcho } from './notes-authority'
-import { beginNoteTopicIntent, writeNoteViaTopic } from './notes-topic-write'
+import { beginNoteTopicIntent } from './notes-topic-write'
+import { NoteWriteExpired, noteWriteIdentity, writeNoteViaTopic } from './notes-topic-request'
 import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import {
+  recordWriteFailure,
+  takeWriteRound,
+  writeFailedInRound,
+  writeIdentityKey,
+  type WriteIdentity,
+  type WriteRound
+} from '../../shared/history/write-round'
 import type { HistoryScope } from '../../shared/history/history-types'
 import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../shared/history/text-history-echo'
@@ -91,6 +115,10 @@ export interface NotesPersistPorts {
   /** 保存成功回喂（宿主按代际守卫清/保 pending 镜像；[F-NOTESRAW-01] ctx.rawStart
    *  在场=裸预写——按起步凭据结算而非派发序号） */
   onSettled(paperId: string, saved: Note, ctx: NotesDispatchCtx): void
+  /** [L3b-r3] 已结算前驱的回显回喂：本次后继写已在途（同一写体内紧随其后）——
+   *  草稿仍含后继编辑时只保未保存标记，不另启防抖；落库由后继写的
+   *  onSettled/onFailed 承接。 */
+  onSettledPrior?(paperId: string, saved: Note): void
   /** 保存失败回喂（saving 复位+saveFailed 置位；savedAt 不推进；过期回执由宿主
    *  按 ctx.authorityEpochAtDispatch 分流，不污染新态） */
   onFailed(paperId: string, ctx: NotesDispatchCtx): void
@@ -103,9 +131,24 @@ export interface NotesPersistPorts {
   onSettledContent(paperId: string, saved: Note, content: string): void
 }
 
+/** 写体输入：接纳刻冻结项与执行刻取值（[L3b-r3]）。 */
+interface WritePlan {
+  workspaceId: string
+  /** 接纳刻冻结的身份——实际写失败按它记录本轮失败序号。 */
+  identity: WriteIdentity
+  /** 输入修订（宿主编辑序号快照）：与前驱同修订同正文=不重复写。 */
+  revision: number
+  /** 物理基线取值：起步后本件确认的回显已推进（排队期回显、前驱在本次写内结算）
+   *  取该回显，否则取起步基线；缺行=null。 */
+  expectedRow(): Note | null
+}
+
+const FAILED_RESULT = (content: string): NotesDispatchResult => ({ ok: false, content, row: null, echoUnits: [] })
+
 export function createNotesPersistence(ports: NotesPersistPorts): {
-  /** 保存派发（返回在途 promise——flush 等待用；永不 reject） */
-  dispatch(paperId: string, historyContext?: TextHistoryCommandContext): Promise<NotesDispatchResult>
+  /** 保存派发（返回在途 promise——flush 等待用；永不 reject）；round=调用方传入的
+   *  写入轮次起点（缺席=按该篇在途的严格轮复查） */
+  dispatch(paperId: string, historyContext?: TextHistoryCommandContext, round?: WriteRound): Promise<NotesDispatchResult>
   /** [回炉 R5] 裸写传入的起步待写正文（控制器链任务体内直调——不自行入链；不入在途
    *  表；永不 reject）；[F-NOTESRAW-01] rawStart=命令起步票据（结算/代际门按起步凭据；
    *  [回炉 B2] 入场先按凭据复核代际/写门——过期零副作用：不 onDispatch 不 onFailed，
@@ -124,34 +167,50 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   /** [F-NOTESRAW-01] 各篇最近一次经本件确认的物理回显行（只记本件写路径的成功回显；
    *  权威读不入账）——同代排队后继的因果基线 */
   const lastEchoRow = new Map<string, Note>()
+  /** [L3b-r3] 同修订并发共享表（键=身份Ø输入修订Ø正文→在途）：仅无历史上下文的普通保存 */
+  const sharedFlights = new Map<string, Promise<NotesDispatchResult>>()
+
+  /** 因果基线取值：起步后本件确认的回显若已推进则取该回显，否则取起步基线。 */
+  function baselineOf(paperId: string, row: Note | null): () => Note | null {
+    const echoAtStart = lastEchoRow.get(paperId)
+    return () => {
+      const confirmed = lastEchoRow.get(paperId)
+      return confirmed === undefined || confirmed === echoAtStart ? row : confirmed
+    }
+  }
 
   /** 链任务写体（per-tab lane 内执行）：结果经 ports 回喂，永不 reject */
-  async function write(
-    paperId: string,
-    content: string,
-    ctx: NotesDispatchCtx,
-    expected: ReturnType<typeof noteWriteExpectation>
-  ): Promise<NotesDispatchResult> {
-    // 换代判废门（IPC 前）：reader 档携 expected、裸写携起步票据（off 档亦受起步
-    // 代际约束——排队期判废零裸写）；普通 off 写无票据无 expected，沿既有零门
-    if (
-      (expected !== undefined || ctx.rawStart !== undefined) &&
-      (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch || noteAuthorityWriteBlocked(paperId))
-    ) {
+  async function write(paperId: string, content: string, ctx: NotesDispatchCtx, plan: WritePlan): Promise<NotesDispatchResult> {
+    // 换代判废门（IPC 前）：reader 档携 expected、裸写携起步票据（排队期判废零写）。
+    // 门拦截=根本没尝试写——不记本轮失败
+    if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch || noteAuthorityWriteBlocked(paperId)) {
       ports.onFailed(paperId, ctx)
-      return { ok: false, content, row: null, echoUnits: [] }
+      return FAILED_RESULT(content)
     }
     try {
       // W9①：普通落库经 W1 paper-note-save（W12-E2 02b 裁决⑤——选档器删除，
       // 普通/预写只走 writeNoteViaTopic；同值/缺行空文 noop 折叠为 no_change；
-      // null=缺行空文零业务写确认——保后来 P、不调真写回调、不捏造 Note/时戳，
-      // 见 notes-topic-write）。expected 常构造（无 undefined 逃逸）。
-      const saved = await writeNoteViaTopic({ workspaceId: expected.workspaceId, paperId, content, expectedRow: expected.row })
+      // null=缺行空文零业务写确认——保后来 P、不调真写回调、不捏造 Note/时戳。
+      // [L3b-r3] 写体内先处理同篇未决原请求（原号核实/复领），expected 在其后取值。
+      const saved = await writeNoteViaTopic({
+        workspaceId: plan.workspaceId,
+        paperId,
+        content,
+        revision: plan.revision,
+        // [L3b-r3 返工 1] 接纳刻权威代际：请求单口在前驱结算后复查（与上方入口门同值）
+        authorityEpochAtDispatch: ctx.authorityEpochAtDispatch,
+        expectedRow: plan.expectedRow,
+        echo: (row) => {
+          recordNoteAuthorityEcho(row, 'ordinary')
+          lastEchoRow.set(paperId, row)
+          ports.onSettledPrior?.(paperId, row)
+        }
+      })
       if (saved === null) { ports.onStaleSettled?.(paperId, ctx); return { ok: true, content, row: null, echoUnits: [] } }
       if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch) {
         // [回炉 B2] 过期回执：错误/P/savedAt/视图不动（in-flight 复位在本笔落定钩子）
         ports.onFailed(paperId, ctx)
-        return { ok: false, content, row: null, echoUnits: [] }
+        return FAILED_RESULT(content)
       }
       recordNoteAuthorityEcho(saved, 'ordinary')
       lastEchoRow.set(paperId, saved)
@@ -171,13 +230,18 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
           ?.filter((unit) => unit.afterText === content)
           .map(({ unitId }) => ({ unitId })) ?? []
       }
-    } catch {
+    } catch (error) {
+      // [L3b-r3] 实际写失败或核实未决：先按原身份记失败，再发布（saveFailed）
+      // [L3b-r3 返工 1] 前驱结算后权威代际已进（NoteWriteExpired）=过期操作，与上方
+      // 过期回执分支同路：根本没尝试写后继修订，不记本轮失败
+      if (!(error instanceof NoteWriteExpired)) recordWriteFailure(plan.identity)
       ports.onFailed(paperId, ctx)
-      return { ok: false, content, row: null, echoUnits: [] }
+      return FAILED_RESULT(content)
     }
   }
 
-  function dispatch(paperId: string, historyContext?: TextHistoryCommandContext): Promise<NotesDispatchResult> {
+  function dispatch(paperId: string, historyContext?: TextHistoryCommandContext, round?: WriteRound): Promise<NotesDispatchResult> {
+    const identity = noteWriteIdentity(paperId)
     const draft = ports.readPayload(paperId)
     if (draft === undefined) {
       return Promise.resolve({ ok: true, content: '', row: null, echoUnits: [] })
@@ -189,6 +253,19 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       contentGeneration: captured.seqAtDispatch,
       ...historyContext
     }
+    // [L3b-r3] 派发前复查：本轮该篇已实际写失败——不再派发、不记新失败，失败态
+    // 保持可见（显式重试取新起点）
+    if (writeFailedInRound(round, paperId)) {
+      ports.onFailed(paperId, ctx)
+      return Promise.resolve(FAILED_RESULT(draft.contentMd))
+    }
+    // [L3b-r3] 同修订并发共享：同身份同输入修订同正文的普通保存在途只派一笔
+    let shareKey: string | undefined
+    if (historyContext === undefined) {
+      shareKey = `${writeIdentityKey(identity)}\u0000${captured.seqAtDispatch}\u0000${draft.contentMd}`
+      const shared = sharedFlights.get(shareKey)
+      if (shared !== undefined) return shared
+    }
     ports.onDispatch(paperId)
     const expected = noteWriteExpectation(paperId)
     // [F-NOTESRAW-01] 派发时刻的因果回显行：执行时若已被本件更新的物理回显推进
@@ -199,15 +276,33 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     // W12-E2 02b（裁决⑤）：意图登记恒在（与 settle 成对，零选档）
     const intent = beginNoteTopicIntent({ workspaceId: currentReaderHistoryWorkspaceId(), paperId, content: draft.contentMd })
     const flight = enqueueTabTask(paperId, () => {
-      const confirmed = lastEchoRow.get(paperId)
-      const effective = expected === undefined || confirmed === undefined || confirmed === echoAtDispatch
-        ? expected
-        : { ...expected, row: confirmed }
-      return write(paperId, draft.contentMd, ctx, effective)
+      // [L3b-r3] 轮到执行再复查：等待窗内同轮前驱已失败（或轮开始前接纳、轮内才
+      // 轮到的后稿撞上在途严格轮）——不再派发
+      if (writeFailedInRound(round, paperId)) {
+        ports.onFailed(paperId, ctx)
+        return Promise.resolve(FAILED_RESULT(draft.contentMd))
+      }
+      return write(paperId, draft.contentMd, ctx, {
+        workspaceId: expected.workspaceId,
+        identity,
+        revision: ctx.seqAtDispatch,
+        expectedRow: () => {
+          const confirmed = lastEchoRow.get(paperId)
+          return confirmed === undefined || confirmed === echoAtDispatch ? expected.row : confirmed
+        }
+      })
     }).then(
       (result) => { intent?.settle(result.ok); return result },
       (error: unknown) => { intent?.settle(false); throw error }
     )
+    const sharedKey = shareKey
+    if (sharedKey !== undefined) {
+      sharedFlights.set(sharedKey, flight)
+      void flight.then(
+        () => { if (sharedFlights.get(sharedKey) === flight) sharedFlights.delete(sharedKey) },
+        () => { if (sharedFlights.get(sharedKey) === flight) sharedFlights.delete(sharedKey) }
+      )
+    }
     inflight.set(paperId, flight)
     const release = (): void => {
       // 同篇并发在途时只清自己（map 已指向新笔则保留——flush 按最新在途收敛）
@@ -226,11 +321,13 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   /** [F-NOTESRAW-01] 裸写传入的起步待写正文（不入在途表——头注）；无草稿条目=零写。
    *  结算凭据=起步票据（rawStart）——宿主序号 r 与权威代际都取命令起步刻，排队期
    *  判废零裸写、回执期判废不结算；票据缺席回退派发快照（兼容旧调用面）。
-   *  [回炉 B2] 入场即按凭据复核代际/写门：过期零副作用（不 onDispatch 不 onFailed） */
+   *  [回炉 B2] 入场即按凭据复核代际/写门：过期零副作用（不 onDispatch 不 onFailed）。
+   *  [L3b-r3] 预写与普通写共用未决前驱核实；派发前按该篇在途严格轮复查。 */
   function writeDraftRaw(paperId: string, content: string, commandContext?: TextHistoryCommandContext, rawStart?: RawWriteStartTicket): Promise<NotesDispatchResult> {
     if (rawStart !== undefined && (currentReaderAuthorityEpoch() !== rawStart.authorityEpochAtStart || noteAuthorityWriteBlocked(paperId))) {
-      return Promise.resolve({ ok: false, content, row: null, echoUnits: [] })
+      return Promise.resolve(FAILED_RESULT(content))
     }
+    const identity = noteWriteIdentity(paperId)
     const captured = ports.captureCtx(paperId)
     const ctx: NotesDispatchCtx = {
       ...captured,
@@ -238,6 +335,10 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       contentGeneration: captured.seqAtDispatch,
       rawStart,
       ...commandContext
+    }
+    if (writeFailedInRound(undefined, paperId)) {
+      ports.onFailed(paperId, ctx)
+      return Promise.resolve(FAILED_RESULT(content))
     }
     ports.onDispatch(paperId)
     // W12-E2 02b：expected 常构造（命令上下文携带因果基线行；无命令上下文取
@@ -249,7 +350,12 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
           paperId,
           row: commandContext.expectedRow as Note | null
         }
-    const flight = write(paperId, content, ctx, expected)
+    const flight = write(paperId, content, ctx, {
+      workspaceId: expected.workspaceId,
+      identity,
+      revision: ctx.seqAtDispatch,
+      expectedRow: baselineOf(paperId, expected.row)
+    })
     // [回炉 B2] 裸写过期回执落定且无其余在途：仅复位 in-flight 旗标（不入在途表——
     // 普通后继接管时不复位）
     void flight.then((result) => {
@@ -286,7 +392,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       }))
       if (currentReaderAuthorityEpoch() !== authorityEpoch) {
         ports.onFailed(paperId, ctx)
-        return { ok: false, content, row: null, echoUnits: [] }
+        return FAILED_RESULT(content)
       }
       if (
         commandContext?.historyScope !== undefined &&
@@ -309,7 +415,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
         echoUnits: commandContext?.selectedUnitId === undefined ? [] : [{ unitId: commandContext.selectedUnitId }]
       }
     } catch {
-      return { ok: false, content, row: null, echoUnits: [] }
+      return FAILED_RESULT(content)
     }
   }
 
@@ -322,11 +428,12 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   }
 }
 
+/** 收口面（可选起点=写入轮次；未传=各面入口取默认轮，非严格）。 */
 export interface NotesCloseout {
-  flush(paperId: string): Promise<void>
-  flushAll(): Promise<void>
-  flushNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<void>
-  flushAllNow(): Promise<void>
+  flush(paperId: string, round?: WriteRound): Promise<void>
+  flushAll(round?: WriteRound): Promise<void>
+  flushNow(paperId: string, options?: { bypassStructureConflict?: boolean }, round?: WriteRound): Promise<void>
+  flushAllNow(round?: WriteRound): Promise<void>
 }
 
 /** 收口面依赖（宿主 store 注入——草稿/元数据归宿主，本件不持第二份） */
@@ -341,13 +448,16 @@ export interface NotesCloseoutDeps {
   /** 结构冲突时自动收口零写；显式保存经 bypassStructureConflict 入口重试 */
   structureConflict(paperId: string): boolean
   clearTimer(paperId: string): void
-  dispatch(paperId: string): Promise<NotesDispatchResult>
+  /** 入链派发（round=本轮起点；缺省由 persistence 按在途严格轮复查） */
+  dispatch(paperId: string, round?: WriteRound): Promise<NotesDispatchResult>
   /** 立存核心（首载门控命中=null） */
-  dispatchNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<NotesDispatchResult | null>
+  dispatchNow(paperId: string, options?: { bypassStructureConflict?: boolean }, round?: WriteRound): Promise<NotesDispatchResult | null>
 }
 
 export function createNotesCloseout(deps: NotesCloseoutDeps): NotesCloseout {
-  async function flush(paperId: string): Promise<void> {
+  async function flush(paperId: string, round?: WriteRound): Promise<void> {
+    // 未传起点=默认轮（非严格）：直接收口调用沿既有重试语义
+    const effective = round ?? takeWriteRound()
     if (deps.structureConflict(paperId)) return
     // 三路：①pending∧saving 在途——等在途完成（成功侧已启新防抖/失败侧落 error）；
     // ②pending∧error——立即重试落盘一次；③普遍 dirty（防抖在排）——no-op，既有
@@ -357,43 +467,48 @@ export function createNotesCloseout(deps: NotesCloseoutDeps): NotesCloseout {
     if (hadFlight !== undefined) {
       await hadFlight
       if (deps.inflightOf(paperId) !== undefined) return
-    if (deps.structureConflict(paperId)) return
+      if (deps.structureConflict(paperId)) return
+      // [L3b-r3] 等待已有任务后复查：本轮该篇已实际写失败——本次收口不再派发
+      if (writeFailedInRound(effective, paperId)) return
     }
     if (!deps.hasPending(paperId)) return
     if (hadFlight === undefined && !deps.readFailed(paperId)) return
     deps.clearTimer(paperId)
-    await deps.dispatch(paperId)
+    await deps.dispatch(paperId, effective)
   }
 
-  async function flushNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<void> {
+  async function flushNow(paperId: string, options?: { bypassStructureConflict?: boolean }, round?: WriteRound): Promise<void> {
+    const effective = round ?? takeWriteRound()
     // flush（在途收敛+error 重试+clean no-op）后仍 pending 即立存（防抖 timer
     // 通道不承接关 tab/退出面——收口后 renderer 可能即亡）。flush 让位的新在途
     // 等待到 settle 再判。gated：门控 no-op→pending 残留，由收口方呈现。
-    await flush(paperId)
+    await flush(paperId, effective)
     let flight = deps.inflightOf(paperId)
     while (flight !== undefined) {
       await flight
       flight = deps.inflightOf(paperId)
     }
     if (!deps.hasPending(paperId) || (!options?.bypassStructureConflict && deps.structureConflict(paperId))) return
-    await deps.dispatchNow(paperId, options)
+    // [L3b-r3] 实际派发前复查（含上面等待窗内落定的失败）
+    if (writeFailedInRound(effective, paperId)) return
+    await deps.dispatchNow(paperId, options, effective)
   }
 
   return {
     flush,
-    async flushAll(): Promise<void> {
+    async flushAll(round?: WriteRound): Promise<void> {
       // 遍历 pending 快照逐篇串行（快照防遍历中变异——不用 Promise.all 并发派发）
       for (const paperId of deps.pendingIds()) {
-        await flush(paperId)
+        await flush(paperId, round)
       }
     },
     flushNow,
-    async flushAllNow(): Promise<void> {
+    async flushAllNow(round?: WriteRound): Promise<void> {
       // pending 快照逐篇串行 flushNow；[回炉 W-2] 纯在途面兜底：pendingEdit 无键
       // 而在途的写（冗余 saveNow 在途）同样等待 settle（快照重取
       // 循环：settle 期新接管的在途次轮兜住；退出面无用户输入，有界收敛）
       for (const paperId of deps.pendingIds()) {
-        await flushNow(paperId)
+        await flushNow(paperId, undefined, round)
       }
       let inflightIds = deps.inflightIds()
       while (inflightIds.length > 0) {

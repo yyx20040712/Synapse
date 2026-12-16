@@ -9,8 +9,11 @@
  * - 持久化适配器装配：createNotesPersistence 的 ports（载荷读取/派发快照/派发、
  *   成功、失败与反向写成功的草稿回喂）。
  * - dispatchSaveNow：立存核心（无闸）——saveNow/persistNow 与 flushNow 收口链共用。
+ *   [L3b-r3] 可选写入轮次起点：等待在途之后、实际派发前由 persistence.dispatch
+ *   复查本轮失败（严格轮内已失败的篇不再派发）。
  * - persistNow/persistNowRaw/historyWriteNow/adoptPersisted：reader 文本控制器的
- *   立存/裸写/已落库值采纳端口（经 notes.store 同名 action 暴露）。
+ *   立存/裸写/已落库值采纳端口（经 notes.store 同名 action 暴露）；persistNow 第四参
+ *   =写入轮次起点（挂载句柄沿 TextFlushOptions 传入）。
  *
  * ── 接口层 ──
  * - export interface NotesWriteHostDeps / NotesWriteHost
@@ -24,11 +27,12 @@
  */
 import { noteAuthority, noteAuthorityAtCurrentEpoch, noteAuthorityWriteBlocked, noteHistoryCommandContext, recordNoteAuthorityEcho } from './notes-authority'
 import { dispatchNoteTextReconcile } from './notes-topic-reconcile'
-import { installNoteReverseEchoPort } from '../../shared/history/note-topic-ports'
+import { installNoteReverseEchoPort, settleDetachedNoteResidual } from '../../shared/history/note-topic-ports'
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import { createNotesPersistence, type NotesDispatchCtx, type NotesDispatchResult } from './notes.persistence'
 import { normalizeTextRawWriteResult, type RawWriteStartTicket, type TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 import type { TextRawWriteResult } from '../../shared/history/text-history-command-context'
+import type { WriteRound } from '../../shared/history/write-round'
 import type { Note } from '@shared/models/note'
 import type { NoteDraft, NotesStore } from './notes.store'
 
@@ -58,8 +62,8 @@ export interface NotesWriteHostDeps {
 export interface NotesWriteHost extends Pick<NotesStore, 'persistNow' | 'persistNowRaw' | 'historyWriteNow' | 'adoptPersisted'> {
   /** 保存派发适配器（派发/裸写/在途读面——notes.persistence 单口） */
   persistence: ReturnType<typeof createNotesPersistence>
-  /** 立存核心（无闸；首载门控命中=null） */
-  dispatchSaveNow(paperId: string, options?: { bypassStructureConflict?: boolean }): Promise<NotesDispatchResult | null>
+  /** 立存核心（无闸；首载门控命中=null）；round=写入轮次起点（缺席=默认复查） */
+  dispatchSaveNow(paperId: string, options?: { bypassStructureConflict?: boolean; historyContext?: TextHistoryCommandContext; round?: WriteRound }): Promise<NotesDispatchResult | null>
   /** 总评反向命令的起步上下文（reader 档；off=undefined） */
   historyCommandContext(paperId: string, direction: 'undo' | 'redo'): TextHistoryCommandContext | undefined
   /** [F-NOTESRAW-01] 命令准入读数：ready=首载已落地（含合法 null）且最新加载未失败。
@@ -128,6 +132,10 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       if ((editSeq.get(paperId) ?? 0) === ctx.seqAtDispatch) {
         // 与 pendingEdit 同点同条件清镜像：草稿自此等于服务器基线
         markSaved(paperId, saved.updatedAt)
+        // [L3b-r3] 面板不在场时登记的总评卸载残留随本修订的确认落库结算（等值才
+        // 清）。有新编辑的分支、前驱回显（onSettledPrior）、失败与核实未知都不
+        // 结算——旧回执不清后续修订的残留
+        settleDetachedNoteResidual(paperId, saved.contentMd)
       } else {
         // 派发后又有新编辑：pendingEdit 保留，镜像显式置 true（与同步点对偶，
         // 不靠"上一帧必为 true"的隐式假设）
@@ -145,6 +153,11 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
     // [回炉 B2] 过期回执：仅复位 in-flight 旗标（不记错误/savedAt/P）
     onStaleSettled: (paperId) => {
       setDraft(paperId, { saving: false })
+    },
+    // [L3b-r3] 已结算前驱的回显：后继写已在途——草稿仍含后继编辑时只保未保存
+    // 标记（不启防抖——落库由后继写的 onSettled/onFailed 承接）
+    onSettledPrior: (paperId, saved) => {
+      setDraft(paperId, { savedAt: saved.updatedAt, pending: true })
     },
     // [B4-A 回炉 R5] 反向写成功（库值=content）：草稿仍=content→已落库；草稿≠content
     // （history 在途窗内的新输入，或控制器尚未采纳的旧值）→草稿未落库，置未保存标记
@@ -164,14 +177,15 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
 
   // [F-VISFB-64·回炉 B1] 立存核心（无闸）：saveNow/persistNow 与 flushNow 收口链
   // 共用（首载门控+清防抖+同步派发）；闸只挂用户入口。门控命中=null
+  // [L3b-r3] round=写入轮次起点：本轮复查在 persistence.dispatch 派发前（等待在途之后）
   const dispatchSaveNow = (
     paperId: string,
-    options?: { bypassStructureConflict?: boolean; historyContext?: TextHistoryCommandContext }
+    options?: { bypassStructureConflict?: boolean; historyContext?: TextHistoryCommandContext; round?: WriteRound }
   ): Promise<NotesDispatchResult | null> => {
     if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return Promise.resolve(null)
     if (noteAuthorityWriteBlocked(paperId)) return Promise.resolve(null)
     clearTimer(paperId)
-    return persistence.dispatch(paperId, options?.historyContext)
+    return persistence.dispatch(paperId, options?.historyContext, options?.round)
   }
 
   return {
@@ -213,7 +227,9 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       }
     },
 
-    async persistNow(paperId, historyContext, bypassStructureConflict) {
+    // [L3b-r3] round=写入轮次起点（第四参）：等待在途之后才到派发，本轮失败复查在
+    // dispatchSaveNow→persistence.dispatch 的派发前
+    async persistNow(paperId, historyContext, bypassStructureConflict, round) {
       const authorityEpoch = currentReaderAuthorityEpoch()
       let flight = persistence.inflightOf(paperId)
       while (flight !== undefined) {
@@ -225,7 +241,7 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       const draft = get().noteByPaper[paperId]
       // 无草稿条目/无未保存编辑=当前草稿已在库，零写
       if (draft === undefined || !pendingEdit.has(paperId)) return true
-      const result = await dispatchSaveNow(paperId, { historyContext })
+      const result = await dispatchSaveNow(paperId, { historyContext, round })
       // true 的充要条件：本次写成功 且 写入内容=当前草稿（派发后又有新编辑则 false）
       return result !== null && result.ok && get().noteByPaper[paperId]?.contentMd === result.content
     },
