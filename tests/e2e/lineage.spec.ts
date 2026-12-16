@@ -15,11 +15,11 @@
  *   toast（②U8 起多父守卫文本）；⑤节点单击→侧板「AI 评估与建议」分节
  *   分色呈现（[F-UIRES-03 B2] 三节新序：全文笔记→片段笔记→AI 评估与建议；
  *   AI 条目双击链退役负锚）；⑥片段条目双击→阅读器打开+目标页可见
- *   （B2 后全应用唯一保留双击链）；⑦
- *   自动保存失败路径→退出拦截弹窗（聚合面）——**mock 实现路径注
- *   （门一 N8）：contextIsolation 下 renderer 不可 mock contextBridge；
- *   须 electronApp.evaluate 在 main 侧 patch 写通道 handler，禁静默降级
- *   删用例**
+ *   （B2 后全应用唯一保留双击链）；⑦写失败→保存失败指示条→真聚合脏态→
+ *   退出拦截弹窗（聚合面）——[#29-r1] 失败来源＝本例隔离库的固定 SQL 触发器
+ *   中止真实调序事务（main 侧 handler 原样透传，不伪造回执）；renderer 在
+ *   contextIsolation 下不可 mock contextBridge，观测与注入只能在 main 侧
+ *   （门一 N8），禁静默降级删用例**
  * - 环境：SYNAPSE_USER_DATA 隔离（e2e-env 既有机制——08/10 同型）；
  *   [F-BAKRET-01] 种子链=launch 前子进程直写库（e2e-env.seedLineageGraph
  *   ——seedPaperRow 同型基建）+[F-VISFB-66 裁定 2] 建边唯一产品路径=锚点拖拽（右键链路退役——T1 随删）
@@ -35,8 +35,9 @@
  * - **用例组映射（裁决 1）**：T1=①时间线真文本渲染（种子直写）+②滚动容器锚；
  *   T2=③时间线真文本 reload 持久（[A3] core_idea 编辑持久段退役删——
  *   写链持久面由 T9 拖拽调序全流承载）；T3=④重复加边拒绝
- *   toast（②U8 迁移面）+⑦写通道 patch 失败→保存失败指示条→真聚合脏态→close
- *   拦截两态；T4=⑤侧板「AI 评估与建议」分节分色（B2 三节新序+AI 双击退役
+ *   toast（②U8 迁移面）+⑦真实调序回滚→保存失败指示条→真聚合脏态→close
+ *   拦截两态（[#29-r1] 旅程与取证见 helpers/lineage-t3-journey）；
+ *   T4=⑤侧板「AI 评估与建议」分节分色（B2 三节新序+AI 双击退役
  *   负锚）+⑥片段条目双击跳阅读器目标页可见。
  * - **种子链（[F-BAKRET-01] 改述+[F-ALIGN-01]）**：papers 经 e2e-env.seedPaperRow
  *   （甲=真实 PDF 供⑥跳转与⑤产物重锚；根/乙=幽灵行+year 元数据）；
@@ -47,18 +48,23 @@
  *   评估+片段种子=launch 前经 e2e-env.seedAiNote/seedAnnotation 直写库
  *   （08 传感器预置+07 导入器链随阅读器 AI 区整删退役——INV-105 后唯一
  *   显示面=脉络侧板，种子直写即断言面）。
- * - **⑦ mock**：app.evaluate 于 main 侧 ipcMain.removeHandler+handle 重注册
- *   'lineage/patch-node' 抛错（[F-ALIGN-01] 通道拆分换名）；退出拦截走
- *   **真聚合链**，close/断言形态=两态共享助手 tests/utils/quit-intercept.ts
- *   （[F-QUITHAND-01] 任务面③抽出——同号 abort 同步点，机制见该件文件头）。
+ * - **⑦ 真实失败面（[#29-r1]）**：写失败由月内拖拽调序承载（[F-UIRES-03 C3]
+ *   改月写通道随改月链退役 INV-107；[A3] 对话框写通道同批退役——历史沿革）。
+ *   旧 'lineage/patch-node' 抛错桩与后来的 topic-history/submit 伪造回执桩均已
+ *   退役：T3 在本例隔离库装固定 SQL 触发器中止真实调序事务，观测与原图读故障
+ *   注入都在 main 侧原样透传（helpers/lineage-t3-observe）；'lineage/patch-node'
+ *   纳入旧通道零到达观测。退出拦截走**真聚合链**，close/断言形态=两态共享助手
+ *   tests/utils/quit-intercept.ts（[F-QUITHAND-01] 任务面③抽出——同号 abort
+ *   同步点，机制见该件文件头）。
  * - **写落地证据**：编辑后 poll 落点/序到位（store 回填在 await unwrap
  *   之后）再 reload，不用裸 sleep。
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { quitInterceptTwoState } from '../utils/quit-intercept'
 // [W12-E3 §4.1 #29-41 迁移] J/S 观测面（写链核账+显式定稿锚——旧 disabled/旧 patch
 // 桩前提退役；真实拒绝/未落定队列承载失败与脏态语义）
 import { finalizeTopicS } from './helpers/lineage-finalize-s'
+// [#29-r1] T3 调序回滚旅程：真实事务回滚＋原图读故障注入＋退出两态取证
+import { runT3RerouteRollbackJourney, T3_GATE_PLAN, T3_LEGACY_CHANNELS } from './helpers/lineage-t3-journey'
 import { DEFAULT_LEGACY_CHANNELS, installTopicGate, topicGateTrace, type TopicGateEvent } from './helpers/topic-submit-gate'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -251,8 +257,8 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
 
   /**
    * T3=验收面④⑦：重复加边（同端点对）→CONFLICT toast（②U8 多父守卫退役迁移）；
-   * 写通道 main 侧 patch 抛错（N8）→保存失败指示条→真聚合脏态→close
-   * 拦截两态（取消保持/确认 destroy）。
+   * 真实调序回滚（[#29-r1] 本例隔离库触发器中止事务）→保存失败指示条→真聚合
+   * 脏态→close 拦截两态（取消保持/确认 destroy）。
    */
   test('T3 重复加边拒绝 toast+保存失败→脏态退出拦截两态（②批：多父守卫随 kind 体系退役——拒绝面迁移）', async () => {
     test.slow() // 退出拦截 close 两态+poll
@@ -277,7 +283,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // [64-e2e-hang] T3 测 cancel/confirm 真两态（自带 dialog 桩）——退出 e2e-env
     // 默认 seam（SYNAPSE_E2E_QUIT_AUTOCONFIRM=1 短路 confirmQuit 使 cancel 态不可达）。
     const app = await launch(userData, { SYNAPSE_E2E_QUIT_AUTOCONFIRM: '0' })
-    await installTopicGate(app) // [#29 §3.1 J] 写观测门（重复拒绝零提交/真实拒绝面）
+    // [#29 §3.1 J] 写观测门：重复拒绝零提交／首笔调序委托前扣留（#29-r1）；旧通道
+    // 观测含 lineage/patch-node（安装与下方断言同一来源 T3_LEGACY_CHANNELS）
+    const base = await installTopicGate(app, T3_GATE_PLAN)
     const win = await app.firstWindow()
     // [T3 CI 修] 视口固定 1024×768=CI runner 虚拟屏档（本地默认 1280×860 与
     // CI 布局分叉——两平台统一直拖径先例 F-CIFLK-01；调序落点安全带随档锁定）
@@ -335,101 +343,18 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     {
       const trace = await topicGateTrace(app)
       expect(trace.filter((e) => e.op === 'edge-draw' && e.where === 'receive'), '重复画边零提交（查重单点驻 store）').toHaveLength(0)
-      const legacyNames = DEFAULT_LEGACY_CHANNELS as readonly string[]
-      expect(trace.filter((e) => e.where === 'receive' && legacyNames.includes(e.ch)), '旧通道零到达').toHaveLength(0)
+      // [#29-r1] 旧通道零到达含 lineage/patch-node（与观测门安装同一来源）
+      expect(trace.filter((e) => e.where === 'receive' && T3_LEGACY_CHANNELS.includes(e.ch)), '旧通道零到达（含 lineage/patch-node）').toHaveLength(0)
     }
     await win.getByTestId('lineage-tool-select').click()
 
-    // ⑦ [#29] 故障迁真实拒绝面：topic-history/submit 的 slot-reroute 委托前拒绝
-    // （真实提交门拒=零 DB 写、写保留队列可重试——旧 lineage/patch-node 通道随课题
-    // 链退役不再承载调序写，旧桩 premise 死亡）
-    await app.evaluate((electronMod) => {
-      const ipcMain = (
-        electronMod as unknown as {
-          ipcMain: {
-            _invokeHandlers: Map<string, (event: unknown, raw: unknown) => Promise<unknown>>
-            removeHandler(channel: string): void
-            handle(channel: string, handler: (event: unknown, raw: unknown) => Promise<unknown>): void
-          }
-        }
-      ).ipcMain
-      const channel = 'topic-history/submit'
-      const original = ipcMain._invokeHandlers.get(channel)
-      if (original === undefined) throw new Error(`未找到 ${channel} handler`)
-      ipcMain.removeHandler(channel)
-      ipcMain.handle(channel, async (event, raw) => {
-        const envelope = (raw ?? {}) as { request?: Record<string, unknown> }
-        const inner = (envelope.request ?? (raw as Record<string, unknown>)) ?? {}
-        const unit = inner.unit as { command?: unknown } | undefined
-        // [#29 修] 结构化失败响应（同 coordinator 'failed' 形态——throw 会以 IPC
-        // reject 姿态逃逸 pending 链，渲染端未处理拒绝=页崩溃 "Target closed"）
-        if (unit?.command === 'slot-reroute') {
-          return {
-            ok: true,
-            data: {
-              status: 'failed', reason: 'coordinator-error', message: '模拟写库失败（e2e 桩）',
-              requestId: (inner as { requestId?: number }).requestId,
-              currentGeneration: (inner as { generation?: string }).generation,
-              currentVersion: 0
-            }
-          }
-        }
-        return original(event, raw)
-      })
-    })
-
-    // 写失败触发=[F-UIRES-03 C3] 改月写通道随改月链退役（INV-107）→月内
-    //   拖拽调序承载（同一 patch-node 失败面：reorder 落定入暂存→保存→
-    //   handler 已 patch 抛错→error 保存态）；[A3 F-CONTRACTA-01] 对话框
-    //   写通道同批退役（历史沿革）
-    // [F-CIFLK-01] 拖拽前滚动锚：CI runner 虚拟屏 1024×768 钳制窗口→月框
-    //   内容宽落入低容量区→同月双卡分行错位（PITCH_Y 144）推乙卡出视口
-    //   底缘（CI trace 实测中心 y≈780>768）——attached 查询的 boundingBox
-    //   返回视口外坐标，mouse.down 落空=拖拽会话不启动（置入槽零渲染，
-    //   四 run 确定性红）。T5 :321 滚动锚同型；滚后重取双卡坐标（视口系
-    //   随滚动变——禁用拖前快照）。behavior 显式 instant（k1-W2：防
-    //   未来 scroll-behavior:smooth 声明引入动画中间态坐标——现渲染面
-    //   零该声明，一词硬化结构性免疫）。
-    const bCard = nodeG(win, '脉络乙文献')
-    await bCard.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
-    const bBox = await bCard.boundingBox()
-    const aBox = await nodeG(win, '脉络甲文献').boundingBox()
-    if (bBox === null || aBox === null) throw new Error('调序双卡不可见')
-    // [F-CIFLK-01 d1-N1] 滚后视口内兜底：出视口=布局/滚动异常须直接红
-    //   ——间接签名=下游 5s toHaveText 超时（本票四 run 红的诊断成本所在）
-    const vpH = await win.evaluate(() => window.innerHeight)
-    if (bBox.y + bBox.height / 2 > vpH || aBox.y + aBox.height / 2 > vpH) {
-      throw new Error(
-        `调序双卡滚后仍出视口（乙 y=${Math.round(bBox.y + bBox.height / 2)} 甲 y=${Math.round(
-          aBox.y + aBox.height / 2
-        )} 视口高=${vpH}）`
-      )
-    }
-    await win.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2)
-    await win.mouse.down()
-    // [T3 CI 修] 落点=甲右 1/4（插甲后=真调序 [甲,乙,root]）。旧左 1/4（插甲前）
-    // 在 1024 档 x≈158 压在时间线容器左缘横滚自动滚动带+nav 覆盖区：拖拽驻留期
-    // 横滚持续左滚推框左缘越过指针→松手按 INV-98「源月框外=回弹不写」正确触发
-    // →零 dirty 恒 disabled（CI 44315413077 实测+本地压视口插桩复现）。右 1/4
-    // x≈281 距左右两缘均远，两视口档均无横滚带介入。
-    await win.mouse.move(aBox.x + aBox.width * 0.75, aBox.y + aBox.height / 2, { steps: 6 })
-    await expect(win.locator('.drag-slot:not(.cand)')).toHaveText('置 入', { timeout: 5_000 })
-    await win.mouse.up()
-    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await win.getByTestId('lineage-save-btn').click()
-    const statusBar = win.getByTestId('lineage-save-error')
-    await expect(statusBar).toBeVisible({ timeout: 10_000 })
-    await expect(statusBar).toHaveText(/保存失败：/)
-    await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
-
-    // 退出拦截（真聚合链：store error→useLineageDirty→App effect→main 缓存；
-    // effect+IPC 往返毫秒级，1s 缓冲后 close）——两态序列与 close#2 同步点已
-    // 抽共享助手 tests/utils/quit-intercept.ts（[F-QUITHAND-01]：取消腿
-    // poll===1 瞬时通过后，close#2 与 receipt#1 亚 10ms 竞速、输则落 WD 态被
-    // 忽略且无第三次 close=结构性超窗；助手以同号 abort=main 回 I 因果见证
-    // 消除之。两态断言语义不变：取消=保持／确认=归零）
-    await win.waitForTimeout(1_000)
-    await quitInterceptTwoState(app, win)
+    // ⑦ [#29-r1] 故障面=真实调序事务回滚：旧 topic-history/submit 伪造回执桩退役
+    // （它截断委托、不触库；旧落点又压在容器左缘横滚带与左导航上——L0 #29 原始红证）。
+    // 旅程：乙卡拖至根左四分之一（落点避开两轴边缘滚动带）→隔离库固定 SQL 触发器
+    // 中止调序事务→权威重读→第二笔回滚后只对原图读取注入错误→告警与「重新读取」
+    // →真实脏态推送后走退出拦截两态。取证与失败清理见 helpers/lineage-t3-journey：
+    // 失败清理关窗不作退出证据。
+    await runT3RerouteRollbackJourney({ app, win, userData, base })
   })
 
   /**

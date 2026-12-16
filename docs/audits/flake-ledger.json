@@ -403,6 +403,16 @@
       "first_seen": "2026-12-13",
       "resolution": "E3 批02b H w7 复跑首现（h-w7.log EXIT=1）→单次复跑定绿（h-w7-rerun.log judge=pass 8+8）放行；弱锚改面候选（toBeDisabled→「课题已定稿」结果行）已登记 02d 移交清单；再 1 现同指纹即立案排查",
       "note": "〔E3 批02b 主控验收登记 2026-12-13〕证据：仓外 20261211-w11-impl/wave-w12/e3/02b/logs/h-w7*.log"
+    },
+    {
+      "spec": "tests/e2e/lineage.spec.ts",
+      "case": "T3 重复加边拒绝→真实回滚与退出两态（#29-r1 主树验收，quit flush 帧等待）",
+      "count": 2,
+      "fingerprint": "[F-QUITHAND-01] quit flush 帧 10000ms 未观察到。两次回滚、原图重读和第二次定稿拒绝均已走到，未走到第二次业务关窗。失败清理不是确认腿。",
+      "status": "resolved",
+      "first_seen": "2026-12-14",
+      "resolution": "F-QUITHAND-02。2026-12-14 首次 lr-20261214T154508-7a7f00 失败，同版 lr-20261214T154631-b63f4a 通过。2026-12-15 该例在 lr-20261215T074735-993324 通过，在 lr-20261215T081040-9337dc 再次失败。第二次失败以关窗为起点：1 ms 发首帧、3 ms 收同号 stillDirty=true、8 ms 发同号 abort，主进程未超时。延迟 renderer 注册可复现旧助手漏帧；当次真窗未记录注册时刻，不能认定这是唯一原因。测试助手改为等两项订阅均完成再发首次关窗，保留逐项 10 秒等待和第二次关窗前的同号检查。原时序实验通过，漏帧和错号仍被拒绝。lr-20261215T101312-a39019 原入口首次通过：两次关窗各 2 ms 收到真实脏回执，首次同号取消留窗，二次确认销毁。与 F-QUITHAND-01 的二次关窗竞速分开记录。证据：仓外 20261214-folder-t3-v7Xitb 的 task3-main-{adjacent,rerun-1}，20261215-folder-t4-ZFG7uf 的 f2-app、f3-app、qh-order-before、qh-order-r2、qh-faults-r2、qh-real-app、qh-proof-real2。",
+      "last_seen": "2026-12-15"
     }
   ]
 }

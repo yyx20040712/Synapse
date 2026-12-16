@@ -497,6 +497,7 @@ export const TICKETS: readonly Ticket[] = [
   { id: 'F-EDGEORIGIN-01', file: 'src/renderer/features/lineage/use-edge-edit.ts', area: 'lineage', owner: 'strong', status: 'done', summary: '调线换端按当前画布位置解锚。定稿结果行使画布整体下移后，拖到左中锚曾提交左下锚。指针移动和滚动重算现读取内容区当前原点，卡片和车道线仍按布局缓存。INV-154 两个错锚回归、E-RC-01 原真窗及同位移数据库回读通过。' },
   { id: 'F-G0MEASURE-01', file: 'tests/utils/controlled-attempt.ts', area: 'infra', owner: 'strong', status: 'open', summary: '受控 Linux 首窗成本复核 measurement-unknown 跨用例再现，见 flake-ledger。错误来自 sampleG0Cost 的准入复核，现有异常未带底层 detail，尚不能区分目录扫描、替换、盘状态等原因。下一步保留首败分类与成本证据，复核采样时序；不放宽门槛、不在轮内清理。' },
   { id: 'F-G0BUDGET-01', file: 'tests/utils/g0-budget.ts', area: 'infra', owner: 'strong', status: 'open', summary: '受控 Linux 完整真窗轮的自槽峰值复核（D8）。运行 1fa053a0 收口自槽 537493504 字节，高于 512 MiB；本轮没有 budget-exhausted 断言，不把其他失败归因为配额。另审私有 profile 复用终点、可再生缓存的归属与留证策略，确认前不放宽门槛、不在轮内删除。' },
+  { id: 'F-QUITHAND-02', file: 'tests/utils/quit-intercept.ts', area: 'infra', owner: 'strong', status: 'done', summary: 'T3 首帧观察超时：测试助手在首次关窗前等待 renderer 完成 quit-flush 和 abort 两项订阅，注册失败不关窗。保留逐项 10 秒等待和 F-QUITHAND-01 的同号取消检查。延迟注册对照及原真窗两态通过，真实脏回执、取消留窗与确认销毁见 flake-ledger。' },
 ] as const
 
 export const TICKET_MAP: ReadonlyMap<string, Ticket> = new Map(TICKETS.map((t) => [t.id, t]))
