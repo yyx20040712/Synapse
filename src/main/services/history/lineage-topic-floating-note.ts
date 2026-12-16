@@ -17,7 +17,10 @@
  * 结算 forward 恒携带本方向实际端态（echo 判读单源——图域各执行体同约定）。
  * deps（事实重建，不信 renderer 指定值）：graph(folderId)+floating-note(noteId)
  * ——不是 notes 或 AI 笔记；W7a 删除足迹按同键命中整项。域错误折叠 rejected
- * （不降级普通 IPC）。
+ * （不降级普通 IPC）。[T6-A] scopeRejection/deps 迁驻 lineage-topic-ownership
+ * （增声明夹存活）；edit/remove 在写前（同值早退前）比实读 current.folderId
+ * 与外层声明（防同 id upsert 改 folder_id 的跨夹迁移）；add 既有真夹
+ * （floatingNotes folderExists）与目标缺席守卫保持。
  */
 import {
   floatingNoteExecutableSchema,
@@ -33,7 +36,8 @@ import { singleKindKey } from '../../../shared/history/topic-entity-deps'
 import { DomainError } from '../shared/domain-error'
 import { createLineageHistoryUnitService } from '../lineage/lineage-history-unit.service'
 import { createFloatingNotesService } from '../lineage/floating-notes.service'
-import { scopeRejection, settlementUnit, type LineageEdgeExecutorDeps } from './lineage-topic-edge'
+import { settlementUnit } from './lineage-topic-edge'
+import { scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
 
 const CONFLICT = { kind: 'rejected' as const, reason: 'conditional-write-conflict' }
 
@@ -65,6 +69,9 @@ function noteForward(deps: LineageEdgeExecutorDeps, selected: TopicHistoryUnit):
     )
   }
   if (current === null || !floatingNoteStateMatches(current, payload.expected)) return CONFLICT // missing 拒绝（不插幽灵）/stale 拒
+  // [T6-A] 实读夹属与声明一致（写前且同值早退前——expected 含夹属但外层声明
+  // 可另报他夹；不同即拒，防 upsert 同 id 改 folder_id 迁移乙夹行）
+  if (current.folderId !== payload.folderId) return CONFLICT
   if (payload.kind === 'floating-note-remove') {
     const removed = repos.floatingNotes.remove(payload.noteId)
     if (removed === 0) return CONFLICT // 删后核缺席（事务内计数佐证真实缺席）

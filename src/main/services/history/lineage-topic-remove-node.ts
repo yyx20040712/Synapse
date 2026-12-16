@@ -2,9 +2,11 @@
  * W9⑧ 删节点级联执行体（lineage 域 adapter 分派件——同族分派不加新域；预算
  * ≤200——注释记录取舍，不得删减凑数，压缩靠代码紧凑）。
  * 正向：strict 载荷；W1 外层事务内**实读邻接闭包重验**（不信任 renderer 枚举、
- * 不接收任意最终图）：节点在场且属本图、frame 与手势一致、INV-88（文献存在且
- * 当前 paper→folder）、级联集（任一端点触 N）与存留集（同帧 via 边减级联——
- * B8 removeNodeCascadeSets 同一定义）**集合与每行**均对才可写；期间新边/迁夹/
+ * 不接收任意最终图）：节点在场且属本图（[T6-A] 原始键判属——原始夹非空且等＋
+ * INV-88 绑定文献夹一致，repo.nodeBelongsToFolder）、frame 与手势一致、级联集
+ * （任一端点触 N）与存留集（同帧 via 边减级联——
+ * B8 removeNodeCascadeSets 同一定义）**集合与每行**均对才可写，且写前按触及
+ * 端点（节点+级联/存留边两端）判属（ownsGraphNodes）；期间新边/迁夹/
  * 换代/成员少多=rejected 零写。写序=「存留边 E→E′（via 清，既有 upsertEdge
  * 边守卫同源）→级联边 E→∅（**显式逐边删＋删后核缺席——禁只靠 FK CASCADE 判
  * 成功**〔探针 A 相实证：CASCADE 删除集调用方不可枚举〕）→N→∅（删后核缺
@@ -35,7 +37,8 @@ import type { LineageEdge, LineageNode } from '../../../shared/models/lineage'
 import { DomainError } from '../shared/domain-error'
 import { createLineageHistoryUnitService } from '../lineage/lineage-history-unit.service'
 import { createLineageService } from '../lineage/lineage.service'
-import { scopeRejection, settlementUnit, type LineageEdgeExecutorDeps } from './lineage-topic-edge'
+import { settlementUnit } from './lineage-topic-edge'
+import { ownsGraphNodes, scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
 
 const CONFLICT = { kind: 'rejected' as const, reason: 'conditional-write-conflict' }
 
@@ -92,16 +95,13 @@ function executeForward(deps: LineageEdgeExecutorDeps, selected: TopicHistoryUni
   const scopeReject = scopeRejection(deps, selected, payload)
   if (scopeReject !== null) return { kind: 'rejected', reason: scopeReject }
   const repos = deps.repos
-  // ① 节点终检：在场（缺席=幽灵——W7a 真删篇后拒复活）、归属图、frame 一致、
-  //    当前 paper→folder（INV-88）
+  // ① 节点终检：在场（缺席=幽灵——W7a 真删篇后拒复活）、[T6-A] 原始键判属
+  //    （nodeBelongsToFolder：原始夹非空且等＋INV-88 绑定文献夹一致/文献在场
+  //    ——替代旧投影夹与文献夹两查；raw NULL 假映主图在此封死）、frame 一致
   const node = repos.lineageHistory.getNode(payload.nodeId)
   if (node === null) return CONFLICT
-  if (node.folderId !== payload.folderId ||
+  if (!repos.lineageHistory.nodeBelongsToFolder(payload.nodeId, payload.folderId) ||
       node.year !== payload.frame.year || (node.month ?? null) !== payload.frame.month) return CONFLICT
-  if (node.paperId !== null) {
-    const paperFolder = repos.papers.findById(node.paperId) !== null ? repos.papers.folderIdOf(node.paperId) : null
-    if (paperFolder !== payload.folderId) return CONFLICT // 文献已删（null）或移夹（≠本图）
-  }
   // ② 邻接闭包实读重验（集合与每行）：级联=任一端点触 N；存留=同帧 manual via
   //    边减级联（B8 removeNodeCascadeSets 同一定义——renderer 枚举不作判据）
   const graph = repos.lineage.listGraph()
@@ -114,6 +114,13 @@ function executeForward(deps: LineageEdgeExecutorDeps, selected: TopicHistoryUni
   const surviving = graph.edges
     .filter((e) => hasVia(e) && !touches(e, payload.nodeId) && (frameIds.has(e.fromNode) || frameIds.has(e.toNode)))
   if (setMismatch(surviving, payload.expectedSurvivingViaEdges)) return CONFLICT
+  // [T6-A] 复合触及端点判属（第一笔写前——级联/存留边两端；被删节点已由 ①
+  // 原始判据核实，从级联端点列表滤出不再二查；其余端点全验，去重在
+  // ownsGraphNodes 内）
+  if (!ownsGraphNodes(repos, payload.folderId,
+      [...cascade, ...surviving].flatMap((e) => [e.fromNode, e.toNode]).filter((id) => id !== payload.nodeId))) {
+    return CONFLICT
+  }
   // ③ 规范 delta 组（存留 E→E′→级联 E→∅→N→∅ 载荷序——redo 顺向核对端）
   const changes: LineageEntityDelta[] = [
     ...surviving.map((e) => ({ kind: 'edge' as const, id: e.id, before: e, after: { ...e, via: undefined } })),

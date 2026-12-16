@@ -9,7 +9,8 @@
  *   改写（不在 SET 列），updated_at=写点单调守卫值（同一 SQL 标量 max 公式，
  *   updated-at-guard.ts 单源——与三 repo upsert 同式）。
  * - remove*：单行删（缺席=0 changes）；删事件落账由 026/028 触发器承担。
- * - 读行原语 getNode/getEdge/getFloatingNote；readMaxDeletedAt(entity,id)=该 id
+ * - 读行原语 getNode/getEdge/getFloatingNote；nodeBelongsToFolder [T6-A]=原始键
+ *   判属（图历史命令写前授权面——见方法注）；readMaxDeletedAt(entity,id)=该 id
  *   在 deletion_events 的 MAX(deleted_at)（append-only 日志只读——供 §7.5
  *   恢复点守卫在同一事务内取既有 tombstone 最大代际）。
  *
@@ -51,6 +52,14 @@ export interface LineageHistoryRepo {
   removeNode(id: string): number
   removeEdge(id: string): number
   removeFloatingNote(id: string): number
+  /**
+   * [T6-A] 原始键判属（图历史命令写前授权面）：节点行在场、原始 folder_id 非空
+   * 且等于 folderId、绑定文献（paper_id 非空）时 papers.folder_id 一致且文献行
+   * 在场；无文献存量主题节点（paper_id IS NULL）按原始夹判真。展示读投影会把
+   * 空 folder_id 映主图（lineage.repo.rows.ts toNode），不作授权证据——本方法
+   * 直查原始列，不经投影。
+   */
+  nodeBelongsToFolder(nodeId: string, folderId: string): boolean
   /** 该 id 既有 tombstone 的最大 deleted_at（无= null） */
   readMaxDeletedAt(entity: LineageHistoryEntity, id: string): string | null
 }
@@ -109,6 +118,14 @@ export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
   const removeNoteStmt = db.prepare(`DELETE FROM floating_notes WHERE id = ?`)
   const maxDeletedAtStmt = db.prepare(
     `SELECT MAX(deleted_at) AS deleted_at FROM deletion_events WHERE entity = ? AND id = ?`
+  )
+  // [T6-A] 原始键判属：? 占位参数绑定、表名固定字面量（同本件架构层约定）；
+  // LEFT JOIN papers 保留无文献存量节点（paper_id IS NULL 直通）；文献缺席或
+  // 移夹（p.folder_id 空异）判假——INV-88 节点夹=文献夹的原始列证据
+  const nodeOwnerStmt = db.prepare(
+    `SELECT 1 AS own FROM lineage_nodes n LEFT JOIN papers p ON p.id = n.paper_id
+     WHERE n.id = ? AND n.folder_id IS NOT NULL AND n.folder_id = ?
+       AND (n.paper_id IS NULL OR (p.folder_id IS NOT NULL AND p.folder_id = ?))`
   )
 
   /** via/锚序列化口径与 lineage.repo upsertEdge 同构（null/空数组/缺省→NULL） */
@@ -181,6 +198,9 @@ export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
     },
     removeFloatingNote(id) {
       return removeNoteStmt.run(id).changes
+    },
+    nodeBelongsToFolder(nodeId, folderId) {
+      return nodeOwnerStmt.get(nodeId, folderId, folderId) !== undefined
     },
     readMaxDeletedAt(entity, id) {
       const r = maxDeletedAtStmt.get(entity, id) as { deleted_at: string | null }

@@ -32,7 +32,8 @@ import type { Repos } from '../../db/repos'
 import { DomainError } from '../shared/domain-error'
 import { createLineageHistoryUnitService } from '../lineage/lineage-history-unit.service'
 import { createLineageService } from '../lineage/lineage.service'
-import { scopeRejection, settlementUnit, type LineageEdgeExecutorDeps } from './lineage-topic-edge'
+import { settlementUnit } from './lineage-topic-edge'
+import { ownsGraphNodes, scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
 
 const CONFLICT = { kind: 'rejected' as const, reason: 'conditional-write-conflict' }
 
@@ -85,6 +86,12 @@ function executeForward(deps: LineageEdgeExecutorDeps, selected: TopicHistoryUni
   const expectedEdge = new Map<string, LineageEdgeState>(payload.expectedViaEdges.map((e) => [e.id, e]))
   if (viaEdges.length !== expectedEdge.size || viaEdges.length !== payload.expectedViaEdges.length ||
       viaEdges.some((e) => !lineageEdgeStateMatches(e, expectedEdge.get(e.id)!))) return CONFLICT
+  // [T6-A] 涉及节点与 via 边两端判属（第一笔写前；成员筛选用展示投影——raw
+  // NULL 假映主图的写穿在此封死；去重在 ownsGraphNodes 内）
+  if (!ownsGraphNodes(repos, payload.folderId,
+      [...payload.expectedSlots.map((m) => m.nodeId), ...viaEdges.flatMap((e) => [e.fromNode, e.toNode])])) {
+    return CONFLICT
+  }
   // ③ 有效 delta：slot 按新序（同值不写）；via 全帧清除——载荷序输出（确定性结算形）
   const byId = new Map(members.map((n) => [n.id, n]))
   const orderSlot = new Map(payload.order.map((id, i) => [id, i] as const))

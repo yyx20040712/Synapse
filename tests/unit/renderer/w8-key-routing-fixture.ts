@@ -149,7 +149,7 @@ export async function setupW8Keys(): Promise<void> {
   resetLineageSessionsForTests()
   root = mkdtempSync(join(tmpdir(), 'w8-key-'))
   db = openDatabase(join(root, 'test.db')); migrate(db)
-  seedFolder(db, FOLDER_A, '图 A'); seedPaper(db, 'pa', FOLDER_A); seedPaper(db, 'q')
+  seedFolder(db, FOLDER_A, '图 A'); seedPaper(db, 'pa', FOLDER_A); seedPaper(db, 'q', FOLDER_A)
   repos = createRepos(db)
   repos.lineage.upsertNode({ id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: FOLDER_A, x: 1, y: 2 })
   snapshotCalls = 0; startCalls = 0; submitCalls.length = 0

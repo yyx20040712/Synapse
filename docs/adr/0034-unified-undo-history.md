@@ -406,11 +406,17 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     代/epoch/expected=冻结业务形状 null 归一；画边 UUID 意图捕获一次，身份键
     剥离 edgeId——同手势重复 UI 事件与已派发未知的原号核账重试命中同一意图）；
     链位复用 lineage-topic-isolation-lane 既有 per-graph 单 owner（unknown/
-    flight 槽经门面共享，不另造一套）。main 侧 lineage-topic-edge 执行体：W1
-    外层事务内实读实际行/图终检（workspace/scope/语义比对冻结形状——排除时间
-    戳），从实际行合成合法变更后经既有 service 写面落笔（upsertEdge 单边守卫
-    自环/悬空/跨图/重复/成环/via/锚与普通写逐字同源）；换端只改被抓端锚并清
-    via（固定端从实际行保持）；同值 no_change 零写。逆向三形状
+    flight 槽经门面共享，不另造一套）。
+
+    决策 16–20 的图命令在主进程的外层事务内按 INV-94 核对归属。请求的课题、
+    `scopeId` 和载荷中的图标识相符后，仍要核对文件夹和本次涉及的业务行。
+    两个端点同属一张图，不代表它们属于请求指定的图。不得从展示用的默认值推断
+    归属，也不得在归属未核准时把请求判为同值。该检查不改变历史选顶或定稿范围。
+
+    `lineage-topic-edge` 按实际行核对冻结的业务端态（不比较时间戳），从原行合成
+    合法变更。`upsertEdge` 沿用普通写的自环、悬空、跨图、重复、成环、via 和锚点
+    守卫。换端只改被抓端的锚并清 via，固定端及其锚取自原行。同值返回
+    `no_change`，零写。逆向三形状
     （edge-create/edge-remove/edge-update=规范时序载荷）经既有
     lineage-history-unit 同体执行（嵌套 unit()=同一连接 savepoint——探针
     graph-atomic-closure A 相实证外层单 COMMIT；指纹核对、归属图、最终图守卫、

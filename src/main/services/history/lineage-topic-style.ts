@@ -19,7 +19,9 @@
  * deps（事实重建，不信 renderer 指定值）：edge-style=graph+实际 edge+有向
  * pair+两侧节点+其绑定 paper（同④族键）；line-type-names=graph(folderId)+
  * graph-meta 实键（lineTypeNamesKey(folderId)）。域错误折叠 rejected（不降级
- * 普通 IPC）。
+ * 普通 IPC）。[T6-A] scopeRejection/deps 迁驻 lineage-topic-ownership（增声明
+ * 夹存活——行名正逆向经它核真夹，不存在夹在此拒绝）；edge-style 正向写前
+ * （同值早退前）按实读旧双端判属（ownsGraphNodes）。
  */
 import { lineageEdgeStateMatches } from '../../../shared/history/lineage-edge-contract'
 import {
@@ -39,10 +41,9 @@ import {
   EDGE_CONFLICT,
   edgeEntityKeys,
   executeLineageEdgeReverse,
-  scopeRejection,
-  settlementUnit,
-  type LineageEdgeExecutorDeps
+  settlementUnit
 } from './lineage-topic-edge'
+import { ownsGraphNodes, scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
 
 export function executeLineageStyleCommand(deps: LineageEdgeExecutorDeps, input: TopicHistoryDomainInput, selected: TopicHistoryUnit): TopicHistoryDomainResult {
   if (input.direction !== 'forward') {
@@ -63,6 +64,8 @@ function edgeStyleForward(deps: LineageEdgeExecutorDeps, selected: TopicHistoryU
   const repos = deps.repos
   const current = repos.lineageHistory.getEdge(payload.edgeId)
   if (current === null || !lineageEdgeStateMatches(current, payload.expected)) return EDGE_CONFLICT
+  // [T6-A] 实读旧双端判属（写前且同值早退前）
+  if (!ownsGraphNodes(repos, payload.folderId, [current.fromNode, current.toNode])) return EDGE_CONFLICT
   if (current.dashed === payload.dashed && current.color === payload.color) return { kind: 'noop', reason: 'unchanged' }
   try {
     const echo = createLineageService({ repo: repos.lineage }).upsertEdge({ ...current, dashed: payload.dashed, color: payload.color })

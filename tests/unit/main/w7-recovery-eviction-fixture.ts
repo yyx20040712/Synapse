@@ -40,6 +40,7 @@ export function makeHarness() {
   repos.lineage.upsertEdge({ id: 'e-g', fromNode: nG1.id, toNode: nG2.id, label: '名G' })
   // 旁图节点归属真实第二图（upsertNode 缺省入主图——按 adapter 既有先例改归属）
   db.prepare('INSERT INTO collections (id, name, position) VALUES (?, ?, 0)').run(G, '旁图')
+  repos.papers.setFolderId('p-g', G) // INV-88：旁图文献与绑定节点归属同一文件夹
   db.prepare('UPDATE lineage_nodes SET folder_id = ? WHERE id IN (?, ?)').run(G, 'n-g1', 'n-g2')
   const adapters = new Map<TopicHistoryUnit['domain'], TopicHistoryDomainAdapter>([
     ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => WS })],
