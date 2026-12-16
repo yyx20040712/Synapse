@@ -49,9 +49,17 @@ import {
   teardownW4IsolationFixture,
   db,
   repos,
+  generation,
+  coordinator,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
 import { seedPaper } from '../../utils/lineage-history-db'
+// 切库准备入口与挂载句柄注册表（仅新增观察面，不改原断言）
+import { prepareWorkspaceSwitch, isWorkspaceSwitchPreparing } from '../../../src/renderer/app/workspace-switch'
+import {
+  registerDraftFlush,
+  unregisterDraftFlush
+} from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 
 const workspaceRef = { current: 'default' }
 let submitCallsArr: number[] = []
@@ -300,5 +308,161 @@ describe('quit-flush × reader 写链 drain（§2.5 #37）—— 在途写属 IO
     await expect(history).resolves.toMatchObject({ done: true })
     await expect(quit).resolves.toBe(false)
     expect(settled).toBe(true)
+  })
+})
+
+// ── 挂载句柄 failed/拒绝 × 共享等待面 ──
+// 退出与切课题共享同一段 reader 写链 drain：挂载句柄终态 'failed' 在退出计入
+// 风险、仍须等待后台篇在途批注写落库再查净；在切库立即留页、不等待不做后段；
+// 句柄拒绝退出原样上抛、切库归 failed 返回 false（INV-141 fulfilled≠落库）。
+// 观察全取标量：提交次数、settledSubmits、库行正文、tab 实例与前台篇引用、
+// 协调器 past 命令序列；门未放时跨事件循环核完成标量，finally 放写并注销句柄。
+const P_MOUNT_HANDLE_ID = 'qp-mount-flush-handle'
+const P_HELD_COMMENT = '在途值'
+
+interface PHeldWorld {
+  bg: string
+  front: string
+  annotationId: string
+  frontTabBefore: ReturnType<typeof makeTab> | undefined
+}
+
+/** 后台篇造数＋门扣真实 submit：先证门已扣（提交已到、未结算、库行仍旧）再继续 */
+async function seedHeldBackgroundWrite(bg: string): Promise<PHeldWorld> {
+  const front = `${bg}-front`
+  const a = seedTabs(bg, [front])
+  expect(useReaderStore.getState().activeId).toBe(front)
+  const frontTabBefore = useReaderStore.getState().tabs[front]
+  armGate()
+  const actions = mountActions()
+  void actions.autosaveComment(a, P_HELD_COMMENT)
+  await drain()
+  expect(submitCallsArr, '后台篇提交已到且门已扣').toHaveLength(1)
+  expect(settledSubmits, '门扣住：提交尚未结算').toBe(0)
+  expect(repos.annotations.findById(a.id)?.comment, '门扣住：库行仍旧').toBe('')
+  return { bg, front, annotationId: a.id, frontTabBefore }
+}
+
+/** 后台批注落库后的共享检查：库行与原篇回显、实例标量、前台篇保留、提交恰一次 */
+function expectHeldWriteLanded(world: PHeldWorld): void {
+  const { bg, front, annotationId, frontTabBefore } = world
+  expect(repos.annotations.findById(annotationId)?.comment).toBe(P_HELD_COMMENT)
+  const reader = useReaderStore.getState()
+  expect(reader.activeId).toBe(front)
+  expect(reader.order).toEqual([bg, front])
+  expect(reader.tabs[bg]?.annotations[0]?.comment).toBe(P_HELD_COMMENT)
+  expect(reader.tabs[bg]?.instanceId).toBe(`tab-${bg}`)
+  expect(reader.tabs[front]?.instanceId).toBe(`tab-${front}`)
+  expect(reader.tabs[front] === frontTabBefore).toBe(true)
+  expect(submitCallsArr).toHaveLength(1)
+  expect(coordinator.getSnapshot(generation).past.map((u) => u.command)).toEqual(['annotation-comment-save'])
+}
+
+function registerPFailedHandle(): void {
+  registerDraftFlush(P_MOUNT_HANDLE_ID, async () => 'failed')
+}
+
+describe('挂载句柄 failed/拒绝 × 共享等待面——句柄非 clean 不豁免 reader drain 与末查', () => {
+  it('退出：挂载句柄 failed 后仍等后台批注落库，保留原篇历史并回执仍脏', async () => {
+    const world = await seedHeldBackgroundWrite('qp-hd-bg')
+    registerPFailedHandle()
+    let settled = false
+    let quit: Promise<boolean> | null = null
+    try {
+      await act(async () => {
+        quit = runQuitFlush().then((d) => {
+          settled = true
+          return d
+        })
+        await drain()
+      })
+      // 门未放：跨事件循环核完成标量——句柄 failed 不豁免等待段
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(settled, '门未放：退出收口不得提前完成').toBe(false)
+      releaseGate()
+      await waitForSettles(1)
+      // 句柄 failed 计入本轮风险——回执仍脏
+      await expect(quit).resolves.toBe(true)
+    } finally {
+      releaseGate()
+      await waitForSettles(1)
+      unregisterDraftFlush(P_MOUNT_HANDLE_ID)
+    }
+    expectHeldWriteLanded(world)
+    // 撤去失败句柄再退：干净回执
+    await expect(runQuitFlush()).resolves.toBe(false)
+  })
+
+  it('切库准备：挂载句柄 failed 立即留页，恢复后重选等后台批注落库且不清史', async () => {
+    const world = await seedHeldBackgroundWrite('qp-sw-bg')
+    registerPFailedHandle()
+    let settled1 = false
+    let first: Promise<boolean> | null = null
+    let settled2 = false
+    let second: Promise<boolean> | null = null
+    try {
+      // 首轮：句柄 failed——立即留页（不等待被扣的后台写、不做后段）
+      await act(async () => {
+        first = prepareWorkspaceSwitch().then((v) => {
+          settled1 = true
+          return v
+        })
+        await drain()
+      })
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(settled1, '句柄 failed：首轮须立即返回').toBe(true)
+      await expect(first).resolves.toBe(false)
+      expect(isWorkspaceSwitchPreparing()).toBe(false) // 互斥已释放
+      expect(settledSubmits).toBe(0)
+      // 首轮不清史：打开篇与前台/后台实例全保留，尚无已结算单元
+      const reader1 = useReaderStore.getState()
+      expect(reader1.order).toEqual([world.bg, world.front])
+      expect(reader1.tabs[world.bg]?.instanceId).toBe(`tab-${world.bg}`)
+      expect(reader1.tabs[world.front]?.instanceId).toBe(`tab-${world.front}`)
+      expect(reader1.tabs[world.front] === world.frontTabBefore).toBe(true)
+      expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
+      // 恢复重选（解除句柄失败）：第二轮等后台批注落库——门未放不完成
+      unregisterDraftFlush(P_MOUNT_HANDLE_ID)
+      await act(async () => {
+        second = prepareWorkspaceSwitch().then((v) => {
+          settled2 = true
+          return v
+        })
+        await drain()
+      })
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(settled2, '门未放：重选轮不得提前完成').toBe(false)
+    } finally {
+      releaseGate()
+      await waitForSettles(1)
+      unregisterDraftFlush(P_MOUNT_HANDLE_ID)
+    }
+    // 放写后才放行
+    await expect(second).resolves.toBe(true)
+    expectHeldWriteLanded(world)
+  })
+
+  it('挂载句柄拒绝：退出原样抛给桥，切库准备返回 false 并释放互斥', async () => {
+    seedTabs('qp-rj')
+    const boom = new Error('挂载句柄炸了')
+    registerDraftFlush(P_MOUNT_HANDLE_ID, async () => {
+      throw boom
+    })
+    try {
+      // 退出：句柄拒绝原样上抛（异常身份不变；桥报脏解冻由 quit-flush-bridge.test.ts 负责）
+      await expect(runQuitFlush()).rejects.toBe(boom)
+      // 拒绝后零提交：收口在句柄处中断，未发出任何写
+      expect(submitCallsArr).toHaveLength(0)
+      expect(settledSubmits).toBe(0)
+      // 切库：句柄异常归 failed——正常 false 留页并释放互斥，不向调用方抛错
+      await expect(prepareWorkspaceSwitch(), '句柄拒绝：切库须返回 false 而非抛错').resolves.toBe(false)
+      expect(isWorkspaceSwitchPreparing()).toBe(false)
+    } finally {
+      unregisterDraftFlush(P_MOUNT_HANDLE_ID)
+    }
+    // 移除句柄后可重试：切库放行、退出干净
+    await expect(prepareWorkspaceSwitch()).resolves.toBe(true)
+    await expect(runQuitFlush()).resolves.toBe(false)
+    expect(submitCallsArr).toHaveLength(0)
   })
 })

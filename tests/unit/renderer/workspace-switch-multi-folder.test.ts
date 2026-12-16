@@ -3,8 +3,8 @@
  * [回炉 W-B2·M12 / 设计稿 §2.5 #38「确认通过后全量 flush 成功→全部 IO idle→再清全部 H/R/U」、
  * §12.2 workspace-switch-recovery 行「多 folder 全成功才 release」] 多 folder 课题切换判别测试。
  *
- * 变异锚 M12（r-tests）：切课题时只 flush 活动 folder（workspace-switch.ts 等待名单过滤收窄为活动
- * 会话）——本件在该变异下必须红：挂起会话 f-b 的待写不会发出，`allIoClean()` 判脏。
+ * 变异锚 M12（r-tests）：若切课题时只保存活动图，挂起会话 f-b 的写入就不会发出，
+ * 末查仍有待写，必须能由本件的提交记录和放行结果识别。
  * 判别力证据=仓外副本变异红证（w-b2/logs/mut-m12-*.log）。always-active 裸 describe（K3）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'

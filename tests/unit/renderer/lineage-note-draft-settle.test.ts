@@ -4,9 +4,9 @@
  * lineage-note-draft-settle —— 未收口草稿残留出口的直接单测（契约面；各收口路径的接线面见
  * lineage-note-draft-leave-residue.test.tsx）。
  *
- * 契约：resolve=true 时正文已成编辑单元**并已落库**（不依赖调用方其后的 flush——退出握手 ④、
- * 课题切换 allIoClean、恢复落定步 anyUnsettled 读到的是结果）；写链在途时排在其后；正文已等于
- * 笔记现值时只清快照零写；落库失败时 error+写保留（返回 true 仅表示已成单元，是否落库由调用方查态）。
+ * 契约：残稿排在原图在途写之后。正文已落库，或与笔记现值一致且没有关联失败时，
+ * 才返回 true；终局拒绝时返回 false，保留原稿，不能把乐观回显当成落库结果。
+ * 退出和切课题仍须复查全部待写，不能以单次交接的返回值放行。
  * [W12-E2 02c-tail] 世界迁移：残留出口=内部 settle 写路径→'residual' 语境→课题链（02c 翻转后
  * 唯一路由，B8 笔记 IPC 零入项）——迁 w9-edge-scope-fixture 桥世界。观察点换轨（语义不变）：
  * B8 upsert IPC→桥 submit 记录＋dbNote 实读；编辑单元账面 undoStack→snap().past。C4 的

@@ -4,21 +4,14 @@
  *
  * ── 行为层（§2.5 #38）──
  * - 全量 flush：notes 全量立存（flushAllNow）→ 批注/总评挂载句柄全量 flush
- *   （并行 await；终态查态——fulfilled≠落库）→ 悬浮笔记草稿 fire-first commit
- *   → [B4 L2] lineage=全 registry：拖拽两态有界收口→取消 idle timer→有未落定写
- *   的会话各自 await save()（写队列正道——不旁路队列；等待名单=Q∨在途 F——
- *   [回炉 W-B2·R-B3] history-unit/和解读在途的会话必在其中，#38「全量 flush 成功」
- *   含在途链任务落定；[B5 设计稿 §7 C2=B] 相位不入：Q0/F0 的 error 会话不进等待
- *   名单、不中止切换——告警状态在 reset 前仍存在，成功后的全域 reset 清内存错误）。
- * - reader 各打开 tab 的写链 drain（tab-write-lane）：在途 history-unit 与普通写
- *   属 IO（§2.5 #38「全量 flush 成功」含在途链任务）——放行前落定，在途 undo/redo
- *   的回显先写回原 tab；
- * - 查态：任一面 Q/F、课题 forwardWrite 或草稿未决 → false（留旧课题：不 switch、
- *   不清任何历史/草稿——失败零副作用，可重试）。正常 pending 只等已派发写/重读；
- *   U、普通历史拒绝与裸 error 不单独构成待写。[回炉 W-B2b] 编辑器已卸载的草稿残留
- *   （无收口句柄）在 ③ 之后经内部 settle 写路径落库（lineage-note-draft-settle）——
- *   否则残留会让本段恒返回 false 而用户在课题页看不到任何提示。[B5 设计稿 §7 C2=B]
- *   Q0/F0 的既往 error 不单独把会话判脏；forwardWrite 只来自真实正向写状态。
+ *   （并行 await；终态查态——fulfilled≠落库；异常/非字符串归 'failed'，
+ *   非 clean/saved 当即 false 留页、不做后段）→ 悬浮笔记草稿 fire-first commit
+ *   → 挂起写等待段=共享单源 pending-writes（pendingWriteSteps 逐步 await：无
+ *   句柄残留 settle→lineage 全 registry→已派发正向写→reader 各打开 tab 写链
+ *   drain；等待名单、settle 交接、drain 判据与注释随其迁移，见 pending-writes.ts
+ *   ——拒绝不吞、不执行后段）。
+ * - 查态=hasPendingWrites（同步只读末查，判据单源）：任一面待写 → false
+ *   （留旧课题：不 switch、不清任何历史/草稿——失败零副作用，可重试）。
  * - 全 IO clean 后经确认水位判定放行（[F-FOLDERFLOW-01] workspace-switch-ack）：
  *   未绑定或本地已确认末号=已分配末号 → true（常态零新增 IPC）；欠确认（含未核
  *   账定稿）本轮 false——补核成功也留原处提示「已核实保存结果，请再次选择目标
@@ -40,18 +33,12 @@
 import { useNotesStore } from '../features/notes/notes.store'
 import { useReaderStore } from '../features/reader/state/reader.store'
 import { lineageRegistry } from '../features/lineage/lineage-session-registry'
-import { ioUnsettled } from '../features/lineage/lineage-io-phase'
 import { useWorkspaceStore } from '../features/workspaces/workspace.store'
-import {
-  allDraftFlushHandles,
-  hasPendingAnnotationDrafts
-} from '../features/reader/interact/annotation-draft-registry'
-import { fireLineageNoteCommit, hasNoteDraftFlushHandle, noteDraftPending } from '../features/lineage/lineage-note-draft'
-import { settleNoteDraftResidual } from '../features/lineage/lineage-note-draft-settle'
-import { laneDrain } from '../shared/tab-write-lane'
-import { awaitLineageForwardWrites, lineageCommandOutstanding } from '../features/lineage/lineage-forward-exit'
+import { allDraftFlushHandles } from '../features/reader/interact/annotation-draft-registry'
+import { fireLineageNoteCommit } from '../features/lineage/lineage-note-draft'
 import { topicFinalizeBusy } from './topic-finalize/finalize-coordinator'
 import { confirmSwitchWriteConfirmations } from './workspace-switch-ack'
+import { hasPendingWrites, pendingWriteSteps } from './pending-writes'
 
 /**
  * W5r1（审核 #6）：课题切换准备与 W5 定稿 flight 互斥——双向拒并发（切换准备
@@ -73,20 +60,6 @@ async function flushAllDraftHandles(): Promise<boolean> {
     )
   )
   return !states.some((s) => s !== 'saved' && s !== 'clean')
-}
-
-/** 收口后查态：Q/F、forwardWrite 或草稿未决即 false；U 与裸 error 不单独判脏 */
-function allIoClean(): boolean {
-  const notes = useNotesStore.getState().noteByPaper
-  const notesDirty = Object.values(notes).some((d) => d.pending || d.saveFailed)
-  if (notesDirty) return false
-  const reader = useReaderStore.getState()
-  if (reader.order.some((id) => reader.tabs[id]?.dirty === true)) return false
-  if (hasPendingAnnotationDrafts()) return false
-  if (lineageRegistry.ioDirty()) return false
-  if (lineageCommandOutstanding()) return false
-  if (noteDraftPending()) return false
-  return true
 }
 
 /**
@@ -117,26 +90,14 @@ async function runPrepare(): Promise<boolean> {
   if (!handlesClean) return false
   // ③ 悬浮笔记编辑草稿 fire-first commit（入队后由 ④ 正道落库）
   fireLineageNoteCommit()
-  // [回炉 W-B2b] 编辑器已卸载的草稿残留（无收口句柄——③ no-op）：经内部 settle 写路径落库后再查态
-  if (!hasNoteDraftFlushHandle()) await settleNoteDraftResidual()
-  // ④ [B4 L2] lineage 全 registry 收口：两态有界先行→取消 idle timer→各会话正道 flush
-  await Promise.all(lineageRegistry.sessions().map((entry) => lineageRegistry.awaitDragSettle(entry.key)))
-  lineageRegistry.cancelAllIdle()
-  // 等待名单=实际待写的会话（Q∨F——[B5 C2=B] 相位不入）——[回炉 W-B2·R-B3] 含 history-unit/和解读在途（F）
-  await Promise.all(
-    lineageRegistry
-      .sessions()
-      .filter((entry) => ioUnsettled(entry.data))
-      .map((entry) => entry.lane.save())
-  )
-  await awaitLineageForwardWrites()
-  // ⑤ reader 各打开 tab 的写链 drain：在途 history/普通写属 IO——放行前落定
-  //    （§2.5 #38；各 tab 链互不阻塞，并行等待）
-  await Promise.all(useReaderStore.getState().order.map((id) => laneDrain(id)))
+  // ③–⑤ 共享等待段：逐步 await 原 Promise（残留 settle 交接、lineage 等待
+  // 名单、正向写与 reader drain 判据注释单源驻 pending-writes.ts——拒绝不吞，
+  // 不执行后段）
+  for (const step of pendingWriteSteps()) await step
   // ⑥ 查态：任一面仍 IO 脏 → 留旧课题（失败零副作用）
   //    [W12-E2 02d] prepare 不清史：任何失败/取消路径旧栈/U/focusSet 全保——
   //    清史单点=afterSwitch（仅异课题 switch 成功后；reload 承接最终失效）
-  if (!allIoClean()) return false
+  if (hasPendingWrites()) return false
   // [F-FOLDERFLOW-01] IO 查净后的确认水位判定（同步面直达结论，见
   // workspace-switch-ack）：未绑定或 L===N 常态零新增 IPC 直接 true；欠确认
   // 才进入异步补核 Promise<false>——本轮总返回 false，成功也停在原处提示

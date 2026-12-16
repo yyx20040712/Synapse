@@ -24,8 +24,8 @@
  *   （true=正文已成编辑单元并落库，或正文本就等于笔记现值；false=未执行，或已提交但
  *   本次意图终态为终局拒绝/结果未知）
  *
- * ── 架构层 ── 纯编排件：registry 与注册族读取；被 lineage.store（切 folder）、quit-flush、
- * workspace-switch 调用，不被它们的上游 import（零环）。
+ * ── 架构层 ── 经会话与草稿注册表交接，由切图、图定稿、退出和切课题的保存步骤调用。
+ * 本模块不反向依赖这些入口。
  */
 import { lineageRegistry as registry, type SessionEntry } from './lineage-session-registry'
 import { hasFailedNoteDraftTarget, noteDraftSnapshot, restoreCapturedNoteDraft, retainFailedNoteDraft, setNoteDraftSnapshot, syncNoteDraftSnapshot } from './lineage-note-draft'
