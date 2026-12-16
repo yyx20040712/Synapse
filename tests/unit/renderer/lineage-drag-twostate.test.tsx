@@ -15,6 +15,8 @@ import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageT
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
+import { forwardSubmits, seedDragNode, setupDragTopicWorld, teardownDragTopicWorld } from './lineage-drag-topic-world'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn(), upsertFloatingNote: vi.fn(), removeFloatingNote: vi.fn(), historyUnit: vi.fn() }
@@ -70,13 +72,17 @@ const fireEnd = (el: Element): void => {
   })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   rafs = []
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => {
     rafs.push(cb)
     return rafs.length
   })
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  await setupDragTopicWorld({ folder: MAIN }) // [W12-E2 02c] 真桥世界（落位写=课题链 slot-reroute）
+  seedDragNode('A', null, null, null)
+  seedDragNode('B', null, null, null)
+  seedDragNode('C', null, null, null)
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [node('B1', { folderId: 'f-b' })], edges: [], floatingNotes: [] } })
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
@@ -95,12 +101,13 @@ afterEach(() => {
   host = null
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  teardownDragTopicWorld()
 })
 
 const sessionA = () => lineageRegistry.entry(MAIN)
 
 describe('§9.3 两态登记与有界 settle 出口', () => {
-  it('态一（激活未松手）：registry.dragPending=true；awaitDragSettle 请求有界 settle→落位数据写落原会话→两态清', async () => {
+  it('态一（激活未松手）：registry.dragPending=true；awaitDragSettle 请求有界 settle→落位=课题链 slot-reroute 落原会话→两态清', async () => {
     mount([node('A'), node('B'), node('C')])
     stubRowFollowFlow((host?.querySelector('.month-frame') ?? null) as HTMLElement)
     expect(lineageRegistry.dragPending(MAIN)).toBe(false)
@@ -117,11 +124,15 @@ describe('§9.3 两态登记与有界 settle 出口', () => {
     await settle()
     expect(lineageRegistry.dragPending(MAIN)).toBe(false)
     const entry = sessionA()!
-    expect(entry.data.undoStack).toHaveLength(1) // 落位写=一复合单元（applyObstacleReroute）
-    expect(entry.data.queue.length).toBeGreaterThan(0)
+    expect(entry.data.undoStack).toHaveLength(0) // 落位=课题链 slot-reroute（零 B8 单元——[W12-E2 02c]）
+    expect(entry.data.queue).toHaveLength(0) // 零旧 patch/edge 串
+    await settle()
+    expect(forwardSubmits()).toHaveLength(1) // 恰一 slot-reroute 落库
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
   })
 
   it('态一 folder 切换：有界 settle 落位写只到原会话 A——B 零污染（新会话 undo=0/queue=0）', async () => {
+    // [W12-E2 02c] 落位写=课题链 slot-reroute（原 B8 flush-first 落库面退役——链即时入链）
     mount([node('A'), node('B'), node('C')])
     stubRowFollowFlow((host?.querySelector('.month-frame') ?? null) as HTMLElement)
     pDown(cardOf('A'), 60, 40)
@@ -139,19 +150,33 @@ describe('§9.3 两态登记与有界 settle 出口', () => {
     expect(useLineageStore.getState().undoStack).toHaveLength(0) // B 新会话
     expect(useLineageStore.getState().queue).toHaveLength(0)
     const a = sessionA()!
-    expect(a.data.undoStack).toHaveLength(1) // 落位写落 A
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled() // 切换的补位 flush-first 已把 A 的落位写发出
+    expect(a.data.undoStack).toHaveLength(0) // 落位=课题链单元（零 B8 栈）
+    expect(a.data.queue).toHaveLength(0) // 零旧写滞留
+    await settle()
+    expect(forwardSubmits()).toHaveLength(1) // 落位写落原会话 A（课题链即时入链——不随切图丢）
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
   })
 
-  it('写归属身份：拖拽激活后会话被恢复替换（generation 变）→落位写丢弃（reorderMonthSlots=false）', async () => {
+  it('写归属身份：拖拽激活后会话失活重建（旧 entry 被移除、同键新建代——generation 变）→落位写丢弃（reorderMonthSlots=false）', async () => {
     mount([node('A'), node('B'), node('C')])
     await settle()
     pDown(cardOf('A'), 60, 40)
     pMove(66, 44)
     await settle()
-    // 会话替换（恢复载入/删除重建同型——新代际）
-    lineageRegistry.replace(MAIN, { nodes: [node('A'), node('B'), node('C')], status: 'ready' })
-    const stale = { folderId: MAIN, generation: lineageRegistry.entry(MAIN)!.data.sessionGeneration - 1, dragId: 'drag-x' }
+    const before = sessionA()!
+    const generationAtDragStart = before.data.sessionGeneration
+    // [Task 4 T5] 原输入=registry.replace（恢复替换）；现=真实移除＋同名新代（删除后同键再建同型）：
+    // 旧 entry 出表成孤儿，新 entry 代际递增、桥接态空
+    let rebuilt!: ReturnType<typeof rebuildLineageEntry>
+    act(() => {
+      rebuilt = rebuildLineageEntry(lineageRegistry, MAIN, { nodes: [node('A'), node('B'), node('C')], status: 'ready' })
+    })
+    const { previous, entry } = rebuilt
+    expect(previous === before, '旧 entry 句柄').toBe(true)
+    expect(lineageRegistry.isAlive(before), '旧 entry 出表成孤儿').toBe(false)
+    expect(entry === before, '失活重建=新 entry（非同 entry 原位换代）').toBe(false)
+    expect(entry.data.sessionGeneration, '同名新代').toBeGreaterThan(generationAtDragStart)
+    const stale = { folderId: MAIN, generation: generationAtDragStart, dragId: 'drag-x' } // 拖拽激活时捕获的身份
     expect(useLineageStore.getState().reorderMonthSlots(stale, ['B', 'A', 'C'])).toBe(false)
     expect(lineageRegistry.entry(MAIN)!.data.undoStack).toHaveLength(0) // 未写新会话
   })

@@ -4,7 +4,7 @@
  * 重读。不清 H/R，不新建第二套历史，pending 输入由 authority 读分支保持。
  */
 import { api, unwrap, ApiClientError } from '../../../api/client'
-import { currentReaderHistoryBackend, bumpReaderAuthorityEpoch, currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
+import { bumpReaderAuthorityEpoch, currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import { useReaderStore, type TabState } from './reader.store'
 import { beginNotesAuthorityRead, finishNoteAuthorityRead, loadAuthoritativeNote } from '../../notes/notes-authoritative-load'
 import { createReconcileInflightTable } from '../../../shared/history/reader-structure-reconcile'
@@ -22,7 +22,7 @@ export function readerAuthorityEpoch(): number {
 function admitPaper(paperId: string, atEpoch: number, seq: number): boolean {
   const store = useReaderStore.getState()
   return (
-    currentReaderHistoryBackend() !== 'off' &&
+    // W12-E2 02b：off 档判读删除（唯一路由）；epoch/seq/tab 在场与迟到写回判废保留
     readerAuthorityEpoch() === atEpoch &&
     paperSequences.get(paperId) === seq &&
     store.tabs[paperId] !== undefined

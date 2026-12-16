@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /**
- * [回炉 W-B1·R-W1 / 设计稿 §8.3「旧图响应只回写原会话」、§2.6 #43] 恢复后的派生面补拉
- * （recovery-host-ports refreshDerivedFields）按发起时的 folderId＋sessionGeneration 写回原
- * 会话；会话已不是活动会话、已被替换或已消亡则丢弃。断言读注册表会话数据面。
- * always-active 裸 describe（K3）。
+ * [回炉 W-B1·R-W1 / 设计稿 §8.3「旧图响应只回写原会话」、§2.6 #43]
+ * [Task 4 T4] recovery-host-ports 的 refreshDerivedFields 随恢复域退役后，改为普通 keyed
+ * 图读（registry.loader.load——响应同时携带派生三面 paperMetrics/pubNos/tagNames）的身份
+ * 准入锁：迟到响应按发起时 folderId＋sessionGeneration＋loadSeq＋epoch 写回原会话；会话已
+ * 非活动仍写原会话、已失活重建（同名新代）或原 entry 已死则丢弃。断言读注册表会话数据面
+ * 与活动投影。always-active 裸 describe（K3）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -20,16 +22,14 @@ const stubApi = makeApiStub({
     upsertFloatingNote: vi.fn(),
     removeFloatingNote: vi.fn(),
     historyUnit: vi.fn()
-  },
-  recovery: { peek: vi.fn(), save: vi.fn(), read: vi.fn(), release: vi.fn() }
+  }
 })
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { buildRecoverySchedulerInit } from '../../../src/renderer/features/lineage/recovery-host-ports'
 import { lineageRegistry as registry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { defaultLineTypeNames, type LineageNode } from '@shared/models/lineage'
-import type { LineageRecoveryPayload } from '@shared/recovery/schemas'
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 
 const A = 'f-a'
 const B = 'f-b'
@@ -42,8 +42,6 @@ const settle = async (turns = 12): Promise<void> => {
   for (let i = 0; i < turns; i++) await Promise.resolve()
 }
 const state = () => useLineageStore.getState()
-const payloadOf = (folderId: string): LineageRecoveryPayload =>
-  ({ folderId, graph: { nodes: [], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] }, queue: [], draft: null })
 
 /** 派生读桩：挂起至用例放行；回包含可辨识的派生三面 */
 function deferredDerivedRead(): { release: () => void } {
@@ -76,19 +74,19 @@ beforeEach(() => {
   }
 })
 
-describe('恢复后派生面补拉的身份准入', () => {
-  it('恢复 A 后切到 B：A 的派生数据写回 A 会话，不写入 B', async () => {
-    const init = buildRecoverySchedulerInit(async () => false, { workspaceId: () => 'ws-1' })
-    state().setFolder(A) // A 为活动会话（恢复目标）
+describe('普通 keyed 派生回读的身份准入', () => {
+  it('A 读在途切到 B：A 的派生数据写回 A 会话，不写入 B', async () => {
+    state().setFolder(A) // A 为活动会话
     expect(state().folderId).toBe(A)
     const read = deferredDerivedRead()
-    init.onRestored(payloadOf(A)) // 派生读在途
+    const loading = registry.loader.load(registry.entry(A)!)
     await settle()
     expect(stubApi.lineage.graph).toHaveBeenCalledWith({ folderId: A })
     state().setFolder(B) // 读在途时切到 B
     await settle()
     expect(state().folderId).toBe(B)
     read.release()
+    await loading
     await settle()
     expect(registry.entry(B)?.data.paperMetrics).toEqual({}) // B 不被写入
     expect(registry.entry(B)?.data.pubNos).toEqual({})
@@ -99,28 +97,39 @@ describe('恢复后派生面补拉的身份准入', () => {
     expect(registry.entry(A)?.data.tagNames).toEqual({ 'paper-A1': ['恢复标签'] })
   })
 
-  it('派生读在途时恢复目标会话被替换（换代）：迟到数据不写新会话', async () => {
-    const init = buildRecoverySchedulerInit(async () => false, { workspaceId: () => 'ws-1' })
+  it('派生读在途时目标会话失活重建（同名新代）：迟到数据不写新会话', async () => {
     state().setFolder(A)
-    const generationBefore = registry.entry(A)!.data.sessionGeneration
+    const previous = registry.entry(A)!
+    const generationBefore = previous.data.sessionGeneration
     const read = deferredDerivedRead()
-    init.onRestored(payloadOf(A))
+    const loading = registry.loader.load(previous)
     await settle()
-    state().discardSession(A) // 同图新代际（迟到写不落新会话）
+    // 旧 discardSession 造态=移除旧 entry＋同名新代（失活重建），用测试助手；不是同 entry 原位换代
+    const { previous: old, entry: fresh } = rebuildLineageEntry(registry, A, {
+      nodes: [node('A-next', A)],
+      edges: [],
+      lineTypeNames: defaultLineTypeNames(),
+      floatingNotes: [],
+      status: 'ready'
+    })
+    expect(old === previous).toBe(true)
+    expect(registry.isAlive(previous)).toBe(false)
+    expect(fresh === previous).toBe(false)
     expect(registry.entry(A)!.data.sessionGeneration).not.toBe(generationBefore)
     read.release()
+    await loading
     await settle()
     expect(registry.entry(A)!.data.paperMetrics).toEqual({})
     expect(state().paperMetrics).toEqual({})
   })
 
-  it('对照：目标会话仍是发起时的那个会话（未切换、未换代）→派生数据写入', async () => {
-    const init = buildRecoverySchedulerInit(async () => false, { workspaceId: () => 'ws-1' })
+  it('对照：目标会话仍是发起时的那个会话（未切换、未换代）→派生数据写入并同步活动投影', async () => {
     state().setFolder(A)
     const read = deferredDerivedRead()
-    init.onRestored(payloadOf(A))
+    const loading = registry.loader.load(registry.entry(A)!)
     await settle()
     read.release()
+    await loading
     await settle()
     expect(registry.entry(A)!.data.pubNos).toEqual({ 'paper-A1': 7 })
     expect(state().pubNos).toEqual({ 'paper-A1': 7 }) // 活动投影同步

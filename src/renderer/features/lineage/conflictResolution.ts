@@ -8,8 +8,8 @@
  *   同 folder 队内 remap/discard 后不再二询，作用域在 write-queue 一次覆盖）。
  * - resolveGhostFolderDecision(choice)：ConflictDialog 按钮决出——清 pending
  *   （先清后 resolve：订阅面即时收态）+resolve 挂起的 flush。
- * - conflictWaitBlocked()：modal 期编辑门（beginUnitGated 挂点——quit/
- *   recovery 门同型）。真实流程中 flushing 守卫已锁全部写面（INV-94），本门
+ * - conflictWaitBlocked()：modal 期编辑门（beginUnitGated 挂点——与
+ *   quit 门同型）。真实流程中 flushing 守卫已锁全部写面（INV-94），本门
  *   为显式第二道位（孤立 pending 防御——flush 异常退出未决时门仍在）。
  * - quit 交叠（§7）：conflict-wait 期 quit→runQuitFlush ④ 查态 saving=脏→
  *   main 5s 超时确认框→强退不自动选不 release（modal 保持挂起，窗口随销毁）。

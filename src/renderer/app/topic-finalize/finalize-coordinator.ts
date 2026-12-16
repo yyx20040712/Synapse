@@ -2,7 +2,7 @@
  * [W5a-3] topic-finalize/finalize-coordinator —— 课题全局定稿状态机（单飞）。
  *
  * ── 状态与迁移（w5 实现计划 W5a-3；W5r1 审核返工修订）──
- * 未绑定/隔离关闭→不可执行；可用 idle→capturing→settling→checking→sealing→
+ * 缺传输（桥缺席）→unavailable；未绑定→会话失败；可用 idle→capturing→settling→checking→sealing→
  * 已知终态（success/failed/partial/changed/cancelled/unknown/unconfirmed）。
  * 任一在途相位的重复按钮或快捷键立即返回 busy，不排队、不重跑；普通 IO saving
  * 并非 busy，正是要等的对象。每个已知终态释放该 flight。
@@ -44,7 +44,6 @@ import {
   ensureTopicHistorySession,
   observeAndRefresh,
   peekTopicHistorySession,
-  topicHistoryIsolationActive,
   type TopicHistoryClientState,
   type TopicHistorySubmitResponseData
 } from '../../shared/history/topic-history-client'
@@ -62,12 +61,16 @@ import {
   recaptureParticipants,
   settleParticipants,
   clearParticipantUnfinalized,
-  type FinalizeCapture
+  finalizeCaptureVector,
+  type FinalizeCapture,
+  type FinalizeCaptureVector
 } from './participants'
 import { setTopicFinalizeView } from './result-store'
 import { quitWriteBlocked } from '../quit-closing-gate'
 import { isWorkspaceSwitchPreparing } from '../workspace-switch'
 import { unwrap } from '../../api/client'
+import { noteDraftPending } from '../../features/lineage/lineage-note-draft'
+import { lineageCommandOutstanding } from '../../features/lineage/lineage-forward-exit'
 
 export type TopicFinalizeOutcome =
   | { outcome: 'busy' }
@@ -86,7 +89,7 @@ export interface TopicFinalizeCredential {
   sealedHistoryVersion: number
   finalizeRequestId: number
   /** 封口修订/实例向量：reader tab 与 lineage entry 的捕获修订（成功仅确认该向量）。 */
-  capture: FinalizeCapture
+  capture: FinalizeCaptureVector
 }
 
 let flight: Promise<TopicFinalizeOutcome> | null = null
@@ -130,6 +133,8 @@ export function topicFinalizeCredential(): TopicFinalizeCredential | null {
  */
 export function isCurrentFinalized(): boolean {
   if (credential === null) return false
+  // 凭证只确认首次封口向量；任何新草稿或全 registry 未决正向写都不得复用。
+  if (noteDraftPending() || lineageCommandOutstanding()) return false
   const session = peekTopicHistorySession()
   if (session === null) return false
   if (session.generation !== credential.sessionGeneration) return false
@@ -232,16 +237,17 @@ async function settleCommittedFinalize(
     phase = 'outcome-unknown'
     return { outcome: 'unconfirmed', message: '定稿已提交，权威回显待确认；请再次执行定稿完成核对' }
   }
+  const vector = finalizeCaptureVector(frozenCapture)
   credential = {
     workspaceId: session.workspaceId,
     sessionGeneration: session.generation,
     sealedHistoryVersion: committedVersion,
     finalizeRequestId: request.requestId,
-    capture: frozenCapture
+    capture: vector
   }
   // 成功边界：按首次封口向量清参与者 U、按封口边界清旧 comment/总评关联（审核 #5：
   // 原代际+封口版本判旧——边界后新关联一律保留；总评侧=W11 片 F 补接遗留，即时生效）
-  clearParticipantUnfinalized(frozenCapture)
+  clearParticipantUnfinalized(vector)
   clearTopicAssociationsBeforeBoundary({
     generation: session.generation,
     sealedVersion: committedVersion
@@ -259,7 +265,9 @@ function blockingGateHit(): boolean {
 }
 
 async function runFinalize(): Promise<TopicFinalizeOutcome> {
-  if (!topicHistoryIsolationActive()) return { outcome: 'unavailable' }
+  // W12-E2 02d：去档位门（唯一路由）——传输不可用（桥缺席）仍 unavailable，
+  // 不回普通保存；桥在场后的会话/捕获失败=受控 failed（原语义不变）。
+  if (window.apiHistoryIsolation === undefined) return { outcome: 'unavailable' }
   // #6：共享入口复核（按钮禁用不能阻止已运行的 flight 或键盘入口之外的新触发）
   if (blockingGateHit()) {
     return { outcome: 'cancelled', message: '退出或课题切换进行中，定稿未执行' }
@@ -316,7 +324,7 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
   let capture: FinalizeCapture
   try {
     session = await ensureTopicHistorySession()
-    capture = captureParticipants(session.workspaceId, session.generation)
+    capture = captureParticipants(session.workspaceId, session.generation, true)
   } catch {
     return { outcome: 'failed', message: '课题历史会话不可用，请重试' }
   }

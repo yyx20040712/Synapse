@@ -7,14 +7,13 @@
  *   会话（loading/ready/error 均含）needsReload=1 且各 invalidationEpoch+1；无会话的
  *   folder 不创建会话。活动会话 IO clean（Q0∧F0∧无草稿∧ready）→立即单飞和解（读
  *   捕获新 epoch）；有 Q/F/草稿→位保留，链尾按 §2.6 10a 自动续拉（新单飞捕获新
- *   epoch）。[回炉 W-B2d] 恢复待令会话同样位保留——它的和解时点=首次命令入链，不适用
- *   立即和解（见 onStructureChanged）。历史与 U 不动。默认方案不扩事件载荷（源/目标
+ *   epoch）。历史与 U 不动。默认方案不扩事件载荷（源/目标
  *   folder 列属另一 shared 合约变更——须主控裁决，本件不做）。
  * - #43 迟到响应归属：事件前发起的旧读（读捕获 epoch<会话当前）不得清 needsReload、
  *   不得写图态——判据落位=lineage-session-loader applyKeyed（folderId+sessionGeneration
  *   +loadSeq+读捕获 epoch 全匹配才写）；本件只负责推进 epoch。
  * - #42/#40 后台删夹（活夹清单落定后判定——picker 首拉/事件后重拉）：命中会话
- *   IO clean→清会话（历史清；owner 处置经 onFolderRemoved 钩按 §8.4 转移或 null）；
+ *   IO clean→清会话（历史清）；
  *   有未决写（Q/F/草稿）→不得静默清，会话保留走既有冲突径（退化态沿承）。活动
  *   会话被清→回退主图。
  * - 接线：bind() 订阅两类事件（App 组合根挂载一次——脉络页不在场时挂起会话同样
@@ -39,8 +38,6 @@ export interface FolderReconcileDeps {
   reconcileActive(): void
   /** 活动图被删且 IO clean→回退主图（#42） */
   fallbackToMain(): void
-  /** 会话清出前的 owner 处置钩（§8.4 后台删夹行：IO clean→按算法转移或 null） */
-  onFolderRemoved?(folderId: string): void
 }
 
 export type FolderGoneResult = 'none' | 'fallback' | 'kept'
@@ -71,11 +68,7 @@ export function createFolderReconcile(deps: FolderReconcileDeps): FolderReconcil
       const active = r.entry(r.activeFolder())
       // 活动会话 IO clean→立即单飞和解（捕获新 epoch）；loading 会话=其旧读被 loader
       // 按 epoch 判废后续拉；Q/F/草稿会话=位保留、链尾续拉。
-      // [回炉 W-B2d·主控裁定 X] 恢复待令会话（restoredAwaitingCommand——恢复载入后本会话写链尚无任务起步，
-      // 定义见 lineage-session-registry 头注）同样位保留：#41 的立即和解是自动和解的一条路径，与「恢复图的
-      // 和解时点=首次命令入链」（§2.5 #10a/#39）冲突。位已在上方循环置上，首次命令按当前 epoch 和解。
-      // 本判定不并入 ioClean——它同时是下方 #42 后台删夹的「IO clean 可清会话」判据。
-      if (active === undefined || active.data.status !== 'ready' || !ioClean(active.key) || active.data.restoredAwaitingCommand) return
+      if (active === undefined || active.data.status !== 'ready' || !ioClean(active.key)) return
       deps.reconcileActive()
     },
     onFoldersRefreshed(aliveFolderIds) {
@@ -91,7 +84,6 @@ export function createFolderReconcile(deps: FolderReconcileDeps): FolderReconcil
           if (isActive) activeKept = true
           continue // 有未决写不得静默清（#40——既有冲突径承接）
         }
-        deps.onFolderRemoved?.(key)
         r.remove(key) // 会话清：目标会话历史清
         if (isActive) activeGone = key
       }
@@ -104,13 +96,6 @@ export function createFolderReconcile(deps: FolderReconcileDeps): FolderReconcil
   }
 }
 
-let folderRemovedHook: ((folderId: string) => void) | null = null
-
-/** 会话清出前的 owner 处置钩装配（recovery-host-ports 装配期注入——§8.4 后台删夹行） */
-export function setLineageFolderRemovedHook(hook: ((folderId: string) => void) | null): void {
-  folderRemovedHook = hook
-}
-
 /** 模块单例（装配=真实 registry+活动会话 lane+store 切图） */
 export const lineageFolderReconcile = createFolderReconcile({
   registry,
@@ -118,8 +103,7 @@ export const lineageFolderReconcile = createFolderReconcile({
   reconcileActive: () => {
     void registry.ensure(registry.activeFolder()).lane.reconcileNow()
   },
-  fallbackToMain: () => useLineageStore.getState().setFolder(MAIN_GRAPH_ID),
-  onFolderRemoved: (folderId) => folderRemovedHook?.(folderId)
+  fallbackToMain: () => useLineageStore.getState().setFolder(MAIN_GRAPH_ID)
 })
 
 /** 事件接线（App 组合根挂载一次）；返回解绑。事件面不可用=无失效源，不抛。

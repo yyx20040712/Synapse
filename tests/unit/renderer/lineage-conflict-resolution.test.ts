@@ -9,8 +9,10 @@
  *    →和解链任务：keyed graph 读+身份匹配应用——原 fire-and-forget `void load()`
  *    收口退役，断言由 loadSpy 改 stubApi.lineage.graph）；
  * ④ modal 期编辑锁（conflictWaitBlocked 挂 beginUnitGated 面）；
- * ⑥ quit×conflict-wait（save 让位早退+runQuitFlush stillDirty=true+强退尽力
- *    saveNow 留副本+modal 不自动选）。
+ * ⑥ quit×conflict-wait（save 让位早退+runQuitFlush stillDirty=true+modal 不自动选）。
+ * [Task 4／R23] 磁盘恢复副本读写退役：本件不再装配恢复调度器与 recovery 域桩，
+ * 夹具只植入主图会话。⑥ 原「强退尽力 saveNow 留副本」「不 release」两处副本断言
+ * 随功能退役；「未决写未丢」改由会话队列仍在、flush 仍挂起承接。
  * always-active。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,8 +28,7 @@ const stubApi = makeApiStub({
     upsertLineTypes: vi.fn(),
     upsertFloatingNote: vi.fn(),
     removeFloatingNote: vi.fn()
-  },
-  recovery: { peek: vi.fn(), save: vi.fn(), read: vi.fn(), release: vi.fn() }
+  }
 })
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -39,11 +40,6 @@ import {
   resetConflictResolution,
   resolveGhostFolderDecision
 } from '../../../src/renderer/features/lineage/conflictResolution'
-import {
-  enterWorkspaceRecovery,
-  initRecoveryScheduler,
-  resetRecoveryScheduler
-} from '../../../src/renderer/features/lineage/recoveryScheduler'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
 import type { LineageNode, FloatingNote } from '@shared/models/lineage'
 
@@ -76,11 +72,9 @@ const settle = async (turns = 10): Promise<void> => {
 
 const state = () => useLineageStore.getState()
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.clearAllMocks()
   resetConflictResolution()
-  resetRecoveryScheduler()
-  stubApi.recovery.save.mockResolvedValue({ ok: true, data: { status: 'saved', token: 't', epoch: 0 } })
   stubApi.lineage.upsertFloatingNote.mockResolvedValue(okNote({ folderId: '__main__' }))
   stubApi.lineage.removeFloatingNote.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) =>
@@ -105,22 +99,6 @@ beforeEach(async () => {
     floatingNotes: []
   })
   useLineageViewStore.setState({ mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208 })
-  initRecoveryScheduler({
-    workspaceId: () => 'ws-1',
-    snapshot: () => {
-      const s = useLineageStore.getState()
-      return s.saveStatus === 'clean' ? null : { folderId: s.folderId, graph: { nodes: s.nodes, edges: s.edges, lineTypeNames: s.lineTypeNames, floatingNotes: s.floatingNotes }, queue: s.queue, draft: null }
-    },
-    loadPayload: () => undefined,
-    onRestored: () => undefined,
-    openLineageView: () => undefined,
-    discardLoadedSession: () => undefined
-  })
-  stubApi.recovery.peek.mockResolvedValue({
-    ok: true,
-    data: { slots: { 'lineage-session': { status: 'empty', epoch: 0 } } }
-  })
-  await enterWorkspaceRecovery() // [回炉 W9] init 即冻结——beforeEach 显式开闸
 })
 
 describe('① 三联判据（B-07）：kind+code+reason 全中才询问', () => {
@@ -273,8 +251,8 @@ describe('④ modal 期编辑锁（conflictWaitBlocked 挂 beginUnitGated 面）
   })
 })
 
-describe('⑥ quit×conflict-wait（§7：强退不自动选不 release）', () => {
-  it('modal 挂起期：save() 让位早退+runQuitFlush stillDirty=true+强退尽力 saveNow（副本含队列）+modal 保持', async () => {
+describe('⑥ quit×conflict-wait（§7：收口后仍脏、不自动选、modal 保持）', () => {
+  it('modal 挂起期：save() 让位早退+runQuitFlush stillDirty=true+未决队列仍在（不补写副本）+modal 保持', async () => {
     useLineageStore.setState({ folderId: 'f-doom' })
     state().addFloatingNote(0, 0, 'quit 窗草稿')
     stubApi.lineage.upsertFloatingNote.mockResolvedValue(conflict('GHOST_FOLDER'))
@@ -288,11 +266,10 @@ describe('⑥ quit×conflict-wait（§7：强退不自动选不 release）', () 
     const stillDirty = await runQuitFlush()
     expect(stillDirty).toBe(true)
     expect(getConflictState().pending).toEqual({ folderId: 'f-doom' }) // 不自动选
-    // 强退尽力：saveNow 已发（副本载荷含未决队列）
-    expect(stubApi.recovery.save).toHaveBeenCalled()
-    const req = stubApi.recovery.save.mock.calls[0]![0]
-    expect(req.payload.queue.length).toBeGreaterThan(0)
-    expect(stubApi.recovery.release).not.toHaveBeenCalled() // 强退不 release
+    // 退出收口不代用户决出：询问所系的动作仍在队列、flush 仍挂起（未决写未丢——
+    // 原「强退尽力 saveNow 的副本载荷含未决队列」在运行期的观察面）
+    expect(state().queue).toHaveLength(1)
+    expect(state().flushing).toBe(true)
     resolveGhostFolderDecision('discard')
     await p
   })

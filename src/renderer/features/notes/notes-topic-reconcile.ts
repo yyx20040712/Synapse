@@ -11,10 +11,7 @@
  */
 import { submitTopicTextLocalReconcile } from '../../shared/history/topic-comment-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
-import {
-  peekTopicHistorySession,
-  topicHistoryIsolationActive
-} from '../../shared/history/topic-history-client'
+import { peekTopicHistorySession } from '../../shared/history/topic-history-client'
 import { peekTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
 import { registerTopicProjectionSweep } from '../../shared/history/topic-projection-sweep'
 import type { TopicHistorySnapshot } from '@shared/history/topic-contract'
@@ -101,7 +98,7 @@ export function dispatchNoteTextReconcile(args: {
   /** 实际逆写落库后的真实端态行（回执行，非伪行）。 */
   actualEndRow: Note
 }): void {
-  if (!topicHistoryIsolationActive()) return
+  // W12-E2 02b：选档门删除（去选档——保留关联、移除、改指、重挂，逆写不多建正向）
   const list = associationsByPaper.get(args.paperId)
   if (list === undefined) return
   const related = [...list].reverse().find((item) => item.afterContent === args.reversedFrom)

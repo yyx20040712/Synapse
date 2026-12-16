@@ -82,7 +82,7 @@ function installBridge(): void {
   // unwrap 消费侧承担）——stub 以结构字面量装配后断言桥类型（stub 不复现
   // zod 推断的精确载荷类型，行为面按 IPC 合约）。
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion) } }),
     submit: async (req: BridgeSubmitReq) => {
       submittedRequests.push(req)
       const step = submitScript.shift()

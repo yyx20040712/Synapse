@@ -1,57 +1,80 @@
 /**
- * W7c 恢复替换作用域过期测试（真实 SQLite＋真实 W3 两图位移＋真实 W2 reader
- * ＋真实边界服务与协调器直连；夹具单源=w7-recovery-eviction-fixture）。
- * 覆盖（计划独立验收清单）：边界只清目标图 lineage 域双侧（栈位两侧夹杂）、
- * 其他图两侧顺序原样、同夹 reader 历史/批注全保留（W1 域限定）、其他 scope
- * 水线与目标水线、课题 generation 不动、版本推进一次、剩余真实顶可继续执行；
- * 等值匹配不误清同图新会话（结算面登记 sourceInstance；旧代迟到正/逆意图
- * 零 SQL）；同 boundaryId 重复幂等返原终态不删后来新单元；未提交/旧代/
- * historyFault 零清；课题重建后 F 新动作可撤。grant 摘除与匹配算法由 G 的
- * topic-history-eviction 测试承载（同算法共用，W3 路径无 remount 资格源）。
+ * [Task 4 T8] 作用域过期与关页边界测试（真实 SQLite＋真实 W3 两图位移＋真实 W2
+ * reader＋真实边界服务与协调器直连；夹具单源=w7-recovery-eviction-fixture）。
+ * 图域恢复替换公开边界随磁盘恢复载入退役（R23）：lineage 域匹配改由协调器内部
+ * 类型化 graph evict cause 直接验证，不伪造旧图 RPC；公开作用域边界请求只剩
+ * reader 关页（H）。
+ * 覆盖：内部 typed graph evict 只清目标图 lineage 域双侧、旁图两侧原序、同夹
+ * reader 全保留、剩余真实顶可执行；清除实际变化才推进版本、课题代际不动；清除
+ * 后新代位移可提交可撤销且结算面登记来源实例；reader 真边界同号幂等（返原终态、
+ * 不删后来同篇新单元、evict 不重跑）；同来源字符串且同 paper 依赖的 reader 与图
+ * 单元对照——关页清 reader 后图单元仍可撤（域限定防误清/误拒）；未提交/旧代/
+ * historyFault/evict 异常零清；课题重建后旧代 stale、新代 F 新动作可撤。
  */
 import { describe, expect, it } from 'vitest'
 import { createTopicScopeBoundaryService } from '../../../src/main/services/history/topic-scope-boundary'
+import { entityDepsHitSet, entityKeySet, singleKindKey } from '../../../src/shared/history/topic-entity-deps'
 import {
   WS,
   F,
   makeHarness,
   labelReq,
+  annotationReq,
   undoReq,
-  lineageBoundary,
-  seedStack
+  readerBoundary,
+  graphEvictCause,
+  seedStack,
+  type Harness
 } from './w7-recovery-eviction-fixture'
 
-describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () => {
-  it('边界只清目标图 lineage 域双侧：旁图两侧原序、同夹 reader 全保留、水线/代际/版本、剩余顶可执行', async () => {
+function makeService(
+  h: Harness,
+  options: {
+    fault?: { current: boolean }
+    onEvict?: (cause: unknown) => void
+    throwOnEvict?: () => boolean
+  } = {}
+) {
+  const fault = options.fault ?? { current: false }
+  return createTopicScopeBoundaryService({
+    isGenerationActive: (gen) => h.coordinator.getSnapshot(gen).status === 'active',
+    currentWorkspaceId: () => WS,
+    isHistoryFaulted: () => fault.current,
+    evict: (gen, cause) => {
+      options.onEvict?.(cause)
+      if (options.throwOnEvict?.()) throw new Error('evict-boom')
+      return h.coordinator.evict(gen, cause)
+    },
+    markHistoryFault: () => {
+      fault.current = true
+    }
+  })
+}
+
+const unitIds = (h: Harness, generation: string, side: 'past' | 'future'): string[] =>
+  h.coordinator.getSnapshot(generation)[side].map((unit) => unit.unitId)
+
+describe('[Task 4 T8] 作用域过期与 reader 关页边界（真实 SQLite/W3/W2）', () => {
+  it('内部 typed graph evict 只清目标图 lineage 域双侧：旁图两侧原序、同夹 reader 全保留、剩余顶可执行', async () => {
     const h = makeHarness()
     try {
       const generation = h.coordinator.newSession(WS).sessionGeneration
       await seedStack(h, generation, 'gen-f-old', 'gen-g')
-      const before = h.coordinator.getSnapshot(generation)
-      expect(before.version).toBe(9)
-      const evictCalls: string[] = []
-      const service = createTopicScopeBoundaryService({
-        isGenerationActive: (gen) => h.coordinator.getSnapshot(gen).status === 'active',
-        currentWorkspaceId: () => WS,
-        isHistoryFaulted: () => false,
-        evict: (gen, cause) => {
-          evictCalls.push(cause.kind === 'expire-scope' ? `${cause.kind}:${cause.domain}:${cause.keys.map((key) => key.kind === 'edge-pair' ? `${key.fromNode}>${key.toNode}` : key.kind === 'paper-tag' ? `${key.paperId}~${key.tagId}` : `${key.kind}:${key.id}`).join(',')}:${cause.closedInstance}` : cause.kind)
-          return h.coordinator.evict(gen, cause)
-        },
-        markHistoryFault: () => undefined
+      expect(h.coordinator.getSnapshot(generation).version).toBe(9)
+      const outcome = h.coordinator.evict(generation, graphEvictCause(F, 'gen-f-old'))
+      expect(outcome).toMatchObject({
+        status: 'evicted',
+        removedPastUnitIds: ['el-e-f-1'],
+        removedFutureUnitIds: ['el-e-f-4'],
+        removedGrantIds: [],
+        version: 10
       })
-      const response = service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))
-      expect(response).toMatchObject({ phase: 'committed', boundaryId: 'b-replace', epoch: 1, version: 10 })
-      expect(evictCalls).toEqual(['expire-scope:lineage:graph:__main__:gen-f-old'])
       const after = h.coordinator.getSnapshot(generation)
       // 目标图 F 两侧清零；旁图 G 两侧原序原样；同夹 reader 与旁篇 reader 双侧保留
       expect(after.past.map((unit) => unit.unitId)).toEqual(['el-e-g-2', 'an-p-f-3'])
       expect(after.future.map((unit) => unit.unitId)).toEqual(['an-p-g-5', 'el-e-g-6'])
       expect(after.version, '清除实际变化才推进一次').toBe(10)
       expect(after.generation, '课题 sessionGeneration 不动').toBe(generation)
-      // 同 scope 二枚边界（第二旧实例无单元）epoch 推进零移除零版本；G scope 水线独立从 1 起算
-      const second = service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-older', boundaryId: 'b-2' }))
-      expect(second).toMatchObject({ phase: 'committed', epoch: 2, version: 10 })
       // 剩余真实顶可继续执行：同夹 reader 顶可撤（库端态随真实逆写）
       expect(await h.coordinator.submit(generation, undoReq(20, 'an-p-f-3', 10, 'tab-same-folder'))).toMatchObject({ status: 'committed' })
       expect(h.db.prepare('SELECT COUNT(*) c FROM annotations WHERE paper_id = ?').get('p-f')).toEqual({ c: 0 })
@@ -60,6 +83,7 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
       expect(lateForward).toMatchObject({ status: 'rejected', reason: 'history-instance-expired' })
       const lateUndo = await h.coordinator.submit(generation, undoReq(23, 'el-e-g-2', 11, 'gen-f-old'))
       expect(lateUndo).toMatchObject({ status: 'rejected', reason: 'history-instance-expired' })
+      expect(h.repos.lineageHistory.getEdge('e-f')!.label, '旧代迟到正向零 SQL').toBe('改F1')
       // 同一真实顶携正确身份仍可执行（旁图 G 顶可撤——库端态随真实逆写）
       expect(await h.coordinator.submit(generation, undoReq(24, 'el-e-g-2', 11, 'gen-g'))).toMatchObject({ status: 'committed' })
       expect(h.repos.lineageHistory.getEdge('e-g')!.label).toBe('名G')
@@ -69,19 +93,12 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
     }
   })
 
-  it('等值匹配不误清同图新会话：replace 后新代位移可提交可撤销、结算面登记来源实例', async () => {
+  it('typed graph evict 后新代位移可提交可撤销、结算面登记来源实例', async () => {
     const h = makeHarness()
     try {
       const generation = h.coordinator.newSession(WS).sessionGeneration
       await seedStack(h, generation, 'gen-f-old', 'gen-g')
-      const service = createTopicScopeBoundaryService({
-        isGenerationActive: (gen) => h.coordinator.getSnapshot(gen).status === 'active',
-        currentWorkspaceId: () => WS,
-        isHistoryFaulted: () => false,
-        evict: (gen, cause) => h.coordinator.evict(gen, cause),
-        markHistoryFault: () => undefined
-      })
-      expect(service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))).toMatchObject({ phase: 'committed' })
+      expect(h.coordinator.evict(generation, graphEvictCause(F, 'gen-f-old'))).toMatchObject({ status: 'evicted' })
       // 替换后图会话新代（genCounter 单调）：同图 F 新代改名可提交——结算单元登记来源实例
       const beforeVersion = h.coordinator.getSnapshot(generation).version
       expect(await h.coordinator.submit(generation, labelReq(h, 30, 'e-f', F, '改F新', 'gen-f-new'))).toMatchObject({ status: 'committed' })
@@ -95,89 +112,144 @@ describe('恢复替换 lineage 域作用域过期（真实 SQLite/W3/W2）', () 
     }
   })
 
-  it('同 boundaryId 重放幂等返原终态：不删后来新单元、evict 不再调用', async () => {
+  it('reader 真边界同号幂等：返原终态、不删后来同篇新单元、evict 不重跑（旁图先行单元幸存）', async () => {
     const h = makeHarness()
     try {
       const generation = h.coordinator.newSession(WS).sessionGeneration
-      await seedStack(h, generation, 'gen-f-old', 'gen-g')
+      expect(await h.coordinator.submit(generation, labelReq(h, 1, 'e-f', F, '旁项图改', 'gen-f'))).toMatchObject({ status: 'committed' })
+      expect(await h.coordinator.submit(generation, annotationReq(2, 'p-f', 'tab-old'))).toMatchObject({ status: 'committed' })
       let evictCount = 0
-      const service = createTopicScopeBoundaryService({
-        isGenerationActive: (gen) => h.coordinator.getSnapshot(gen).status === 'active',
-        currentWorkspaceId: () => WS,
-        isHistoryFaulted: () => false,
-        evict: (gen, cause) => {
+      const causes: unknown[] = []
+      const service = makeService(h, {
+        onEvict: (cause) => {
           evictCount += 1
-          return h.coordinator.evict(gen, cause)
-        },
-        markHistoryFault: () => undefined
-      })
-      const first = service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))
-      expect(first).toMatchObject({ phase: 'committed', epoch: 1, version: 10 })
-      // 首次 commit 后新代单元入栈（不得被幂等重放删除）
-      expect(await h.coordinator.submit(generation, labelReq(h, 40, 'e-f', F, '改F新', 'gen-f-new'))).toMatchObject({ status: 'committed' })
-      const replay = service.apply(lineageBoundary(generation, { closedInstance: 'gen-f-old' }))
-      expect(replay).toEqual(first)
-      expect(evictCount, '同号重放不重跑匹配').toBe(1)
-      expect(h.coordinator.getSnapshot(generation).past.map((unit) => unit.unitId)).toEqual(['el-e-g-2', 'an-p-f-3', 'el-e-f-40'])
-    } finally {
-      h.db.close()
-    }
-  })
-
-  it('未提交/旧代/historyFault 零清（单相无 cancel 相位；替换前失败不动双侧）', async () => {
-    const h = makeHarness()
-    try {
-      const generation = h.coordinator.newSession(WS).sessionGeneration
-      await seedStack(h, generation, 'gen-f-old', 'gen-g')
-      const fault = { current: false }
-      let evictCount = 0
-      const service = createTopicScopeBoundaryService({
-        isGenerationActive: (gen) => h.coordinator.getSnapshot(gen).status === 'active',
-        currentWorkspaceId: () => WS,
-        isHistoryFaulted: () => fault.current,
-        evict: (gen, cause) => {
-          evictCount += 1
-          return h.coordinator.evict(gen, cause)
-        },
-        markHistoryFault: () => {
-          fault.current = true
+          causes.push(cause)
         }
       })
-      // 未提交（取消/载入前失败＝renderer 不发 boundary）：栈原样零登记
-      expect(h.coordinator.getSnapshot(generation).version).toBe(9)
-      expect(h.coordinator.getSnapshot(generation).past).toHaveLength(3)
-      // historyFault 锁定期（当前活跃代际）：failed 零清除零登记
-      fault.current = true
-      expect(service.apply(lineageBoundary(generation, { boundaryId: 'b-fault' }))).toMatchObject({ phase: 'failed', reason: 'history-fault' })
-      expect(evictCount).toBe(0)
-      expect(h.coordinator.getSnapshot(generation).version).toBe(9)
-      // 旧代 boundaryId：stale 零 evict 零清除（换代=新会话零单元零版本）
-      const nextGeneration = h.coordinator.newSession(WS).sessionGeneration
-      expect(service.apply(lineageBoundary(generation))).toMatchObject({ phase: 'stale' })
-      expect(evictCount).toBe(0)
-      expect(h.coordinator.getSnapshot(nextGeneration).version).toBe(0)
+      const request = readerBoundary(generation, 'p-f', 'tab-old', { boundaryId: 'b-reader' })
+      const first = service.apply(request)
+      expect(first).toMatchObject({ phase: 'committed', boundaryId: 'b-reader', epoch: 1, version: 3 })
+      expect(causes).toEqual([{
+        kind: 'expire-scope',
+        domain: 'reader',
+        keys: [singleKindKey('paper', 'p-f')],
+        closedInstance: 'tab-old'
+      }])
+      expect(evictCount).toBe(1)
+      // 首次 commit 后新实例单元入栈（不得被幂等重放删除）
+      expect(await h.coordinator.submit(generation, annotationReq(3, 'p-f', 'tab-new'))).toMatchObject({ status: 'committed' })
+      const replay = service.apply(request)
+      expect(replay).toEqual(first)
+      expect(evictCount, '同号重放不重跑匹配').toBe(1)
+      const snapshot = h.coordinator.getSnapshot(generation)
+      expect(snapshot.past.map((unit) => unit.unitId)).toEqual(['el-e-f-1', 'an-p-f-3'])
+      expect(snapshot.future).toEqual([])
+      expect(snapshot.version).toBe(4)
     } finally {
       h.db.close()
     }
   })
 
-  it('课题重建后 F 新动作可撤：全新会话零旧单元，位移撤销成功（边界不跨代）', async () => {
+  it('reader 边界域限定：同来源字符串且同 paper 依赖的图单元幸存并可撤（真实服务/迁移库）', async () => {
+    const h = makeHarness()
+    try {
+      const generation = h.coordinator.newSession(WS).sessionGeneration
+      const closedInstance = 'shared-closed-instance'
+      // 图单元=真实 edge-label：边 e-f 端点 n-f1 绑定 paper p-f → 事务内重建 deps 含 paper(p-f)
+      expect(await h.coordinator.submit(generation, labelReq(h, 1, 'e-f', F, '同源图改', closedInstance))).toMatchObject({ status: 'committed' })
+      expect(await h.coordinator.submit(generation, annotationReq(2, 'p-f', closedInstance))).toMatchObject({ status: 'committed' })
+      const seeded = h.coordinator.getSnapshot(generation)
+      const graphUnit = seeded.past.find((unit) => unit.domain === 'lineage')
+      const readerUnit = seeded.past.find((unit) => unit.domain === 'reader')
+      expect(graphUnit).toBeDefined()
+      expect(readerUnit).toBeDefined()
+      expect(graphUnit!.sourceInstance).toBe(closedInstance)
+      expect(readerUnit!.sourceInstance).toBe(closedInstance)
+      const paperKey = singleKindKey('paper', 'p-f')
+      expect(graphUnit!.entityDeps, '图单元真实依赖在场').toBeDefined()
+      expect(readerUnit!.entityDeps, 'reader 单元依赖在场').toBeDefined()
+      expect(entityDepsHitSet(graphUnit!.entityDeps!, entityKeySet([paperKey])), '图单元真实依赖含相同 paper(p-f)').toBe(true)
+      expect(entityDepsHitSet(readerUnit!.entityDeps!, entityKeySet([paperKey])), 'reader 单元依赖含 paper(p-f)').toBe(true)
+      let evictCount = 0
+      const service = makeService(h, { onEvict: () => { evictCount += 1 } })
+      const response = service.apply(readerBoundary(generation, 'p-f', closedInstance, { boundaryId: 'b-domain' }))
+      expect(response).toMatchObject({ phase: 'committed', boundaryId: 'b-domain', epoch: 1, version: 3 })
+      expect(evictCount).toBe(1)
+      const after = h.coordinator.getSnapshot(generation)
+      expect(after.past.map((unit) => unit.unitId), '仅 reader 侧被清；同键图单元幸存').toEqual([graphUnit!.unitId])
+      expect(after.future).toEqual([])
+      expect(after.version).toBe(3)
+      // 旧图回执的来源字符串与 reader 相同：lineage 域未截止，图单元仍可撤
+      const undone = await h.coordinator.submit(generation, undoReq(3, graphUnit!.unitId, 3, closedInstance))
+      expect(undone, '关页清 reader 后同键图单元仍可撤').toMatchObject({ status: 'committed' })
+      expect(h.repos.lineageHistory.getEdge('e-f')!.label).toBe('名F')
+      expect(h.coordinator.getSnapshot(generation).version).toBe(4)
+    } finally {
+      h.db.close()
+    }
+  })
+
+  it('reader 真边界未提交/过代/historyFault/evict 异常零清（跨域旁项原样）', async () => {
+    const h = makeHarness()
+    try {
+      const generation = h.coordinator.newSession(WS).sessionGeneration
+      expect(await h.coordinator.submit(generation, annotationReq(1, 'p-f', 'tab-old'))).toMatchObject({ status: 'committed' })
+      expect(await h.coordinator.submit(generation, labelReq(h, 2, 'e-f', F, '旁项图改', 'gen-f'))).toMatchObject({ status: 'committed' })
+      const fault = { current: false }
+      let evictCount = 0
+      let throwOnEvict = false
+      const service = makeService(h, {
+        fault,
+        onEvict: () => { evictCount += 1 },
+        throwOnEvict: () => throwOnEvict
+      })
+      // 未提交（不调用边界）：栈原样零清除
+      expect(unitIds(h, generation, 'past')).toEqual(['an-p-f-1', 'el-e-f-2'])
+      expect(h.coordinator.getSnapshot(generation).version).toBe(2)
+      // historyFault 锁定期（当前活跃代际）：failed 零清除零 evict
+      fault.current = true
+      expect(service.apply(readerBoundary(generation, 'p-f', 'tab-old', { boundaryId: 'b-fault' }))).toMatchObject({ phase: 'failed', reason: 'history-fault' })
+      expect(evictCount).toBe(0)
+      expect(unitIds(h, generation, 'past')).toEqual(['an-p-f-1', 'el-e-f-2'])
+      expect(h.coordinator.getSnapshot(generation).version).toBe(2)
+      fault.current = false
+      // 旧代代际：stale 零 evict 零清除（新代有单元也原样）
+      const nextGeneration = h.coordinator.newSession(WS).sessionGeneration
+      expect(h.coordinator.getSnapshot(nextGeneration)).toMatchObject({ status: 'active', version: 0 })
+      expect(service.apply(readerBoundary(generation, 'p-f', 'tab-old', { boundaryId: 'b-old' }))).toMatchObject({ phase: 'stale' })
+      expect(evictCount).toBe(0)
+      expect(await h.coordinator.submit(nextGeneration, annotationReq(3, 'p-f', 'tab-next'))).toMatchObject({ status: 'committed' })
+      expect(await h.coordinator.submit(nextGeneration, labelReq(h, 4, 'e-f', F, '旁项新图改', 'gen-new'))).toMatchObject({ status: 'committed' })
+      expect(service.apply(readerBoundary(generation, 'p-f', 'tab-next', { boundaryId: 'b-old-2' }))).toMatchObject({ phase: 'stale' })
+      expect(evictCount).toBe(0)
+      expect(unitIds(h, nextGeneration, 'past')).toEqual(['an-p-f-3', 'el-e-f-4'])
+      expect(h.coordinator.getSnapshot(nextGeneration).version).toBe(2)
+      // 主端 evict 异常：按原 historyFault 处理（failed＋锁登记，零清除）；锁定期不再 evict
+      throwOnEvict = true
+      expect(service.apply(readerBoundary(nextGeneration, 'p-f', 'tab-next', { boundaryId: 'b-throw' }))).toMatchObject({ phase: 'failed', reason: 'evict-boom' })
+      expect(evictCount).toBe(1)
+      expect(fault.current, 'evict 异常置 historyFault 锁').toBe(true)
+      expect(unitIds(h, nextGeneration, 'past')).toEqual(['an-p-f-3', 'el-e-f-4'])
+      expect(h.coordinator.getSnapshot(nextGeneration).version).toBe(2)
+      expect(service.apply(readerBoundary(nextGeneration, 'p-f', 'tab-next', { boundaryId: 'b-after' }))).toMatchObject({ phase: 'failed', reason: 'history-fault' })
+      expect(evictCount).toBe(1)
+    } finally {
+      h.db.close()
+    }
+  })
+
+  it('课题重建后旧代边界与 typed evict stale 零清；新代 F 新动作可撤', async () => {
     const h = makeHarness()
     try {
       const firstGeneration = h.coordinator.newSession(WS).sessionGeneration
       await seedStack(h, firstGeneration, 'gen-f-old', 'gen-g')
-      const service = createTopicScopeBoundaryService({
-        isGenerationActive: (gen) => h.coordinator.getSnapshot(gen).status === 'active',
-        currentWorkspaceId: () => WS,
-        isHistoryFaulted: () => false,
-        evict: (gen, cause) => h.coordinator.evict(gen, cause),
-        markHistoryFault: () => undefined
-      })
-      expect(service.apply(lineageBoundary(firstGeneration, { closedInstance: 'gen-f-old' }))).toMatchObject({ phase: 'committed' })
-      // 课题重建（换代）：全新空栈——旧代 boundaryId stale、新代 F 位移正常提交撤销
+      expect(h.coordinator.evict(firstGeneration, graphEvictCause(F, 'gen-f-old'))).toMatchObject({ status: 'evicted' })
+      const service = makeService(h)
+      // 课题重建（换代）：全新空栈——旧代 boundaryId/evict stale、新代 F 位移正常提交撤销
       const nextGeneration = h.coordinator.newSession(WS).sessionGeneration
       expect(h.coordinator.getSnapshot(nextGeneration)).toMatchObject({ status: 'active', version: 0 })
-      expect(service.apply(lineageBoundary(firstGeneration))).toMatchObject({ phase: 'stale' })
+      expect(service.apply(readerBoundary(firstGeneration, 'p-f', 'tab-same-folder'))).toMatchObject({ phase: 'stale' })
+      expect(h.coordinator.evict(firstGeneration, graphEvictCause(F, 'gen-f-old'))).toMatchObject({ status: 'stale' })
       expect(await h.coordinator.submit(nextGeneration, labelReq(h, 50, 'e-f', F, '改F新', 'gen-f-new'))).toMatchObject({ status: 'committed' })
       expect(await h.coordinator.submit(nextGeneration, undoReq(51, 'el-e-f-50', 1, 'gen-f-new'))).toMatchObject({ status: 'committed' })
       expect(h.repos.lineageHistory.getEdge('e-f')!.label).toBe('改F1')

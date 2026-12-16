@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /**
- * [F-UNDOHIST-02 W7b] 快照导入前置门·常规档负向（真实 App 组合根；无隔离
- * mock——HISTORY_ISOLATION_BUILD 实值 false、无隔离桥；挂载链桩=W7 返工 F8
- * 共享夹具）。锁面：W7b 只扩隔离档——常规构建 topicSwitchGateVerdict 单点短
- * 路 'pass'（零门装配），B8 原门（quitDirty/两域 U/篇链待写）照常拦、照常放
- * 行；W6 课题定稿文案零出现（文案常量不跨档穿透）。
+ * [F-UNDOHIST-02 W7b] 快照导入前置门·无桥世界（真实 App 组合根；无隔离 mock、
+ * 无隔离桥；挂载链桩=W7 返工 F8 共享夹具）。锁面：B8 原门（quitDirty/两域 U/
+ * 篇链待写）照常拦、照常放行；[W12-E2 02d] W6 verdict 无档位短路——本世界课题
+ * 面全空（无 registry 会话内容、无凭证）由第零级空课题豁免放行（不要求桥）；
+ * W6 课题定稿文案零出现（verdict 纯谓词零 toast，文案常量不穿透）。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -19,18 +19,24 @@ import {
 import { makeTab } from '../../utils/factories'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
-import { HISTORY_ISOLATION_BUILD } from '../../../src/shared/history/isolation-build'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 
 beforeEach(() => {
-  expect(HISTORY_ISOLATION_BUILD).toBe(false)
   resetGateCommonEnv()
+  // [02d] W6 verdict 无短路——第零级豁免按现态判定：域态逐格复位（隔离孪生同口径）
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  useNotesStore.setState({ noteByPaper: {} })
+  useNotesStore.getState().resetEditStateForTests()
+  resetLineageSessionsForTests()
+  resetTopicFinalizeIntentsForTests()
 })
 
 afterEach(async () => {
   await teardownGateHost()
 })
 
-describe('W7b 快照导入前置门·常规档', () => {
+describe('W7b 快照导入前置门·无桥世界', () => {
   it('B8 原门仍拦：U 角标未定稿→blocked 零 importFromFile、文案恰一次', async () => {
     useReaderStore.setState({
       tabs: { 'p-reg': makeTab('p-reg', { unfinalized: true }) },
@@ -44,7 +50,7 @@ describe('W7b 快照导入前置门·常规档', () => {
     expect(toastStoreSpy).not.toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
   })
 
-  it('quitDirty（notes 待写，需打开 tab）→blocked；U 清零后放行恰一次', async () => {
+  it('quitDirty（notes 待写，需打开 tab）→blocked；notes 清后仍拦（打开篇=参与者非空、无凭证不直通）', async () => {
     useReaderStore.setState({
       tabs: { 'p-note': makeTab('p-note', { unfinalized: false }) },
       order: ['p-note'],
@@ -58,10 +64,13 @@ describe('W7b 快照导入前置门·常规档', () => {
     expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
     useNotesStore.setState({ noteByPaper: {} })
     await clickImport()
-    expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
+    // [02d] W6 verdict 无短路：打开篇在场=可定稿参与者非空、无凭证→零 import、再提示一次
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledTimes(2)
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
   })
 
-  it('B8 全空：门放行（无隔离桥=verdict 常规短路，零 W6 概念参与）', async () => {
+  it('B8 全空＋课题面全空：第零级空课题豁免放行（不要求桥与凭证）恰一次', async () => {
     await clickImport()
     expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
     expect(toastSpy).not.toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')

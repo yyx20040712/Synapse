@@ -224,15 +224,10 @@ export function useEdgeViaGestures(args: {
         } else if (mat !== null) {
           // [ln-C3] 零位移（无 move 即松手）=物化转换恒写（经 [R2-C3] 提交门）
           const ok = commitEdgeVia({ host: hostRef.current, edge: e, via: base.via })
-          // [F-EDGEDBL-01] 凭据只在提交门接受且 store 实际前进时给一次局部
-          // 结果（不能只看 commitEdgeVia 的非拒绝返回——门后仍有 store 闸）
-          if (ok) {
-            gestures.noteZeroMoveCommit(
-              e.id,
-              base.via,
-              store().edges.find((x) => x.id === e.id)?.via ?? []
-            )
-          }
+          // [E2 回炉 r1-F3] 凭据在提交门接受时记「已接纳」目标 via（不读 store——
+          // 课题链回显异步，门后同步读数恒为起始 via=记账恒败的旧缺陷；回执
+          // 确认由 resolveDbl 消费时按权威 store 判定）
+          if (ok) gestures.noteAcceptedCommit(e.id, base.via)
         }
         setState({ phase: 'selected', edgeId: cur.edgeId })
       })

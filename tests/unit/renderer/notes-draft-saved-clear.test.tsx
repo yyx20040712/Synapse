@@ -47,8 +47,9 @@ import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 import { prepareWorkspaceSwitch } from '../../../src/renderer/app/workspace-switch'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('ws-02b-unpin') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 const NOTE_TARGET: TextTargetKey = { paperId: 'paper-draft-clear', kind: 'paper-note' }

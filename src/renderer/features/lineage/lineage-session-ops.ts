@@ -20,7 +20,10 @@
  *     语义 no-op 不入栈，标记不动）。
  * - body 抛错=回滚本单元：图态四面与 queue 还原到进入前引用后上抛——不留半项、
  *   零半成品历史（§2.5 #4）。
- * - gate（quit/recovery/conflict 冻结、同会话 saving 编辑锁）不在本件：由宿主
+ * - runReplay（[W12-E2 02c]）：恢复重放单元=只排原队列＋必要 dirty/修订，无历史
+ *   入栈面（入栈与必要面拆分——内存缺行非空残稿经普通队列、不入任何用户历史；
+ *   用户操作与正常残稿交接才走课题链，B8 栈不接纳）。
+ * - gate（quit/conflict 冻结、同会话 saving 编辑锁）不在本件：由宿主
  *   在调用前判定（本件只管单元边界）。
  *
  * ── 接口层 ──
@@ -32,7 +35,7 @@
  */
 import type { LineageEditCommandKind } from '@shared/ipc/lineage-history.schemas'
 import type { FloatingNote, LineageEdge, LineageNode } from '@shared/models/lineage'
-import type { WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import {
   buildChanges,
   historyEntryOf,
@@ -75,6 +78,12 @@ export interface SessionRecorderDeps {
 export interface SessionRecorder {
   /** 同步编辑单元边界（见头注行为层）；gate 由调用方先行判定 */
   runUnit(command: LineageEditCommandKind, body: (unit: EditUnit) => void): void
+  /** [W12-E2 02c] 恢复重放单元（无入栈的必要面）：body 只经原 enqueue（写队列保
+   *  乐观/队列/原动作身份），本件只补必要 dirty/修订——不入 undo 栈、不清 redo、
+   *  不动 staleHistory（恢复重放不是用户编辑单元——内存缺行非空残稿经普通队列、
+   *  不入任何用户历史；用户操作与正常残稿交接才走课题链）；body 抛错=
+   *  回滚同 runUnit。计划行 111「拆开入栈与必要 dirty/修订」的落地面。 */
+  runReplay(body: () => void): void
 }
 
 function readOf(s: RecorderHost, spec: WatchSpec): HistoryEntity | string[] | undefined {
@@ -121,5 +130,28 @@ export function createSessionRecorder(deps: SessionRecorderDeps): SessionRecorde
       staleHistory: null // [用户裁决 R11；回炉 W-D2a] 新单元入栈清过期历史标记（见头注）
     })
   }
-  return { runUnit }
+  // [W12-E2 02c] 恢复重放单元（拆分自 runUnit 的 set 批：入栈与必要 dirty/修订
+  // 拆开——内存缺行非空残稿经普通队列、不入任何用户历史；队列前进才记脏；回滚
+  // 基线与 body 抛错还原同 runUnit）。
+  const runReplay = (body: () => void): void => {
+    const s = deps.get()
+    const baseline = {
+      nodes: s.nodes,
+      edges: s.edges,
+      floatingNotes: s.floatingNotes,
+      lineTypeNames: s.lineTypeNames,
+      queue: s.queue
+    }
+    try {
+      body()
+    } catch (e) {
+      deps.set(baseline) // 回滚本单元：图态+queue 还原（不留半项——同 runUnit）
+      throw e
+    }
+    const after = deps.get()
+    if (after.queue !== baseline.queue) {
+      deps.set({ unfinalized: true, editRevision: after.editRevision + 1 }) // 必要 dirty/修订——无历史面
+    }
+  }
+  return { runUnit, runReplay }
 }

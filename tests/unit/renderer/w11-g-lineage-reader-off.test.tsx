@@ -1,97 +1,123 @@
 // @vitest-environment jsdom
 /**
- * [W11-G 回炉 B2] R7 reader/off 对照（计划/R 片原口径——图域分档负证，一文件
- * 一档位：HISTORY_ISOLATION_BUILD=false 与真实常规构建同形）。三例结构沿
- * topic-business-surface-regular（:80-100 真常规态无桥 / :122-127 档位驱动非桥
- * 存在性驱动 / 档位负向）＋w11-u-lineage-toolbar 常规档负锚：
- *
- * - reader 档（无桥）：业务桥缺席（apiHistoryIsolation undefined）、常规包零驱
- *   动（__synapseW3TopicHistory 缺席——装配单件静默零安装）、图原 recorder 语
- *   义可用（drawEdge B8 入栈＋旧域 undo/redo 可逆）、topic 层零接触（start/
- *   submit/snapshot 计数零增量）。
- * - reader 档（桥在场）：档位驱动非桥存在性驱动——隔离构建标志 false 时即便桥
- *   在场，图手势仍走 B8 recorder、topic 层零接触（非平凡零证：桥可计而计为零）。
- * - 显式 off 档：与 reader 档同口径（backend off 不改变图域 B8 语义；零 topic）。
- *
- * 装配沿 w8-key-routing-fixture（isolationOn(false)＝常规构建同形；先 import
- * 夹具、后 import 被测模块）。drawEdge B8 flush 的落库面=夹具 upsertEdge 真写
- * 桩（本轮回炉追加——B8 undo/redo 逆写面需真实行在场，见夹具头注）。
+ * [W12-E2 02c] R7 唯一路由对照（计划 §5.4 行 314）：图手势唯一课题链——桥状态只
+ * 决定能执行还是失败（唯一业务路由不依赖桥状态）。三格：
+ * - 缺桥（桥缺席）：drawEdge 接纳入链但传输拒——错误面如实、零行变零提交、无假成功；
+ * - 完整桥：真实 drawEdge 手势→恰一条 edge-draw 提交；真实键（app 全局 Ctrl+Z/
+ *   Ctrl+Y）撤/重——同 ID/标签 store 与 DB 对翻、版本/两侧正确；
+ * - 坏桥（submit 成员缺失）：同手势按所用方法确认传输——拒、零行变、无假成功。
+ * 全格负锚：W3 非自有（__synapseW3TopicHistory 缺席）、旧 recorder 零入栈
+ * （undoStack=0）、旧写队列零入项、旧 historyUnit/upsertEdge IPC=0。
+ * 装配沿 w8-key-routing-fixture（setup/show 不预种边——n-b 由 seedSecondNode
+ * 惰性种入，避免查重撞车；先 import 夹具、后 import 被测模块）。
  */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  dropBridge, FOLDER_A, isolationOn, seedSecondNode, setupW8Keys, show,
-  startCount, startDelta, snapshotCount, snapshotDelta, submitCount, submitDelta, teardownW8Keys
+  dbEdge, dropBridge, FOLDER_A, mountHooks, pressKey, seedSecondNode, settle, setupW8Keys, show,
+  snap, startCount, stubApi, submitCount, teardownW8Keys, unitSubmits, reverseSubmits
 } from './w8-key-routing-fixture'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 
 beforeEach(async () => {
   await setupW8Keys()
-  seedSecondNode() // 画边 FK 端点面（n-b 行；show() 投影仍恒单卡 n-a 零扰动）
+  vi.mocked(stubApi().lineage.historyUnit).mockClear() // 桩为模块级——清跨格残留计数
+  vi.mocked(stubApi().lineage.upsertEdge).mockClear()
+  seedSecondNode() // 画边 FK 端点面（n-b 行；show() 投影仍恒单卡零扰动）
   show(FOLDER_A)
 })
 
 afterEach(teardownW8Keys)
 
 const DRAW = { dashed: false, color: '#c07a2a', label: 'R7 边', fromAnchor: { side: 'left', slot: 0 }, toAnchor: { side: 'right', slot: 1 } } as const
+const state = () => useLineageStore.getState()
+const undoDepth = (): number => state().undoStack.length
+const legacyHistoryUnitCalls = (): number =>
+  (stubApi().lineage.historyUnit as ReturnType<typeof vi.fn>).mock.calls.length
+const legacyUpsertEdgeCalls = (): number =>
+  (stubApi().lineage.upsertEdge as ReturnType<typeof vi.fn>).mock.calls.length
 
-/** 图原 recorder 手势（B8 同一 drawEdge 入口）＋旧域栈可逆断言。 */
-async function drawViaB8AndAssertLocalSemantics(): Promise<void> {
-  const r = useLineageStore.getState().drawEdge('n-a', 'n-b', DRAW)
-  expect(r).toMatchObject({ ok: true })
-  expect(useLineageStore.getState().undoStack).toHaveLength(1) // B8 recorder 本地项（图原语义——旧域栈入项）
-  expect(useLineageStore.getState().queue.some((a) => a.kind === 'upsert-edge')).toBe(true) // 旧写队列排入
-  // 旧域 undo/redo 可逆（B8 原语义：本地栈弹出/回填＋投影随逆；undo/redo=异步命令返回 boolean——
-  // 预 drain 落库后经 main history-unit 真实行逆写）
-  // 先 flush 再 undo（自然用户序：保存后撤销）——未 flush 窗内新建实体的首撤会经
-  // 预 drain→echo→再锚后的 req.changes 与落库行 createdAt 差窗撞 history-unit 指
-  // 纹 CONFLICT（一次失败、二撤成功——疑似产品时序缺口，G 片零产品码如实上报，
-  // 见 report §未决项）；本例按保存后撤销口径断言旧域栈可逆。
-  await useLineageStore.getState().save()
-  expect(useLineageStore.getState().saveStatus).toBe('clean')
-  expect(await useLineageStore.getState().undo()).toBe(true)
-  expect(useLineageStore.getState().undoStack).toHaveLength(0)
-  expect(useLineageStore.getState().redoStack).toHaveLength(1)
-  expect(useLineageStore.getState().edges.some((e) => e.label === DRAW.label)).toBe(false) // undo 撤乐观投影
-  expect(await useLineageStore.getState().redo()).toBe(true)
-  expect(useLineageStore.getState().redoStack).toHaveLength(0)
-  expect(useLineageStore.getState().edges.some((e) => e.label === DRAW.label)).toBe(true) // redo 复投影
-}
-
-/** flush 走 upsertEdge 桩（B8 写链原样）后核 topic 三计数零增量（可计而计为零）。 */
-async function assertTopicCountersZero(): Promise<void> {
-  const before = { submit: submitCount(), snapshot: snapshotCount(), start: startCount() }
-  await useLineageStore.getState().save()
-  expect(useLineageStore.getState().saveStatus).toBe('clean')
-  expect(submitDelta(before.submit)).toBe(0)
-  expect(snapshotDelta(before.snapshot)).toBe(0)
-  expect(startDelta(before.start)).toBe(0)
-}
-
-it('reader 档（无桥＝常规构建同形）：桥缺席、零驱动、图原 recorder 可逆、topic 层零接触', async () => {
-  isolationOn(false)
-  configureReaderHistoryBackend('reader')
-  dropBridge()
-  expect(window.apiHistoryIsolation).toBeUndefined() // 业务桥不装
-  expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined() // 常规包零驱动
-  await drawViaB8AndAssertLocalSemantics()
-  await assertTopicCountersZero()
-})
-
-it('reader 档（桥在场）：档位驱动非桥存在性驱动——手势仍走 B8、topic 层零接触（可计而计为零）', async () => {
-  isolationOn(false) // 隔离构建标志 false＝常规构建同形；桥为夹具桩（在场可计）
-  configureReaderHistoryBackend('reader')
-  expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined() // 测试开关仍挡驱动（解耦锚同判）
-  await drawViaB8AndAssertLocalSemantics()
-  await assertTopicCountersZero()
-})
-
-it('显式 off 档：与 reader 档同口径（backend off 不改图域 B8 语义；零 topic 接触）', async () => {
-  isolationOn(false)
-  configureReaderHistoryBackend('off')
+it('缺桥：drawEdge 接纳入链但传输拒——错误面如实、零行变零提交、无假成功', async () => {
   dropBridge()
   expect(window.apiHistoryIsolation).toBeUndefined()
+  const r = state().drawEdge('n-a', 'n-b', DRAW)
+  expect(r).toMatchObject({ ok: true }) // 接纳=入链语义（不冒称落库成功）
+  await settle()
+  expect(state().saveStatus).toBe('error') // 传输拒=错误面如实
+  expect(state().lastWriteError).not.toBeNull()
+  expect(state().edges.some((e) => e.label === DRAW.label)).toBe(false) // 无行变（无假成功）
+  expect(dbEdge(r.ok ? r.id : '')).toBeNull() // DB 零写
+  expect(submitCount()).toBe(0) // 桥缺席零提交
+  expect(startCount()).toBe(1) // setup 装配唯一 start；手势零追加
   expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined()
-  await drawViaB8AndAssertLocalSemantics()
-  await assertTopicCountersZero()
+  expect(undoDepth()).toBe(0)
+  expect(state().queue).toHaveLength(0)
+  expect(legacyHistoryUnitCalls()).toBe(0)
+  expect(legacyUpsertEdgeCalls()).toBe(0)
+})
+
+it('完整桥：真实画边恰一 edge-draw 提交；真实键撤/重同 ID/标签 store 与 DB 对翻、版本/两侧正确', async () => {
+  const unmount = mountHooks(['app', 'lineage'])
+  try {
+    const r = state().drawEdge('n-a', 'n-b', DRAW)
+    expect(r).toMatchObject({ ok: true })
+    const edgeId = r.ok ? r.id : ''
+    await vi.waitFor(() => expect(unitSubmits()).toHaveLength(1)) // 恰一条正向提交
+    await settle()
+    expect(unitSubmits()[0]).toMatchObject({
+      command: 'edge-draw',
+      originInstance: String(state().sessionGeneration)
+    })
+    const row = dbEdge(edgeId)
+    expect(row).not.toBeNull()
+    expect(row).toMatchObject({ fromNode: 'n-a', toNode: 'n-b', label: DRAW.label })
+    const echoed = state().edges.find((e) => e.id === edgeId) // 同 ID store 对翻
+    expect(echoed).toMatchObject({ label: DRAW.label, updatedAt: row!.updatedAt })
+    expect(snap()).toMatchObject({ version: 1, past: [{ command: 'edge-draw' }] })
+
+    // 真实键撤销：同 ID/标签 DB 与 store 同步翻出；redo 顶在场（两侧正确）
+    await pressKey(document.body, { key: 'z', ctrlKey: true })
+    await settle()
+    expect(reverseSubmits().map((c) => c.direction)).toEqual(['undo'])
+    expect(dbEdge(edgeId)).toBeNull() // DB 翻出
+    expect(state().edges.some((e) => e.id === edgeId)).toBe(false) // store 同步
+    expect(snap()).toMatchObject({ version: 2, future: [{ command: 'edge-draw' }] })
+    // 真实键重做：同 ID/标签翻回
+    await pressKey(document.body, { key: 'y', ctrlKey: true })
+    await settle()
+    expect(reverseSubmits().map((c) => c.direction)).toEqual(['undo', 'redo'])
+    const restored = dbEdge(edgeId)
+    expect(restored).not.toBeNull()
+    expect(restored).toMatchObject({ id: edgeId, label: DRAW.label, fromNode: 'n-a', toNode: 'n-b' })
+    expect(state().edges.find((e) => e.id === edgeId)).toMatchObject({ id: edgeId, label: DRAW.label })
+    expect(snap()).toMatchObject({ version: 3 })
+    expect(unitSubmits()).toHaveLength(1) // 撤/重走逆向面——正向仍恰一
+
+    // 全格负锚
+    expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined()
+    expect(undoDepth()).toBe(0) // 旧 recorder 零入栈
+    expect(state().queue).toHaveLength(0) // 旧写队列零入项
+    expect(legacyHistoryUnitCalls()).toBe(0)
+  expect(legacyUpsertEdgeCalls()).toBe(0)
+  } finally {
+    unmount()
+  }
+})
+
+it('坏桥（submit 成员缺失）：按所用方法确认传输——拒、零行变、无假成功', async () => {
+  const bridge = window.apiHistoryIsolation as unknown as Record<string, unknown>
+  expect(typeof bridge.submit).toBe('function')
+  delete bridge.submit // 坏桥：所用方法缺失（运行期确认——不把未绑定当缺桥）
+  const r = state().drawEdge('n-a', 'n-b', DRAW)
+  expect(r).toMatchObject({ ok: true }) // 接纳语义同缺桥格
+  await settle()
+  expect(state().saveStatus).toBe('error')
+  expect(state().lastWriteError).not.toBeNull()
+  expect(state().edges.some((e) => e.label === DRAW.label)).toBe(false) // 无行变
+  expect(dbEdge(r.ok ? r.id : '')).toBeNull()
+  expect(submitCount()).toBe(0) // 坏桥零提交
+  expect((window as unknown as Record<string, unknown>).__synapseW3TopicHistory).toBeUndefined()
+  expect(undoDepth()).toBe(0)
+  expect(state().queue).toHaveLength(0)
+  expect(legacyHistoryUnitCalls()).toBe(0)
+  expect(legacyUpsertEdgeCalls()).toBe(0)
 })

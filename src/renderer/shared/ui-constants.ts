@@ -42,11 +42,6 @@ export const MENU_ITEM_STYLE = 'block w-full rounded px-3 py-1.5 text-left text-
  * 消费面随状态条整删退役（用户裁决——设计稿外）；现消费方=ThemeChoices。
  */
 /**
- * [B4 L2 §8.4 末行] 多图未落库诚实 chip 文案（recovery 呈现件与决策文案件共用——
- * 单槽一次只保护一张图的限制外显；其余会话依靠 1.5s/切换/退出 flush）
- */
-export const RECOVERY_UNPROTECTED_CHIP_TEXT = '多图有未落库修改：崩溃副本仅保护其中一张图，其余依赖自动落库'
-/**
  * [回炉 W-B3·R-D1 / 用户裁决 D-1＝甲、适用面补充裁决＝乙] 过期历史出口文案（LineageStaleHistoryDrop——
  * 保存错误行内的动作钮与确认框）：撤销/重做被 history-unit 以 CONFLICT 拒绝后，栈顶这条历史项永久
  * 不可达（后进先出，其下更旧的历史都撤不到）。丢弃只从内存的撤销/重做历史里移除栈顶这一条，须

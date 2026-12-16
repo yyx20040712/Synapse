@@ -86,7 +86,7 @@ beforeEach(() => {
     currentGeneration: generation, currentVersion: 0
   })
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot } }),
     submit: async (req: { generation: string; request: { requestId: number; unit?: TopicHistoryUnit; direction?: string; expectedUnitId?: string; expectedHistoryVersion?: number } }) => {
       bridgeVersion += 1
       const committedVersion = bridgeVersion

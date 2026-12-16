@@ -18,6 +18,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
+// [W12-E2 02c-tail batch6] P1 落位=课题链 slot-reroute（计划行 321，store.reorderMonthSlots
+// 冻结→lane.reroute；无桥=冻结 null 零写）——P1 迁 drag 真桥世界（lineage-drag-topic-world
+// ——drag-landing-settle 同款装配）。**import 顺序契约**：api-client-mock 必须先于 drag
+// world（后者 import product 模块——mock 未注册时真 client 先入模块缓存，session-lane
+// 的 api.lineage 绑定真模块=undefined，实测踩坑：'reading lineage' 错误面）。
+// P2 两格保留 B8 history 桩世界（quit 握手对 B8 在途的等待面零改）。
+import { dbNode, forwardSubmits, seedDragNode, setupDragTopicWorld, teardownDragTopicWorld } from './lineage-drag-topic-world'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import { stubRowFollowFlow } from '../../utils/live-frame'
 
@@ -33,15 +40,13 @@ const stubApi = makeApiStub({
     removeFloatingNote: vi.fn(),
     historyUnit: vi.fn()
   },
-  notes: { get: vi.fn(), save: vi.fn() },
-  recovery: { save: vi.fn(), release: vi.fn() }
+  notes: { get: vi.fn(), save: vi.fn() }
 })
 
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { resetRecoveryScheduler } from '../../../src/renderer/features/lineage/recoveryScheduler'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
 import { prepareWorkspaceSwitch } from '../../../src/renderer/app/workspace-switch'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
@@ -123,10 +128,7 @@ beforeEach(() => {
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: graphOf([node('B1', 'f-b')]) })
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
   stubApi.lineage.historyUnit.mockImplementation(echoHistoryUnit)
-  stubApi.recovery.save.mockResolvedValue({ ok: true, data: { status: 'saved', token: 'tok', epoch: 0 } })
-  stubApi.recovery.release.mockResolvedValue({ ok: true, data: { status: 'released', epoch: 1 } })
   setQuitClosing(false)
-  resetRecoveryScheduler()
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useLineageStore.setState({
@@ -143,7 +145,6 @@ afterEach(() => {
   root = null
   hostEl?.remove()
   hostEl = null
-  resetRecoveryScheduler()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -203,16 +204,34 @@ describe('[回炉 W-B2·R-B3] history 在途=IO 未落定（P2）', () => {
 
 describe('[回炉 W-B2·R-B2] quit closing 时的拖拽落位（P1）', () => {
   it('P1：态一有界 settle 的落位必须写入原会话并落库，不得被 quit 冻结门吞掉后按 clean 回执', async () => {
-    dragIntoStateOne()
-    setQuitClosing(true)
-    const quit = runQuitFlush()
-    await settle()
-    fireEnd(cardOf('A')) // flight 完成（jsdom 无真过渡——事件驱动）
-    const stillDirty = await quit
-    expect(entry().data.undoStack).toHaveLength(1) // 落位=一复合单元（applyObstacleReroute）
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled() // 落位数据写已落库（不是被闸吞掉）
-    expect(entry().data.queue).toEqual([])
-    expect(entry().data.saveStatus).toBe('clean')
-    expect(stillDirty).toBe(false) // clean 回执以「落位确已落库」为前提
+    // [batch6] 桥世界格（drag-topic-world——落位=slot-reroute 免用户闸）
+    await setupDragTopicWorld({ folder: MAIN })
+    try {
+      seedDragNode('A', null, null, null)
+      seedDragNode('B', null, null, null)
+      seedDragNode('C', null, null, null)
+      useLineageStore.setState({
+        nodes: [node('A'), node('B'), node('C')], edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {},
+        status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
+        needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN,
+        sessionGeneration: lineageRegistry.ensure(MAIN).data.sessionGeneration
+      })
+      dragIntoStateOne()
+      setQuitClosing(true)
+      const quit = runQuitFlush()
+      await settle()
+      fireEnd(cardOf('A')) // flight 完成（jsdom 无真过渡——事件驱动）
+      const stillDirty = await quit
+      expect(forwardSubmits()).toHaveLength(1) // 落位=恰一 slot-reroute（握手等链落定后已提交）
+      expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+      expect(dbNode('A')!.slot).toBe(1) // SQLite slot 落库（B、A、C→0/1/2——quit 冻结门未吞）
+      expect(dbNode('B')!.slot).toBe(0)
+      expect(dbNode('C')!.slot).toBe(2)
+      expect(entry().data.queue).toEqual([])
+      expect(entry().data.saveStatus).toBe('clean')
+      expect(stillDirty).toBe(false) // clean 回执以「落位确已落库」为前提
+    } finally {
+      teardownDragTopicWorld()
+    }
   })
 })

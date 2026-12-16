@@ -10,6 +10,19 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// [W12-E2 02c-tail] 世界迁移：重置走线=用户语境→课题链——迁 w9-edge-scope-fixture 桥世界
+// （同 edge-edit-ui 配方：几何入库+show 投影；观察点 undoStack→snap().past＋dbEdge 实读）
+import {
+  dbEdge,
+  seedEdgeExact,
+  removeRepoNode,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { makeApiStub } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
@@ -23,28 +36,6 @@ import { useLineageViewStore } from '../../../src/renderer/features/lineage/line
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-
-function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
-  return {
-    id,
-    paperId: `paper-${id}`,
-    title: `节点${id}`,
-    year: 2022,
-    x: null,
-    y: null,
-    month: 9,
-    slot: null,
-    folderId: '__main__',
-    createdAt: 't',
-    updatedAt: 't',
-    ...patch
-  }
-}
-
-/** manual-override 边（via 在场——正交链） */
-function edge(id: string, from: string, to: string, via: Array<{ x: number; y: number }>): LineageEdge {
-  return { id, fromNode: from, toNode: to, label: `线${id}`, dashed: false, color: '#1e3a8a', via, createdAt: 't', updatedAt: 't' }
-}
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -93,8 +84,9 @@ const rc = (el: Element, x = 10, y = 10): void => {
   })
 }
 
-beforeEach(() => {
-  useLineageStore.setState({ saveStatus: 'clean', queue: [], undoStack: [], redoStack: [] })
+beforeEach(async () => {
+  vi.clearAllMocks()
+  await setupEdgeScope()
 })
 afterEach(() => {
   act(() => {
@@ -105,15 +97,21 @@ afterEach(() => {
   host = null
   vi.restoreAllMocks()
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
-  useLineageStore.setState({ edges: [], nodes: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
+  teardownEdgeScope()
 })
 
 /** 布局：A(12,30) B(412,30) 同月框；边 e1（A→B）——store 态同步直置 */
 function layout(edgeVia?: Array<{ x: number; y: number }>): void {
-  const nodes = [node('A'), node('B')]
-  const edges = [edgeVia === undefined ? { ...edge('e1', 'A', 'B', []), via: undefined } : edge('e1', 'A', 'B', edgeVia)]
-  useLineageStore.setState({ nodes, edges: edges as LineageEdge[], saveStatus: 'clean', queue: [], undoStack: [], redoStack: [] })
-  mount(nodes, edges as LineageEdge[])
+  removeRepoNode('n-a') // 清夹具预置节点——锚位防漂移（同 edge-edit-ui）
+  removeRepoNode('n-b')
+  seedFramePaper('paper-A')
+  seedFramePaper('paper-B')
+  seedFrameNode('A', 'paper-A', '节点A', 0)
+  seedFrameNode('B', 'paper-B', '节点B', 0)
+  if (edgeVia === undefined) seedEdgeExact('e1', 'A', 'B', '线e1', undefined)
+  else seedEdgeExact('e1', 'A', 'B', '线e1', edgeVia)
+  show()
+  mount(useLineageStore.getState().nodes, useLineageStore.getState().edges)
   const frame = host!.querySelector('.month-frame') as HTMLElement
   stubRect(frame, 0, 0, 800, 200)
   // [F-LANEGRID-01 B2b] content rect 桩（contentH=车道 y 域上界——旧零盒下
@@ -155,7 +153,7 @@ describe('U5 菜单面收尾（回炉 R19/R14——视口钳制/来源标记/自
     expect(host!.querySelector('[data-testid="edge-handles"]')).not.toBeNull() // 选中保持
   })
 
-  it('R19 自动线重置走线=no-op 不入栈（via 已空——零写零单元）', () => {
+  it('R19 自动线重置走线=no-op 不入栈（via 已空——零写零单元）', async () => {
     layout(undefined)
     const before = useLineageStore.getState().undoStack.length
     rc(hitOf('e1'), 30, 30)
@@ -174,8 +172,11 @@ describe('U5 菜单面收尾（回炉 R19/R14——视口钳制/来源标记/自
     rc(hitOf('e1'), 30, 30)
     const items2 = [...menuEl().querySelectorAll('[role="menuitem"]')]
     const reset2 = items2.find((b) => b.textContent === '重置走线')!
+    const beforeUnits = snap().past.length
     act(() => { reset2.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    expect(useLineageStore.getState().undoStack.length).toBe(1)
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    expect(snap().past.length).toBe(beforeUnits + 1) // manual 重置=一课题链单元
+    expect(dbEdge('e1')?.via).toBeUndefined() // 重置落库（回自动路由）
   })
 
   it('R19 magnet 类仅被拖柄：吸附态非拖柄顶点不挂 .magnet', () => {

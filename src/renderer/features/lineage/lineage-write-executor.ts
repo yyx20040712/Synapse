@@ -11,8 +11,8 @@
  *   [F-NOTEFOCUS-01] 返回值=普通写结果回报：upsert-floating-note 分支回报真实落库行
  *   saved.id（回显 id——可能与入参 id 不同，队列据此发布 success 事实）；其他 kind 无
  *   笔记结果恒 null（queue 只对笔记动作发布创建事实）。
- * - 节点缺席（[F-VISFB-65 回炉轮2 Z4]）：重放面节点不在图中=ApiClientError CONFLICT
- *   ——由 queue 的 drain 按拒绝型丢弃（封死重放死循环，见 nodeOf 头注）。
+ * - 节点缺席（[F-VISFB-65 回炉轮2 Z4]）：执行期节点不在图中=ApiClientError CONFLICT
+ *   ——由 queue 的 drain 按拒绝型丢弃（不留系统型失败的重试死循环，见 nodeOf 头注）。
  * - 失败路径不在本件：ApiClientError 原样上抛，由 queue 的 drain 区分系统型（停队头、
  *   error 态）与拒绝型（丢弃继续）。
  * - lazy 载荷（[T3-P8 R3]）：patch-node 执行时点 fullRowInput（最新行）合成——暂存窗内
@@ -29,7 +29,7 @@ import { api, unwrap, ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/toast-store'
 import { lineageOrder } from '@shared/models/lineage'
 import type { LineageNode } from '@shared/models/lineage'
-import type { WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import {
   lazyInput,
   lineTypeTypesRequest,
@@ -55,11 +55,11 @@ export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(acti
   const { set, get } = deps
   const remappedTo = (): string | null => deps.remappedTo()
 
-  /** [F-VISFB-65 回炉轮2 Z4] 重放面节点缺席=CONFLICT 丢弃语义（旧 plain Error
-   *  抛=系统型失败永续重试——封死重放死循环）
-   *  [回炉 W-D2a·T-B04] 恢复载荷 [patch A, remove A] 重放：patch 遇 A 缺席——§8 表「节点亡=CONFLICT 丢弃」
-   *  同族收口：队首移除+toast+needsReload。用户动作面守卫（lineage-edit-commands mustNode——
-   *  原 lineage.store mustNode）保持 throw 语义不变（写前防御——非重放面） */
+  /** [F-VISFB-65 回炉轮2 Z4] 执行期节点缺席=CONFLICT 丢弃语义（旧 plain Error 抛=系统型失败永续重试）：
+   *  queue 的 drain 按拒绝型丢弃——队首移除+toast+needsReload（[回炉 W-D2a·T-B04] §8 表「节点亡=CONFLICT
+   *  丢弃」同族收口；原约束来源=恢复载荷 [patch A, remove A] 重放，[Task 4 L] 恢复副本随磁盘恢复读写停止而
+   *  退役，缺席拒绝保留）。用户动作面守卫（lineage-edit-commands mustNode——原 lineage.store mustNode）
+   *  保持 throw 语义不变（写前防御——非执行期缺席面） */
   const nodeOf = (id: string): LineageNode => {
     const n = get().nodes.find((x) => x.id === id)
     if (n === undefined) throw new ApiClientError('CONFLICT', `节点不在图中：${id}`)

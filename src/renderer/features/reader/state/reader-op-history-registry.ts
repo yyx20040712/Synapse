@@ -7,10 +7,7 @@ import type { HistoryStack } from '../../../shared/history/history-stack-contrac
 import type { HistoryRegistry } from '../../../shared/history/history-registry'
 import type { Annotation } from '@shared/models/annotation'
 import type { HistoryUnit } from '../../../shared/history/history-types'
-import {
-  currentReaderHistoryBackend,
-  currentReaderHistoryWorkspaceId
-} from '../../../shared/history/reader-history-backend'
+import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import { notifyReaderCommandState } from './reader-command-state'
 import type { ReaderOperationEntry } from './annotation-undo'
 
@@ -44,7 +41,8 @@ function opScope(paperId: string): OpStack['scope'] {
 
 function ensureScope(paperId: string): OpStack {
   const workspaceId = currentReaderHistoryWorkspaceId()
-  if (workspaceId === '' || currentReaderHistoryBackend() === 'off') {
+  // W12-E2 02b：仅 workspace 空拒（off 档判读删除——唯一路由）
+  if (workspaceId === '') {
     throw new Error('reader 历史 scope 需要 workspace 与 reader 档')
   }
   const existing = sessions.get(paperId)
@@ -77,7 +75,7 @@ function unitOf(paperId: string, entry: ReaderOperationEntry): HistoryUnit<Reade
 }
 
 export function openReaderOpHistory(paperId: string): void {
-  if (currentReaderHistoryBackend() === 'off' || currentReaderHistoryWorkspaceId() === '') return
+  if (currentReaderHistoryWorkspaceId() === '') return
   ensureScope(paperId)
 }
 

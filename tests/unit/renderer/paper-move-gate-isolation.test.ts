@@ -68,7 +68,7 @@ function snapshotOf(version: number, pastUnitIds: string[] = []) {
 
 function installBridge(pastUnitIds: string[] = []): void {
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion, pastUnitIds) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion, pastUnitIds) } }),
     submit: async () => {
       bridgeVersion += 1
       return { ok: true as const, data: topicHistoryResponseSchema.parse({

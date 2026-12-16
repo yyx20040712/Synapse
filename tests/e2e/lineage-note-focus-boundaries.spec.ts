@@ -1,9 +1,16 @@
 /**
  * [F-NOTEFOCUS-01] P2 提交② 创建回执越过用户边界真窗验收（计划 §4：N3/N4/N5）。
- * 独立 app；回执门闩=main 侧包装真实 handler（先委托落库再扣交付）；退出冻结走
- * 产品 quit 握手（真实 BrowserWindow.close+受控对话框取消——不跑第二次确认关窗、
- * 不改产品退出握手、窗口仍在不当单独冻结证据——同号帧联证）；切图走真实图下拉。
- * 断言面=真实渲染文本+活库回读+DOM 焦点迹；测试时钟只控等待，不改产品 idle/quit。
+ * 独立 app；回执门闩=main 侧包装真实 topic-history/submit floating-note-add handler
+ * （先委托落库再扣交付——不伪造成功）；退出冻结走产品 quit 握手（真实
+ * BrowserWindow.close+受控对话框取消——不跑第二次确认关窗、不改产品退出握手、窗口
+ * 仍在不当单独冻结证据——同号帧联证）；切图走真实图下拉。断言面=真实渲染文本+活库
+ * 回读+DOM 焦点迹；测试时钟只控等待，不改产品 idle/quit。
+ *
+ * [W12-E3 02c] N3 空白是非可聚焦容器且让位窗无 blur 源，不取消创建许可；
+ * 首次正式 add 成功且同链 F 撤除后，同 id 编辑器重挂并复焦一次。N4 的真实切图
+ * 仍先受 W6 门拦，S 后切 B 不复活旧图焦点。N5 以 hold-ms=6000 走 quit 超时、取消、
+ * abort 同号帧的既证路径，冻结上升沿取消许可，迟到回执不重挂夺焦；Windows 既有
+ * 平台 skip 不扩大，Linux 必跑。
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
@@ -11,17 +18,18 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lastAttemptRecord } from '../utils/controlled-attempt'
-import { scheduleQuitScript } from '../utils/controlled-dialog'
+import { scheduleQuitScript, stubDialogsViaEvaluate } from '../utils/controlled-dialog'
 import {
   bootstrapMigrations,
   launch,
   liveDbScript,
   seedLineageGraph,
-  seedPaperRow,
-  switchLineageGraph
+  seedPaperRow
 } from './e2e-env'
-import { clickBlank, enterLineageEdit, JOURNEY_PAPER } from './helpers/lineage-note-journey'
-import { installNoteWriteGate, readHeldNoteRequests, releaseNoteWrite } from './helpers/lineage-note-write-gate'
+import { enterLineageEdit, JOURNEY_PAPER } from './helpers/lineage-note-journey'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { installNoteWriteGate, readHeldNoteRequests, releaseNoteWrite, uninstallNoteWriteGate } from './helpers/lineage-note-write-gate'
+import { installTopicGate, topicGateTrace } from './helpers/topic-submit-gate'
 import { countEditorFocusins, installNoteDomTrace, readNoteDomTrace } from './helpers/lineage-note-dom-trace'
 
 interface SeededJourney {
@@ -31,6 +39,7 @@ interface SeededJourney {
 }
 
 const B_PAPER = { id: 'e2e-nf-b', title: '乙图锚文献', year: 2020 } as const
+const FOLDER_B = { id: 'f-b', name: '乙图' } as const
 
 /** 文献行种子参数（journey seedAll 同型：sha/fileRef 派生） */
 function paperShaOf(key: string): string {
@@ -83,7 +92,9 @@ async function aliveWindows(app: ElectronApplication): Promise<number> {
 }
 
 test.describe('创建回执越过用户边界', () => {
-  test('N3 用户回收空笔记后迟到创建回执不重开', async () => {
+  // 真窗层锁实际空白命中、让位窗零 remove、同 id 空行与幸存卡；释放后核
+  // 可观察重挂、activeElement 与一次 focusin。受控 C3/C4 迟到取消仍由 unit 承载。
+  test('N3 让位窗点非可聚焦空白不撤许可——创建结算后同 id 重挂并自动复焦一次', async () => {
     const { app, win, userData } = await startSeeded(
       {
         folders: [],
@@ -91,36 +102,127 @@ test.describe('创建回执越过用户边界', () => {
       },
       [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
     )
+    let completed = false
     try {
       await installNoteWriteGate(app, { mode: 'hold-each' })
+      await installTopicGate(app) // J 在 N 外层；本格成功回执有完整 receive/result
       await installNoteDomTrace(win)
-      await createBlankNote(win) // 创建入暂存（链空闲——未入 saving）
+      await createBlankNote(win) // 创建入暂存——drain 即刻派发（时序事实①）
       const id = await win.locator('.tl-note').first().getAttribute('data-note-id')
       expect(id).not.toBeNull()
-      await clickBlank(win) // 真实点不可聚焦画布空白收口（产品 removeFloatingNote——空稿回收）
       await expect
         .poll(async () => (await readHeldNoteRequests(app)).length, { timeout: 10_000 })
-        .toBe(1) // idle flush 派发 upsert 且被扣（remove 同链其后）
+        .toBe(1) // 创建写已派发且被扣（先于点空白——drain 即刻事实）
       const held = (await readHeldNoteRequests(app))[0]
-      expect(held?.id).toBe(id) // 扣住的是该 id 的原创建请求
-      await releaseNoteWrite(app) // 放 upsert：回显后 remove 紧随派发（upsert→remove 两次原请求分别扣/放）
+      expect(held?.id).toBe(id)
+      // 时序事实②：让位窗在场（创建写非 keepOpen——R4 卸载）＝点空白无 blur 源
+      await expect(win.locator('[data-testid="lineage-save-btn"] .spinner')).toBeVisible({ timeout: 10_000 })
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0)
+      const content = win.locator('.tl-content')
+      const blank = await content.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        // 缩放或窄屏滚动会改变固定偏移的命中对象，只点当前视口内真正空白的位置。
+        for (let y = Math.ceil(Math.max(r.top, 0)) + 12; y < Math.min(r.bottom, innerHeight); y += 20) {
+          for (let x = Math.ceil(Math.max(r.left, 0)) + 12; x < Math.min(r.right, innerWidth); x += 20) {
+            if (document.elementFromPoint(x, y) === el) return { x, y, tabIndex: (el as HTMLElement).tabIndex }
+          }
+        }
+        return null
+      })
+      if (blank === null) throw new Error('可见范围内没有命中 .tl-content 的空白点')
+      expect(blank.tabIndex).toBe(-1)
+      await win.mouse.click(blank.x, blank.y)
+      const activeAfterBlank = await win.evaluate(() => document.activeElement?.tagName)
+      expect(activeAfterBlank, '空白未把焦点交给外控件').toMatch(/^(BODY|HTML)$/)
+      expect(
+        (await topicGateTrace(app)).filter((e) => e.op === 'floating-note-remove' && e.where === 'receive'),
+        '让位窗内点空白零回收写（无 blur 源）'
+      ).toHaveLength(0)
+      const mountsBefore = (await readNoteDomTrace(win)).mounts
+      await releaseNoteWrite(app)
       await expect
         .poll(async () => ((await readRow(userData, id as string)) as { id: string } | undefined)?.id ?? 'gone', { timeout: 10_000 })
-        .toBe('gone') // 最终 DB 无行（remove 已落库——upsert 曾委托落库、remove 真删）
-      await win.waitForTimeout(300)
+        .toBe(id)
+      const textarea = win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)
+      await expect(textarea).toHaveCount(1)
+      await expect(textarea).toBeFocused()
       const midTrace = await readNoteDomTrace(win)
-      expect(id !== null && countEditorFocusins(midTrace, id)).toBe(1) // 补回行窗内也无该 id 编辑器 focusin（仅创建聚焦）
-      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0)
+      expect(midTrace.mounts.length).toBe(mountsBefore.length + 1)
+      expect(id !== null && countEditorFocusins(midTrace, id)).toBe(1) // 空白不取消，成功同链复焦恰一次
+      expect((await topicGateTrace(app)).filter((e) => e.op === 'floating-note-remove'), '交付后仍零回收').toEqual([])
       await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible() // 幸存卡实字可见
+      completed = true
     } finally {
+      // 如断言在放门前失败，关窗握手仍会等该笔提交。不能让 teardown 超时遮住原断言。
+      if (!completed) {
+        await releaseNoteWrite(app).catch(() => undefined)
+        const dir = lastAttemptRecord()?.attemptDir
+        if (dir !== undefined) scheduleQuitScript(dir, [0, 0])
+      }
       await app.close().catch(() => undefined)
     }
   })
 
-  test('N4 A 创建回执挂起时切 B，返回 A 也不还旧焦点', async () => {
+  test('应用级退出取消后仍可重试未决正文，数据库只在最终退出后关闭', async () => {
+    const { app, win, userData } = await startSeeded(
+      { folders: [], nodes: [{ paperId: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, year: JOURNEY_PAPER.year }] },
+      [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
+    )
+    const arrange = async (choice: 0 | 1): Promise<void> => {
+      if (process.platform === 'win32') {
+        await stubDialogsViaEvaluate(app, { messageResponse: choice })
+        return
+      }
+      const attempt = lastAttemptRecord()
+      if (!attempt) throw new Error('未找到受控退出请求的运行目录')
+      scheduleQuitScript(attempt.attemptDir, [choice])
+    }
+    let finished = false
+    try {
+      await createBlankNote(win)
+      const row = win.locator('.tl-note').first()
+      const editor = row.locator('textarea')
+      await expect(editor).toBeFocused()
+      const id = await row.getAttribute('data-note-id')
+      if (!id) throw new Error('未找到新建笔记身份')
+      await installNoteWriteGate(app, { op: 'floating-note-edit', mode: 'fail-first', message: '退出前编辑未送达' })
+      await editor.fill('保留退出前正文')
+      await editor.blur()
+      await expect(win.getByTestId('lineage-save-error')).toContainText('退出前编辑未送达')
+      await uninstallNoteWriteGate(app)
+      await arrange(1)
+      const frames = win.evaluate(() => new Promise<[string, string]>((resolve) => {
+        let sent = ''
+        const offRequest = window.apiEvents.onQuitFlush((e) => { sent = e.requestId; offRequest() })
+        const offAbort = window.apiEvents.onQuitFlushAbort((e) => { offAbort(); resolve([sent, e.requestId]) })
+      }))
+      // app.quit 先发 before-quit；只触发 BrowserWindow.close 无法覆盖这个顺序。
+      await app.evaluate(({ app: electron }) => electron.quit())
+      const [sent, aborted] = await frames
+      expect(sent).toBeTruthy()
+      expect(aborted).toBe(sent)
+      await expect(row.locator('.tl-note-text')).toHaveText('保留退出前正文')
+      await win.getByTestId('lineage-save-retry').click()
+      await expect.poll(() => readRow(userData, id)).toEqual({ id, content: '保留退出前正文' })
+      await expect(win.getByTestId('lineage-save-error')).toHaveCount(0)
+      await row.click()
+      await editor.fill('取消退出后继续写')
+      await editor.blur()
+      await expect(row.locator('.tl-note-text')).toHaveText('取消退出后继续写')
+      await expect.poll(() => readRow(userData, id)).toEqual({ id, content: '取消退出后继续写' })
+      finished = true
+    } finally {
+      if (!finished) await arrange(0)
+      await app.close()
+    }
+  })
+
+  let n4BodyOk = false
+  test('N4 在途创建回执挂起时真实切图被 W6 门拦；释放结算→S→B 放行（B 侧不还焦、物化边界拦回切）', async () => {
+    n4BodyOk = false
     const { app, win } = await startSeeded(
       {
-        folders: [{ id: 'f-b', name: '乙图' }],
+        folders: [{ id: FOLDER_B.id, name: FOLDER_B.name }],
         nodes: [
           { paperId: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, year: JOURNEY_PAPER.year },
           { paperId: B_PAPER.id, title: B_PAPER.title, year: B_PAPER.year, folderId: 'f-b' }
@@ -134,39 +236,78 @@ test.describe('创建回执越过用户边界', () => {
     try {
       await installNoteWriteGate(app, { mode: 'hold-each' })
       await installNoteDomTrace(win)
-      await createBlankNote(win) // A 内创建
+      await createBlankNote(win) // A（主图）内创建
       const id = await win.locator('.tl-note').first().getAttribute('data-note-id')
       expect(id).not.toBeNull()
       await expect
         .poll(async () => (await readHeldNoteRequests(app)).length, { timeout: 10_000 })
         .toBe(1) // A 的创建回执挂起
-      await switchLineageGraph(win, 'f-b', '乙图') // 真实图下拉切 B
-      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: B_PAPER.title })).toBeVisible()
+      // 在途真实用户切图：G 应先拦（W6b 文案 toast＋菜单收起＋零 setFolder——图名不变）
+      const picker = win.getByTestId('lineage-nav-graph')
+      await picker.click()
+      const menu = win.getByTestId('lineage-nav-graph-menu')
+      await expect(menu).toBeVisible({ timeout: 5_000 })
+      await menu.locator(`[data-folder-id="${FOLDER_B.id}"]`, { hasText: FOLDER_B.name }).click()
+      await expect(win.getByText('请先定稿课题，再切换')).toBeVisible() // W6b 真实拒绝文案
+      await expect(picker).toContainText('主图', { timeout: 5_000 }) // 零 setFolder——留在原图
+      await expect(win.locator('[data-testid="lineage-nav-graph-menu"]')).toHaveCount(0) // 菜单收起
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible() // 原图仍在
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: B_PAPER.title })).toHaveCount(0)
+      expect((await readHeldNoteRequests(app)).length).toBe(1) // 零自动续办：仍只此一笔被扣
+      // 释放结算：真实交付后编辑器回挂；随后 S→B 不得新增旧图焦点。
+      await releaseNoteWrite(app)
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] .tl-note-text`)).toHaveCount(0)
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(1)
+      const focusinsBeforeSwitch = countEditorFocusins(await readNoteDomTrace(win), id ?? '')
+      // 显式定稿 S（凭证签发——切换前置义务）：课题已定稿结果行
+      await finalizeTopicS(win)
+      // 凭证后异值切 B 放行：B 实字在、A 内容缺席
+      await picker.click()
+      const menu2 = win.getByTestId('lineage-nav-graph-menu')
+      await expect(menu2).toBeVisible({ timeout: 5_000 })
+      await menu2.locator(`[data-folder-id="${FOLDER_B.id}"]`, { hasText: FOLDER_B.name }).click()
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: B_PAPER.title })).toBeVisible({ timeout: 10_000 })
       await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toHaveCount(0)
-      const bTrace = await readNoteDomTrace(win)
-      expect(id !== null && countEditorFocusins(bTrace, id)).toBeLessThanOrEqual(1) // B 侧未触该 id 编辑器
-      await switchLineageGraph(win, '__main__', '主图') // 切回 A
-      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] .tl-note-text`)).toHaveCount(1)
-      await releaseNoteWrite(app) // 原创建回执真实交付
-      await win.waitForTimeout(300)
+      // 切往 B 段该笔记零新增 focusin（B 侧不还焦——切图后旧图笔记不复活）
       const trace = await readNoteDomTrace(win)
-      expect(id !== null && countEditorFocusins(trace, id)).toBe(1) // 切回不复活（仅创建聚焦）
+      expect(countEditorFocusins(trace, id ?? '')).toBe(focusinsBeforeSwitch)
+      // [凭证×会话物化边界（01b U04 实证面）] 访问未物化图后捕获向量失配——回 A 被
+      // W6 门拦（toast＋零 setFolder）：B→A 真实往返不可达，本格按可达编排止于 B 侧
+      await picker.click()
+      const menu3 = win.getByTestId('lineage-nav-graph-menu')
+      await expect(menu3).toBeVisible({ timeout: 5_000 })
+      await menu3.locator('[data-folder-id="__main__"]', { hasText: '主图' }).click()
+      await expect(win.getByText('请先定稿课题，再切换')).toBeVisible() // 物化边界拦
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: B_PAPER.title })).toBeVisible() // 仍在 B
       const stillFocused = await win.evaluate(() => document.activeElement?.classList.contains('tl-note-input') ?? false)
-      expect(stillFocused).toBe(false)
+      expect(stillFocused).toBe(false) // B 侧编辑器不持焦
+      n4BodyOk = true
     } finally {
+      // [teardown 硬化] 失败路径下被扣回执/未定稿会话会让 quit flush 挂起→确认框无
+      // 应答→app.close 永等（worker teardown 90s）——先放门再排确认应答再关；通过路径
+      // 不排应答（干净关窗无需对话，多排行=T3_CASE_AUDIT script-remaining-unused）
+      await releaseNoteWrite(app).catch(() => undefined)
+      if (!n4BodyOk) {
+        const td = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
+        if (td !== undefined) scheduleQuitScript(td, [0, 0])
+      }
       await app.close().catch(() => undefined)
     }
   })
 
+  let n5BodyOk = false
   test('N5 真实退出冻结并取消关窗后迟到创建回执不复焦', async () => {
+    n5BodyOk = false
     // [P2 平台挂账] Windows CI 四轮实败（47841604379/47855789335/47869725542/
     // 47880079650——gate 挂起 IPC handler×quit 握手组合在 win32 挂起：测试 90s
-    // 死等×2+worker teardown 90s×4，4500 版 flush 正常完成路径仍挂——挂点在后段
-    // win.evaluate/app.close 级；47880079650 race 竞速通过证前段无恙）＝测试基建
-    // 平台域问题（F-E2EHANG 启动挂起同族），非产品语义缺陷：本地 Linux 真窗多轮
-    // 稳定绿（含 4500 版）+单测 B3 组锁同语义（setQuitClosing 上升沿/runQuitInternal
-    // /解冻不恢复）。恢复条件=根因票修平台挂起后移除此 skip。产品语义由
-    // 本地真窗+单测双锁（票面挂账见 registry F-NOTEFOCUS-01 平台形态申报段）
+    // 死等×2+worker teardown 90s×4，flush 正常完成路径仍挂——挂点在后段
+    // win.evaluate/app.close 级）＝测试基建平台域问题（F-E2EHANG 启动挂起同族），
+    // 非产品语义缺陷：本地 Linux 真窗稳定＋单测 B3 组锁同语义（setQuitClosing 上升沿/
+    // runQuitInternal/解冻不恢复）。恢复条件=根因票修平台挂起后移除此 skip。
+    // [02a 时序偏离申报] hold-ms=6000（原 4500）：4500<flush 期限的路径在新课题链下
+    // 回执 stillDirty=false→quit 干净完成→窗口销毁（取消分支不可达——见件头）；6000
+    // 使释放晚于 close+5s 期限→timer-fired→确认框→取消→abort 同号帧——全部原义务
+    // 走既证路径。Windows skip 维持单列不扩。
     test.skip(
       process.env.CI === 'true' && process.platform === 'win32',
       'Windows CI：gate×quit 组合平台挂起（根因立票挂账——本地真窗+单测双锁同语义）'
@@ -179,7 +320,7 @@ test.describe('创建回执越过用户边界', () => {
       [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
     )
     try {
-      await installNoteWriteGate(app, { mode: 'hold-ms', ms: 4_500 })
+      await installNoteWriteGate(app, { mode: 'hold-ms', ms: 6_000 })
       await installNoteDomTrace(win)
       await createBlankNote(win)
       const id = await win.locator('.tl-note').first().getAttribute('data-note-id')
@@ -187,7 +328,7 @@ test.describe('创建回执越过用户边界', () => {
       await expect
         .poll(async () => (await readHeldNoteRequests(app)).length, { timeout: 10_000 })
         .toBe(1) // 创建回执保持挂起（hold-ms 定时自放——与等待逻辑同源）
-      // 预装 quit 帧/abort 帧监听（先于 close——帧毫秒级；quit-intercept 同型观察面）
+      // 预装 quit flush/abort 帧监听（先于 close——帧毫秒级；同号=握手联证）
       const flushIdP = win.evaluate(
         () =>
           new Promise<string>((resolve) => {
@@ -197,15 +338,20 @@ test.describe('创建回执越过用户边界', () => {
             })
           })
       )
-      // （4500 版无 abort 帧——flush 正常完成路径；原 abortIdP 同号断言仅超时路径适用，随迁移撤销）
+      const abortIdP = win.evaluate(
+        () =>
+          new Promise<string>((resolve) => {
+            const off = window.apiEvents.onQuitFlushAbort((e) => {
+              off()
+              resolve(e.requestId)
+            })
+          })
+      )
       const attemptDir = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
       if (attemptDir === undefined) throw new Error('受控 attempt 不在位——不能安排 quit 取消')
       scheduleQuitScript(attemptDir, [1]) // 只安排取消（受控对话框口径——不跑第二次确认关窗）
-      // 真实 close 发起（app.evaluate 通道——quit-intercept 同型；47869725542 Windows
-      // 三轮 90s 死等无失败信息：gate 6500>5s 强制走「flush 超时→abort→取消」路径＝
-      // Windows 未验证路径（quit-intercept 在 Windows 过的是 flush 正常完成路径——
-      // reader-text 47815806094 两态含取消腿）；改 gate 4500<flush 5000 超时——quit flush
-      // 在 4.5s 写清完成→对话框消费取消→窗口保持，全流程走 Windows 已验证路径）
+      // 真实 close 发起（app.evaluate 通道——quit-intercept 同型；释放=held+6s 晚于
+      // close+5s 期限→timer-fired→确认框取消→窗口保持，全流程为既证超时路径）
       await Promise.race([
         app.evaluate((electronMod) => {
           ;(
@@ -219,27 +365,36 @@ test.describe('创建回执越过用户边界', () => {
         flushIdP,
         new Promise<string>((_, rej) => setTimeout(() => rej(new Error('N5: quit-flush 帧 20s 未到 renderer（挂点诊断——quit 握手未广播）')), 20_000))
       ])
-      // 4500 版走 flush 正常完成路径（无 abort 帧——原 abortIdP 同号断言仅超时路径适用，随迁移撤销）
-      expect(flushId).toBeTruthy() // flush 帧到达=quit 握手真实进行（4.5s 期内广播）
-      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible({ timeout: 15_000 }) // 仍见图标题
-      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0) // 回执扣住=让位窗在场（4.5s 自放前无编辑器）
+      expect(flushId).toBeTruthy() // flush 帧到达=quit 握手真实进行
+      const abortId = await Promise.race([
+        abortIdP,
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error('N5: abort 帧 20s 未到（取消路径未走——期限判定面诊断）')), 20_000))
+      ])
+      expect(abortId).toBe(flushId) // 同号 quit/abort 帧（C→I 解冻——握手两帧联证）
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible({ timeout: 15_000 }) // 窗口存活见图标题
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(0) // 冻结+扣住=让位窗在场（6s 自放前无编辑器）
+      const focusinsAtFreeze = countEditorFocusins(await readNoteDomTrace(win), id ?? '')
       // 回执由 hold-ms 定时自放（quit-cancel 态 main evaluate 往返挂起——不引入显式放行
-      // 依赖 evaluate）；4.5s 自放→冻结期回执交付（许可已随冻结上升沿清）；等过自放窗
-      // 后断言三件套：①同 id textarea 已回挂（回执真实交付）②saving 相位复位 ③该 id
-      // 无新增 focusin（冻结沿取消+解冻不恢复——迟到交付不复焦）
-      await win.waitForTimeout(6_000)
+      // 依赖 evaluate）；6s 自放→冻结取消后的迟到交付（许可已随冻结上升沿/结算序清）；
+      // 等过自放窗后断言三件套：①同 id textarea 已回挂（回执真实交付）②saving 相位复位
+      // ③该 id 零新增 focusin（冻结沿取消+解冻不恢复——迟到交付不复焦）
+      await win.waitForTimeout(2_500)
       await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(1, { timeout: 10_000 }) // ① 回挂=交付证明
       // ② saving 相位复位=spinner 撤（idle-flush 落库后保存钮回 dirty 角点未定稿态——
       // B4 既有合约「idle-flush≠定稿」，disabled 不是本格判据）
       await expect(win.locator('[data-testid="lineage-save-btn"] .spinner')).toHaveCount(0, { timeout: 10_000 })
       const trace = await readNoteDomTrace(win)
-      expect(id !== null && countEditorFocusins(trace, id)).toBe(1) // ③ 仅创建聚焦（迟到交付零新增 focusin）
+      expect(countEditorFocusins(trace, id ?? '')).toBe(focusinsAtFreeze) // ③ 迟到交付零新增 focusin
       const focused = await win.evaluate(() => document.activeElement?.classList.contains('tl-note-input') ?? false)
       expect(focused).toBe(false)
+      n5BodyOk = true
     } finally {
-      // 二次关闭在取消态 I 同样走确认对话（quit-intercept 确认腿同型）——先安排 confirm
-      const teardownDir = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
-      if (teardownDir !== undefined) scheduleQuitScript(teardownDir, [0])
+      // 二次关闭：取消态 I 后会话已随迟到交付落定=干净关窗零对话（仍 dirty 的失败路径
+      // 才需确认应答——通过路径多排行=T3_CASE_AUDIT script-remaining-unused）
+      if (!n5BodyOk) {
+        const teardownDir = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
+        if (teardownDir !== undefined) scheduleQuitScript(teardownDir, [0])
+      }
       await app.close().catch(() => undefined)
     }
   })

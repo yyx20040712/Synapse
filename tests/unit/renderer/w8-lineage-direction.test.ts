@@ -22,8 +22,13 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import {
   FOLDER_A, noteCommitCount, setupW8Scope, teardownW8Scope, reverseSubmits,
   holdMain, releaseMain, dbNames, snap, requestIds, forwardNames, namesSeeded, NAMES_DEFAULT, runKeyboard,
-  failSubmitPreMain, setSnapshotHook, snapshotCount
+  failSubmitPreMain, loseReceiptAfterCommit, setSnapshotHook, snapshotCount
 } from './w8-lineage-scope-fixture'
+import { readSaveAggregates } from '../../../src/renderer/app/use-save-aggregates'
+import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
+import { prepareWorkspaceSwitch } from '../../../src/renderer/app/workspace-switch'
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { writeErrorAlert } from '../../../src/renderer/features/lineage/lineage-write-failure'
 
 beforeEach(setupW8Scope)
 
@@ -72,6 +77,31 @@ it('R2-3 图域反向安全拒绝：undo #2 传输失败未抵 main，Ctrl+Y 不
   expect(requestIds()).toEqual([1, 2]) // 无新号
   expect(dbNames(FOLDER_A)).toEqual(namesSeeded('一')) // 行名不动（undo 未被执行、redo 零写）
   expect(snap()).toMatchObject({ version: 1, past: [{ domain: 'lineage' }], future: [] })
+})
+
+it.each(['pre', 'post'])('%s：未确认的撤销阻止静默退出和换库，普通排空不消除提示或重发', async (when) => {
+  await forwardNames(FOLDER_A, '一')
+  if (when === 'pre') failSubmitPreMain([2])
+  else loseReceiptAfterCommit([2])
+  expect(await runKeyboard('undo')).toBe(false)
+  expect(dbNames(FOLDER_A)).toEqual(when === 'pre' ? namesSeeded('一') : NAMES_DEFAULT)
+  const state = useLineageStore.getState
+  expect(state().reverseUnknown).toBe(true)
+  await state().save()
+  expect(readSaveAggregates()).toMatchObject({ quitDirty: true, lineagePending: false })
+  await expect(runQuitFlush()).resolves.toBe(true)
+  await expect(prepareWorkspaceSwitch()).resolves.toBe(false)
+  const alert = writeErrorAlert(state())
+  expect(alert).toMatchObject({ kind: 'alert', retrySave: false, dropStale: false, text: expect.stringContaining('撤销结果尚未确认') })
+  expect(alert.kind === 'alert' && alert.text.includes('历史栈未变化')).toBe(false)
+  expect(await runKeyboard('redo')).toBe(false)
+  expect(requestIds()).toEqual([1, 2])
+  expect(await runKeyboard('undo')).toBe(true)
+  expect(requestIds()).toEqual([1, 2, 2])
+  expect(dbNames(FOLDER_A)).toEqual(NAMES_DEFAULT)
+  expect(writeErrorAlert(state()).kind).toBe('none')
+  expect(readSaveAggregates().quitDirty).toBe(false)
+  await expect(runQuitFlush()).resolves.toBe(false)
 })
 
 it('R2-4 图域反向拒绝后解卡：同向原号核账完成，反向键恢复正常读顶执行', async () => {

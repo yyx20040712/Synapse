@@ -69,7 +69,7 @@ function response(requestId: number, status: 'committed' | 'rejected', version: 
 function installApi(input: Partial<TopicHistoryIsolationApi> = {}): void {
   const api: TopicHistoryIsolationApi = {
     async start(): Promise<{ ok: true; data: TopicHistoryStartResponse }> {
-      return { ok: true, data: { workspaceId: 'default', snapshot: snapshot(1) } }
+      return { ok: true, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshot(1) } }
     },
     async submit(request): Promise<{ ok: true; data: TopicHistorySubmitResponse }> {
       submittedRequests.push(request)

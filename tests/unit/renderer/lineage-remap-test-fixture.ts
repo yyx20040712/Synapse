@@ -2,8 +2,10 @@
  * [回炉 W-B1·R-remap/R-B1b] ghost remap 测试夹具（lineage-session-remap*.test 共用）。
  * 顺序契约（tests/utils/api-client-mock）：本件先 import 桩工厂、后 import 被测模块——
  * 测试文件必须把本件写在第一条 import，契约随之成立。
- * 夹具形态沿 lineage-conflict-resolution.test.ts：主图会话植入 ready/clean，调度器以 legacy
- * 形装配并开闸（owner keyed 的生产装配由用例按需重装）。
+ * 夹具形态沿 lineage-conflict-resolution.test.ts：主图会话植入 ready/clean。
+ * [Task 4／R23] 磁盘恢复副本读写退役：夹具不装配恢复调度器，也不带 recovery 域桩
+ * （原 init 即冻结→enterWorkspaceRecovery 开闸的 ws-entry 面随功能撤出）。
+ * resetRemapFixture 保持 async 签名：各消费者统一「await resetRemapFixture()」。
  */
 import { expect, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -20,14 +22,12 @@ export const stubApi = makeApiStub({
     upsertFloatingNote: vi.fn(),
     removeFloatingNote: vi.fn(),
     historyUnit: vi.fn()
-  },
-  recovery: { peek: vi.fn(), save: vi.fn(), read: vi.fn(), release: vi.fn() }
+  }
 })
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { getConflictState, resetConflictResolution } from '../../../src/renderer/features/lineage/conflictResolution'
-import { enterWorkspaceRecovery, initRecoveryScheduler, resetRecoveryScheduler } from '../../../src/renderer/features/lineage/recoveryScheduler'
 import { lineageRegistry as registry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import {
   setNoteDraftPending,
@@ -36,7 +36,7 @@ import {
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { defaultLineTypeNames, type FloatingNote, type LineageNode } from '@shared/models/lineage'
 
-export { registry, useLineageStore, enterWorkspaceRecovery }
+export { registry, useLineageStore }
 
 export const MAIN = '__main__'
 export const DOOM = 'f-doom'
@@ -89,14 +89,11 @@ export async function enterGhostConflict(): Promise<{ flush: Promise<void> }> {
   return { flush }
 }
 
-/** 用例前复位：跨用例不复用旧会话（多会话夹具）、桩与调度器归零、主图会话植入、legacy 调度器开闸 */
+/** 用例前复位：跨用例不复用旧会话（多会话夹具）、桩与冲突询问态归零、主图会话植入 */
 export async function resetRemapFixture(): Promise<void> {
   resetLineageSessionsForTests()
   vi.clearAllMocks()
   resetConflictResolution()
-  resetRecoveryScheduler()
-  stubApi.recovery.save.mockResolvedValue({ ok: true, data: { status: 'saved', token: 't', epoch: 0 } })
-  stubApi.recovery.release.mockResolvedValue({ ok: true, data: { status: 'released', epoch: 1 } })
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id ?? 'X')), ...req } as LineageNode }))
   stubApi.lineage.upsertLineTypes.mockImplementation(async (req: { names: string[] }) => ({ ok: true, data: [...req.names] }))
   stubApi.lineage.graph.mockImplementation(async (req: { folderId: string }) =>
@@ -108,21 +105,6 @@ export async function resetRemapFixture(): Promise<void> {
     needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
   })
   useLineageViewStore.setState({ mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208 })
-  initRecoveryScheduler({
-    workspaceId: () => 'ws-1',
-    snapshot: () => {
-      const s = useLineageStore.getState()
-      return s.saveStatus === 'clean'
-        ? null
-        : { folderId: s.folderId, graph: { nodes: s.nodes, edges: s.edges, lineTypeNames: s.lineTypeNames, floatingNotes: s.floatingNotes }, queue: s.queue, draft: null }
-    },
-    loadPayload: () => undefined,
-    onRestored: () => undefined,
-    openLineageView: () => undefined,
-    discardLoadedSession: () => undefined
-  })
-  stubApi.recovery.peek.mockResolvedValue({ ok: true, data: { slots: { 'lineage-session': { status: 'empty', epoch: 0 } } } })
-  await enterWorkspaceRecovery()
 }
 
 /** 用例后清理：会话清空（未落定写先 flush）、草稿注册归零、真实定时器 */

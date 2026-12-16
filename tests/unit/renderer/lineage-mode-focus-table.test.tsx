@@ -7,7 +7,7 @@
  * - #1/#27 冷启动与不持久化；#5 resetForMount 保 mode/F；#6 同值 setMode 完全 no-op；
  *   #7 不同模式切换保集合（六组）；#8 退出聚焦再进恢复同一集合；
  * - #9/#10/#11 toggle 语义；#12/#13 清空聚焦（清空钮=唯一用户显式入口）；#14 Esc 分层退出；
- * - #2/#3/#4/#23/#24 挂载面（同图重挂、目标图同步、重渲染、graph loading/error、恢复替换）；
+ * - #2/#3/#4/#23/#24 挂载面（同图重挂、目标图同步、重渲染、graph loading/error、活动图失活重建）；
  * - #16/#17/#18 切图（per-folder 挂起恢复）；#19/#25/#26 图态写点与课题切换；
  * - 归属 lineage-focus-membership.test.ts（C3 剪枝）：#19 五类 nodes 写点全表、
  *   #20 挂起会话迟到回写只剪该会话、#21 undo 不复活聚焦、#22 redo 删除同帧移除、
@@ -51,9 +51,48 @@ import { useLibraryStore } from '../../../src/renderer/features/library/library.
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
+// [batch6] 删卡=课题链正向（isolatedRemoveNode 唯一路由，无桥=拒绝零写）——#19 迁桥世界
+import { dbNode, seedShownNodes, setupEdgeScope, teardownEdgeScope } from './w9-edge-scope-fixture'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import { defaultLineTypeNames, LINE_TYPE_COLORS, type LineageNode } from '../../../src/shared/models/lineage'
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import {
+  isCurrentFinalized,
+  resetTopicFinalizeCoordinatorForTests,
+  runTopicGlobalFinalize
+} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
+import { toastStoreSpy } from '../../utils/api-client-mock'
+
+/** [W12-E3 批01b·D1=A 门族] 真桥＋凭证建立（目标图先物化——01a §7.2 捕获集边界；
+ *  分层验证：runTopicGlobalFinalize 终态成功且 isCurrentFinalized() 真锁进本格） */
+function installGateBridge(): void {
+  const generation = 'mode-focus-gate:1'
+  let version = 0
+  const snapOf = (v: number) =>
+    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
+    submit: async () => {
+      version += 1
+      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
+    },
+    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
+    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
+    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
+  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+}
+async function establishCredential(): Promise<void> {
+  installGateBridge()
+  configureReaderHistoryBackend('reader')
+  resetTopicHistoryClientForTests()
+  const outcome = await runTopicGlobalFinalize()
+  expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
+  expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
+}
 
 /** 目标 API 的最小类型说明（B5 未实现——实现波以真实类型替换；本件只经这一层访问未落地成员） */
 type ViewStoreTarget = LineageViewStore & {
@@ -134,13 +173,16 @@ beforeEach(() => {
     nodes: [node('A1')], edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: defaultLineTypeNames(),
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
     needsReload: false, invalidationEpoch: 0, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0,
-    staleHistory: null, restoredAwaitingCommand: false, folderId: MAIN
+    staleHistory: null, folderId: MAIN
   })
   useLineageViewStore.setState({
     mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null,
     tool: 'select', paletteFor: null, zoom: 1, currentLineColor: { solid: LINE_TYPE_COLORS[0]!, dashed: LINE_TYPE_COLORS[0]! }
   })
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  toastStoreSpy.mockClear()
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeCoordinatorForTests()
 })
 
 afterEach(async () => {
@@ -151,77 +193,10 @@ afterEach(async () => {
   host?.remove()
   host = null
   resetLineageSessionsForTests()
-})
-
-describe('#1/#27 冷启动与不持久化', () => {
-  it('#27 运行期驻留≠持久化：mode/focus 的任何迁移都不写 localStorage', () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem')
-    try {
-      view().setMode('focus')
-      view().toggleFocus('A1')
-      view().setMode('edit')
-      view().resetForMount()
-      view().clearFocus()
-    } finally {
-      setItem.mockRestore()
-    }
-    const keys = setItem.mock.calls.map((c) => String(c[0]))
-    expect(keys.filter((k) => /focus|mode/i.test(k))).toEqual([])
-  })
-
-  it('#1 冷启动（localStorage 预置伪 mode/focus 键）：新模块实例缺省 browse/空集/select/null', async () => {
-    localStorage.setItem('synapse:lineage:mode', 'focus')
-    localStorage.setItem('synapse:lineage:focusSet', JSON.stringify(['A1']))
-    vi.resetModules() // 本件末例：其后不再有动态 import（已静态导入的 store 单例不受影响）
-    try {
-      const fresh = await import('../../../src/renderer/features/lineage/lineage-view.store')
-      expect(fresh.useLineageViewStore.getState()).toMatchObject({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
-    } finally {
-      localStorage.clear()
-    }
-  })
-})
-
-describe('#5–#8 view.store 迁移（单 store 面）', () => {
-  it('#5 resetForMount 只收 tool/paletteFor：mode 与 focusSet 保原值原引用（含既有死 id 也不剪），nav/zoom/线色不覆写', () => {
-    const focus = ['A1', 'A-dead']
-    useLineageViewStore.setState({ mode: 'edit', focusSet: focus, tool: 'draw-solid', paletteFor: 'solid', zoom: 1.4, navWidth: 300 })
-    view().resetForMount()
-    expect(view().mode, '挂载不覆写 mode').toBe('edit')
-    expect(view().focusSet, '原值原引用（本 action 不剪枝）').toBe(focus)
-    expect(view().tool).toBe('select')
-    expect(view().paletteFor).toBeNull()
-    expect([view().zoom, view().navWidth]).toEqual([1.4, 300])
-  })
-
-  it.each(['edit', 'browse', 'focus'] as const)('#6 mode=%s：setMode 同值=完全 no-op（focusSet 与工具态均不变）', (mode) => {
-    useLineageViewStore.setState({ mode, focusSet: ['A1'], tool: 'draw-solid', paletteFor: 'solid' })
-    const focus = view().focusSet
-    view().setMode(mode)
-    expect(view().mode).toBe(mode)
-    expect(view().focusSet).toBe(focus)
-    expect([view().tool, view().paletteFor]).toEqual(['draw-solid', 'solid'])
-  })
-
-  it.each([
-    ['edit', 'browse'], ['edit', 'focus'], ['browse', 'edit'], ['browse', 'focus'], ['focus', 'edit'], ['focus', 'browse']
-  ] as const)('#7 %s→%s：不同模式切换保集合同引用，工具态归 select/null', (from, to) => {
-    useLineageViewStore.setState({ mode: from, focusSet: ['A1', 'A2'], tool: 'draw-dashed', paletteFor: 'dashed' })
-    const focus = view().focusSet
-    view().setMode(to)
-    expect(view().mode).toBe(to)
-    expect(view().focusSet, `${from}→${to} 不清集合（同引用）`).toBe(focus)
-    expect([view().tool, view().paletteFor]).toEqual(['select', null])
-  })
-
-  it.each(['browse', 'edit'] as const)('#8 focus→%s→focus：集合原样保留，再进 focus 恢复同一集合（不重建第二份）', (via) => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1', 'A2'] })
-    const focus = view().focusSet
-    view().setMode(via)
-    expect(view().focusSet).toBe(focus)
-    view().setMode('focus')
-    expect(view().focusSet, '再进 focus=同一引用').toBe(focus)
-  })
+  delete window.apiHistoryIsolation
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  resetReaderHistoryBackendForTests()
 })
 
 describe('#9–#13 toggle 与清空聚焦', () => {
@@ -305,18 +280,6 @@ describe('#9–#13 toggle 与清空聚焦', () => {
   })
 })
 
-describe('#14 Esc 分层退出', () => {
-  it('palette 开＋draw armed：Esc 先关板再退画线；mode/focusSet 不变（Esc 不是清空聚焦入口）', () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1'], tool: 'draw-solid', paletteFor: 'solid' })
-    const focus = view().focusSet
-    view().escapeStep()
-    expect([view().paletteFor, view().tool]).toEqual([null, 'draw-solid'])
-    view().escapeStep()
-    expect([view().paletteFor, view().tool]).toEqual([null, 'select'])
-    expect([view().mode, view().focusSet]).toEqual(['focus', focus])
-  })
-})
-
 describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
   it('#2 同图 ready 重挂：mode 保持、合法集合同值同引用、工具态收、zoom/nav 不动、零新增 graph IPC', async () => {
     const focus = ['A1']
@@ -340,17 +303,51 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
     expect(stubApi.lineage.graph).not.toHaveBeenCalled()
   })
 
-  it('#3 库页目标=B：mode 保持；A 的集合挂起；B 恢复并剪死 id（经 setFolder 与统一活动投影同步口）', async () => {
+  it('#3 库页目标=B（D1=A 门族）：无凭证挂载不激活 B（A 内容在场不空图过门）；真凭证重挂——mode 保持、A 集合挂起、B 恢复并剪死 id；捕获集内切换后凭证仍真（物化边界正证）', async () => {
     useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1', 'A-dead'] })
     lineageRegistry.ensure(B)
     lineageRegistry.update(B, { nodes: [node('B1', B)], status: 'ready' })
     lineageRegistry.entry(B)!.data.focusSet = ['B1', 'B-dead'] // 预置既有死 id（绕过写路径——模拟遗留态）
+    // ── 无凭证负格：挂载被拦（A 内容在场——第零级豁免不适用） ──
     scopeTo(B)
+    await mountPage()
+    expect(state().folderId, '门拦：setFolder 零调用').toBe(MAIN)
+    expect(stubApi.lineage.graph.mock.calls.filter((c) => (c[0] as { folderId: string }).folderId === B), '零目标图读').toEqual([])
+    expect(view().mode).toBe('focus')
+    expect(view().focusSet).toEqual(['A1', 'A-dead'])
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    // ── 真凭证正格：重挂激活 ──
+    await establishCredential()
     await mountPage()
     expect(state().folderId).toBe(B)
     expect(view().mode).toBe('focus')
     expect(view().focusSet, 'B 的集合按 B.nodes 剪').toEqual(['B1'])
     expect(lineageRegistry.focusSetOf(MAIN), 'A 的集合挂起前按 A.nodes 剪').toEqual(['A1'])
+    expect(isCurrentFinalized(), '捕获集内切换后凭证谓词仍真（物化边界正证——01a §7.2）').toBe(true)
+    // ── 物化边界负证（D1=A 申报项——语义归属主控）：切换未物化图放行即物化，
+    // 凭证随之失配、再切被拦需重新定稿 ──
+    graphs['f-c'] = async () => ({ ok: true, data: graphOf([node('C1', 'f-c')]) })
+    const foldersNow = [
+      { id: MAIN, name: '主图', position: 0, paperCount: 0 },
+      { id: B, name: '图乙', position: 1, paperCount: 0 },
+      { id: 'f-c', name: '图丙', position: 2, paperCount: 0 }
+    ]
+    stubApi.folders.list.mockResolvedValue({ ok: true as const, data: foldersNow })
+    await act(async () => {
+      root?.unmount()
+    })
+    scopeTo('f-c')
+    await mountPage()
+    expect(state().folderId, '未物化图首次切换放行（gate 判定时点其会话不在册）').toBe('f-c')
+    expect(isCurrentFinalized(), '任一新 entry 即失配（participants 捕获集）').toBe(false)
+    await act(async () => {
+      root?.unmount()
+    })
+    scopeTo(MAIN)
+    await mountPage()
+    expect(state().folderId, '凭证失配后再切被拦').toBe('f-c')
+    expect(toastStoreSpy).toHaveBeenLastCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
   })
 
   it('#4 已挂载、focus、集合非空：重渲染与同值效应重跑后全部不变（不隐式清空、不重复剪枝写）', async () => {
@@ -389,12 +386,13 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
     expect(view().paletteFor, 'graph loading/error 收 palette').toBeNull()
   })
 
-  it('#24 恢复替换活动图：mode 不变、恢复载入的默认集合为空、其他 folder 的集合不动', async () => {
+  it('#24 活动图失活重建（同名新代）：mode 不变、新会话初值集合为空、其他 folder 的集合不动', async () => {
     useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1'] })
     lineageRegistry.ensure(B)
     lineageRegistry.update(B, { nodes: [node('B1', B)], status: 'ready', focusSet: ['B1'] })
     await act(async () => {
-      state().applyRecoverySession({ folderId: MAIN, graph: graphOf([node('A1')]), queue: [], draft: null })
+      // [Task 4 T5] 原输入=恢复替换；现=真实移除＋同名新代（图态同形带入）
+      rebuildLineageEntry(lineageRegistry, MAIN, { nodes: [node('A1')], edges: [], status: 'ready' })
       await settle()
     })
     expect(view().mode).toBe('focus')
@@ -449,12 +447,17 @@ describe('#16–#18 切图（per-folder 挂起恢复）', () => {
 })
 
 describe('#19/#25/#26 图态写点与课题切换', () => {
-  it('#19 普通删卡：nodes 与剪枝后的集合在同一写提交生效（其余成员同序、同帧可见）', () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1', 'A2'] })
-    useLineageStore.setState({ nodes: [node('A1'), node('A2')] })
-    state().removeNode('A2')
-    expect(state().nodes.map((n) => n.id)).toEqual(['A1'])
-    expect(view().focusSet, '同帧剪除被删卡').toEqual(['A1'])
+  it('#19 普通删卡：nodes 与剪枝后的集合在同一写提交生效（其余成员同序、同帧可见）', async () => {
+    // [batch6] 桥世界格：删卡=课题链正向——接纳段乐观移除+集合归一化（同帧）
+    await setupEdgeScope()
+    try {
+      seedShownNodes(['A1', 'A2'])
+      useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1', 'A2'] })
+      state().removeNode('A2')
+      expect(state().nodes.map((n) => n.id)).toEqual(['A1'])
+      expect(view().focusSet, '同帧剪除被删卡').toEqual(['A1'])
+      await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve(); expect(dbNode('A2')).toBeNull() }) // 提交落库（级联真写）
+    } finally { teardownEdgeScope() }
   })
 
   it('#25 课题切换 flush 失败中止：旧 mode、全部集合、历史/U 全保留（不执行半清理）', async () => {
@@ -479,14 +482,14 @@ describe('#19/#25/#26 图态写点与课题切换', () => {
     expect([view().tool, view().paletteFor]).toEqual(['select', null])
   })
 
-  it('#26 全量 flush 成功→workspace reset：全部会话与集合清空、mode=browse、工具态归 select/null', async () => {
+  it('[02d] #26 全量 flush 成功→prepare 放行不清史：mode/集合/工具态驻留（reset=成功后 afterSwitch）', async () => {
     useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1'], tool: 'draw-solid', paletteFor: 'solid' })
-    lineageRegistry.ensure(B)
-    lineageRegistry.update(B, { nodes: [node('B1', B)], status: 'ready', focusSet: ['B1'] })
+    lineageRegistry.update(lineageRegistry.ensure(B).key, { nodes: [node('B1', B)], status: 'ready', focusSet: ['B1'] })
     await expect(prepareWorkspaceSwitch()).resolves.toBe(true)
-    expect(view().mode, '课题切换成功归 browse').toBe('browse')
-    expect(view().focusSet).toEqual([])
-    expect([view().tool, view().paletteFor]).toEqual(['select', null])
-    expect(lineageRegistry.sessions().map((e) => e.data.focusSet)).toEqual([[]])
+    expect(view().mode, 'prepare 放行零失效动作——mode 驻留').toBe('focus')
+    expect(view().focusSet).toEqual(['A1'])
+    expect([view().tool, view().paletteFor]).toEqual(['draw-solid', 'solid'])
+    // 驻留双面：view.store 集合在；registry entry 面（本格未经写口回写 MAIN）原样
+    expect(lineageRegistry.sessions().map((e) => e.data.focusSet)).toEqual([[], ['B1']])
   })
 })

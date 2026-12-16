@@ -18,6 +18,11 @@
  *     重试；迟到失败按 paperId 现值丢弃）；面板本地态仅 loadFailed；保存状态
  *     四态消费 deriveSaveUiState（renderer/shared/save-status.ts——单一推导点）
  *   · 片段层：FragmentNotesList（C-01 单源序；单击 onLocate/高亮滚动=C-05 消费面）
+ * - [flw-C 2026-12-13 先读后写] 首读未就绪不接受新输入（用户已裁新合同，取代 p1
+ *   「等待期可输入」）：门=use-reader-note-input（本域 hook——读投影/准入探针经
+ *   面板窄传，hook 不 import notes；只读可聚焦可复制、组词不切断、外部值同步、
+ *   控件态推导随迁；权威读未决沿失败/重试位置给重读入口（released 不报读失败）；
+ *   读投影真值单源=notes.store，loadFailed 只承载动作型失败显示——两账不互相猜测
  * - notes 面 dirty 投影（TABS-03 既有）零改动——pending 语义自动覆盖本编辑面
  * - [B6 F-ANNOSAVE-01] 面内保存钮退役；总评定稿=工具栏保存/Ctrl+S。
  *   本行只保留 IO 态文字反馈。
@@ -35,14 +40,16 @@
  *
  * ── 架构层 ──
  * - reader feature；import notes/notes.store 经 check-quality.mjs 白名单
- *   （tab-dirty 同型先例——notes.store 留驻 notes 域）
+ *   （tab-dirty 同型先例——notes.store 留驻 notes 域）；输入门 hook=本域
+ *   panels/use-reader-note-input（flw-C——读投影经面板窄传，不新增跨域白名单）
  *
  * ── 生命周期层 ── / ── 文化层 ──
  * - 不做：Markdown 预览；片段层行内编辑（批注写面唯一=标注菜单）
  * - 组件级测试 tests/unit/renderer/reader-notes-panel*.test.tsx、
- *   reader-notes-history.test.tsx；组件 ≤250 行（两层拆 FragmentNotesList 守恒）
+ *   reader-notes-history.test.tsx、reader-note-input-gate.test.tsx；组件 ≤250 行
+ *   （flw-C：门/外部值同步/控件态推导迁 use-reader-note-input 守恒）
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
 import { RetryButton } from '../../../shared/ui/RetryButton'
@@ -51,6 +58,7 @@ import { useNotesStore } from '../../notes/notes.store'
 import { FragmentNotesList } from './FragmentNotesList'
 import { useActiveTab } from '../state/useActiveTab'
 import { useAnnotationDraft } from '../interact/use-annotation-draft'
+import { useReaderNoteInput } from './use-reader-note-input'
 import { finalizeActiveTab } from '../state/reader-save-coordinator'
 import { matchTextLayerKey } from '../view/AnnotationEditorTextarea'
 import { normalizeTextRawWriteResult } from '../state/reader-text-controller-model'
@@ -59,6 +67,8 @@ import type { TextTargetKey } from '../state/reader-text-history'
 /** 动作型失败文案：加载兜底 / [B4-A 回炉 R5] 文本 undo/redo 反向写失败（错误态仅在有待写草稿时置位） */
 const LOAD_FAILED = '笔记加载失败'
 const REVERSE_WRITE_FAILED = '笔记保存失败，撤销/重做未生效'
+/** [flw-C] released（同代释放未取到 notes）的重读入口文案——不报读失败/写失败 */
+const UNREAD_HINT = '笔记尚未读取，可重新读取'
 
 interface NotesPanelProps {
   annotations: Annotation[]
@@ -72,6 +82,10 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
   const paperId = tab?.paperId ?? null
 
   const entry = useNotesStore((s) => (paperId === null ? undefined : s.noteByPaper[paperId]))
+  // [flw-C] 读投影（镜像单源=notes.store：成功与草稿同一次可观察更新、失败也通知）
+  // ＋权威读未决投影（notes-authoritative-load 发布；reading=更新读接管中）
+  const readReady = useNotesStore((s) => (paperId === null ? false : s.noteReadOkByPaper[paperId] === true))
+  const unsettled = useNotesStore((s) => (paperId === null ? undefined : s.noteAuthorityUnsettledByPaper[paperId]))
   const load = useNotesStore((s) => s.load)
   const edit = useNotesStore((s) => s.edit)
   const flush = useNotesStore((s) => s.flush)
@@ -109,15 +123,21 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
     initialPersisted: entry?.pending !== true
   })
 
-  // store→控制器：草稿被 load/合并改写（store 值≠控制器值）即采用为外部值
-  // （零历史项跟随；pending=未落库——基线未知）
-  const storeValue = paperId === null ? undefined : entry?.contentMd
-  const storePending = entry?.pending ?? false
-  useLayoutEffect(() => {
-    if (storeValue !== undefined && storeValue !== draft.comment) {
-      draft.syncExternal(storeValue, !storePending)
-    }
-  }, [storeValue, storePending])
+  // [flw-C] 输入门（本域 hook）：渲染值=读投影镜像；事件当下按当前篇复核真值
+  const checkAdmission = (): boolean => {
+    const pid = paperIdRef.current
+    return pid !== null && useNotesStore.getState().notesRawReady(pid)
+  }
+  const gate = useReaderNoteInput({
+    paperId,
+    readReady,
+    checkAdmission,
+    draft,
+    loadFailed,
+    hasVisibleDraft: entry !== undefined && entry.contentMd !== '',
+    externalValue: paperId === null ? undefined : entry?.contentMd,
+    externalPending: entry?.pending ?? false
+  })
 
   /** 载入（失败 toast+重试态）；paperId 变化/载入重试共用 */
   const runLoad = (id: string): void => {
@@ -152,7 +172,7 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
     )
   }
 
-  const inputStyle = { borderColor: 'var(--border)', background: 'var(--panel)' }
+  const inputStyle = { borderColor: 'var(--border)', background: 'var(--panel)' } // [flw-C] 控件态推导在 hook（disabled/readOnly——组词中冻结）
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-2 text-sm" data-testid="reader-notes-panel">
@@ -174,11 +194,12 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
           className="syn-input h-full w-full resize-none rounded border p-2 font-mono text-sm"
           style={inputStyle}
           value={draft.comment}
-          disabled={loadFailed}
-          onChange={(e) => draft.applyEdit(e.target.value)}
-          onCompositionStart={draft.handleCompositionStart}
-          onCompositionEnd={draft.handleCompositionEnd}
-          onPaste={() => draft.markPaste()}
+          disabled={gate.inputDisabled}
+          readOnly={gate.inputReadOnly}
+          onChange={(e) => gate.handleInput(e.target.value)}
+          onCompositionStart={gate.handleCompositionStart}
+          onCompositionEnd={gate.handleCompositionEnd}
+          onPaste={() => gate.handlePaste()}
           onBlur={() => draft.handleBlur()}
           onKeyDown={(e) => {
             // IME 组词期按键不消费（§3 组词期 Ctrl+Z/Y 不拦截）
@@ -195,16 +216,25 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
             else void finalizeActiveTab()
           }}
         />
-        {entry === undefined && !loadFailed && (
+        {/* 静态未读提示保留（flw-C 不新增加载 UI/动效）；有可见稿时不遮正文 */}
+        {!readReady && !loadFailed && (entry === undefined || entry.contentMd === '') && (
           <span className="pointer-events-none absolute left-[9px] top-[9px] font-mono text-sm" style={{ color: 'var(--text-dim)' }}>
             笔记加载中…
           </span>
         )}
       </div>
-      {loadFailed && (
+      {/* 失败/重试沿用原位置（flw-C：权威读 failed 与普通读失败同位提示） */}
+      {!readReady && (loadFailed || unsettled === 'failed') && (
         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-dim)' }}>
           <span>{LOAD_FAILED}</span>
           {/* [F-UIRES-02 批 B R2] 文字重试钮→共享 RetryButton */}
+          <RetryButton onClick={() => runLoad(paperId)} />
+        </div>
+      )}
+      {/* [flw-C] released（未取到 notes 的同代释放）：只给重读入口，不报读失败 */}
+      {!readReady && !loadFailed && unsettled === 'released' && (
+        <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-dim)' }}>
+          <span>{UNREAD_HINT}</span>
           <RetryButton onClick={() => runLoad(paperId)} />
         </div>
       )}

@@ -26,8 +26,8 @@ const LEDGER_RUN = 'lr-fakerun'
 const W5_BASENAME = 'w5-topic-finalize-isolation.spec.ts'
 const W5_SPEC = `tests/e2e/${W5_BASENAME}`
 const ISO_TITLE = 'W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、失败可显式重试'
-const REG_TITLE_A = 'W5 常规 reader 档真实窗口：原保存链真实执行、无 W5 文案与隔离命令'
-const REG_TITLE_B = 'W5 常规 off 档真实窗口：原保存链真实执行、无 W5 文案与隔离命令'
+const REG_TITLE_A = 'W5 常规默认启动真实窗口：零工作定稿对照＋逐篇按钮 R 不清全局→图主钮 S 清两侧＋七方法＋零旧写'
+const REG_TITLE_B = 'W5 常规显式 lineage 启动真实窗口：零工作定稿对照＋Ctrl+S 逐篇不清全局→图域快捷键 S 清两侧＋七方法＋零旧写'
 
 /** 注入缝共享态（假 fs 的内存面＋捕获的 spawn 调用） */
 interface FakeState {
@@ -295,7 +295,7 @@ describe('history-e2e-runner 四条负控', () => {
       HOME: '/home/x',
       SYNAPSE_BUILD_HISTORY_ISOLATION: '1',
       SYNAPSE_W5_ISOLATION_E2E: '1',
-      SYNAPSE_UNDO_ROLLOUT: 'reader',
+      SYNAPSE_UNDO_ROLLOUT: 'lineage',
       SYNAPSE_T3_COST_PROBE: '1',
       SYNAPSE_LAUNCH_LOG_DISABLE: '1',
       CI: '1',

@@ -12,7 +12,7 @@ import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contrac
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
   count, createViaHistory, edgeLabelPayload, makeHarness,
-  probe, seedPaperRow, undoTop, type Harness
+  probe, seedPaperRow, undoTop, WS, type Harness
 } from './w7-delete-boundary-fixture'
 
 beforeEach(() => {
@@ -128,6 +128,42 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
     expect(h.coordinator.getSnapshot(h.generation).past).toHaveLength(0)
     // 存活对端主题节点未入冻结集：B 节点行仍在（删除事务只按 paper 路取数）
     expect(count(h, 'lineage_nodes', ' WHERE id=?', nB.id)).toBe(1)
+    h.db.close()
+  })
+
+  it('正式删乙篇只淘汰乙删点顶：甲单元保持原顶且可按原 id 撤销恢复', async () => {
+    const h = makeHarness()
+    seedPaperRow(h, 'p-d3-a')
+    seedPaperRow(h, 'p-d3-b')
+    const a = h.repos.lineage.upsertNode({ paperId: 'p-d3-a', title: '正式淘汰甲', year: 2024, x: 1, y: 1, folderId: '__main__' })
+    const b = h.repos.lineage.upsertNode({ paperId: 'p-d3-b', title: '正式淘汰乙', year: 2024, x: 2, y: 2, folderId: '__main__' })
+    const remove = (nodeId: string, unitId: string, requestId: number) => h.coordinator.submit(h.generation, {
+      requestId,
+      unit: {
+        unitId, domain: 'lineage', scopeId: ['__main__'], command: 'remove-node',
+        forward: {
+          kind: 'remove-node', workspaceId: WS, folderId: '__main__', nodeId,
+          frame: { year: 2024, month: null }, expectedCascadeEdges: [], expectedSurvivingViaEdges: []
+        },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+      }
+    })
+    expect((await remove(a.id, 'd3-remove-a', 1)).status).toBe('committed')
+    expect((await remove(b.id, 'd3-remove-b', 2)).status).toBe('committed')
+    expect(h.coordinator.getSnapshot(h.generation).past.map((u) => u.unitId)).toEqual(['d3-remove-a', 'd3-remove-b'])
+    expect(count(h, 'lineage_nodes', ' WHERE id IN (?,?)', a.id, b.id)).toBe(0)
+
+    await expect(h.papers.delete({ paperId: 'p-d3-b' })).resolves.toEqual({ ok: true })
+
+    expect(h.evictOutcomes.at(-1)).toMatchObject({ status: 'evicted', removedPastUnitIds: ['d3-remove-b'], removedFutureUnitIds: [] })
+    const afterDelete = h.coordinator.getSnapshot(h.generation)
+    expect(afterDelete.version).toBe(3)
+    expect(afterDelete.past.map((u) => u.unitId)).toEqual(['d3-remove-a'])
+    expect(afterDelete.future).toEqual([])
+    expect((await undoTop(h, 3, 'd3-remove-a')).status).toBe('committed')
+    expect(h.repos.lineageHistory.getNode(a.id)).toMatchObject({ id: a.id, paperId: 'p-d3-a', title: '正式淘汰甲' })
+    expect(h.coordinator.getSnapshot(h.generation).version).toBe(4)
+    expect(h.coordinator.getSnapshot(h.generation).future.map((u) => u.unitId)).toEqual(['d3-remove-a'])
     h.db.close()
   })
 

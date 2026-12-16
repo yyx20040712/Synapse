@@ -11,7 +11,9 @@ const noteCommit = vi.hoisted(() => ({ commit: 0 }))
 export const noteCommitCount = (): number => noteCommit.commit
 vi.mock('../../../src/renderer/features/lineage/lineage-note-draft', async (importOriginal) => {
   const actual = await importOriginal<typeof noteDraftModule>()
-  return { ...actual, fireLineageNoteCommit: () => { noteCommit.commit += 1 } }
+  // [W12-E2 02c-tail] 计数＋透传 actual（原纯计数桩吞掉真收口——视图路由离场的
+  // fire→closeEdit 路径在迁移格失效：快照保真/收口提交不发生）
+  return { ...actual, fireLineageNoteCommit: () => { noteCommit.commit += 1; actual.fireLineageNoteCommit() } }
 })
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -55,12 +57,12 @@ import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
-import type { FloatingNote, LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
+import type { FloatingNote, LineageAnchor, LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
 export const FOLDER = 'folder-edge'
 export const FOLDER_B = 'folder-edge-b'
-export type SubmitRecord = { requestId: number; command?: string; direction?: 'undo' | 'redo'; originInstance?: string }
+export type SubmitRecord = { requestId: number; command?: string; direction?: 'undo' | 'redo'; originInstance?: string; forward?: unknown }
 
 let root = ''
 let db!: SqliteDb
@@ -70,9 +72,19 @@ let generation = ''
 let holdSubmit = false
 let releaseSubmit: (() => void) | null = null
 let failPreMainIds: readonly number[] = []
+let failNextArmed = 0
+let rejectNextReason: string | null = null
 const submitCalls: SubmitRecord[] = []
 export const forwardSubmits = (): SubmitRecord[] => submitCalls.filter((c) => c.command !== undefined)
 export const reverseSubmits = (): SubmitRecord[] => submitCalls.filter((c) => c.direction !== undefined)
+/** [W12-E2 02c-tail] 桥桩失败注入（追加旋钮——既有消费面零改动）：随后 N 次 submit
+ *  在真实协调器前抛系统型错误（transport down）——笔记/边 UI 簇迁移格的错误面观察点
+ *  （旧世界=stubApi IPC 门闩 fail；桥世界=桥桩同型注入）。 */
+export const failNextSubmit = (times = 1): void => { failNextArmed = times }
+/** [W12-E2 02c-tail] 桥桩终局拒绝注入：随后一次 submit 返回 status='rejected'（协调器
+ *  级终局拒绝——意图终态明确、owner 保留槽照常清），与 failNextSubmit 的「结果未知
+ *  保留」路径互补。错误面=注入 reason。 */
+export const rejectNextSubmit = (reason = '注入终局拒绝'): void => { rejectNextReason = reason }
 
 export async function setupEdgeScope(): Promise<void> {
   noteCommit.commit = 0
@@ -87,22 +99,38 @@ export async function setupEdgeScope(): Promise<void> {
   repos = createRepos(db)
   repos.lineage.upsertNode({ id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: FOLDER, x: 1, y: 2 })
   repos.lineage.upsertNode({ id: 'n-b', paperId: 'pb', title: 'B 图卡', year: 2026, month: 1, slot: 1, folderId: FOLDER, x: 3, y: 4 })
-  holdSubmit = false; releaseSubmit = null; failPreMainIds = []; submitCalls.length = 0
+  holdSubmit = false; releaseSubmit = null; failPreMainIds = []; failNextArmed = 0; rejectNextReason = null; submitCalls.length = 0
   coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]),
     withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
   })
   generation = coordinator.newSession('default').sessionGeneration
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req) => {
       const r = req.request
       submitCalls.push('unit' in r
-        ? { requestId: r.requestId, command: (r as { unit: { command: string } }).unit.command, originInstance: r.originInstance }
+        ? { requestId: r.requestId, command: (r as { unit: { command: string } }).unit.command, originInstance: r.originInstance, forward: (r as { unit: { forward: unknown } }).unit.forward }
         : { requestId: r.requestId, direction: (r as { direction?: 'undo' | 'redo' }).direction, originInstance: (r as { originInstance?: string }).originInstance })
       if (failPreMainIds.includes(r.requestId)) {
         failPreMainIds = failPreMainIds.filter((id) => id !== r.requestId)
         throw new Error('transport down')
+      }
+      if (failNextArmed > 0) {
+        failNextArmed -= 1
+        throw new Error('transport down')
+      }
+      if (rejectNextReason !== null) {
+        const reason = rejectNextReason
+        rejectNextReason = null
+        const snap = coordinator.getSnapshot(req.generation)
+        return {
+          ok: true as const,
+          data: topicHistoryResponseSchema.parse({
+            generation: req.generation, requestId: r.requestId, status: 'rejected' as const, reason,
+            currentGeneration: snap.currentGeneration, currentVersion: snap.currentVersion
+          })
+        }
       }
       const send = async () => ({ ok: true as const, data: topicHistoryResponseSchema.parse(await coordinator.submit(req.generation, r)) })
       if (!holdSubmit) return await send()
@@ -139,10 +167,33 @@ export const dbNoteRows = (): FloatingNote[] => repos.floatingNotes.listAll()
 /** 节点行实读（history repo 同读口——slot 断言与结算面同源） */
 export const dbNode = (id: string): LineageNode | null => repos.lineageHistory.getNode(id)
 export const storeNodes = (): LineageNode[] => useLineageStore.getState().nodes
+/** [W12-E2 02c-tail] 预置节点清除（U5 调线族自种 A/B/C 几何——防锚位漂移） */
+export function removeRepoNode(id: string): void {
+  repos.lineageHistory.removeNode(id)
+}
+
+/** [batch6] 桥世界自种节点组一步到位（清夹具预置 n-a/n-b＋逐 id paper/node＋show
+ *  投影——删卡写点格/散件迁移格的紧凑装配；一文献一节点守卫=逐 id 独立 paper） */
+export function seedShownNodes(ids: string[]): void {
+  removeRepoNode('n-a')
+  removeRepoNode('n-b')
+  for (const id of ids) {
+    seedFramePaper(`paper-${id}`)
+    seedFrameNode(id, `paper-${id}`, `节点${id}`, 0)
+  }
+  show()
+}
+/** [W12-E2 02c-tail] 夹具 folder 行种子（picker/S4 夹具图的 FK 面——collections 直写） */
+export function seedFolderRow(id: string, name = '夹具图'): void {
+  db.prepare(
+    `INSERT INTO collections (id, name, position) VALUES (?, ?, 0)`
+  ).run(id, name)
+}
 /** 追加文献行（重排帧第三卡专用——一文献一节点守卫需独立 paper） */
 export function seedFramePaper(id: string, folderId = FOLDER): void {
+  // [02c-tail] OR IGNORE 幂等（sha256 UNIQUE——双布局用例同文件重入不炸；首行保持）
   db.prepare(
-    `INSERT INTO papers (id, file_ref, sha256, title, added_at, updated_at, folder_id)
+    `INSERT OR IGNORE INTO papers (id, file_ref, sha256, title, added_at, updated_at, folder_id)
      VALUES (?, ?, ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?)`
   ).run(id, `f/${id}.pdf`, `sha-${id}`, `文献${id}`, folderId)
 }
@@ -153,6 +204,32 @@ export function seedFrameNode(id: string, paperId: string, title: string, slot: 
 /** 带 via 边种子（upsert 后 putEdgeExact 直写 via——w9-edge M 件同型预置） */
 export function seedViaEdge(id: string, from: string, to: string, via: Array<{ x: number; y: number }>): void {
   repos.lineageHistory.putEdgeExact({ ...repos.lineage.upsertEdge({ id, fromNode: from, toNode: to, label: `边${id}` }), via })
+}
+/** [W12-E2 02c-tail] 边种子全控（label/via/dashed/color——U5 手动调线族的正交链/自动链两型与既有命名断言）。
+ *  [batch6] opts 追加 fromAnchor/toAnchor（换端分层表种子面——加法，既有消费格零改动） */
+export function seedEdgeExact(
+  id: string,
+  from: string,
+  to: string,
+  label: string,
+  via: Array<{ x: number; y: number }> | undefined,
+  opts: {
+    dashed?: boolean
+    color?: string
+    fromAnchor?: LineageAnchor
+    toAnchor?: LineageAnchor
+  } = {}
+): void {
+  const base = repos.lineage.upsertEdge({ id, fromNode: from, toNode: to, label })
+  const full = {
+    ...base,
+    ...(via !== undefined ? { via } : {}),
+    ...(opts.dashed !== undefined ? { dashed: opts.dashed } : {}),
+    ...(opts.color !== undefined ? { color: opts.color } : {}),
+    ...(opts.fromAnchor !== undefined ? { fromAnchor: opts.fromAnchor } : {}),
+    ...(opts.toAnchor !== undefined ? { toAnchor: opts.toAnchor } : {})
+  }
+  repos.lineageHistory.putEdgeExact(full as Parameters<typeof repos.lineageHistory.putEdgeExact>[0])
 }
 // ── [W9⑧] 删节点级联面（追加导出——④⑤⑥⑦消费面零改动）──
 /** 无 via 边种子（级联边预置——直写 repo，读图投影经 show() 再水化） */
@@ -209,7 +286,7 @@ export function show(): void {
     floatingNotes: repos.floatingNotes.listByFolder(FOLDER).map((n) => structuredClone(n)),
     folderId: FOLDER, status: 'ready', queue: [], undoStack: [], redoStack: [], saveStatus: 'clean',
     lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null, unfinalized: false,
-    editRevision: 0, needsReload: false, restoredAwaitingCommand: false,
+    editRevision: 0, needsReload: false,
     lineTypeNames: repos.lineage.getLineTypeNames(FOLDER)
   })
 }
@@ -222,7 +299,7 @@ export function showOther(): void {
     nodes: [], edges: [], floatingNotes: repos.floatingNotes.listByFolder(FOLDER_B).map((n) => structuredClone(n)),
     folderId: FOLDER_B, status: 'ready', queue: [], undoStack: [], redoStack: [],
     saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null,
-    unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false,
+    unfinalized: false, editRevision: 0, needsReload: false,
     lineTypeNames: repos.lineage.getLineTypeNames(FOLDER_B)
   })
 }

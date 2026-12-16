@@ -27,7 +27,6 @@ import {
   api as topicApi,
   ensureTopicHistorySession,
   observeAndRefresh,
-  topicHistoryIsolationActive,
   type TopicHistorySubmitResponseData
 } from '../../shared/history/topic-history-client'
 import {
@@ -40,12 +39,11 @@ import type { TopicHistoryRequest } from '@shared/history/topic-contract'
 import type { Note } from '@shared/models/note'
 import { recordNoteUnitAssociation } from './notes-topic-reconcile'
 
-export function noteTopicWriteActive(): boolean {
-  return topicHistoryIsolationActive()
-}
+// W12-E2 02b（裁决⑤）：noteTopicWriteActive 选档器删除——普通/预写一律经
+// writeNoteViaTopic（意图登记/结算成对；真局部逆写仍走 strict notes.save）。
 
 /**
- * 隔离档总评物理写单口：失败抛回（persistence.write 统一 onFailed），零降级。
+ * 总评物理写单口（唯一路由）：失败抛回（persistence.write 统一 onFailed），零降级。
  * 返回行=事务内实读回显（committed）或只读权威行校验的在场行（no_change 同值
  * ——真实 updatedAt 消 P，不捏造）；null=缺行且目标空文的零业务写确认（调用
  * 面保后来 P、不调用真写回调）。

@@ -26,15 +26,15 @@
  * loadSeq+读捕获 invalidationEpoch）全匹配才写原会话（§2.6 #43），不符即
  * 丢弃；**写面互锁（LG-03/[②U1] 会话扩面）**：暂存队列未清空（dirty）或
  * flushing 中 graph 落地同样丢弃（编辑会话暂存为准——跨页返回保留）。
- * 权威落地不清内存历史与 U（§2.5 #35）；needsReload 清位=权威应用分支+discardSession。
+ * 权威落地不清内存历史与 U（§2.5 #35）；needsReload 清位=权威应用分支（lineage-session-loader 和解应用）。
  *
  * ── [B4 L2] 写路径与切换（设计稿 docs/design/2026-11-22_b4-save-undo-core-design.md）──
  * - 一切会话写经 registry 单一 apply：本件 setState 被路由到 registry.patchActive
  *   （宿主/夹具植入不得绕过 registry 直写投影）；后台响应只写发起时所属的会话。
  * - setFolder（§2.5 #32/§8.1）：switchSeq++→提交 A 草稿+取消 A idle timer→
- *   hasUnsettledWrites(A) 真=请求写 A 最新 RecoveryPayload+A flush-first（不等回执、
- *   不弹弃改框）→B 有会话直接投影（needsReload 单飞和解/error 重载）、无会话才发
- *   graph IPC→activeFolder 同步变 B；同值重选=既有会话不双取（§8.3）；saving 不阻切。
+ *   hasUnsettledWrites(A) 真=A flush-first（不等回执、不弹弃改框）→B 有会话直接投影
+ *   （needsReload 单飞和解/error 重载）、无会话才发 graph IPC→activeFolder 同步变 B；
+ *   同值重选=既有会话不双取（§8.3）；saving 不阻切。
  * - 聚合：useLineageDirty=全 registry 实际待写（Q∨inflight——[B5 C2=B] saveStatus 不再是第三输入：
  *   Q0/F0 的 error 只保留可见告警与重试，不单独构成未落定；草稿由聚合 hook 并入）；
  *   useLineageUnfinalized=全 registry U OR。rail/quit 不以活动投影代替全集。
@@ -52,8 +52,6 @@
 import { create } from 'zustand'
 import { useSyncExternalStore } from 'react'
 import { showToast } from '../../shared/ui/toast-store'
-import type { LineagePaperMetrics } from '@shared/ipc/schemas'
-import { markRecoveryClean, notifyRecoveryDepart, notifyRecoverySaveNow } from './recoveryScheduler'
 import { bindLineageStoreApi, fireLineageNoteCommit, noteDraftPending, setNoteDraftChangeSink } from './lineage-note-draft'
 import { settleNoteDraftResidual } from './lineage-note-draft-settle'
 import { useLineageViewStore } from './lineage-view.store'
@@ -61,16 +59,14 @@ import { lineageRegistry as registry, type SessionEntry, type StorePatch } from 
 import type { SessionLane } from './lineage-session-lane'
 import { toggleLineagePaperStar } from './lineage-paper-star'
 import { installLineageStarProjection } from './lineage-star-projection'
-import { hasUnsettledWrites } from './recovery-clean-lifecycle'
 import { dropStaleHistory } from './lineage-history-stale'
-import { settledIoPhase } from './lineage-io-phase'
+import { hasUnsettledWrites, settledIoPhase } from './lineage-io-phase'
 import { canRetrySave, writeFailureCleared } from './lineage-write-failure'
 import type { LineageDragTarget, LineageStore } from './lineage-session-model'
 
 export type { LineageHistoryEntry, LineageInflight, LineageSaveStatus, LineageStatus, LineageStore } from './lineage-session-model'
 export type { DrawEdgeResult, ReconnectResult } from './lineage-edit-commands'
 export type { LazyNodePatch, LineageNodePatchBody } from './lineage-write-actions'
-export type { WriteAction } from '@shared/recovery/schemas'
 
 /** IO 退出拦截聚合输入（INV-22/INV-91——全 registry：任一会话 Q∨inflight；[B5 C2=B] 相位不入、U 不入） */
 export function useLineageDirty(): boolean {
@@ -131,16 +127,11 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
       if (noteDraftPending()) void settleNoteDraftResidual()
       if (leaving !== undefined) {
         leaving.lane.cancelIdle() // ① 取消 A idle timer
-        const wasUnsettled = unsettled(leaving)
-        if (wasUnsettled) {
-          notifyRecoverySaveNow(from) // ② 立即以 A 最新 RecoveryPayload 请求写
-          leaving.lane.flushFirst() // ② 对 A 发 flush-first（不等回执、不弹弃改框）
-        }
+        if (unsettled(leaving)) leaving.lane.flushFirst() // ② 对 A 发 flush-first（不等回执、不弹弃改框）
         // [§9.3] A 拖拽两态有界收口：落位数据写落原会话，随后补一次 flush-first
         void registry.awaitDragSettle(from).then(() => {
           if (registry.isAlive(leaving) && unsettled(leaving)) leaving.lane.flushFirst()
         })
-        notifyRecoveryDepart(from, wasUnsettled) // ownership：A 离场（转移挂起）
       }
       const entry = registry.activate(folderId) // ③④ B 有会话直接投影；activeFolder 同步变 B
       useLineageViewStore.getState().resetTool() // 画线工具中止（视图域隔离——view.store 零反向依赖）
@@ -160,34 +151,14 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
       return entry.lane.isolationHistoryFromTop(prepared, identity)
     },
 
-    discardSession(folderId = registry.activeFolder()) {
-      const old = registry.ensure(folderId)
-      // 弃会话=同图新代际（迟到写不落新会话）：图态保留，queue/IO/历史/U/needsReload 清
-      // [B5 设计稿 §2.2 #24、A 波裁决①] 聚焦集读源=该会话现集合（活动会话在 view.store、挂起会话在 entry 副本——
-      // focusSetOf 单点），经 replace 入口按保留后的 nodes 剪枝写回双面；旧 entry.data.focusSet 对活动会话可能滞后，不可作读源
-      const entry = registry.replace(folderId, {
-        nodes: old.data.nodes,
-        edges: old.data.edges,
-        lineTypeNames: old.data.lineTypeNames,
-        floatingNotes: old.data.floatingNotes,
-        paperMetrics: old.data.paperMetrics,
-        pubNos: old.data.pubNos,
-        tagNames: old.data.tagNames,
-        status: old.data.status,
-        error: old.data.error,
-        focusSet: registry.focusSetOf(folderId)
-      })
-      if (entry.data.status === 'loading') void registry.loader.load(entry)
-      markRecoveryClean('discard', folderId)
-    },
-
-    /** [B5 设计稿 §6.1] 保存重试的 source guard（store 层第二道防线——防陈旧闭包/直接调用；UI 条件渲染是第一道）：
-     *  只有活动会话的失败来源是 save 才 finalize；history 来源与缺源=no-op——finalize 会显式定稿并清 redo/U，
-     *  history 失败的重试入口=重按原方向命令 */
+    // [B5 §6.1] 原操作显式重试与普通 Q 分开。二者都不是定稿，不清 U 或 redo。
+    awaitForwardWrite: () => activeEntry().lane.awaitForwardWrite(),
+    discardForwardWrite: (issue) => activeEntry().lane.resolveForwardWrite(issue, true),
     retrySave() {
       const entry = activeEntry()
       if (!canRetrySave(entry.data.lastWriteErrorSource)) return
-      void entry.lane.finalize()
+      if (entry.data.forwardWrite) void entry.lane.resolveForwardWrite(entry.data.forwardWrite, false)
+      else entry.lane.retryQueue()
     },
 
     /** [回炉 W-B3·R-D1] 丢弃过期历史（保存错误行出口——用户点击并确认后调用，不静默自动跳过；不写数据库）：
@@ -207,38 +178,6 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
       })
     },
 
-    /** 恢复载入（§2.5 #39：目标会话 Q=payload.queue、U=1、H/R 清；其他 folder 不动）。
-     *  [回炉 W-B2c] 同时置恢复待令标记（定义见 lineage-session-registry 头注）：恢复图留待首次命令入链时和解 */
-    applyRecoverySession(payload) {
-      const folderId = payload.folderId
-      registry.replace(folderId, {
-        status: 'ready',
-        error: null,
-        nodes: payload.graph.nodes,
-        edges: payload.graph.edges,
-        lineTypeNames: payload.graph.lineTypeNames,
-        floatingNotes: payload.graph.floatingNotes,
-        queue: payload.queue,
-        saveStatus: 'dirty',
-        lastWriteError: null,
-        unfinalized: true, // 崩溃后内存史本就不存在
-        // [INV-175] 恢复会话权威存疑：载入即置位（语义=「图态与库态偏离待和解」
-        // ——恢复恒存疑，无残值亦置位；与图应用同一 set 补丁=原子无半载态）
-        needsReload: true, // 新代际——旧读属孤儿会话不可应用
-        restoredAwaitingCommand: true, // [回炉 W-B2c] 恢复待令：脉络页挂载/返回不自动和解（W-B2·R-W2 回归的修复点）
-        invalidationEpoch: 0
-      })
-      // 路由到恢复的目标会话（activate 挂起离场集合并经统一投影口恢复目标集合）
-      if (registry.activeFolder() !== folderId) registry.activate(folderId)
-      // [B5 设计稿 §2.2 #24/§5.2] 聚焦集不在此清：恢复替换的默认空集由 registry.replace（活动会话经
-      // projectActiveSession）同步到 view.store——mode 不变；这里只收画线工具（视图域隔离——view.store 零反向依赖）
-      useLineageViewStore.getState().resetTool()
-    },
-
-    applyDerivedFields(derived: { paperMetrics: Record<string, LineagePaperMetrics>; pubNos: Record<string, number>; tagNames: Record<string, string[]> }) {
-      registry.update(registry.activeFolder(), derived)
-    },
-
     // 星标=非撤销维度直写：命令域件=W10-S0 lineage-paper-star（原 entry 捕获/乐观
     // 翻转/失败回滚准入/toast 随实现迁驻；本件 300 行预算不再内联第二职责）
     async toggleNodeStar(target) {
@@ -246,16 +185,15 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
     },
 
     /** [§9.3] 拖放落位写：只到拖拽激活时捕获的会话；会话已失效=丢弃并提示。
-     *  [回炉 W-B2·R-B2] 走内部 settle 写路径（lane.settleEdit）：串行于原会话写链、不经用户编辑闸
-     *  （quit/recovery/conflict 冻结、同会话 saving 锁——原缺陷：quit closing 时落位被冻结门静默
-     *  吞掉，退出握手仍按 clean 回执）。落位写留在暂存，落库由出口紧随其后的 flush 或 idle timer
-     *  承担；写失败=error+队首保留，由 IO 查态承接。
      *  身份准入=folderId+generation+drag id（registry.admitDragLanding：就地换代的存活会话按 dragId
-     *  重锚——[回炉 W-B2·实验①]）。返回 true=落位已被会话写链接纳；false=会话已失效（丢弃并提示）
-     *  [W9⑦] 隔离档路由：落位准入已核、dragEnd 唤醒等待者**之前**从原 entry 数据同步冻结
+     *  重锚——[回炉 W-B2·实验①]）。返回 true=落位已终结（入链或守卫拒绝零写）；
+     *  false=会话已失效（丢弃并提示）。
+     *  [W9⑦][W12-E2 02c] 唯一路由：落位准入已核、dragEnd 唤醒等待者**之前**从原 entry 数据同步冻结
      *  （月组全体原 slot/新序/应清 via 边两端完整值+dragId 手势身份——不给 dragEnd 后的闭包
      *  去另一活动会话取 before 的机会，也不回 settleEdit 内再 chainTask）；冻结成功=W1 入链
-     *  （B8 push/旧 patch/edge 串全不再排）；冻结失败=既有 B8 路径逐位不变。 */
+     *  （旧 patch/edge 串全不再排）；**冻结 null 或 reroute=false 终止零写**（计划行 109——不进
+     *  settleEdit/applyObstacleReroute；形状不符=status 非 ready/被拖卡缺席/order≠成员集，
+     *  均可真实产生——零写零提示，同拒绝语义不假成功）。 */
     reorderMonthSlots(target: LineageDragTarget, nodeIds, draggedNodeId?: string) {
       if (!registry.admitDragLanding(target)) {
         showToast('拖拽调整的目标图已不在当前会话，本次落位未写入', 'error')
@@ -265,12 +203,8 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
       if (entry === undefined) return false
       const intent = entry.lane.freezeReroute({ nodeIds, draggedNodeId: draggedNodeId ?? '', dragId: target.dragId })
       registry.dragEnd(target.folderId, target.generation, target.dragId) // 数据写前清两态（等待者唤醒）
-      if (intent !== null) {
-        entry.lane.reroute(intent)
-        return true
-      }
-      void entry.lane.settleEdit(() => entry.lane.commands.applyObstacleReroute(nodeIds))
-      return true
+      if (intent === null) return true // 冻结形状不符=终止零写（不进 B8 落位写）
+      return entry.lane.reroute(intent) // 拒绝（busy/闸）=false 同样终止——零写
     }
   }
 })

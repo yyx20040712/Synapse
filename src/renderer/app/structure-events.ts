@@ -8,12 +8,12 @@
  */
 import { bindLineageFolderEvents, lineageFolderReconcile } from '../features/lineage/lineage-folder-reconcile'
 import { reconcileReaderStructure } from '../features/reader/state/reader-structure-reconcile'
-import { currentReaderHistoryBackend } from '../shared/history/reader-history-backend'
 import { invalidateCachedPaperInfos } from '../shared/paperInfoStore'
 
 export function bindStructureEvents(): () => void {
   return bindLineageFolderEvents(() => {
-    if (currentReaderHistoryBackend() !== 'off') void reconcileReaderStructure()
+    // W12-E2 02b：唯一路由——off 档门删除，两类事件均驱动 reader 权威重读
+    void reconcileReaderStructure()
     lineageFolderReconcile.onStructureChanged()
   }, () => {
     invalidateCachedPaperInfos()

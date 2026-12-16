@@ -46,8 +46,7 @@ import { switchTabFlushFirst } from '../state/tab-dirty'
 import { requestCloseTab } from '../state/reader-close-tab'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import {
-  peekTopicHistorySession,
-  topicHistoryIsolationActive
+  peekTopicHistorySession
 } from '../../../shared/history/topic-history-client'
 import { commitReaderScopeClosedInstance } from '../../../shared/history/topic-scope-boundary'
 import { CloseTabDialogHost } from './CloseTabDialogHost'
@@ -90,15 +89,15 @@ export function TabBar(): JSX.Element | null {
     next?.focus()
   }
 
-  /** [W7d/R3] 隔离档关页收尾编排（requestCloseTab 的 onAccepted 回调，仅隔离
-   *  构建注入）：取得关闭许可后在本回调内完成交接——读取原实例身份（回调同步
-   *  段执行，无 await 空档）→closeTab（store 移除单点）→确认原实例已移除→单相
-   *  commit 作用域边界（closedInstance=该 tab instanceId；真关闭点=移除后的
-   *  commit）。留页（U=1「否」）、flush 失败留下、重试途中零调用；未绑定 W1
-   *  会话或无实例身份=零受控工作免请求（R3）；边界提交失败不回滚关闭（R3.3
-   *  良性降级——客户端内部同号重试，耗尽置 historyFault 锁）。 */
-  const scopeHandover = (): ((paperId: string) => void) | undefined => {
-    if (!topicHistoryIsolationActive()) return undefined
+  /** [W7d/R3→W12-E2 02d 常接] 关页收尾编排（requestCloseTab 的 onAccepted 回
+   *  调，恒注入）：取得关闭许可后在本回调内完成交接——读取原实例身份（回调同
+   *  步段执行，无 await 空档）→closeTab（store 移除单点）→确认原实例已移除→
+   *  按绑定代/原实例单相 commit 作用域边界（closedInstance=该 tab instanceId；
+   *  真关闭点=移除后的 commit）。留页（U=1「否」）、flush 失败留下、重试途中
+   *  零调用；未绑定 W1 会话或无实例身份=不自建会话、零受控工作免请求（R3）；
+   *  边界提交失败不回滚关闭（R3.3 良性降级——客户端内部同号重试，耗尽置
+   *  historyFault 锁）。 */
+  const scopeHandover = (): (paperId: string) => void => {
     return (paperId: string) => {
       const tab = useReaderStore.getState().tabs[paperId]
       if (tab === undefined) return

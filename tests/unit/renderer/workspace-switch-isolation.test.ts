@@ -73,7 +73,7 @@ function installBridge(): void {
       currentGeneration: generation, currentVersion: version
     })
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion) } }),
     submit: async (req: { request: { requestId: number; unit?: { unitId: string; command: string; forward?: Record<string, unknown> } } }) => {
       bridgeVersion += 1
       // [W9① 主控裁决：观察/注入点迁移] 总评落库走 W1 paper-note-save——桥按

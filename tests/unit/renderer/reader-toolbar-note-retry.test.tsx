@@ -6,7 +6,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubUnwrap } from '../../utils/api-client-mock'
+import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 
@@ -15,7 +15,6 @@ const notesGet = vi.fn()
 stubApi.notes.get = notesGet
 const notesSave = vi.fn()
 stubApi.notes.save = notesSave
-stubUnwrap(async (call) => await call)
 
 import { ReaderNotesPanel } from '../../../src/renderer/features/reader/panels/ReaderNotesPanel'
 import { ReaderToolbarCommands } from '../../../src/renderer/features/reader/view/ReaderToolbarCommands'
@@ -25,21 +24,78 @@ import { clearAllTextHistory } from '../../../src/renderer/features/reader/state
 import { clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('ws-02b-unpin') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 const P = 'p-toolbar-note-retry'
 
-function savedNote(contentMd: string) {
-  return {
-    id: `note-${P}`,
-    paperId: P,
-    contentMd,
-    createdAt: '2026-11-27T00:00:00Z',
-    updatedAt: '2026-11-27T00:01:00Z'
+// [W12-E2 02b] 真桥世界旋钮：普通写唯一路由=paper-note-save topic 提交——
+// 到达表/载荷日志（forward.contentMd 扁平）＋门扣；失败注入两路：
+// staleNow()=执行刻 workspace 陈旧（严格条件写拒绝——真实失败路），
+// failAll=传输持续不可用（同号重试一次后仍失败——writeNoteViaTopic 两次抛出）
+const workspaceRef = { current: 'default' }
+let submitIds: number[] = []
+let submitCommands: string[] = []
+let contentLog: string[] = []
+let holdGate: W4SubmitGate | null = null
+let gateArmed = false
+let failAll = false
+const armGate = (): void => { gateArmed = true }
+const releaseGateStale = (): void => {
+  holdGate?.release(); holdGate = null; gateArmed = false
+  workspaceRef.current = 'stale' // release 后续跑下一微任务才读装配——同步置值窗口成立
+}
+const settleTurns = async (): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < 40; i += 1) await Promise.resolve()
+  })
+}
+function setupToolbarWorld(): void {
+  submitIds = []; submitCommands = []; contentLog = []
+  holdGate = null; gateArmed = false; failAll = false
+  workspaceRef.current = 'default'
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => submitIds,
+    submitCommands: () => submitCommands,
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (gateArmed && submitIds.length > 0) {
+        holdGate = { requestId: submitIds[submitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      }
+      return holdGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+  seedPaper(db, P)
+  useReaderStore.setState({ tabs: { [P]: makeTab(P, { instanceId: 'tab-toolbar-note' }) }, order: [P], activeId: P })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    // 到达计数在注入前（失败格也计次——与旧 api 调用计数同语义）
+    submitIds.push(req.request.requestId)
+    const unit = (req.request as { unit?: { command?: string; forward?: { contentMd?: string } } }).unit
+    submitCommands.push(unit?.command ?? '')
+    if (unit?.command === 'paper-note-save') contentLog.push(unit.forward?.contentMd ?? '')
+    if (failAll) throw new Error('transport down')
+    try {
+      return await real(req)
+    } finally {
+      holdGate = null
+    }
   }
 }
+
 
 let panelRoot: Root | null = null
 let toolbarRoot: Root | null = null
@@ -90,10 +146,9 @@ beforeEach(() => {
   resetTabLanes()
   clearAllTextHistory()
   clearStack(P)
-  useReaderStore.setState({ tabs: { [P]: makeTab(P) }, order: [P], activeId: P })
   useNotesStore.getState().resetEditStateForTests()
   notesGet.mockResolvedValue({ ok: true, data: null })
-  notesSave.mockRejectedValue(new Error('保存失败'))
+  setupToolbarWorld()
   mount()
 })
 
@@ -118,6 +173,8 @@ afterEach(async () => {
   toolbarRoot = null
   panelHost = null
   toolbarHost = null
+  workspaceRef.current = 'default'
+  teardownW4IsolationFixture()
   vi.useRealTimers()
 })
 
@@ -135,38 +192,37 @@ describe('B6 工具栏笔记重试', () => {
     })
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
 
-    let rejectFirst: ((reason?: unknown) => void) | null = null
-    notesSave.mockResolvedValue(savedNote('挂载失败重试'))
-    notesSave.mockImplementationOnce(
-      () =>
-        new Promise((_resolve, reject) => {
-          rejectFirst = reject
-        })
-    )
+    // [W12-E2 02b] 观察面迁移：首笔=idle 自动提交被门扣住（在途=saving）；
+    // 失败注入=release 后执行刻 workspace 陈旧（严格条件写拒绝——真实失败路）；
+    // 显式重试恢复装配后恰一新提交；api.notes.save 作旧正向零调用哨兵
+    armGate()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
       for (let i = 0; i < 8; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledTimes(1)
-    expect(typeof rejectFirst).toBe('function')
+    expect([...new Set(submitIds)]).toHaveLength(1)
+    expect(submitCommands).toEqual(['paper-note-save', 'paper-note-save'])
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(true)
     expect(useNotesStore.getState().noteByPaper[P]?.saving).toBe(true)
     act(() => {
       saveButton().click()
     })
     await act(async () => {
-      rejectFirst?.(new Error('保存失败'))
+      releaseGateStale()
       for (let i = 0; i < 16; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledTimes(1)
+    await settleTurns()
+    expect([...new Set(submitIds)]).toHaveLength(1)
     expect(savedText()).toBe('保存失败')
-    expect(saveButton().textContent).toContain('重试')
-    expect(savedText()).toBe('保存失败')
-    expect(saveButton().textContent).toContain('重试')
+    // [W12-E2 02d] 保存钮恒载「定稿本篇」覆盖（W5b 契约：覆盖语替换态语文本、
+    // 失败态可见「重试」退位）——失败态观察点迁移=危险变体＋可点（重试语义）
+    expect(saveButton().className).toContain('syn-btn-danger')
+    expect(saveButton().disabled).toBe(false)
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(true)
     expect(useNotesStore.getState().noteByPaper[P]?.saveFailed).toBe(true)
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
 
+    workspaceRef.current = 'default'
     act(() => {
       saveButton().click()
     })
@@ -174,8 +230,11 @@ describe('B6 工具栏笔记重试', () => {
       await vi.runOnlyPendingTimersAsync()
       for (let i = 0; i < 16; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledTimes(2)
-    expect(notesSave).toHaveBeenLastCalledWith({ paperId: P, contentMd: '挂载失败重试' })
+    await settleTurns()
+    expect([...new Set(submitIds)]).toHaveLength(2)
+    expect(contentLog).toEqual(['挂载失败重试', '挂载失败重试'])
+    expect(notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper(P)?.contentMd).toBe('挂载失败重试')
     expect(savedText()).toBe('已保存')
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(false)
     expect(useNotesStore.getState().noteByPaper[P]?.saveFailed).toBe(false)
@@ -195,11 +254,14 @@ describe('B6 工具栏笔记重试', () => {
     })
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
 
+    // [W12-E2 02b] 失败注入=传输持续不可用（同号重试一次后仍失败——真实失败路）；
+    // 卸载收口的失败重试与工具栏显式重试都经唯一 topic 路由
+    failAll = true
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
       for (let i = 0; i < 8; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledTimes(1)
+    await settleTurns()
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(true)
     expect(useNotesStore.getState().noteByPaper[P]?.saveFailed).toBe(true)
 
@@ -209,13 +271,15 @@ describe('B6 工具栏笔记重试', () => {
     await act(async () => {
       for (let i = 0; i < 8; i += 1) await Promise.resolve()
     })
-    // 面板卸载已有失败重试；记录其调用数，后续只断言工具栏一次点击继续前进。
-    const callsBeforeRetry = notesSave.mock.calls.length
-    expect(callsBeforeRetry).toBeGreaterThan(1)
+    await settleTurns()
+    // 面板卸载已有失败重试；记录其请求号数（一次派发=一请求号，含核账重发），
+    // 后续只断言工具栏一次点击恰新增一笔（相对计数——对齐旧 api 调用相对口径）。
+    const submitsBeforeRetry = [...new Set(submitIds)].length
+    expect(submitsBeforeRetry).toBeGreaterThan(1)
     expect(saveButton().disabled).toBe(false)
-    expect(saveButton().textContent).toContain('重试')
+    expect(saveButton().className).toContain('syn-btn-danger') // [02d] 失败态=危险变体可重试（态语文本见 02d 契约）
 
-    notesSave.mockResolvedValue(savedNote('重试这篇总评'))
+    failAll = false
     act(() => {
       saveButton().click()
     })
@@ -223,8 +287,11 @@ describe('B6 工具栏笔记重试', () => {
       await vi.runOnlyPendingTimersAsync()
       for (let i = 0; i < 16; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledTimes(callsBeforeRetry + 1)
-    expect(notesSave).toHaveBeenLastCalledWith({ paperId: P, contentMd: '重试这篇总评' })
+    await settleTurns()
+    expect([...new Set(submitIds)]).toHaveLength(submitsBeforeRetry + 1)
+    expect(contentLog[contentLog.length - 1]).toBe('重试这篇总评')
+    expect(notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper(P)?.contentMd).toBe('重试这篇总评')
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(false)
     expect(useNotesStore.getState().noteByPaper[P]?.saveFailed).toBe(false)
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)

@@ -1,20 +1,12 @@
 // @vitest-environment jsdom
 /**
  * [F-VISFB-65 回炉轮2 Z2] 冻结期收口/卸载清态丢草稿——fireLineageNoteCommit
- * 与桥卸载清理挂 recovery 门：冻结期草稿（pending+快照）保真不静默丢；
+ * 挂退出冻结门：冻结期同步句柄正常返回也不得清 pending+快照（草稿保真不静默丢）；
  * 解冻后可收口。always-active。
+ * [Task 4 T2] 恢复冻结门随恢复域退役；本件改用真实退出门（quit-closing-gate）验证
+ * 拒绝不清、取消冻结后再次交接才清。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub } from '../../utils/api-client-mock'
-
-const stubApi = makeApiStub({
-  recovery: { peek: vi.fn(), save: vi.fn(), read: vi.fn(), release: vi.fn() },
-  lineage: {
-    graph: vi.fn(), patchNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(),
-    removeEdge: vi.fn(), upsertLineTypes: vi.fn(), upsertFloatingNote: vi.fn(), removeFloatingNote: vi.fn()
-  }
-})
-
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import {
   fireLineageNoteCommit,
@@ -25,29 +17,13 @@ import {
   setNoteDraftSnapshot,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
-import {
-  enterWorkspaceRecovery,
-  initRecoveryScheduler,
-  resetRecoveryScheduler
-} from '../../../src/renderer/features/lineage/recoveryScheduler'
+import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.clearAllMocks()
-  resetRecoveryScheduler()
+  setQuitClosing(false)
   setNoteDraftSnapshot(null)
-  stubApi.recovery.peek.mockResolvedValue({
-    ok: true,
-    data: { slots: { 'lineage-session': { status: 'empty', epoch: 0 } } }
-  })
-  initRecoveryScheduler({
-    workspaceId: () => 'ws-1',
-    snapshot: () => null,
-    loadPayload: () => undefined,
-    onRestored: () => undefined,
-    openLineageView: () => undefined,
-    discardLoadedSession: () => undefined
-  })
-  // 保持冻结（init 即冻结——本件全部用例在冻结窗内断言保真）
+  // 保持冻结用例的基础会话（本件直接驱动注册族，不挂编辑器组件）
   useLineageStore.setState({
     floatingNotes: [{ id: 'fn-1', folderId: '__main__', x: 0, y: 0, content: '底稿', createdAt: 't', updatedAt: 't' }],
     saveStatus: 'clean',
@@ -62,22 +38,26 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  setQuitClosing(false)
   unregisterNoteDraftFlush()
-  resetRecoveryScheduler()
   setNoteDraftSnapshot(null)
 })
 
-describe('Z2 冻结期草稿保真（收口/清态挂 recovery 门）', () => {
-  it('冻结期 fireLineageNoteCommit：句柄正常返回但 pending+快照保留；解冻后 fire 清态', async () => {
+describe('Z2 退出冻结期草稿保真（收口门）', () => {
+  it('退出冻结期 fireLineageNoteCommit：句柄正常返回但 pending+快照保留；取消冻结后 fire 清态', () => {
     setNoteDraftPending(true)
     setNoteDraftSnapshot({ noteId: 'fn-1', text: '冻结窗草稿' })
-    registerNoteDraftFlush(() => undefined) // 句柄正常返回（closeEdit 被门拒不抛）
+    const flush = vi.fn(() => undefined)
+    registerNoteDraftFlush(flush) // 句柄正常返回（真实退出门拒绝后再交接）
+    setQuitClosing(true) // 真实退出门冻结
     fireLineageNoteCommit()
-    expect(noteDraftPending()).toBe(true) // 未清（d1-B2 主锚：静默丢封死）
-    expect(noteDraftSnapshot()).toEqual({ noteId: 'fn-1', text: '冻结窗草稿' })
-    // 解冻后可收口
-    await enterWorkspaceRecovery()
+    expect(flush).toHaveBeenCalledTimes(1)
+    expect(noteDraftPending(), '冻结期不得清 pending').toBe(true)
+    expect(noteDraftSnapshot(), '冻结期不得清快照').toEqual({ noteId: 'fn-1', text: '冻结窗草稿' })
+    // 取消退出门冻结后再次交接才清态
+    setQuitClosing(false)
     fireLineageNoteCommit()
+    expect(flush).toHaveBeenCalledTimes(2)
     expect(noteDraftPending()).toBe(false)
     expect(noteDraftSnapshot()).toBeNull()
   })

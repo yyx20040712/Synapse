@@ -6,8 +6,10 @@
  * 年/月。四格=主格（SQLite 核两篇和节点/A 编号重排题名不串/B 位保留零强取不建未访问
  * C/再激活才读新 year-month-slot-pubNo）、扣读格（旧读按 #43 身份不写 A 不清新 epoch，
  * 按当前 epoch 有界续拉恰一次）、dirty 路径（F 被扣期间失效保位保原、写安全后链尾按当
- * 前 epoch 收敛，U/H/R 不动）、恢复草稿路径（restoredAwaitingCommand 挂起保位，显式重
- * 选入链清标记并收敛；Q0/F0 下 updateMeta 不涉 INV-91）。dirty 在场（F≠0）时单窗真实
+ * 前 epoch 收敛，U/H/R 不动）、挂起会话结构失效路径（普通就绪会话落定后挂起保位，事件推
+ * 进 epoch 零强取；显式重选单飞补读并收敛，U/H 保原；Q0/F0 下 updateMeta 不涉 INV-91）。
+ * [Task 4 T4] 原恢复草稿路径（applyRecoverySession/restoredAwaitingCommand）随恢复域退役。
+ * dirty 在场（F≠0）时单窗真实
  * updateMeta 会被 INV-91 拒——该格失效源按异窗广播语义直发同通道事件（MA 件同型先例），
  * 库面写以真实 repo 行变更表达。always-active。
  */
@@ -235,31 +237,31 @@ describe('W10-MH 挂起图恢复（A 活动 B 挂起，改 B 篇年/月令跨库
     expect([yearNums(), cardText(ids.b, '.c-no'), cardText(ids.b, '.c-title')]).toEqual([['2018'], '·001', '节点乙'])
   })
 
-  it('恢复草稿路径：restoredAwaitingCommand 挂起——事件保位不清标记零强取；显式重选入链清标记并按当前 epoch 收敛，Q0/F0、U=1、H/R 空保原', async () => {
+  it('挂起会话结构失效路径：普通就绪会话落定后挂起——事件保位零强取；显式重选按当前 epoch 单飞补读，Q0/F0、U/H 保原', async () => {
     const ids = seedWorld()
     await mountPage()
     await vi.waitFor(() => expect(state().status).toBe('ready'))
-    const nB = repos.lineage.listGraph().nodes.find((x) => x.paperId === 'pb')!
-    await act(async () => {
-      state().applyRecoverySession({ // 恢复替换 f-b：ready、U=1、H/R 空、needsReload=1、待令=1（Q0/F0）
-        folderId: 'f-b', graph: { nodes: [nB], edges: [], lineTypeNames: state().lineTypeNames, floatingNotes: [] }, queue: [], draft: null
-      })
-    })
+    await switchFolder('f-b') // 真实加载 f-b 就绪会话（Q0/F0）
+    await vi.waitFor(() => expect(entry('f-b')?.data.status).toBe('ready'))
+    await act(async () => { state().moveNode(ids.b, 50, 60) }) // f-b：Q=1、H=1、U=1
+    await act(async () => { await state().save() }) // 落库后 Q0/F0；U/H 保留（和解不改定稿/历史基线）
     const bEntry = entry('f-b')!
-    expect([state().folderId, bEntry.data.restoredAwaitingCommand, bEntry.data.unfinalized, bEntry.data.undoStack, bEntry.data.redoStack, bEntry.data.queue]).toEqual(['f-b', true, true, [], [], []])
-    await switchFolder('__main__') // 挂起（Q0/F0→无 flush-first，待令标记保原）
+    const historyBefore = bEntry.data.undoStack.map((e) => e.id)
+    expect([state().folderId, bEntry.data.unfinalized, bEntry.data.queue, bEntry.data.inflight, bEntry.data.undoStack.length, bEntry.data.redoStack.length])
+      .toEqual(['f-b', true, [], null, 1, 0])
+    await switchFolder('__main__') // 挂起（Q0/F0→无 flush-first）
     await settle()
-    expect([bEntry.data.restoredAwaitingCommand, bEntry.data.needsReload]).toEqual([true, true])
     const preB = graphCalls('f-b')
+    expect([bEntry.data.needsReload, bEntry.data.unfinalized]).toEqual([false, true])
     await metaB({ year: 2018, month: 7 }) // 真实 updateMeta（全场 Q0/F0——INV-91 不涉）：事件→B 保位
     await vi.waitFor(() => expect(state().pubNos.pa).toBe(2))
-    expect([bEntry.data.needsReload, bEntry.data.invalidationEpoch, bEntry.data.restoredAwaitingCommand], '事件不清恢复待令').toEqual([true, 2, true])
-    expect(graphCalls('f-b'), '恢复待令挂起不后台强取').toBe(preB)
-    await switchFolder('f-b') // 显式重选=picker 语义：入链清标记→单飞和解（当前 epoch）
+    expect([bEntry.data.needsReload, bEntry.data.invalidationEpoch], '事件置位+推进 epoch').toEqual([true, 2])
+    expect(graphCalls('f-b'), '挂起会话不后台强取').toBe(preB)
+    await switchFolder('f-b') // 显式重选：单飞和解（当前 epoch）
     await vi.waitFor(() => expect(state().needsReload).toBe(false))
-    expect([graphCalls('f-b'), bEntry.data.restoredAwaitingCommand, bEntry.data.pubNos.pb], '首命令入链清标记').toEqual([preB + 1, false, 1])
+    expect([graphCalls('f-b'), bEntry.data.pubNos.pb], '重选单飞补读恰一次').toEqual([preB + 1, 1])
     expect(state().nodes.find((n) => n.id === ids.b)).toMatchObject({ year: 2018, month: 7, slot: 1 })
-    expect([state().unfinalized, state().undoStack, state().redoStack], '和解≠定稿：U 保原、H/R 空保原').toEqual([true, [], []])
+    expect([state().unfinalized, bEntry.data.undoStack.map((e) => e.id), bEntry.data.redoStack], '和解≠定稿：U 保原、H 保原、R 空').toEqual([true, historyBefore, []])
     expect(yearNums()).toEqual(['2018'])
   })
 })

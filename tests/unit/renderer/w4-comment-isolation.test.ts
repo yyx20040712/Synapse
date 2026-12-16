@@ -32,7 +32,8 @@ import {
 } from '../../utils/w4-isolation-fixture'
 import { topicHistoryResponseSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { configureReaderHistoryBackend, currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
+import { installNoteTopicBridgeFromAssembly, resetNoteTopicBridgeForTests } from '../../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 import {
   dispatchCommentSave,
   dispatchCommentTextReconcile,
@@ -420,12 +421,12 @@ describe('W4 隔离批注 comment 写', () => {
     expect(await waitForPaperCommentCloseouts({ workspaceId: 'default', paperId, tabInstanceId })).toBe('ok')
   })
 
-  it('总评写路径零 W1 单元：显式 off 档 notes 派发只走原写通道（负锚）', async () => {
-    // [W9① 主控裁决 A2] 原「隔离档总评零 W1 单元」前提已失效——隔离档总评普通
-    // 写自 W9① 起经 paper-note-save 入 W1（真入口每实际保存恰一项由
-    // w9-paper-note-isolation.test.tsx 承载）。本条保为「显式 off/常规档」负锚：
-    // off 档总评派发仍直走 api.notes.save、零 W1 单元零提交。
-    configureReaderHistoryBackend('off')
+  it('总评写缺 tab 实例身份 fail-closed：双路零写；完整实例正控恰一 topic 提交', async () => {
+    // [W9①→W12-E2 02b] off/常规选档删除——总评普通写唯一路由=writeNoteViaTopic
+    // （真入口每实际保存恰一项由 w9-paper-note-isolation 承载）。本条改锁 fail-closed
+    // 负锚：无 tab 实例身份=无受控写身份（桥卸载）→派发失败零 submit 零旧写；
+    // 正控=完整实例（seedStoreRow）→提交恰一 paper-note-save、旧口零降级。
+    resetNoteTopicBridgeForTests()
     try {
       const notesSave = vi.fn(async () => ({ ok: true as const, data: { id: 'n-1', paperId, contentMd: '笔记', createdAt: 'c', updatedAt: 'u' } }))
       makeApiStub({ notes: { save: notesSave } })
@@ -438,12 +439,20 @@ describe('W4 隔离批注 comment 写', () => {
         onFailed: () => undefined,
         onSettledContent: () => undefined
       })
-      await persistence.dispatch(paperId)
-      expect(notesSave).toHaveBeenCalledTimes(1)
+      await expect(persistence.dispatch(paperId)).resolves.toMatchObject({ ok: false, row: null })
+      expect(notesSave).not.toHaveBeenCalled()
       expect(submitCalls).toEqual([])
       expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
+      // 正控：完整实例（桥重装＋seedStoreRow）→topic 提交恰一，落库经真实执行体
+      installNoteTopicBridgeFromAssembly()
+      seedStoreRow(insertAnnotation(''))
+      await expect(persistence.dispatch(paperId)).resolves.toMatchObject({ ok: true })
+      expect(submitCommands).toEqual(['paper-note-save'])
+      expect(notesSave).not.toHaveBeenCalled()
+      expect(coordinator.getSnapshot(generation).past).toHaveLength(1)
     } finally {
-      configureReaderHistoryBackend('reader')
+      // 桥随 beforeEach 夹具重装——本格自净兜底（防同件后续格顺序依赖）
+      installNoteTopicBridgeFromAssembly()
     }
   })
 })

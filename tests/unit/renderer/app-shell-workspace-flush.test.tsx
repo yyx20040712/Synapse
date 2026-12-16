@@ -5,8 +5,10 @@
  *
  * 既有 app-shell.test.tsx 只覆盖「dirty 且确认取消」。本件走真实入口：`<App />`→Rail「课题」→
  * WorkspacesPage 点目标卡→window.confirm（SWITCH_DIRTY_TEXT）→ViewHost 注入的
- * prepareWorkspaceSwitch（全 registry flush+reset）→prepareRecoveryWorkspaceSwitch→
- * api.workspaces.switch→location.reload。lineage 两会话（主图活动、f-b 挂起）各持一条待写；
+ * prepareWorkspaceSwitch（全 registry flush——[W12-E2 02d] 不清史）→
+ * api.workspaces.switch→afterSwitch 清史→location.reload。[Task 4 L2/R23] 旧恢复副本
+ * 桩（recovery.peek/release、resetRecoveryScheduler）随 RecoveryBarHost 与调度器退役撤出，
+ * 业务断言零改。lineage 两会话（主图活动、f-b 挂起）各持一条待写；
  * 写通道接真 lineage.service+内存真库——「switch IPC 前 DB 落库」在 switch 桩内回读真库。
  * always-active（app-shell 族同口径）。
  */
@@ -21,8 +23,7 @@ const stubApi = makeApiStub({
   settings: { get: vi.fn(), set: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
   workspaces: { list: vi.fn(), switch: vi.fn() },
-  folders: { list: vi.fn() },
-  recovery: { peek: vi.fn(), release: vi.fn() }
+  folders: { list: vi.fn() }
 })
 stubApiEvents({
   onExportCorpus: vi.fn(() => () => undefined),
@@ -37,9 +38,47 @@ import { App } from '../../../src/renderer/app/App'
 import { useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { resetRecoveryScheduler } from '../../../src/renderer/features/lineage/recoveryScheduler'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import {
+  isCurrentFinalized,
+  resetTopicFinalizeCoordinatorForTests,
+  runTopicGlobalFinalize
+} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
+import { toastStoreSpy } from '../../utils/api-client-mock'
 import type { LineageNode } from '../../../src/shared/models/lineage'
+
+/** [W12-E3 批01b·D1=A 门族] 真桥（committed 随版本推进——lineage-switch-gate-world 同型） */
+function installGateBridge(): void {
+  const generation = 'ws-flush-gate:1'
+  let version = 0
+  const snapOf = (v: number) =>
+    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
+    submit: async () => {
+      version += 1
+      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
+    },
+    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
+    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
+    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
+  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+}
+
+/** 凭证建立：两会话 beforeEach 已物化（捕获集内——01a §7.2 边界）；定稿收口经
+ *  真实写链（stub→真 lineage.service→真库）drain 两会话待写。 */
+async function establishCredential(): Promise<void> {
+  installGateBridge()
+  configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('default')
+  resetTopicHistoryClientForTests()
+  const outcome = await runTopicGlobalFinalize()
+  expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
+  expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
+}
 
 // App 级真渲染：声明 act 环境（React 的 act 配置检查——未声明时每次 act 都告警）
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -143,7 +182,6 @@ beforeEach(() => {
     }
   })
   stubApi.workspaces.switch.mockResolvedValue({ ok: true, data: { ok: true } })
-  stubApi.recovery.peek.mockResolvedValue({ ok: true, data: { slots: { 'lineage-session': { status: 'empty', epoch: 0 } } } })
   // 真库：主图节点 A1、f-b 节点 B1（各在原位 (1,1)）
   const made = makeLineageDb()
   db = made.db
@@ -165,7 +203,6 @@ beforeEach(() => {
       throw e
     }
   })
-  resetRecoveryScheduler()
   resetLineageSessionsForTests()
   useWorkspaceStore.setState({ items: [], currentId: '', loading: false, error: null })
   // lineage 两会话各持一条待写（主图活动、f-b 挂起）：Q=1、undo 1、U=1
@@ -193,34 +230,59 @@ afterEach(() => {
   host = null
   confirmSpy.mockRestore()
   lineageRegistry.cancelAllIdle()
-  resetRecoveryScheduler()
   resetLineageSessionsForTests()
+  delete window.apiHistoryIsolation
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  resetReaderHistoryBackendForTests()
   db.close()
 })
 
 describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 #38、§12.2 app-shell 行）', () => {
-  it('确认通过：活动图与挂起图的写都在 switch IPC 之前落库（switch 时真库回读）→switch({id})→reload；成功后全部会话历史/U/队列清', async () => {
+  it('确认成功（D1=A 门族）：无凭证根入口先拦（confirm/switch/reload 全零）；真凭证后门后两会话真实队列→confirm→flush——atSwitch 读真库两图已写、Q/F 空但原会话历史/U 仍在→switch→afterSwitch 才清→reload 一次（按事件记录）', async () => {
     let atSwitch: unknown = null
     stubApi.workspaces.switch.mockImplementation(async (req: { id: string }) => {
-      // switch IPC 到达时刻的真库与注册表现场（判别「switch 前 DB 落库」「全成功后才清史」）
+      // switch IPC 到达时刻的真库与注册表现场（判别「switch 前 DB 落库」「清史在 afterSwitch」）
       atSwitch = { req, nodes: dbNodes(), history: historyOf(), sessions: lineageRegistry.sessions().map((e) => e.key) }
       return { ok: true, data: { ok: true } }
     })
     mount(<App />)
     await flush()
     expect(document.querySelector('main .ws-page')).toBeNull()
+    // ── 无凭证负格：根入口先拦，confirm/switch/reload 全零 ──
+    toastStoreSpy.mockClear()
+    await pickWorkspace()
+    expect(confirmSpy, '门拦先于 confirm').not.toHaveBeenCalled()
+    expect(stubApi.workspaces.switch, '门拦=零 IPC').not.toHaveBeenCalled()
+    expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
+    expect(toastStoreSpy, '门提示恰一次（W6a）').toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+    expect(document.querySelector('main .ws-page'), '拦后留课题页可重试').not.toBeNull()
+    // ── 真凭证：定稿收口 drain 两会话待写（真实写链落库）──
+    await establishCredential()
+    stubApi.lineage.patchNode.mockClear()
+    stubApi.workspaces.switch.mockClear()
+    // ── 门后两真实队列（F6 夹具注入不改修订——非真实用户路径；历史/U 驻留同面恢复）──
+    act(() => {
+      lineageRegistry.update(MAIN, { queue: [{ kind: 'patch-node', id: 'A1', patch: { x: 10, y: 10 } }], saveStatus: 'dirty', unfinalized: true })
+      lineageRegistry.update(SUSPENDED, { queue: [{ kind: 'patch-node', id: 'B1', patch: { x: 20, y: 20 } }], saveStatus: 'dirty', unfinalized: true })
+    })
+    const resetSpy = vi.spyOn(lineageRegistry, 'resetWorkspace')
     await pickWorkspace()
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(String(confirmSpy.mock.calls[0]![0])).toContain('先保存全部修改')
-    // switch IPC 到达时刻的现场：真库已落两图的写、全部会话历史已清、注册表只剩新主图会话
-    expect(atSwitch, 'switch IPC 到达时：真库已落两图的写、全部会话历史已清、注册表只剩新主图会话').toEqual({
+    // switch IPC 到达时刻的现场：真库已落两图的写、Q/F 空但原会话历史/U 仍在（清史=afterSwitch）
+    expect(atSwitch, 'switch IPC 到达时：真库已落两图的写、两会话历史/U 仍在、注册表两会话在册（afterSwitch 才清）').toEqual({
       req: { id: 'w2' },
       nodes: [
         { id: 'A1', x: 10, y: 10 },
         { id: 'B1', x: 20, y: 20 }
       ],
-      history: [{ key: MAIN, undo: 0, redo: 0, unfinalized: false, queue: 0, phase: 'clean' }],
-      sessions: [MAIN]
+      history: [
+        { key: MAIN, undo: 1, redo: 0, unfinalized: true, queue: 0, phase: 'clean' },
+        { key: SUSPENDED, undo: 1, redo: 0, unfinalized: true, queue: 0, phase: 'clean' }
+      ],
+      sessions: [MAIN, SUSPENDED]
     })
     expect(patchIds(), '两图的写都已发出').toEqual(['A1', 'B1'])
     expect(
@@ -228,23 +290,45 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
       '写 IPC 全部先于 switch IPC'
     ).toBeLessThan(stubApi.workspaces.switch.mock.invocationCallOrder[0]!)
     expect(stubApi.workspaces.switch).toHaveBeenCalledTimes(1)
+    // 事件记录：清史单点=afterSwitch（switch 成功后、reload 前）
+    expect(resetSpy.mock.invocationCallOrder[0]!, 'afterSwitch 清史在 switch IPC 之后').toBeGreaterThan(
+      stubApi.workspaces.switch.mock.invocationCallOrder[0]!
+    )
     expect(reloadSpy, '切换成功即 reload 一次').toHaveBeenCalledTimes(1)
+    resetSpy.mockRestore()
   })
 
-  it('挂起会话写失败：确认通过仍不 switch、不 reload——失败写未落库、留旧课题、全部会话历史与失败写保留；修复后重试同链成功', async () => {
+  it('挂起会话写失败（D1=A 门族）：无凭证先拦（零调用）；真凭证后门后确认通过仍不 switch、不 reload——失败写未落库、留旧课题、全部会话历史与失败写保留；修复后重试同链成功', async () => {
     const okImpl = stubApi.lineage.patchNode.getMockImplementation()!
+    mount(<App />)
+    await flush()
+    // ── 无凭证负格：门前零调用 ──
+    toastStoreSpy.mockClear()
+    await pickWorkspace()
+    expect(confirmSpy, '门拦先于 confirm').not.toHaveBeenCalled()
+    expect(stubApi.workspaces.switch, '门前零 switch').not.toHaveBeenCalled()
+    expect(reloadSpy, '门前零 reload').not.toHaveBeenCalled()
+    expect(patchIds(), '门前零写').toEqual([])
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+    // ── 真凭证：定稿收口 drain 两会话待写（B1 本次成功落库）──
+    await establishCredential()
+    stubApi.lineage.patchNode.mockClear()
+    stubApi.workspaces.switch.mockClear()
+    // ── 门后挂起会话真实队列（F6 夹具注入——非用户路径），写面挂起会话失败 ──
     stubApi.lineage.patchNode.mockImplementation(async (req: { id: string } & Record<string, unknown>) =>
       req.id === 'B1' ? { ok: false as const, error: { code: 'DB_ERROR', message: '挂起会话写失败' } } : okImpl(req)
     )
-    mount(<App />)
-    await flush()
+    act(() => {
+      lineageRegistry.update(SUSPENDED, { queue: [{ kind: 'patch-node', id: 'B1', patch: { x: 33, y: 44 } }], saveStatus: 'dirty', unfinalized: true })
+      lineageRegistry.update(MAIN, { unfinalized: true })
+    })
     await pickWorkspace()
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(stubApi.workspaces.switch, '任一会话未落库：不 switch').not.toHaveBeenCalled()
     expect(reloadSpy, '不 switch 即不 reload').not.toHaveBeenCalled()
-    expect(dbNodes(), '失败写未落库（活动图的写已落库）').toEqual([
+    expect(dbNodes(), '失败写（33,44）未落库（活动图无新写；B1=定稿收口已落值）').toEqual([
       { id: 'A1', x: 10, y: 10 },
-      { id: 'B1', x: 1, y: 1 }
+      { id: 'B1', x: 20, y: 20 }
     ])
     expect(historyOf(), '零清账：两会话历史保留、失败写保留在队首').toEqual([
       { key: MAIN, undo: 1, redo: 0, unfinalized: true, queue: 0, phase: 'clean' },
@@ -253,7 +337,7 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     expect(lineageRegistry.entry(SUSPENDED)!.data.lastWriteError).toBe('挂起会话写失败')
     expect(useWorkspaceStore.getState().currentId, '留旧课题').toBe('w1')
     expect(document.querySelector('main .ws-page'), '留在课题页可重试').not.toBeNull()
-    expect(patchIds(), '两图的写都确曾发出').toEqual(['A1', 'B1'])
+    expect(patchIds(), '挂起图的写确曾发出').toEqual(['B1'])
     // 写面恢复→同链重试成功（失败零副作用：历史未丢、未 discard）
     stubApi.lineage.patchNode.mockImplementation(okImpl)
     stubApi.lineage.patchNode.mockClear()
@@ -264,7 +348,7 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     expect(reloadSpy).toHaveBeenCalledTimes(1)
     expect(dbNodes()).toEqual([
       { id: 'A1', x: 10, y: 10 },
-      { id: 'B1', x: 20, y: 20 }
+      { id: 'B1', x: 33, y: 44 }
     ])
   })
 })

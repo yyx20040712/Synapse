@@ -41,8 +41,8 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
     mocks.removeListener.mockClear()
   })
 
-  it('window 只暴露 api、apiDrag 与 apiEvents 三个键（无额外泄漏面）', () => {
-    expect([...exposed.keys()].sort()).toEqual(['api', 'apiDrag', 'apiEvents'])
+  it('window 暴露 api、apiDrag、apiEvents 与 apiHistoryIsolation 四个键（无额外泄漏面）', () => {
+    expect([...exposed.keys()].sort()).toEqual(['api', 'apiDrag', 'apiEvents', 'apiHistoryIsolation'])
   })
 
   it('api 暴露面与 API_SURFACE 减 PRELOAD_HIDDEN_METHODS 一致（隐藏通道不上桥）', () => {
@@ -132,5 +132,38 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
       EVENT_CHANNELS.windowState,
       expect.any(Function)
     )
+  })
+})
+
+/**
+ * 已退役恢复副本域（recovery）的独立负锚——硬写字面量，不取接线表。上方对账组的期望值
+ * 出自 API_SURFACE，与 preload 同源；接线表删域前本组两例红（红因=旧域仍在），删域后绿。
+ */
+const RETIRED_DOMAIN = 'recovery'
+const RETIRED_CHANNEL_PREFIX = 'recovery/'
+
+describe('contracts/preload-surface —— 已退役 recovery 域独立负锚（硬写字面量，不取接线表）', () => {
+  beforeEach(() => {
+    mocks.invoke.mockClear()
+  })
+
+  it('window.api 不暴露 recovery 域（自有与继承）', () => {
+    expect(RETIRED_DOMAIN in exposedApi(), 'window.api 不得持有 recovery 域键').toBe(false)
+  })
+
+  it('主桥各域方法逐一 await 调用：实际 invoke 零 recovery/ 前缀通道，相邻通道仍被 invoke', async () => {
+    const api = exposedApi()
+    for (const methods of Object.values(api)) {
+      for (const fn of Object.values(methods)) {
+        await fn({ __probe: 'retired-domain-anchor' })
+      }
+    }
+    const channels = mocks.invoke.mock.calls.map(([channel]) => channel)
+    expect(channels.length, '正控：主桥方法须产生 invoke').toBeGreaterThan(0)
+    for (const alive of ['lineage/graph', 'snapshot/export-to-file', 'workspaces/switch']) {
+      expect(channels.includes(alive), `正控：相邻通道 ${alive} 应仍被 invoke`).toBe(true)
+    }
+    const retired = channels.filter((channel) => channel.startsWith(RETIRED_CHANNEL_PREFIX))
+    expect(retired.length, `仍有主桥方法向已退役通道发起 invoke：${[...new Set(retired)].join(', ')}`).toBe(0)
   })
 })

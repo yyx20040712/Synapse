@@ -22,11 +22,39 @@ import { mkItem, mkText, seedRegistry } from '../../utils/factories'
 import { SelectionLayer } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import { createReaderStoreInitialState, useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import type { Annotation } from '@shared/models/annotation'
 
 
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
+// [W12-E2 02b] 真桥世界（仅保存链格安装）：创建唯一路由=topic 正向——saveMock
+// 作零调用哨兵；「落库 rects」观察点=提交单元 forward.input.rects（项几何链产物）
+import { makeTab } from '../../utils/factories'
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupTopicWorld,
+  teardownW4IsolationFixture,
+  db
+} from '../../utils/w4-isolation-fixture'
+
+let chainWorldUp = false
+const chainCreateInputs: Array<{ rects?: Array<{ x?: number; y?: number; page?: number }> }> = []
+function setupChainWorld(): void {
+  setupTopicWorld()
+  chainWorldUp = true
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get('p-1') === undefined) seedPaper(db, 'p-1')
+  useReaderStore.setState({
+    tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-chain' }) },
+    order: ['p-1'],
+    activeId: 'p-1'
+  })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    const unit = (req.request as { unit?: { command?: string; forward?: { input?: typeof chainCreateInputs[number] } } }).unit
+    if (unit?.command === 'annotation-create') chainCreateInputs.push(unit.forward?.input ?? {})
+    return real(req)
+  }
+}
 // unwrap 透传 Result.data（成功路径——失败路径不经组件分支外的形态）
 stubUnwrap(async (p: Promise<{ ok: boolean; data: unknown }>): Promise<unknown> => {
   const r = await p
@@ -113,6 +141,11 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
   vi.useRealTimers()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (chainWorldUp) {
+    chainWorldUp = false
+    teardownW4IsolationFixture()
+  }
 })
 
 describe('F-A6-b2 项几何链接线（SelectionLayer×page-items.store 通道）', () => {
@@ -135,31 +168,28 @@ describe('F-A6-b2 项几何链接线（SelectionLayer×page-items.store 通道�
   })
 
   it('保存链同源（INV-58 前半）：落库 rects=pending.anchor.rects=项几何链产物（y≈84/792）', async () => {
+    // [W12-E2 02b] 落库 rects=提交单元 forward.input.rects（项几何链产物同源）
     const { page1, span } = mountPageFixture('AB')
     seedRegistry(1, mkText([mkItem('AB', 72, 700)]))
+    setupChainWorld()
     await mountLayer(page1)
     selectAllOf(span)
     act(() => {
       document.dispatchEvent(new MouseEvent('mouseup'))
     })
-    const saved: Annotation = {
-      id: 'a-1', paperId: 'p-1', page: 0, kind: 'highlight', color: 'yellow',
-      quoteText: 'AB', prefixText: '', suffixText: '', startOffset: 0, endOffset: 2,
-      rects: [], comment: '', createdAt: '2026-09-04T00:00:00Z', updatedAt: '2026-09-04T00:00:00Z'
-    }
-    saveMock.mockResolvedValue({ ok: true, data: saved })
     await act(async () => {
       const highlight = Array.from(toolbar()!.querySelectorAll<HTMLButtonElement>('button')).find(
         (b) => b.textContent === '高亮'
       )!
       highlight.click()
       await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
-    expect(saveMock).toHaveBeenCalledTimes(1)
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { rects: Array<{ x: number; y: number }> } }
-    expect(arg.annotation.rects.length).toBeGreaterThanOrEqual(1)
-    expect(arg.annotation.rects[0]!.y).toBeCloseTo(84 / 792, 4)
-    expect(arg.annotation.rects[0]!.x).toBeCloseTo(72 / 612, 4)
+    expect(saveMock).not.toHaveBeenCalled()
+    const arg = chainCreateInputs[0] ?? {}
+    expect(arg.rects?.length).toBeGreaterThanOrEqual(1)
+    expect(arg.rects?.[0]!.y).toBeCloseTo(84 / 792, 4)
+    expect(arg.rects?.[0]!.x).toBeCloseTo(72 / 612, 4)
   })
 
   it('zoom 现读：tab.zoom=2 → 项盒按 scale2 计算（top≈21.2121%=168/792——zoom 通道接线锚）', async () => {

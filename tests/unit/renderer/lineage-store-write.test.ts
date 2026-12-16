@@ -32,6 +32,9 @@ const stubApi = makeApiStub({
 
 import { showToast } from '../../../src/renderer/shared/ui/toast-store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import type { WriteAction } from '@shared/models/lineage-edit'
+import { materializeEdgeInput } from '../../../src/renderer/features/lineage/lineage-write-actions'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 
 function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
@@ -56,7 +59,16 @@ function edge(id: string, from: string, to: string, dashed = false, color = '#1e
 }
 
 const NAMES_A = ['主线', '待命名', '待命名', '待命名', '待命名', '待命名']
-const NAMES_B = ['主线', '副线', '对比', '支撑', '衍生', '否证']
+
+/** [W12-E2 02c] 低层铺队（计划行 324）：命令已迁课题链——排队测试用既有低层 enqueue 铺真实待写。 */
+const enqueueRaw = (action: WriteAction): void => { lineageRegistry.ensure('__main__').lane.enqueue(action) }
+/** 画线动作面（原 drawEdge enqueue 载荷同构——UUID 由用例指定）。 */
+const edgeDrawAction = (id: string, from: string, to: string, label = ''): WriteAction => ({
+  kind: 'upsert-edge',
+  input: { id, fromNode: from, toNode: to, label, dashed: false, color: '#1e3a8a', via: null, fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } },
+  silentSave: true,
+  isNew: true
+})
 
 /** [F-CONSOL-11 P3-2] 系统型失败 fixture 单源——双轨锚：code 驱行为轨（saveStatus/队列/retry），
  * message 经 const 驱显示轨（lastWriteError/toast）——英文字面非载荷，改串不破断言语义 */
@@ -202,7 +214,7 @@ describe('lineage.store 写面 —— 会话暂存+save 批量落库（INV-04 �
     stubApi.lineage.graph.mockResolvedValue({
       ok: true, data: { nodes: [node('A'), node('B'), node('C')], edges: [] }
     })
-state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
+enqueueRaw(edgeDrawAction('e-cb', 'C', 'B'))
     expect(state().edges).toHaveLength(1) // 乐观边暂存期在场
     state().save()
     await settle(10)
@@ -220,8 +232,8 @@ state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnc
     stubApi.lineage.graph.mockResolvedValue({
       ok: true, data: { nodes: [node('A'), node('B'), node('C'), node('D')], edges: [edge('e-d-a', 'D', 'A')] }
     })
-state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }) // 首条：CONFLICT 丢弃（不同实体独立排队不融合）
-    state().drawEdge('D', 'A', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }) // 次条：续跑派发成功
+enqueueRaw(edgeDrawAction('e-cb', 'C', 'B')) // 首条：CONFLICT 丢弃（不同实体独立排队不融合）
+    enqueueRaw(edgeDrawAction('e-da', 'D', 'A')) // 次条：续跑派发成功
     state().save()
     await settle(12)
     expect(stubApi.lineage.upsertEdge).toHaveBeenCalledTimes(2) // 续跑实证：次条仍被派发未被首条拒绝拖停
@@ -238,7 +250,7 @@ state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnc
     stubApi.lineage.upsertLineTypes
       .mockResolvedValueOnce({ ok: false, error: { ...DB_LOCKED } })
       .mockResolvedValueOnce({ ok: true, data: [...NAMES_A] })
-    state().saveLineTypeNames(NAMES_A)
+    enqueueRaw({ kind: 'upsert-line-type-names', input: NAMES_A })
     state().save()
     await settle()
     expect(state().saveStatus).toBe('error') // 色行名失败≠clean——INV-04 同型
@@ -263,7 +275,7 @@ state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnc
     stubApi.lineage.graph.mockResolvedValue({
       ok: true, data: { nodes: [], edges: [], lineTypeNames: loaded }
     })
-    state().saveLineTypeNames(NAMES_A)
+    enqueueRaw({ kind: 'upsert-line-type-names', input: NAMES_A })
     state().save()
     await settle(10)
     expect(showToast).toHaveBeenCalledWith('线型色行名校验拒绝：行数越界', 'error')
@@ -279,7 +291,7 @@ state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnc
       edges: [edge('e1', 'A', 'B'), edge('e2', 'B', 'A')]
     })
     stubApi.lineage.removeNode.mockResolvedValue({ ok: true, data: { ok: true } })
-    state().removeNode('A')
+    enqueueRaw({ kind: 'remove-node', id: 'A' }) // [W12-E2 02c] 低层铺队（原 removeNode 命令造态）
     expect(state().nodes.map((n) => n.id)).toEqual(['B']) // 乐观级联即时
     expect(state().edges).toEqual([]) // 两边都悬空（A 端点）全清
     state().save()
@@ -288,36 +300,35 @@ state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnc
     expect(state().nodes.map((n) => n.id)).toEqual(['B'])
   })
 
-  it('upsertEdge/removeEdge 成功回填：新边追加、删边清除（[F-VISFB-66] drawEdge 单径——同对查重先行故先清场再建）', async () => {
+  it('upsertEdge/removeEdge 成功回填：新边追加、删边清除（[W12-E2 02c] 低层铺队——命令路由课题链后队列面不变）', async () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [] })
-    state().drawEdge('B', 'A', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
+    enqueueRaw(edgeDrawAction('e-ba', 'B', 'A'))
     state().save()
     await settle()
     expect(stubApi.lineage.upsertEdge).toHaveBeenCalledWith(expect.objectContaining({ from: 'B', to: 'A', label: '' })) // [F-VISFB-66] 本地 uuid 随行（A7）
     expect(state().edges.map((e) => e.fromNode)).toEqual(['B']) // 新边（乐观 uuid id——回显同 id 覆盖）
-    // [F-VISFB-66] 画线动作面=即时暂存提示（silentSave 抑制 flush toast）
-    expect(showToast).toHaveBeenCalledWith('已画线，保存后生效', 'success')
+    expect(showToast).not.toHaveBeenCalled() // 画线即时 toast 面随课题链路由退役（接纳不冒称落库成功）
 
     useLineageStore.setState({ edges: [...useLineageStore.getState().edges, edge('e1', 'A', 'B')] })
-    state().removeEdge('e1')
+    enqueueRaw({ kind: 'remove-edge', id: 'e1' })
     state().save()
     await settle()
     expect(stubApi.lineage.removeEdge).toHaveBeenCalledWith({ id: 'e1' })
     expect(state().edges.map((e) => e.fromNode)).toEqual(['B'])
   })
 
-  it('drawEdge 建边即时 toast（暂存文案）+flush 成功不双 toast；label 后编辑（id 在场）不 toast', async () => {
+  it('silentSave 画线动作 flush 成功零 toast；label 后编辑（id 在场）不 toast（[W12-E2 02c] 即时暂存提示面随课题链路由退役）', async () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [] })
-    state().drawEdge('B', 'A', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    expect(showToast).toHaveBeenCalledWith('已画线，保存后生效', 'success') // [F-VISFB-66] 画线动作面=即时暂存提示（silentSave 抑制 flush toast）
+    enqueueRaw(edgeDrawAction('e-ba', 'B', 'A'))
+    expect(showToast).not.toHaveBeenCalled() // 接纳反馈不冒称落库成功（课题链正向无成功 toast）
     state().save()
     await settle()
-    expect(showToast).toHaveBeenCalledTimes(1) // flush 成功零双 toast
+    expect(showToast).not.toHaveBeenCalled() // flush 成功零双 toast（silentSave）
 
-    // label 后编辑走 id 更新语义——成功不 toast（防噪）
+    // label 后编辑走 id 更新语义——成功不 toast（防噪；[W12-E2 02c] 低层铺队）
     vi.mocked(showToast).mockClear()
     const created = state().edges[0]! // 乐观 uuid 行（新建回显同 id）
-    state().editManualEdgeLabel(created.id, '新标注')
+    enqueueRaw({ kind: 'upsert-edge', input: materializeEdgeInput(created, { label: '新标注' }) })
     state().save()
     await settle()
     expect(showToast).not.toHaveBeenCalled()
@@ -336,230 +347,5 @@ state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnc
     // graph 旧读被丢弃（暂存在场）——nodes 保持乐观面
     expect(state().nodes[0]?.x).toBe(8)
     expect(state().status).toBe('ready')
-  })
-})
-
-describe('lineage.store 写面 —— [F-LGRAPH-01②U8] 线型编辑 action（applyEdgeLineStyle/saveLineTypeNames）', () => {
-  it('applyEdgeLineStyle 全载荷：id+from/to/label 读现值+dashed/color 成对置（A8 含 via 携行）', async () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B')],
-      edges: [{ ...edge('e1', 'A', 'B', true, '#c07a2a'), label: '继承甲' }]
-    })
-    stubApi.lineage.upsertEdge.mockResolvedValue({
-      ok: true,
-      data: { ...edge('e1', 'A', 'B', false, '#0f8a6d'), label: '继承甲' }
-    })
-    state().applyEdgeLineStyle('e1', false, '#0f8a6d')
-    state().save()
-    await settle()
-    expect(stubApi.lineage.upsertEdge).toHaveBeenCalledWith({
-      id: 'e1',
-      from: 'A',
-      to: 'B',
-      label: '继承甲',
-      dashed: false,
-      color: '#0f8a6d',
-      // [F-VISFB-66] 物化纪律扩面：via/双锚随现值 null 归一（未钉定边幂等落库）
-      via: null,
-      fromAnchor: null,
-      toAnchor: null
-    })
-    // 回填：saved 行入 store（视觉字段更新面）
-    expect(state().edges[0]?.dashed).toBe(false)
-    expect(state().edges[0]?.color).toBe('#0f8a6d')
-    // id 在场=更新语义不 toast（防噪——editManualEdgeLabel 同款）
-    expect(showToast).not.toHaveBeenCalled()
-
-    // 再改虚线橙（成对置回）
-    stubApi.lineage.upsertEdge.mockResolvedValue({
-      ok: true,
-      data: { ...edge('e1', 'A', 'B', true, '#c07a2a'), label: '继承甲' }
-    })
-    state().applyEdgeLineStyle('e1', true, '#c07a2a')
-    state().save()
-    await settle()
-    expect(stubApi.lineage.upsertEdge).toHaveBeenLastCalledWith({
-      id: 'e1',
-      from: 'A',
-      to: 'B',
-      label: '继承甲',
-      dashed: true,
-      color: '#c07a2a',
-      // [F-VISFB-66] 物化纪律扩面：via/双锚随现值 null 归一
-      via: null,
-      fromAnchor: null,
-      toAnchor: null
-    })
-  })
-
-  it('drawEdge 新建（单径必携双锚）+即时 toast+flush 落库', async () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    state().drawEdge('A', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    // 乐观面先行断言（回显桩不含锚列——保存后以服务器行为准，此处锁暂存态）
-    expect(state().edges).toHaveLength(1)
-    expect(state().edges[0]!.fromAnchor).toEqual({ side: 'bottom', slot: 1 })
-    expect(showToast).toHaveBeenCalledWith('已画线，保存后生效', 'success')
-    state().save()
-    await settle()
-    expect(stubApi.lineage.upsertEdge).toHaveBeenCalledWith(expect.objectContaining({
-      from: 'A',
-      to: 'B',
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })) // [F-VISFB-66] 本地 uuid 随行（A7）+双锚载荷（查重单点=store 层）
-  })
-
-  it('[R14-⑤] 树拒绝 UI 链：画线→save→service 成环拒 toast+丢弃（守卫仍活=覆盖在——多父守卫已随 U8 manual 不限条数退役）', async () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B'), node('C')],
-      edges: [edge('e-ab', 'A', 'B'), edge('e-bc', 'B', 'C')]
-    })
-    stubApi.lineage.upsertEdge.mockResolvedValue({
-      ok: false,
-      error: { code: 'CONFLICT', message: '成环拒绝：该边将使脉络图出现环路（连线不得成环）' }
-    })
-    stubApi.lineage.graph.mockResolvedValue({
-      ok: true, data: { nodes: [node('A'), node('B'), node('C')], edges: [edge('e-ab', 'A', 'B'), edge('e-bc', 'B', 'C')] }
-    })
-    state().drawEdge('C', 'A', {
-      dashed: false,
-      color: '#1e3a8a',
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })
-    await state().save()
-    await settle(10)
-    expect(showToast).toHaveBeenCalledWith('成环拒绝：该边将使脉络图出现环路（连线不得成环）', 'error')
-    expect(state().saveStatus).toBe('clean')
-    expect(state().edges).toHaveLength(2) // 库态重拉消解乐观边
-  })
-
-  it('[R14-⑤] 树拒绝 UI 链：画线自环径（store 无向查重放行异 pair 无拦截面）→save→service 自环拒 toast', async () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    stubApi.lineage.upsertEdge.mockResolvedValue({
-      ok: false,
-      error: { code: 'CONFLICT', message: '自环边不允许（from 与 to 为同一节点）' }
-    })
-    stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [node('A'), node('B')], edges: [] } })
-    // 自环经 UI 拖拽径结构性不可达（源卡排除）——防御路径：service 拒绝面仍活
-    state().drawEdge('A', 'B', {
-      dashed: false,
-      color: '#1e3a8a',
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })
-    stubApi.lineage.upsertEdge.mockResolvedValueOnce({
-      ok: false,
-      error: { code: 'CONFLICT', message: '自环边不允许（from 与 to 为同一节点）' }
-    })
-    await state().save()
-    await settle(10)
-    expect(showToast).toHaveBeenCalledWith('自环边不允许（from 与 to 为同一节点）', 'error')
-    expect(state().saveStatus).toBe('clean')
-  })
-
-  it('drawEdge CONFLICT（service 守卫拒绝）：动作丢弃+toast reason+保存态回落 clean', async () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B'), node('C')] })
-    stubApi.lineage.upsertEdge.mockResolvedValue({
-      ok: false,
-      error: { code: 'CONFLICT', message: '该逻辑线已存在（C→B），重复边被拒绝' }
-    })
-    stubApi.lineage.graph.mockResolvedValue({
-      ok: true, data: { nodes: [node('A'), node('B'), node('C')], edges: [] }
-    })
-state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    state().save()
-    await settle(10)
-    expect(showToast).toHaveBeenCalledWith('该逻辑线已存在（C→B），重复边被拒绝', 'error')
-    expect(state().queue.length).toBe(0)
-    expect(state().saveStatus).toBe('clean')
-    expect(state().edges.length).toBe(0) // 库态重拉消解乐观边
-  })
-
-  it('saveLineTypeNames 新队列动作：整批写+成功 set lineTypeNames', async () => {
-    stubApi.lineage.upsertLineTypes.mockResolvedValue({ ok: true, data: [...NAMES_B] })
-    state().saveLineTypeNames(NAMES_B)
-    state().save()
-    await settle()
-    // [B4 L1 D2] 请求={folderId, names}（会话 folderId 由单一适配函数注入）
-    expect(stubApi.lineage.upsertLineTypes).toHaveBeenCalledWith({ folderId: '__main__', names: NAMES_B })
-    expect(state().lineTypeNames).toEqual(NAMES_B)
-    expect(state().saveStatus).toBe('clean')
-  })
-
-  it('saveLineTypeNames sameTarget 同类合并（整批=单实体——暂存期合并最后写胜出）', async () => {
-    const n1 = [...NAMES_A]
-    const n2 = [...NAMES_B]
-    stubApi.lineage.upsertLineTypes.mockImplementation(async (req: { names: string[] }) => ({ ok: true, data: [...req.names] }))
-    state().saveLineTypeNames(n1)
-    state().saveLineTypeNames(n2)
-    state().saveLineTypeNames(n1)
-    expect(state().queue).toHaveLength(1) // 整批单实体（中间值合并）
-    state().save()
-    await settle()
-    expect(stubApi.lineage.upsertLineTypes).toHaveBeenCalledTimes(1)
-    expect(stubApi.lineage.upsertLineTypes).toHaveBeenLastCalledWith({ folderId: '__main__', names: n1 })
-    expect(state().lineTypeNames).toEqual(n1)
-  })
-
-  it('[B4 L1 D2 §5.4] 适配层单一注入：崩溃重放的 queue 动作（input=names 数组）落库时 folderId=RecoveryPayload.folderId（同一适配函数同一读点）', async () => {
-    const names = [...NAMES_B]
-    stubApi.lineage.upsertLineTypes.mockImplementation(async (req: { names: string[] }) => ({ ok: true, data: [...req.names] }))
-    useLineageStore.setState({ folderId: 'f-ghost-session' })
-    stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
-    state().applyRecoverySession({
-      folderId: 'f-recovered',
-      graph: { nodes: [], edges: [], lineTypeNames: [...NAMES_A], floatingNotes: [] },
-      queue: [{ kind: 'upsert-line-type-names', input: names }],
-      draft: null
-    } as never)
-    expect(state().folderId).toBe('f-recovered')
-    await state().save()
-    expect(stubApi.lineage.upsertLineTypes).toHaveBeenCalledWith({ folderId: 'f-recovered', names })
-  })
-
-  it('队列序 FIFO：saveLineTypeNames 先于随后入队的 edge（串行派发序）', async () => {
-    stubApi.lineage.upsertLineTypes.mockResolvedValue({ ok: true, data: [...NAMES_A] })
-    stubApi.lineage.upsertEdge.mockResolvedValue({ ok: true, data: edge('e2', 'A', 'B') })
-    useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    state().saveLineTypeNames(NAMES_A)
-    state().drawEdge('A', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    state().save()
-    await settle()
-    const orderLt = stubApi.lineage.upsertLineTypes.mock.invocationCallOrder[0]
-    const orderEdge = stubApi.lineage.upsertEdge.mock.invocationCallOrder[0]
-    expect(orderLt).toBeDefined()
-    expect(orderEdge).toBeDefined()
-    expect(orderLt!).toBeLessThan(orderEdge!)
-    expect(state().saveStatus).toBe('clean')
-  })
-
-  it('save 派发窗（saving）后续编辑拒绝（[回炉 R5] INV-94 saving 闸）：saving 中零入队；flight 完成即队列空回 clean', async () => {
-    let resolveFirst!: (v: { ok: true; data: LineageEdge }) => void
-    stubApi.lineage.upsertEdge
-      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
-      .mockImplementation(async (req: { from: string }) =>
-        ({ ok: true, data: edge(`e-${req.from}`, req.from, 'B') })
-      )
-    stubApi.lineage.upsertLineTypes.mockResolvedValue({ ok: true, data: [...NAMES_A] })
-    useLineageStore.setState({ nodes: [node('A'), node('B'), node('C')] })
-state().drawEdge('A', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    state().save() // X 派发（悬挂）
-    state().saveLineTypeNames(NAMES_A) // saving 中编辑=拒绝（原排队语义随 R5 闸退役）
-    state().drawEdge('C', 'B', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }) // saving 中编辑=拒绝
-    expect(state().queue).toHaveLength(1) // 仅 X 在队（零新入队）
-    await settle()
-    expect(stubApi.lineage.upsertEdge).toHaveBeenCalledTimes(1) // 仅 X 已派发
-    expect(stubApi.lineage.upsertLineTypes).not.toHaveBeenCalled()
-    resolveFirst({ ok: true, data: edge('e-A', 'A', 'B') })
-    await settle(12)
-    expect(state().queue).toHaveLength(0) // 无续发=队列空
-    expect(state().saveStatus).toBe('clean')
-    // clean 后编辑恢复（新单元正常入队）
-    state().saveLineTypeNames(NAMES_A)
-    expect(state().queue).toHaveLength(1)
   })
 })

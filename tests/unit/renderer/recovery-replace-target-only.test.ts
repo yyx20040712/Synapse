@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 /**
- * [回炉 W-D1·T-B02 / 设计稿 §12.2 recovery-rework-store／lineage-recovery-authority 行「恢复替换只清目标
- * folder」；§2.5 #39「目标会话 Q=payload.queue、U=1；目标 H/R 清；其他 folder 不动」；§2.3「undoStack/
- * redoStack：恢复替换/删夹/课题切换清」「sessionGeneration：恢复替换递增」] 恢复替换的作用域。
- *
- * 既有直接例只有单会话（recovery-integration「恢复载入：置 dirty+两栈清+queue 恢复」）。本件锁定多会话
- * 下的作用域：替换只作用于目标会话——另一会话的历史两栈/U/待写队列/代际/聚焦集/图原样，目标的后续写
- * 也不触达它。
- * 口径（不以「活动会话面」为前提）：①目标会话=活动会话；②目标会话≠活动会话且各有历史。
- * 前置按 #39：目标 folder 的当前写已落定（Q=0）。always-active 裸 describe（K3）。
+ * [回炉 W-D1·T-B02 / 设计稿 §2.3 会话身份「sessionGeneration：移除后同键重建递增」「两栈：会话
+ * 移除清」；lineage-session-fresh「旧会话的内存态不迁入新会话」] 同键新代的作用域。
+ * [Task 4／R23] 磁盘恢复副本读写退役：原被测入口=恢复替换（applyRecoverySession／
+ * registry.replace／projection.replaceData）随功能撤出，改为对目标会话做同键重建
+ * （rebuildLineageEntry——测试侧复用 registry 的移除与重建，见 lineage-entry-rebuild），
+ * 断言同一作用域：重建只作用于目标会话——另一会话的历史两栈/U/待写队列/代际/聚焦集/
+ * 图原样，目标的后续写也不触达它。恢复载荷特有的「Q=payload.queue、U=1、needsReload=1」
+ * 与「载入后路由到目标」无运行期等价面，随恢复退役。
+ * 口径（不以「活动会话面」为前提）：①目标=活动会话；②目标≠活动会话且各有历史。前置：
+ * 目标 folder 当前写已落定（Q=0）。always-active 裸 describe（K3）。
  */
 import { makeApiStub } from '../../utils/api-client-mock'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
@@ -30,10 +31,11 @@ const stubApi = makeApiStub({
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { lineageRegistry, type LineageSession } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { defaultLineTypeNames, type LineageNode } from '../../../src/shared/models/lineage'
-import type { LineageRecoveryPayload } from '@shared/recovery/schemas'
+import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
 
 const MAIN = '__main__'
 const OTHER = 'f-b'
@@ -41,13 +43,11 @@ const OTHER = 'f-b'
 function node(id: string, folderId: string = MAIN, patch: Partial<LineageNode> = {}): LineageNode {
   return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: 1, y: 1, month: 9, slot: 0, folderId, createdAt: 't', updatedAt: 't', ...patch }
 }
-/** 恢复载荷：图=乐观终态，queue=仍需写 DB 的普通动作（§6.3） */
-function payloadOf(folderId: string, nodeId: string): LineageRecoveryPayload {
+/** 重建所携数据：图=该图节点的重建后位置＋新增一枚（重建后目标图=它）；状态 ready */
+function rebuiltData(folderId: string, nodeId: string): Partial<LineageSession> {
   return {
-    folderId,
-    graph: { nodes: [node(nodeId, folderId, { x: 99, y: 99 }), node(`${nodeId}-restored`, folderId)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] },
-    queue: [{ kind: 'patch-node', id: nodeId, patch: { x: 99, y: 99 } }],
-    draft: null
+    nodes: [node(nodeId, folderId, { x: 99, y: 99 }), node(`${nodeId}-restored`, folderId)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [],
+    status: 'ready'
   }
 }
 /** 会话的身份与内容快照（「其他 folder 不动」的对照面——按内容比较） */
@@ -67,6 +67,12 @@ const snapshotOf = (folderId: string): unknown => {
 }
 const state = () => useLineageStore.getState()
 const patchIds = (): Array<string | undefined> => stubApi.lineage.patchNode.mock.calls.map((c) => (c[0] as { id?: string }).id)
+/** 权威图读：按图返回含该图既有节点的一枚（任一图被重读后，其节点仍在场） */
+const graphOf = async (req: { folderId: string }): Promise<{ ok: true; data: LineageGraphRes }> =>
+  ({ ok: true, data: { nodes: [node(req.folderId === MAIN ? 'A1' : 'B1', req.folderId)], edges: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: defaultLineTypeNames(), floatingNotes: [] } })
+const turns = async (): Promise<void> => {
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -89,10 +95,11 @@ afterEach(() => {
   resetLineageSessionsForTests()
 })
 
-describe('恢复替换只清目标会话，其他 folder 不动（§2.5 #39、§2.3——[回炉 W-D1]）', () => {
-  it('目标=活动会话：目标换代、H/R 清、Q=payload.queue、U=1；挂起会话的历史/U/待写队列（引用原样）/代际/图原样；目标的后续写不触达它', async () => {
+describe('同键新代只作用于目标会话，其他 folder 不动（[Task 4／R23] 恢复替换作用域锁的等强迁移）', () => {
+  it('目标=活动会话：目标换新 entry、换代、两栈清；挂起会话的历史/U/待写队列（引用原样）/代际/图原样；目标的后续写不触达它', async () => {
+    stubApi.lineage.graph.mockImplementation(graphOf)
     state().moveNode('A1', 10, 10)
-    await state().save() // 目标会话：undo 1、U=1、IO clean（#39 前置：当前写已落定）
+    await state().save() // 目标会话：undo 1、U=1、IO clean（前置：当前写已落定）
     lineageRegistry.lane(OTHER).commands.moveNode('B1', 5, 5)
     await lineageRegistry.lane(OTHER).save() // 挂起会话：undo 1
     lineageRegistry.lane(OTHER).commands.moveNode('B1', 6, 6) // 挂起会话：另一条待写（Q=1，未落定）
@@ -105,42 +112,45 @@ describe('恢复替换只清目标会话，其他 folder 不动（§2.5 #39、§
       queue: ['B1'], phase: 'dirty', needsReload: false, focusSet: [], nodes: ['B1@6,6']
     })
     const mainGeneration = lineageRegistry.entry(MAIN)!.data.sessionGeneration
-    const payload = payloadOf(MAIN, 'A1')
 
-    state().applyRecoverySession(payload)
+    const { previous, entry } = rebuildLineageEntry(lineageRegistry, MAIN, rebuiltData(MAIN, 'A1'))
 
-    // 目标会话：恢复替换（§2.5 #39）
+    // 目标会话：同键新代
     expect(lineageRegistry.activeFolder(), '目标=活动会话：路由不变').toBe(MAIN)
-    const target = lineageRegistry.entry(MAIN)!.data
-    expect(target.sessionGeneration, '恢复替换=新代际（注册表计数器单调——不等于旧代际）').toBeGreaterThan(mainGeneration)
-    // §2.5 #39：目标会话 Q=payload.queue、U=1；目标 H/R 清（只放回副本的普通待写）
-    expect({ undo: target.undoStack, redo: target.redoStack, unfinalized: target.unfinalized, queue: target.queue, phase: target.saveStatus, needsReload: target.needsReload })
-      .toEqual({ undo: [], redo: [], unfinalized: true, queue: payload.queue, phase: 'dirty', needsReload: true })
-    expect(target.nodes.map((n) => `${n.id}@${n.x},${n.y}`), '目标图=副本图（乐观终态）').toEqual(['A1@99,99', 'A1-restored@1,1'])
+    expect(previous).not.toBeNull()
+    expect(lineageRegistry.isAlive(previous!), '旧 entry 离场（迟到写不落新会话）').toBe(false)
+    const target = entry.data
+    expect(target.sessionGeneration, '同键重建=新代际（注册表计数器单调——不等于旧代际）').toBeGreaterThan(mainGeneration)
+    // 两栈清；旧会话的 U 与待写不迁入新会话（新会话初值——恢复载荷的 Q／U 随恢复退役）
+    expect({ undo: target.undoStack, redo: target.redoStack, unfinalized: target.unfinalized, queue: target.queue })
+      .toEqual({ undo: [], redo: [], unfinalized: false, queue: [] })
+    expect(target.nodes.map((n) => `${n.id}@${n.x},${n.y}`), '目标图=重建所携图').toEqual(['A1@99,99', 'A1-restored@1,1'])
     // 其他 folder 不动：身份与内容逐项原样
-    expect(snapshotOf(OTHER), '挂起会话不被目标的恢复替换波及').toEqual(otherBefore)
+    expect(snapshotOf(OTHER), '挂起会话不被目标的重建波及').toEqual(otherBefore)
     expect(lineageRegistry.entry(OTHER)!.data.queue, '待写队列引用原样').toBe(otherQueue)
-    // 目标的后续写（副本 queue 重放）只发目标的动作——挂起会话的待写不被顺带派发
+    // 目标的后续写（用户新编辑）只发目标的动作——挂起会话的待写不被顺带派发
     stubApi.lineage.patchNode.mockClear()
+    state().moveNode('A1', 11, 12)
     await state().save()
-    expect(patchIds(), '重放只发目标的动作').toEqual(['A1'])
-    expect(stubApi.lineage.patchNode).toHaveBeenLastCalledWith({ id: 'A1', title: '节点A1', year: 2022, month: 9, slot: 0, x: 99, y: 99 })
-    expect(lineageRegistry.entry(OTHER)!.data.queue, '重放后挂起会话的待写仍原样').toBe(otherQueue)
-    expect(snapshotOf(OTHER), '重放后挂起会话不被波及').toEqual(otherBefore)
+    expect(patchIds(), '后续写只发目标的动作').toEqual(['A1'])
+    expect(stubApi.lineage.patchNode).toHaveBeenLastCalledWith({ id: 'A1', title: '节点A1', year: 2022, month: 9, slot: 0, x: 11, y: 12 })
+    expect(lineageRegistry.entry(OTHER)!.data.queue, '写后挂起会话的待写仍原样').toBe(otherQueue)
+    expect(snapshotOf(OTHER), '写后挂起会话不被波及').toEqual(otherBefore)
   })
 
-  it('目标≠活动会话（各有历史）：载入并路由到目标——目标 H/R 清、U=1、换代；原活动会话（现挂起）的 undo/redo/U/代际/聚焦集原样，返回恢复', async () => {
+  it('目标≠活动会话（各有历史）：目标换新 entry、换代、两栈清；另一会话的 undo/redo/U/代际/聚焦集原样，返回恢复', async () => {
+    stubApi.lineage.graph.mockImplementation(graphOf)
     state().moveNode('A1', 10, 10)
     expect(await state().undo(), '原活动会话取得 redo').toBe(true) // MAIN：undo 0、redo 1、U=1、IO clean
     useLineageViewStore.setState({ mode: 'focus' })
     useLineageViewStore.getState().toggleFocus('A1') // MAIN 聚焦集 [A1]
     state().setFolder(OTHER)
-    for (let i = 0; i < 8; i++) await Promise.resolve()
+    await turns()
     lineageRegistry.lane(OTHER).commands.moveNode('B1', 5, 5)
     await lineageRegistry.lane(OTHER).save() // 目标会话：undo 1、IO clean
     useLineageViewStore.getState().toggleFocus('B1') // OTHER 聚焦集 [B1]
     state().setFolder(MAIN)
-    for (let i = 0; i < 8; i++) await Promise.resolve()
+    await turns()
     expect(state().folderId).toBe(MAIN) // 活动会话=MAIN（非目标）
     const mainBefore = snapshotOf(MAIN)
     const mainRedoIds = lineageRegistry.entry(MAIN)!.data.redoStack.map((e) => e.id)
@@ -150,20 +160,18 @@ describe('恢复替换只清目标会话，其他 folder 不动（§2.5 #39、§
       queue: [], phase: 'clean', needsReload: false, focusSet: ['A1'], nodes: ['A1@1,1']
     })
     const targetGeneration = lineageRegistry.entry(OTHER)!.data.sessionGeneration
-    const payload = payloadOf(OTHER, 'B1')
 
-    state().applyRecoverySession(payload)
+    const { previous, entry } = rebuildLineageEntry(lineageRegistry, OTHER, rebuiltData(OTHER, 'B1'))
 
-    expect(lineageRegistry.activeFolder(), '路由到恢复的目标会话').toBe(OTHER)
-    expect(state().folderId).toBe(OTHER)
-    const target = lineageRegistry.entry(OTHER)!.data
-    expect(target.sessionGeneration, '恢复替换=新代际（不等于旧代际）').toBeGreaterThan(targetGeneration)
-    expect({ undo: target.undoStack, redo: target.redoStack, unfinalized: target.unfinalized, queue: target.queue, needsReload: target.needsReload }, '目标会话：H/R 清、U=1、Q=payload.queue')
-      .toEqual({ undo: [], redo: [], unfinalized: true, queue: payload.queue, needsReload: true })
-    expect(target.nodes.map((n) => `${n.id}@${n.x},${n.y}`), '目标图=副本图').toEqual(['B1@99,99', 'B1-restored@1,1'])
+    expect(previous).not.toBeNull()
+    expect(lineageRegistry.isAlive(previous!), '旧 entry 离场').toBe(false)
+    const target = entry.data
+    expect(target.sessionGeneration, '同键重建=新代际（不等于旧代际）').toBeGreaterThan(targetGeneration)
+    expect({ undo: target.undoStack, redo: target.redoStack }, '目标会话：两栈清').toEqual({ undo: [], redo: [] })
+    expect(target.nodes.map((n) => `${n.id}@${n.x},${n.y}`), '目标图=重建所携图').toEqual(['B1@99,99', 'B1-restored@1,1'])
     expect(snapshotOf(MAIN), '非目标会话不被波及（历史/U/代际/聚焦集/图原样）').toEqual(mainBefore)
     state().setFolder(MAIN)
-    for (let i = 0; i < 8; i++) await Promise.resolve()
+    await turns()
     expect(state().redoStack.map((e) => e.id), '返回：redo 历史恢复').toEqual(mainRedoIds)
     expect(state().unfinalized).toBe(true)
     expect(useLineageViewStore.getState().focusSet).toEqual(['A1'])

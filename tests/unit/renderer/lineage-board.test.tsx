@@ -20,6 +20,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { seedLineage } from '../../utils/factories'
+// [W12-E2 02c-tail batch6] 菜单删边/删节点=课题链正向（isolatedEdge/isolatedRemoveNode
+// 唯一路由，无桥=拒绝零写）——载荷格迁 w9-edge-scope-fixture 桥世界（观察点换轨：
+// B8 IPC 桩调用→dbEdge/dbNode 实读=按 id 的载荷身份面）
+import { dbEdge, dbNode, seedEdgeExact, seedShownNodes, setupEdgeScope, show, teardownEdgeScope } from './w9-edge-scope-fixture'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 
 const stubApi = makeApiStub({
   lineage: {
@@ -193,20 +198,32 @@ describe('LineageBoard —— 选中上抛（T3-P6 拖拽退役后）', () => {
 })
 
 describe('LineageBoard —— 节点菜单（加边/改父/删边/删节点）', () => {
-  it('删除父连线/删除节点：菜单动作→remove-edge/remove-node 载荷', async () => {
-    seedLineage([node('A'), node('B')], [edge('e-1', 'A', 'B')])
-    mount(<LineageBoard onSelectNode={() => undefined} />)
-    openMenu('B')
-    clickMenu('删除父连线')
-    useLineageStore.getState().save() // [②U1]
-    await flush()
-    expect(stubApi.lineage.removeEdge).toHaveBeenCalledWith({ id: 'e-1' })
+  it('删除父连线/删除节点：菜单动作→课题链删除落库（remove-edge/remove-node 载荷）', async () => {
+    // [batch6] 桥世界格：菜单动作经 isolatedEdge/isolatedRemoveNode 入链——观察点
+    // 换轨（语义不变）：B8 IPC 桩调用→dbEdge/dbNode 实读（按 id 的载荷身份面）
+    await setupEdgeScope()
+    try {
+      seedShownNodes(['A', 'B'])
+      seedEdgeExact('e-1', 'A', 'B', '边e-1', undefined)
+      show() // 边种子随投影再水化（seedShownNodes 已 show 过一次——补边后重投影）
+      mount(<LineageBoard onSelectNode={() => undefined} />)
+      openMenu('B')
+      clickMenu('删除父连线')
+      await flush(24)
+      expect(dbEdge('e-1')).toBeNull() // 删边落库（载荷身份=e-1）
+      expect(useLineageStore.getState().edges.some((x) => x.id === 'e-1')).toBe(false)
 
-    openMenu('A')
-    clickMenu('删除节点')
-    useLineageStore.getState().save() // [②U1]
-    await flush()
-    expect(stubApi.lineage.removeNode).toHaveBeenCalledWith({ id: 'A' })
+      openMenu('A')
+      clickMenu('删除节点')
+      await flush(24)
+      expect(dbNode('A')).toBeNull() // 删节点落库（级联删除真写）
+      expect(useLineageStore.getState().nodes.some((x) => x.id === 'A')).toBe(false)
+    } finally {
+      teardownEdgeScope()
+      // 桥世界活动键还原（resetLineageSessionsForTests 保留 activeFolder——夹具图键
+      // 残留会污染同文件后续 raw 世界格的会话装配）
+      lineageRegistry.activate('__main__')
+    }
   })
 })
 

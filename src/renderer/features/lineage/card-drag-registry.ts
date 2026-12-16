@@ -7,7 +7,7 @@
  *
  * ── [B4 L2 §9.3] 拖拽两态桥接 registry ──
  * - 写归属身份（folderId+generation+drag id）在拖拽激活时捕获：组件因页面/folder
- *   切换卸载后，兜底写仍只到原会话；会话已因课题切换/恢复替换失效=丢弃并提示
+ *   切换卸载后，兜底写仍只到原会话；会话已因课题切换/移除后重建失效=丢弃并提示
  *   （reorderMonthSlots 承载）。
  * - 态一 pending/dragging（无 FlightJob）：注册有界 settle 请求=pointercancel 同型
  *   （复用 endSession 的 judgeByLastClient 判定链——零写 cancel 不提供）；quit/

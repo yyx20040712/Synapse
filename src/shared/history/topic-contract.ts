@@ -30,9 +30,10 @@ export interface TopicHistoryUnit {
   entityDeps?: TopicEntityDeps
   /**
    * G/R3：产生者来源实例身份（reader=提交请求携带的 tab instanceId、
-   * lineage=图会话 sessionGeneration；经请求契约必填字段传输，reader/lineage
-   * 生产接线分别随 W7d/W7c 落地）。缺席=身份未知——expire-scope 等值匹配
-   * 保守不命中，delete-entities 仍按 entityDeps 匹配。
+   * lineage=图会话 sessionGeneration；两域都经请求契约必填字段传输，接线随
+   * W7d/W7c 落地）。外部作用域边界只有 reader 关页一条；lineage 没有外部边界，
+   * 单元来源实例仍由结算面登记，供 expire-scope 内部算法等值匹配。缺席=身份
+   * 未知——expire-scope 等值匹配保守不命中，delete-entities 仍按 entityDeps 匹配。
    */
   sourceInstance?: string
 }

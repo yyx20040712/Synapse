@@ -452,6 +452,7 @@ export function createTopicHistoryCoordinator(input: {
     cancelRequest,
     queryRequest,
     getSnapshot,
+    getAcknowledgedRequestId: (generation: string) => sessionFor(generation)?.acknowledgedRequestId,
     acknowledgeThrough,
     subscribe,
     resumePublish,

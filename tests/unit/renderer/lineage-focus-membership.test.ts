@@ -9,8 +9,10 @@
  * 归属说明：
  * - 基态 opacity=1、accent、清空钮禁用等真渲染面=e2e（§12 B5-E05）；清空钮与「聚焦 N」的组件面
  *   断言另见 lineage-mode-focus-table.test.tsx（#12/#13、§5.3-3）。
- * - 设计稿对「活动 entry 的 replace（discardSession）集合读源」只对 rekey 明示捕获自 view.store，
- *   replace 段未明示——本件只立「非活动 entry 的 replace」一例，活动 replace 未立例（报告待裁）。
+ * - 设计稿对「活动 entry 的会话替换（discardSession）集合读源」只对 rekey 明示捕获自 view.store。
+ *   [Task 4 T5] 会话替换入口（replace／discardSession）随磁盘恢复域退役：原「非活动 entry 的
+ *   replace」一例改为非活动 entry 的失活重建（lineage-entry-rebuild 助手）；活动会话的重建集合语义
+ *   见 lineage-session-registry.test.ts 同名新代两例。
  *
  * 未落地纯件 lineage-focus-membership 以「目标类型说明＋容错加载」访问：缺失=断言红，不以模块
  * 加载错误充红。夹具首 import=lineage-remap-test-fixture（remap 对照段复用；顺序契约随其成立）。
@@ -19,10 +21,32 @@
 import {
   DOOM, MAIN, cleanupRemapFixture, enterGhostConflict, ghostStubs, mainSessions, node, registry, resetRemapFixture, settle, state, stubApi, useLineageStore
 } from './lineage-remap-test-fixture'
+// [W12-E2 02c-tail batch6] 删卡写点=课题链正向（isolatedRemoveNode 唯一路由——raw 世界
+// 无桥=拒绝零写）：三个写点格迁 w9-edge-scope-fixture 桥世界（嵌套 describe 挂
+// setup/teardown——文件其余格保留 remap 夹具世界零改动）；undo/redo=runKeyboard
+// （W8 键盘口——store.undo 的 #12 判据读 B8 undoStack，桥世界恒空=早退）
+import {
+  dbNode,
+  removeRepoNode,
+  seedFrameNode,
+  seedFramePaper,
+  runKeyboard,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
+// [batch6] 隔离构建宏提升 mock（本文件级注册——hoist 先于全部 import）：remap 夹具
+// 先于 w9 夹具加载且其传递 import 已把真 isolation-build 装入模块缓存（w9 夹具的
+// vi.mock 注册晚于该链，不生效）——runKeyboard 读顶的 topicHistoryIsolationActive
+// 判据须 build=true。raw 世界格零影响（桥不在场=谓词恒 false）
+vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
+// [batch6] w9 夹具 import 会以自身 lineage 桩组整体覆盖共享桩状态（makeApiStub=
+// Object.assign 同键后写者胜）——模块体首句把 remap 桩组重装回共享桩状态，恢复
+// 文件其余 raw 世界格的 stubApi 可见性（桥世界格不用桩 api——走 window.apiHistoryIsolation）
+import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 
 /** 夹具桩面不含 folders（NavPane 挂载链）——同一桩状态上补挂（makeApiStub 同键合并） */
 const foldersStub = makeApiStub({ folders: { list: vi.fn() } })
@@ -33,6 +57,7 @@ import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { resolveGhostFolderDecision } from '../../../src/renderer/features/lineage/conflictResolution'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import { defaultLineTypeNames, type LineageNode } from '../../../src/shared/models/lineage'
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
@@ -55,6 +80,9 @@ const loadMembership = async (): Promise<FocusMembershipModule | null> => {
 }
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+// [batch6] remap 桩组重装（见上注——w9 夹具 import 的桩组覆盖回滚）
+makeApiStub(stubApi)
 
 const B = 'f-b'
 const graphOf = (nodes: LineageNode[]): LineageGraphRes =>
@@ -90,7 +118,7 @@ beforeEach(() => {
     nodes: [node('A'), node('B'), node('C')], edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: defaultLineTypeNames(),
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
     needsReload: false, invalidationEpoch: 0, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0,
-    staleHistory: null, restoredAwaitingCommand: false, folderId: MAIN
+    staleHistory: null, folderId: MAIN
   })
   useLineageViewStore.setState({ mode: 'focus', focusSet: [], navCollapsed: false, navWidth: 208, tool: 'select', paletteFor: null })
 })
@@ -134,13 +162,6 @@ describe('纯件 lineage-focus-membership（§5.2 pruneFocusMembers）', () => {
 })
 
 describe('活动会话写点：nodes 与剪枝后的集合在同一写提交生效（§2.2 #19、§5.3-2）', () => {
-  it('① 普通删卡：同帧剪除被删卡，其余成员同序', () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
-    state().removeNode('A')
-    expect(ids()).toEqual(['B', 'C'])
-    expect(focus(), '删卡同一写提交内集合收敛').toEqual(['C'])
-  })
-
   it('② graph reload：权威图缺卡即剪', async () => {
     useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: graphOf([node('B'), node('C')]) })
@@ -158,32 +179,81 @@ describe('活动会话写点：nodes 与剪枝后的集合在同一写提交生�
     expect(focus(), '和解应用同一写提交内集合收敛').toEqual(['C'])
   })
 
-  it('④⑤ history 写点·undo：删除→undo 恢复卡，不自动恢复删除前的聚焦关系（§2.2 #21、§5.3-4）', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
-    state().removeNode('A')
-    expect(await state().undo()).toBe(true)
-    expect(ids(), '前提：卡已恢复').toEqual(['A', 'B', 'C'])
-    expect(focus(), '恢复卡不复活聚焦成员关系').toEqual(['C'])
-  })
-
-  it('④⑤ history 写点·redo：删除→undo→重新聚焦→redo 再删除，同帧移出；集合因此为空仍停留 focus（§2.2 #22、§5.3-3）', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A'] })
-    state().removeNode('A')
-    expect(await state().undo()).toBe(true)
-    useLineageViewStore.getState().toggleFocus('A')
-    // 前提：删除时该 id 已剪出集合——重新点卡=加入（现状未剪出，再点成了移出：本断言即红）
-    expect(focus()).toEqual(['A'])
-    expect(await state().redo()).toBe(true)
-    expect(ids()).toEqual(['B', 'C'])
-    expect(focus(), 'redo 删除同帧从集合移出').toEqual([])
-    expect(useLineageViewStore.getState().mode, '停留 focus').toBe('focus')
-  })
-
   it('⑤ 无死 id 的 patch 保留集合引用（活动会话——避免无意义重渲染，§5.3-5）', () => {
     const set = ['A']
     useLineageViewStore.setState({ mode: 'focus', focusSet: set })
     registry.writeEntry(registry.entry(MAIN)!, { nodes: [node('A'), node('B'), node('C')] })
     expect(focus()).toBe(set)
+  })
+})
+
+/** [batch6] 删卡写点三格（①/④⑤×2）——课题链正向世界（嵌套桥夹具；语义不变，
+ *  观察点增 dbNode 实读与 runKeyboard 真链逆向） */
+describe('活动会话写点·课题链删卡（桥世界——isolatedRemoveNode 唯一路由）', () => {
+  beforeEach(async () => {
+    await setupEdgeScope()
+    removeRepoNode('n-a') // 清夹具预置节点——自种 A/B/C（防锚位漂移）
+    removeRepoNode('n-b')
+    for (const id of ['A', 'B', 'C']) {
+      seedFramePaper(`paper-${id}`)
+      seedFrameNode(id, `paper-${id}`, `节点${id}`, 0)
+    }
+    show()
+  })
+  afterEach(() => {
+    teardownEdgeScope()
+  })
+
+  it('① 普通删卡：同帧剪除被删卡，其余成员同序', async () => {
+    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    state().removeNode('A')
+    expect(ids(), '接纳段乐观移除（同步）').toEqual(['B', 'C'])
+    expect(focus(), '删卡同一写提交内集合收敛').toEqual(['C'])
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    expect(dbNode('A')).toBeNull() // 提交落库（级联删除真写）
+    expect(ids()).toEqual(['B', 'C']) // 回执后稳定
+  })
+
+  it('④⑤ history 写点·undo：删除→undo 恢复卡，逆向定位幂等加入恢复目标（B5 窄让步例外——§2.2 #21 修订、§5.3-4）', async () => {
+    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    state().removeNode('A')
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    expect(await runKeyboard('undo')).toBe(true)
+    expect(ids(), '前提：卡已恢复').toEqual(['A', 'B', 'C'])
+    // [E2 回炉 r1 申报10 裁决] W9⑧ 逆向定位=R13 双置位（notifyLineageHistorySettled
+    // →addHistoryFocus 幂等 add 恢复原节点）——B5 剪枝让步：用户主动 undo/redo 成功
+    // 触发的 W8/W9 locate 是显式例外（普通 apply/replace 与权威重读仍不复活旧成员，
+    // 见 ADR-0033 决策 4 修订与 ADR-0034 例外说明）
+    expect(focus(), 'undo locate 幂等加入恢复目标（C 保持、A 定位加入）').toEqual(['C', 'A'])
+    expect(dbNode('A')).not.toBeNull() // 逆向恢复真写
+  })
+
+  it('④⑤ history 写点·undo（删除前未聚焦）：locate 加入证明=当前定位效果，非旧成员关系复活', async () => {
+    useLineageViewStore.setState({ mode: 'focus', focusSet: ['C'] }) // A 删除前不在集合
+    state().removeNode('A')
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    expect(focus(), '删除同帧只剪死 id（A 原不在集合）').toEqual(['C'])
+    expect(await runKeyboard('undo')).toBe(true)
+    expect(ids()).toEqual(['A', 'B', 'C'])
+    // 旧成员关系若「复活」无从谈起（A 从未聚焦）——加入只能来自 locate 的 R13 置位
+    expect(focus(), '未聚焦卡的恢复目标仍被定位加入（当前定位效果）').toEqual(['C', 'A'])
+    expect(dbNode('A')).not.toBeNull()
+  })
+
+  it('④⑤ history 写点·redo：undo locate 已聚焦不再 toggle 移出→redo 再删除，同帧移出；集合因此为空仍停留 focus（§2.2 #22 修订、§5.3-3）', async () => {
+    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A'] })
+    state().removeNode('A')
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    expect(await runKeyboard('undo')).toBe(true)
+    // [E2 回炉 r1 申报10 裁决] undo 的逆向定位已把恢复目标幂等 add 回集合——
+    // 旧格「重新点卡=加入」前提在课题链定位世界不可达（再 toggle 反成移出），
+    // 本格承认定位结果直接进入 redo 相位
+    expect(focus(), 'undo locate 已加入恢复目标').toEqual(['A'])
+    expect(await runKeyboard('redo')).toBe(true)
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    expect(ids()).toEqual(['B', 'C'])
+    expect(focus(), 'redo 删除同帧从集合移出').toEqual([])
+    expect(useLineageViewStore.getState().mode, '停留 focus').toBe('focus')
   })
 })
 
@@ -216,8 +286,8 @@ describe('挂起会话写点：只剪该会话（§2.2 #20、§5.3-1）', () => 
   })
 })
 
-describe('replace / activate / rekey / resetWorkspace 写点（§5.2）', () => {
-  it('replace 入口（非活动 entry）：patch 内 focusSet 按 patch 后 nodes 剪后写回该 entry', async () => {
+describe('失活重建 / activate / rekey / resetWorkspace 写点（§5.2）', () => {
+  it('失活重建入口（非活动 entry）：patch 内 focusSet 按 patch 后 nodes 剪后写回新 entry；旧 entry 出表、挂起位置与活动集合不动', async () => {
     await act(async () => {
       state().setFolder(B)
       await settle()
@@ -229,8 +299,16 @@ describe('replace / activate / rekey / resetWorkspace 写点（§5.2）', () => 
       await settle()
     })
     expect(registry.entry(B)!.data.focusSet, '前提：B 挂起集合并集合法').toEqual(['X', 'Y'])
-    registry.replace(B, { nodes: [node('X', B)], status: 'ready', focusSet: ['X', 'Y'] })
-    expect(registry.entry(B)!.data.focusSet, 'replace 入口归一化').toEqual(['X'])
+    const stale = registry.entry(B)!
+    const activeFocus = focus()
+    // [Task 4 T5] 原输入=registry.replace（会话替换入口已随磁盘恢复域退役）；现=真实移除＋同名新代
+    const { previous, entry } = rebuildLineageEntry(registry, B, { nodes: [node('X', B)], status: 'ready', focusSet: ['X', 'Y'] })
+    expect(previous === stale, '旧 entry 句柄').toBe(true)
+    expect(registry.isAlive(stale), '旧 entry 出表成孤儿').toBe(false)
+    expect(entry.data.sessionGeneration, '失活重建=新代际').toBeGreaterThan(stale.data.sessionGeneration)
+    expect(entry.data.focusSet, '重建入口归一化').toEqual(['X'])
+    expect(registry.activeFolder(), '挂起图原位留：重建不夺活动会话').toBe(MAIN)
+    expect(focus(), '活动集合不动（同引用——挂起会话的集合不写入活动面）').toBe(activeFocus)
   })
 
   it('activate：目标会话集合含既有死 id 时，恢复到活动集合的已按其 nodes 剪', async () => {

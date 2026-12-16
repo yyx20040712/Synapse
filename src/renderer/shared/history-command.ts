@@ -5,8 +5,8 @@
  * ── 行为层（§10.4）──
  * - saveState：保存钮四态（IO+U 聚合——save-status.aggregateSaveUiState 单源）
  * - canSave：false=PDF 未 ready/closing 冻结/finalize-history 在途（#20 拒重复）
- * - canUndo/canRedo：#12 no-op 判据投影（栈空、PDF 未 ready、quit/closing/
- *   recovery 冻结；reconcile/history 在途不禁用——#13d 排队不并发）
+ * - canUndo/canRedo：#12 no-op 判据投影（栈空、PDF 未 ready、quit/closing
+ *   冻结；reconcile/history 在途不禁用——#13d 排队不并发）
  * - busy：finalize/history（及 lineage 和解）在途——仅运行中指示；普通写
  *   saving 不置 busy
  *

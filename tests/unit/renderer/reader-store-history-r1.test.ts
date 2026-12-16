@@ -14,10 +14,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
-
-
 function ann(id: string, paperId = 'p-1', comment = ''): Annotation {
   return {
     id,
@@ -37,13 +33,18 @@ function ann(id: string, paperId = 'p-1', comment = ''): Annotation {
   }
 }
 
-const OK: { ok: true; data: undefined } = { ok: true, data: undefined }
+// [W12-E2 02b] 真实 Result 形状：data={ok:true}（echo 供 rewrite/applyOf 的 in 判定）
+const OK: { ok: true; data: { ok: true } } = { ok: true, data: { ok: true } }
 
 type World = Awaited<ReturnType<typeof loadWorld>>
 
 async function loadWorld(annotations: Annotation[] = [], paperIds = ['p-1']) {
   vi.resetModules()
-  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off') // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义，重钉
+  // [W12-E2 02b] resetModules 后模块态为全新实例——workspace 重钉在同一动态
+  // import 链上（静态绑定指向旧实例）；执行体严格 expected 携此 workspaceId。
+  const backend = await import('../../../src/renderer/shared/history/reader-history-backend')
+  backend.configureReaderHistoryBackend('reader')
+  backend.setReaderHistoryWorkspaceId('default')
   const api = {
     reader: {
       open: vi.fn(async (req: { paperId: string }) => ({
@@ -156,15 +157,18 @@ describe('B4-A R1 reader.store —— 操作层 redo 与两层历史的 tab 生�
     const w = await loadWorld([ann('a-1'), ann('b-1', 'p-2')], ['p-1', 'p-2'])
     w.api.reader.deleteAnnotation.mockImplementationOnce(
       () =>
-        new Promise<{ ok: true; data: undefined }>((res) => {
-          release = () => res({ ok: true, data: undefined })
+        new Promise<{ ok: true; data: { ok: true } }>((res) => {
+          release = () => res({ ok: true, data: { ok: true } })
         })
     )
     w.undoMod.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })
     w.undoMod.pushUndo('p-2', { kind: 'create', annotation: ann('b-1', 'p-2') })
     const p = w.useStore.getState().undo()
     await flush()
-    expect(w.api.reader.deleteAnnotation).toHaveBeenCalledWith({ annotationId: 'a-1' })
+    expect(w.api.reader.deleteAnnotation).toHaveBeenCalledWith({
+      annotationId: 'a-1',
+      expected: { workspaceId: 'default', paperId: 'p-1', annotationId: 'a-1', row: ann('a-1') }
+    })
     // undo 在途窗内切到 p-2：落账仍写 p-1，不动 p-2
     w.useStore.getState().activateTab('p-2')
     release!()
@@ -177,7 +181,10 @@ describe('B4-A R1 reader.store —— 操作层 redo 与两层历史的 tab 生�
   it('失败不弹栈（store 级）：api !ok→undo 返回 false、栈深不变、store 不动；恢复后可重试', async () => {
     const w = await loadWorld([ann('a-1')])
     w.undoMod.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })
-    w.api.reader.deleteAnnotation.mockResolvedValueOnce({ ok: false as const } as never)
+    w.api.reader.deleteAnnotation.mockResolvedValueOnce({
+      ok: false as const,
+      error: { code: 'SERVER', message: '删除失败' }
+    } as never)
     await expect(w.useStore.getState().undo()).resolves.toBe(false)
     expect(w.undoMod.stackDepth('p-1')).toBe(1)
     expect(ids(w)).toEqual(['a-1'])
@@ -191,17 +198,19 @@ describe('B4-A R1 reader.store —— 操作层 redo 与两层历史的 tab 生�
     w.textMod.pushTextCommit(annoKey, '旧批注')
     w.textMod.pushTextCommit(annoKey, '更早')
     expect(w.textMod.canUndoText(annoKey)).toBe(true)
-    expect(w.textMod.textGeneration(annoKey)).toBe(0)
+    // [W12-E2 02b 观察点迁移] shared session 代际 1 基（首次 push 开 scope=1）；
+    // legacy target 代际 0 基随写路退役——业务断言不变：undo 递增 generation
+    expect(w.textMod.textGeneration(annoKey)).toBe(1)
     const events: Array<{ generation: number; value?: string }> = []
     w.textMod.subscribeTextTarget(annoKey, (e) => events.push({ generation: e.generation, value: e.value }))
     const before = { ...ann('a-1', 'p-1', '旧批注') }
     w.undoMod.pushUndo('p-1', { kind: 'comment-edit', before, after: ann('a-1', 'p-1', '新批注') })
     await expect(w.useStore.getState().undo()).resolves.toBe(true)
-    expect(w.textMod.textGeneration(annoKey)).toBe(1)
+    expect(w.textMod.textGeneration(annoKey)).toBe(2)
     expect(w.textMod.canUndoText(annoKey)).toBe(false)
     expect(w.textMod.canRedoText(annoKey)).toBe(false)
     // 挂载控制器据「恢复值」采用外部值（编辑器同步为操作层恢复后的旧文）
-    expect(events.at(-1)).toMatchObject({ generation: 1, value: '旧批注' })
+    expect(events.at(-1)).toMatchObject({ generation: 2, value: '旧批注' })
     expect(w.useStore.getState().tabs['p-1']?.annotations[0]?.comment).toBe('旧批注')
   })
 
@@ -212,7 +221,8 @@ describe('B4-A R1 reader.store —— 操作层 redo 与两层历史的 tab 生�
     expect(w.textMod.canUndoText(annoKey)).toBe(true)
     const cmdMod = await import('../../../src/renderer/features/reader/state/reader-history-commands')
     cmdMod.invalidateAnnotationText('p-1', 'gone')
-    expect(w.textMod.textGeneration(annoKey)).toBe(1)
+    // [W12-E2 02b 观察点迁移] push 开 scope 代际=1，失效后=2（legacy 0→1 退役）
+    expect(w.textMod.textGeneration(annoKey)).toBe(2)
     expect(w.textMod.canUndoText(annoKey)).toBe(false)
   })
 
@@ -234,9 +244,9 @@ describe('B4-A R1 §4.3 #6 —— history 在途输入两向', () => {
     const w = await loadWorld([ann('a-1')])
     w.api.reader.deleteAnnotation.mockImplementationOnce(
       () =>
-        new Promise<{ ok: true; data: undefined }>((res) => {
+        new Promise<{ ok: true; data: { ok: true } }>((res) => {
           order.push('history-write:start')
-          release = () => res({ ok: true, data: undefined })
+          release = () => res({ ok: true, data: { ok: true } })
         })
     )
     w.undoMod.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })

@@ -9,7 +9,9 @@
  * - load：unwrap(api.notes.get) 重建草稿；请求序号 stale-guard 丢弃晚到旧响应
  *   （含旧失败）。落地不变量：本地有未保存编辑（pendingEdit）→ 一律字段级合并
  *   （碰过的字段保草稿、未碰的取服务器、savedAt 取服务器——时间先后不参与），
- *   打首载标记并补存挂起编辑；无未保存编辑 → 整版落地+首载标记（失败不打）
+ *   打首载标记（合并产物的自动补存被结构门拦下——只留显式定稿收口，裁决⑥/
+ *   W12-E2 02b；[flw-C 2026-12-13] 注释按实际被 K 拦下的行为更正，勿据旧文恢复
+ *   自动补存）；无未保存编辑 → 整版落地+首载标记（失败不打）
  * - edit：同步写草稿+模块级编辑元数据打点（时刻/编辑序号/触碰字段/未保存标记）
  * - saveSoon：防抖 IDLE_FLUSH_MS（[B4-A R1] @shared/constants 单源——批注文本
  *   与总评共用 1.5s）只存最新内容；首载落地前挂起（服务器基线未知不抢存）
@@ -64,7 +66,7 @@ import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { createNotesCloseout, type NotesCloseout } from './notes.persistence'
 import { createNotesWriteHost } from './notes.write-host'
 import { noteAuthorityReading, noteAuthorityWriteBlocked, recordNoteAuthority, recordNoteAuthorityAbsence } from './notes-authority'
-import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import type { RawWriteStartTicket, TextHistoryCommandContext, TextRawWriteResult } from '../../shared/history/text-history-command-context'
 
 export interface NoteDraft {
@@ -83,6 +85,17 @@ export interface NoteDraft {
 
 export interface NotesStore extends NotesCloseout {
   noteByPaper: Record<string, NoteDraft>
+  /** [flw-C 2026-12-13 先读后写] 按篇读结果投影（loadedOnce/loadFailed 的响应式
+   *  镜像——只通知现有事实，不加第二套编辑账；ADR-0008 现状注记登记）：true=本篇
+   *  最新读成功（普通含合法 null 或权威接管）；false=最新普通读失败；缺=未读过。
+   *  成功与草稿同一次 set 发布；失败/无草稿条目也发布（不造空 noteByPaper）；
+   *  发起重试不清；失效请求不通知。读投影真值单源仍是 notesRawReady */
+  noteReadOkByPaper: Record<string, boolean>
+  /** [flw-C 2026-12-13 先读后写] 权威读无基线未决投影（notes-authoritative-load
+   *  发布）：reading=权威读进行中（更新读接管）；failed=权威读失败；released=
+   *  同代释放但未取到 notes。读成功结算或普通读发起接管时清除。面板只在未解决
+   *  且无更新读接管时据此给重读入口（released 不当读成功） */
+  noteAuthorityUnsettledByPaper: Record<string, 'reading' | 'failed' | 'released'>
   load(paperId: string): Promise<void>
   edit(paperId: string, patch: { contentMd?: string }): void
   saveSoon(paperId: string): void
@@ -157,13 +170,16 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
 
   const draftOf = (paperId: string): NoteDraft => get().noteByPaper[paperId] ?? EMPTY_DRAFT
 
-  const setDraft = (paperId: string, patch: Partial<NoteDraft>): void => {
-    set({
+  // [flw-C] readOk=同时发布按篇读结果投影（成功读投影与草稿同一次可观察更新一致）
+  const setDraft = (paperId: string, patch: Partial<NoteDraft>, readOk?: boolean): void => {
+    const patchSet: { noteByPaper: Record<string, NoteDraft>; noteReadOkByPaper?: Record<string, boolean> } = {
       noteByPaper: {
         ...get().noteByPaper,
         [paperId]: { ...draftOf(paperId), ...patch }
       }
-    })
+    }
+    if (readOk !== undefined) patchSet.noteReadOkByPaper = { ...get().noteReadOkByPaper, [paperId]: readOk }
+    set(patchSet)
   }
 
   // 编辑已落库：清「未保存编辑」标记与触碰记录（草稿自此等于服务器基线）
@@ -205,6 +221,8 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
 
   return {
     noteByPaper: {},
+    noteReadOkByPaper: {},
+    noteAuthorityUnsettledByPaper: {},
 
     async load(paperId) {
       // 本篇权威请求承担本次读取，不排入可能迟到的普通读。
@@ -212,10 +230,18 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
       // 动作型：失败上抛由组件 toast；null 笔记合法（空草稿起步）
       const seq = (loadSeq.get(paperId) ?? 0) + 1
       loadSeq.set(paperId, seq)
+      // [flw-C] 普通读发起即接管未决读（重读入口隐藏——未解决不再呈现）；
+      // 权威读中请求已被上方 return 拒绝，不构成接管
+      const unsettled = get().noteAuthorityUnsettledByPaper
+      if (unsettled[paperId] !== undefined) {
+        const nextUnsettled = { ...unsettled }
+        delete nextUnsettled[paperId]
+        set({ noteAuthorityUnsettledByPaper: nextUnsettled })
+      }
       const authorityEpoch = currentReaderAuthorityEpoch()
       try {
         const note = await unwrap(api.notes.get({ paperId }))
-        // 旧响应晚到：丢弃，不覆盖新结果/编辑中的草稿
+        // 旧响应晚到：丢弃，不覆盖新结果/编辑中的草稿（不通知成功——失效请求不发读投影）
         if (seq !== loadSeq.get(paperId) || authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityReading(paperId)) return
         // [F-NOTESRAW-01] 成功读（含合法 null）清除加载失败标记——命令准入恢复
         loadFailed.delete(paperId)
@@ -227,7 +253,12 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
         if (pendingEdit.has(paperId)) {
           const draft = get().noteByPaper[paperId] ?? EMPTY_DRAFT
           const touched = touchedFields.get(paperId)
-          const conflicted = currentReaderHistoryBackend() !== 'off'
+          // W12-E2 02b（裁决⑥）：合并后 saveFailed、structureConflict 直取现行
+          // 非 off 语义（恒真）——不创造首载例外
+          const conflicted = true
+          // [flw-C] 首载打卡先于发布：成功读投影（true）与草稿同一次可观察更新落位
+          // ——通知时 notesRawReady 已为真（失败清除在上方）
+          loadedOnce.add(paperId)
           setDraft(paperId, {
             contentMd: touched?.contentMd ? draft.contentMd : serverContent,
             saving: false,
@@ -238,28 +269,34 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
             // [B3] 载入重建基线：旧失败态不跨 load 延续（补存派发时本也会清）
             saveFailed: conflicted,
             structureConflict: conflicted ? true : undefined
-          })
+          }, true)
           // 触碰记录不清（合并产物仍未落库——作废点在 save 成功回调）
-          loadedOnce.add(paperId)
-          // 补存挂起的用户编辑（须在 loadedOnce 打点之后——否则被门控吞掉）
+          // [flw-C 2026-12-13 更正注释] 合并后 structureConflict 恒真（裁决⑥）——
+          // 本 saveSoon 调用实际被结构门拦下，不再产生自动补存；挂起编辑只经显式
+          // 保存（saveNow/定稿）落库。保留「先打 loadedOnce 再调用」的顺序（首载
+          // 门控语义不变——若门未拦也不得抢在基线打卡前派发）。
           get().saveSoon(paperId)
           return
         }
         // 整版落地：清"已触碰字段"（回到同步态语义）
         touchedFields.delete(paperId)
+        // [flw-C] 首载打卡先于发布：成功读投影与草稿同一次可观察更新落位
+        loadedOnce.add(paperId)
         setDraft(paperId, {
           contentMd: serverContent,
           saving: false,
           savedAt: serverSavedAt,
           pending: false,
           saveFailed: false
-        })
-        loadedOnce.add(paperId)
+        }, true)
       } catch (e) {
-        // 旧请求与权威读取期间请求的失败都按迟到丢弃
+        // 旧请求与权威读取期间请求的失败都按迟到丢弃（不通知——失效请求不发读投影）
         if (seq !== loadSeq.get(paperId) || authorityEpoch !== currentReaderAuthorityEpoch() || noteAuthorityReading(paperId)) return
         // [F-NOTESRAW-01] 非迟到加载失败打点——成功重试读（只读）才恢复命令准入
         loadFailed.add(paperId)
+        // [flw-C] 失败也通知（无草稿条目同样发布——不造空 noteByPaper）；发起重试
+        // 不清 F（上方不触碰），最新实读成功才翻转
+        set({ noteReadOkByPaper: { ...get().noteReadOkByPaper, [paperId]: false } })
         throw e
       }
     },
@@ -280,8 +317,9 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
     },
 
     saveSoon(paperId) {
-      // 首载完成前挂起保存（服务器基线未知——用户输入由 load 合并保护、落地后
-      // 补存；load 失败不打卡）；结构冲突时自动保存禁写，只留显式保存入口。
+      // 首载完成前挂起保存（服务器基线未知——用户输入由 load 合并保护；load 失败
+      // 不打卡；[flw-C 更正] 合并落地后结构门恒真，自动补存不再发生——挂起编辑
+      // 只经显式保存收口，裁决⑥）；结构冲突时自动保存禁写，只留显式保存入口。
       if (!loadedOnce.has(paperId) && lastEditedAt.has(paperId)) return
       if (noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true) return
       clearTimer(paperId)
@@ -330,6 +368,14 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
       loadedOnce.add(paperId)
       // [F-NOTESRAW-01] 权威读取成功=成功读：恢复命令准入（另一合法入口）
       loadFailed.delete(paperId)
+      // [flw-C] 权威接管结算=读成功：发布读投影并清未决（同一次可观察更新）
+      const unsettled = get().noteAuthorityUnsettledByPaper
+      const nextUnsettled = { ...unsettled }
+      delete nextUnsettled[paperId]
+      set({
+        noteReadOkByPaper: { ...get().noteReadOkByPaper, [paperId]: true },
+        noteAuthorityUnsettledByPaper: nextUnsettled
+      })
     },
 
     resetEditStateForTests() {
@@ -340,7 +386,7 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
       lastEditedAt.clear()
       editSeq.clear()
       loadFailed.clear()
-      set({ noteByPaper: {} })
+      set({ noteByPaper: {}, noteReadOkByPaper: {}, noteAuthorityUnsettledByPaper: {} })
     }
   }
 })

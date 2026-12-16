@@ -12,7 +12,7 @@
  * - 迁移：
  *   - clean/error+编辑单元→dirty（乐观应用+入队，**不发 IPC**——A7 单一写路径）
  *   - 链任务起步→saving/F≠0；drain 全部成功→clean（服务器行回填；**不清 undo/
- *     redo、不动 U**——idle-flush≠定稿，§2.5 #8）；出队即存恢复副本。
+ *     redo、不动 U**——idle-flush≠定稿，§2.5 #8）。
  *   - saving+系统型失败（非 CONFLICT）→error（**队首保留**+toast+重试——INV-04
  *     同型：失败不推进保存态；U/H/R 全不变，#9；[B5 设计稿 §6.1] 来源='save'——
  *     message 与 source 经 lineage-write-failure 的原子 patch 同批写入，成功同清）
@@ -35,10 +35,10 @@ import { ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/toast-store'
 import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import type { FloatingNote, LineageEdge, LineageNode } from '@shared/models/lineage'
-// [F-VISFB-65] writeAction 类型单源迁 shared/recovery/schemas；本件 re-export（WriteAction
-// 判别联合=恢复副本载荷 schema 元素型）；兼容既有消费面
-import type { WriteAction } from '@shared/recovery/schemas'
-import { markRecoveryClean, notifyRecoveryEditUnit, notifyRecoverySaveNow } from './recoveryScheduler'
+// [F-VISFB-65] writeAction 类型单源（判别联合）；定义自
+// shared/recovery/schemas 迁驻 shared/models/lineage-edit；本件 re-export 仅为仍从本件取名的
+// 既有调用方（测试件）保留，生产代码直接 import 新定义处
+import type { WriteAction } from '@shared/models/lineage-edit'
 import { useLineageViewStore } from './lineage-view.store'
 // [F-VISFB-65 单元二] GHOST_FOLDER 降级询问（§7）：三联判据命中→flush 挂起
 // 待决（conflictResolution 模块单例——ConflictDialog 决出）
@@ -55,12 +55,13 @@ import { conflictPolicyOf, ghostFolderPatch, type ReconcileOutcome } from './lin
 import { reconcileAtTail } from './lineage-reconcile-tail'
 import type { EntityEcho } from './lineage-history-commands'
 import { writeFailure, writeFailureCleared, type LineageWriteErrorSource } from './lineage-write-failure'
+import type { ForwardWrite } from './lineage-forward-state'
 import { createWriteExecutor } from './lineage-write-executor'
 // [F-NOTEFOCUS-01] 创建写最小事实发布（叶子不 import 本件——单向）
 import { publishNoteCreateFact } from './note-create-write-receipt'
 
-/** [F-VISFB-65] 写动作（排队单元）=shared 单源 re-export（判别联合迁移锚——
- *  恢复副本载荷与暂存队列同型；[F-VISFB-66 裁定 3] 旧换父标记随三入口退役
+/** [F-VISFB-65] 写动作（排队单元）=shared 单源 re-export（判别联合迁移锚；
+ *  [F-VISFB-66 裁定 3] 旧换父标记随三入口退役
  *  删除；[回炉 R9] silentSave=画线动作面；[F-ALIGN-01] 新建节点形态随旧节点
  *  写通道退役删除——INV-NEW-1） */
 export type { LineageSaveStatus, LazyNodePatch, LineageNodePatchBody, WriteAction }
@@ -73,6 +74,8 @@ export interface WriteQueueHost {
   folderId: string
   lineTypeNames: string[]
   saveStatus: LineageSaveStatus
+  forwardWrite?: ForwardWrite | null
+  reverseUnknown?: boolean
   lastWriteError: string | null
   /** [B5 §6.1] 最近一次失败的来源（与 lastWriteError 同批写入或清除——本件恒 'save'／null） */
   lastWriteErrorSource: LineageWriteErrorSource
@@ -99,8 +102,6 @@ export interface WriteQueueDeps {
   reconcile?(): Promise<ReconcileOutcome>
   /** [回炉 W-B3·R-B7] 会话仍注册（孤儿=false——链尾续拉停止、不再发 keyed 读）；缺省=恒存活，单会话夹具 */
   alive?(): boolean
-  /** [B4 L2] 会话键读取（registry Map 键——recovery 触发归属 owner 判定；缺省=单会话夹具无参） */
-  key?: () => string | undefined
   /** [B4 L2] ghost 降级 remap 主图后的会话面收口（清该会话 focusSet；缺省=清活动聚焦集） */
   onRemapMain?(): void
   /** [回炉 W-B1·R-remap] ghost remap 落库（drain 成功收尾：队列空、写 IPC 全部落地）→宿主执行终态
@@ -159,7 +160,6 @@ const isGhostUpsertOf = (x: WriteAction, folderId: string): boolean =>
 
 export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
   const { set, get } = deps
-  const key = (): string | undefined => deps.key?.() // [B4 L2] recovery 触发的会话归属（缺省=单会话夹具）
   /** 派发中动作引用：enqueue 融合面排除（flight 项已发不融合） */
   let flight: WriteAction | null = null
   /** [回炉 W-B1·R-remap] 本次链内已决出的 ghost remap 目标（降级询问决出时置位）。会话键=data.folderId
@@ -221,8 +221,6 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
       return { queue, saveStatus: 'dirty' }
     })
     applyOptimistic(set, withId)
-    // [F-VISFB-65] 编辑单元触发面（enqueue 后——§4 调度器 300ms trailing）
-    notifyRecoveryEditUnit(key())
   }
 
   const drain = async (): Promise<DrainOutcome> => {
@@ -238,7 +236,6 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
         // 按动作身份出队（非 slice(1)：flight 期间同实体动作可能被合并替换，
         // 盲切首位会误删未发送的后值——「最后写胜出」与出队的组合缺陷，测试拦出）
         set((s) => ({ queue: s.queue.filter((x) => x !== action) }))
-        notifyRecoverySaveNow(key()) // 出队即存（fire-and-forget 不等回执）
         if (isNoteUpsert) publishNoteCreateFact({ type: 'success', action, chainId: activeChainId, savedId: savedNoteId ?? undefined })
       } catch (e) {
         if (e instanceof ApiClientError && e.code === 'CONFLICT') {
@@ -286,9 +283,15 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
       }
       flight = null
     }
-    // 成功收尾：clean（U/H/R 全不变——idle-flush≠定稿）；[B5 §6.1] message 与 source 同清
-    set(writeFailureCleared())
-    markRecoveryClean('clean', key()) // clean 四源之一：flush 全成功→release(clean)〔L2：按会话归属裁决〕
+    // [B5 §6.1] 排空只确认普通 Q；不代未决命令消错或清 U/历史。
+    const { forwardWrite: forward, reverseUnknown } = get()
+    if (forward) {
+      if (forward.kind !== 'pending') set(writeFailure(forward.message, 'save'))
+    } else if (reverseUnknown) {
+      set({ saveStatus: 'error' })
+    } else {
+      set(writeFailureCleared())
+    }
     if (remappedTo !== null) deps.onRemapLanded?.(remappedTo) // [回炉 W-B1·R-remap] remap 落库：队列空、写全部落地→终态迁移
     return { ok: true, conflictTouched, conflictMessage }
   }
@@ -338,7 +341,9 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
     // 提前退出→重试成功的新 flush 收口补拉——幽灵乐观行不残留）；
     // [INV-175 F-RECOV-02 只触发不清位]：flush 成功收尾=干净化点之一——
     // 此处禁清位（fire→落地前竞窗内新编辑会互锁丢弃 load，早清=残值复活面）；
-      // 清位唯二=权威应用分支（和解读应用）+discardSession（放弃例外）
+      // 清位由 lineage-session-loader 的 applyKeyed 权威应用负责（此处禁清位）
+      // 未解决的正向修改由本人入口负责重读，其他 flush 不覆盖其正文或处置动作。
+      if (get().forwardWrite) return
       if (r.ok && (r.conflictTouched || get().needsReload === true)) {
         await reconcileAtTail({ reconcile: deps.reconcile, drain, alive: () => deps.alive?.() ?? true })
       }

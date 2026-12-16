@@ -2,7 +2,7 @@
 /**
  * [F-UNDOHIST-02 Batch A Task 1] 三域撤销历史行为基线。
  * 锁定操作层预写后选顶、文本预写值重基、future FIFO、失败后新输入、
- * 显式保存只清 redo、恢复替换只清目标 folder，以及目标替换不清其他历史。
+ * 显式保存只清 redo、同名新代只清目标 folder，以及跨图历史互不污染。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -36,6 +36,7 @@ import {
 } from '../../utils/snapshot-lineage-sides'
 import {
   clearStack,
+  openReaderOpHistory,
   peekRedo,
   peekUndo,
   pushUndo,
@@ -66,8 +67,11 @@ import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-
 import { lineageFolderReconcile } from '../../../src/renderer/features/lineage/lineage-folder-reconcile'
 import { createLineageService } from '../../../src/main/services/lineage/lineage.service'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+// 本件无 resetModules——静态钉即模块终态（reader 档＋非空 workspace，scope 可开）
+configureReaderHistoryBackend('reader')
+setReaderHistoryWorkspaceId('ws-02b-unpin')
 
 
 const P = 'p-characterization'
@@ -146,6 +150,9 @@ afterEach(() => {
 
 describe('reader 操作层与文本层现状基线', () => {
   it('操作层先执行预写，预写形成的历史项才成为选中顶', async () => {
+    // [W12-E2 02b 补真实依赖] 共享执行体起步核 scope（生产打开篇时已开）；
+    // pushUndo 发生在预写体内——命令起步前须有已开会话，否则判 empty
+    openReaderOpHistory(P)
     const order: string[] = []
     let selectedAtWrite: unknown = null
     registerDraftFlush('characterization-note', async () => 'saved', {
@@ -275,11 +282,13 @@ describe('reader 操作层与文本层现状基线', () => {
     expect(requiredHistoryUnit(peekUndo(P))).toBe(retainedUndo)
     expect(stackDepth(P)).toBe(retainedUndoDepth)
     expect(redoDepth(P)).toBe(0)
-    expect(requiredHistoryUnit(peekTextUndo(TARGET))).toBe(retainedTextUndo)
+    // [W12-E2 02b 观察点迁移] shared peek 每次构造新观察对象——同一性锁改值等价
+    //（id+before 同值=同一单元仍在栈顶；结算仍按条目身份命中）
+    expect(requiredHistoryUnit(peekTextUndo(TARGET))).toEqual(retainedTextUndo)
     expect(peekTextRedo(TARGET)).toBeNull()
   })
 
-  it('恢复替换只清目标 folder，另一 folder 的历史仍可撤销', async () => {
+  it('同名新代只清目标 folder，跨图历史不污染：另一 folder 的历史仍可撤销', async () => {
     mocks.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true as const, data: { ...lineageNode(String(req.id), MAIN), ...req, updatedAt: 'server' } }))
     mocks.lineageGraph.mockResolvedValue({ ok: true, data: { nodes: [lineageNode('other-node', OTHER)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] } })
     mocks.historyUnit.mockImplementation(async (req) => ({
@@ -306,13 +315,12 @@ describe('reader 操作层与文本层现状基线', () => {
     expect(otherBefore.undoStack).toHaveLength(1)
 
     const targetGeneration = lineageRegistry.entry(MAIN)!.data.sessionGeneration
-    useLineageStore.getState().applyRecoverySession({
-      folderId: MAIN,
-      graph: { nodes: [lineageNode('restored', MAIN)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] },
-      queue: [],
-      draft: null
+    // [Task 4 T6] 原「恢复替换」清史格随磁盘恢复退役：改为同名新代失活重建（旧 entry 出表；跨图互不污染）
+    const { previous, entry } = rebuildLineageEntry(lineageRegistry, MAIN, {
+      nodes: [lineageNode('restored', MAIN)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready'
     })
-    const target = lineageRegistry.entry(MAIN)!.data
+    expect(previous?.data.sessionGeneration).toBe(targetGeneration)
+    const target = entry.data
     expect(target.sessionGeneration).toBeGreaterThan(targetGeneration)
     expect(target.undoStack).toEqual([])
     expect(target.redoStack).toEqual([])

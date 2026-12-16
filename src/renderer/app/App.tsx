@@ -25,7 +25,6 @@ import { TitleBarControls } from './TitleBarControls'
 import { useViewBridges } from './useViewBridges'
 import { switchViewWithFlush } from './view-flush'
 import { bindStructureEvents } from './structure-events'
-import { RecoveryBarHost } from './RecoveryBarHost'
 import { useWsGuideImportBridge } from './useWsGuideImportBridge'
 import { useGlobalHistoryShortcuts } from './topic-history/global-history-shortcuts'
 import { ViewHost } from './ViewHost'
@@ -171,10 +170,10 @@ export function App(): JSX.Element {
           同入 zoom，topbar 行外结构性豁免（E5：caption 三键/顶栏保持系统观感；
           [B5 wave C] 原 statusbar 行随状态条整删）；PDF 页列在 theme-shell.css
           [data-page-column] 反向补偿恒视觉 1.0。
-          [F-VISFB-65 回炉 R2] zone=内容区列容器（.app-shell 两行模板不动——
-          恢复条与本行纵向排布，条空窗 0 高不占位） */}
+          [F-VISFB-65 回炉 R2] zone=内容区列容器（.app-shell 两行模板不动；
+          Task 4（R23）恢复副本确认条退役后只包内容行，容器与内容行 1fr 承接
+          规则保留） */}
       <div className="app-content-zone">
-      <RecoveryBarHost />
       <div className="app-content-row">
         {/* T3-P2：72px 窄轨（课题钮=workspaces 视图路由——F-WS-02 弹层退役）；
             [B4-A R2 §10.1] 两 U 角标经 props 注入（Rail 不引域 store） */}

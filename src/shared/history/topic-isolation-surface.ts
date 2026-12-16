@@ -1,6 +1,6 @@
 /**
- * W2 隔离课题历史传输契约。只允许显式隔离构建暴露；常规构建不注册、不上
- * preload 桥。请求载荷复用 W1 topic 类型，zod 只描述可跨进程传输的形状。
+ * 课题历史专用桥的传输契约。常规构建由 main 注册，preload 只开放具名方法。
+ * 请求载荷复用 W1 topic 类型，zod 只描述可跨进程传输的形状。
  * 图域（lineage）正向成员构造自本件迁出 lineage-surface-members（W9⑧——
  * 主件只组合 union，成员/载荷单源分文件；本件保留 reader 成员、和解、逆向
  * 与定稿信封）。
@@ -145,7 +145,8 @@ export const topicHistoryRequestSchema = z.union([
     .object({
       requestId: z.number().int().min(1),
       // W7d/W7c/R3-补编：逆向信封同样必填（reader=TabState.instanceId；lineage=
-      // 图会话身份，lane 携带既有 sessionGeneration 过门——作用域清除接线随 W7c）
+      // 图会话身份，lane 携带既有 sessionGeneration 过门）。作用域边界只有
+      // reader 关页一条；lineage 的来源实例仍必填
       originInstance: z.string().min(1),
       direction: z.enum(['undo', 'redo']),
       expectedUnitId: z.string().min(1),
@@ -221,6 +222,8 @@ export const topicHistoryStartReqSchema = z.object({}).strict()
 export const topicHistoryStartResSchema = z
   .object({
     workspaceId: z.string().min(1),
+    // 已回收的连续前缀；不同于历史版本。下一请求号也必须是安全整数。
+    acknowledgedRequestId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
     snapshot: topicHistorySnapshotSchema
   })
   .strict()

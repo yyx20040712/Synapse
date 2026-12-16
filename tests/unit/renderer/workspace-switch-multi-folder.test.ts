@@ -77,8 +77,10 @@ describe('多 folder 课题切换：全部 flush（M12 判别）', () => {
     seedTwoFolders()
     await expect(prepareWorkspaceSwitch()).resolves.toBe(true)
     expect(patchIds().sort()).toEqual(['A1', 'B1']) // 两图的写都已发出（变异 M12：只 flush 活动 folder→缺 B1）
-    // 成功路径独占：全部会话历史/U/队列随 resetWorkspace 全清（#38）
-    expect(lineageRegistry.sessions().every((e) => e.data.undoStack.length === 0 && e.data.queue.length === 0)).toBe(true)
+    // [W12-E2 02d] prepare 不清史：队列已排空（写落定），两图历史/U 驻留——清史=成功后 afterSwitch（resetWorkspace）
+    expect(lineageRegistry.sessions().every((e) => e.data.queue.length === 0)).toBe(true)
+    expect(lineageRegistry.entry(MAIN)!.data.undoStack.length).toBeGreaterThan(0)
+    expect(lineageRegistry.entry(SUSPENDED)!.data.undoStack.length).toBeGreaterThan(0)
   })
 
   it('等待面：挂起会话的写 IPC 在途时准备段不返回；落定后才放行', async () => {

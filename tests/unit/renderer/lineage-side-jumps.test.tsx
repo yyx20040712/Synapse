@@ -34,7 +34,8 @@ stubApiEvents({
 const { requestAnchoredStub } = vi.hoisted(() => ({ requestAnchoredStub: vi.fn() }))
 // Page 模块图消费面 mock（lineage-side-panel.test 同型——reader 域 jsdom 面）
 vi.mock('../../../src/renderer/features/reader/state/reader.store', () => ({
-  useReaderStore: { getState: () => ({ openPaper: vi.fn() }) }
+  // [W12-E2 02d] 工具栏课题态订阅恒装（无档位分支）——mock 须配真实 store 形状的 subscribe
+  useReaderStore: { getState: () => ({ openPaper: vi.fn() }), subscribe: () => () => undefined }
 }))
 vi.mock('../../../src/renderer/features/reader/anchors/anchor-locate', () => ({
   locateAnchor: vi.fn()

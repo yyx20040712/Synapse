@@ -14,11 +14,15 @@
  *
  * e2e 断言面兼容性锚：rail 四视图 aria-label（'文献库' 等=各 e2e getByRole
  * name 断言面）与 wordmark 文本 'Synapse'（smoke.spec .wordmark 断言面）。
+ * [W12-E3 批01b 中性拆件] R2-SET1 界面缩放、T3-P1 主题接线逐字迁驻
+ * app-shell-theme-scale.test.tsx（标题映射不丢）；本件余量承接 F-WS-02
+ * dirty 取消格的 W6 门族增量（[D1=A]——无凭证切换先拦零弹窗、真凭证后
+ * 确认取消链原文全保）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn() },
@@ -39,6 +43,34 @@ stubApiEvents({
 })
 
 import { App } from '../../../src/renderer/app/App'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import {
+  isCurrentFinalized,
+  resetTopicFinalizeCoordinatorForTests,
+  runTopicGlobalFinalize
+} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+
+/** [W12-E3 批01b·D1=A 门族] 真桥（committed 随版本推进——lineage-switch-gate-world 同型） */
+function installGateBridge(): void {
+  const generation = 'app-shell-gate:1'
+  let version = 0
+  const snapOf = (v: number) =>
+    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
+    submit: async () => {
+      version += 1
+      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
+    },
+    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
+    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
+    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
+  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+}
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -113,6 +145,11 @@ afterEach(() => {
   // 模块级 store 跨 mount 存留：显式复位防跨测污染（lineage dirty 投影会
   // 把 App 的 quitDirty 抬真——弹层 dirty 用例依赖该通道，反过来其他用例
   // 需要复位回 saved）
+  delete window.apiHistoryIsolation
+  resetLineageSessionsForTests()
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  resetReaderHistoryBackendForTests()
 })
 
 /** rail 内按 aria-label 取按钮（e2e getByRole name 断言面同源） */
@@ -262,17 +299,18 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
     expect(reloadSpy).not.toHaveBeenCalled()
   })
 
-  it('dirty=true 且确认取消：confirm 弹切换文案，switch IPC 与 reload 均不被调', async () => {
+  it('dirty 切换链（D1=A 门族）：无凭证先拦（confirm/prepare/switch/reload 全零，提示且留页）；真凭证后门后 dirty 输入锁原确认全文、取消时零 prepare/IPC/reload；清写后验证可切', async () => {
     // dirty 聚合通道=lineage 实际待写（队列∨在途——App 组合根单点，沿 useLineageDirty）。
     // [B5 设计稿 §7 C2=B 断言翻转——与 app-quit-dirty:215 同型] 原只置 saveStatus=error（相位）即算 dirty；
     // 两源语义下 Q0/F0 的 error 不单独计 dirty，改由真实队列 Q1 驱动。Q0/F0 error 两假的判别不在本件补
-    // （本文件已处 ESLint max-lines 500 上限、零增行余量）——由 lineage-io-unsettled-two-source.test.tsx 的
-    // App 聚合探针两假例与 app-quit-dirty.test.tsx:215 的 Q0 负断言承载
+    // ——由 lineage-io-unsettled-two-source.test.tsx 的 App 聚合探针两假例与 app-quit-dirty.test.tsx:215 的
+    // Q0 负断言承载
     const { useLineageStore } = await import('../../../src/renderer/features/lineage/lineage.store')
     act(() => {
-      useLineageStore.setState({ saveStatus: 'error', queue: [{ kind: 'remove-edge', id: 'e-pending' }] }) // 真实 Q1
+      useLineageStore.setState({ saveStatus: 'error', queue: [{ kind: 'remove-edge', id: 'e-pending' }] }) // 真实 Q1（__main__ 会话就此物化）
     })
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    toastStoreSpy.mockClear()
     mount(<App />)
     await flush()
     act(() => {
@@ -283,12 +321,51 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
       cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
-    expect(String(confirmSpy.mock.calls[0]?.[0])).toContain('先保存全部修改')
+    // ── 无凭证负格：confirm/prepare/switch/reload 全零，提示且留页 ──
+    expect(confirmSpy, '门拦先于 confirm（弹窗不出现）').not.toHaveBeenCalled()
+    expect(stubApi.workspaces.switch, '门拦=零 IPC').not.toHaveBeenCalled()
+    expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
+    expect(toastStoreSpy, '门提示恰一次').toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+    expect(document.querySelector('main .ws-page'), '拦后留本页（可换选）').not.toBeNull()
+    // ── 真凭证建立（干净世界装真桥）：IO 先清（真实等价=落定），目标会话已在册 ──
+    confirmSpy.mockRestore()
+    await act(async () => {
+      useLineageStore.setState({ saveStatus: 'clean', queue: [] })
+    })
+    installGateBridge()
+    configureReaderHistoryBackend('reader')
+    setReaderHistoryWorkspaceId('default')
+    resetTopicHistoryClientForTests()
+    const outcome = await runTopicGlobalFinalize()
+    expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
+    expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
+    expect(lineageRegistry.entry('__main__'), '捕获集=__main__（切换前已在册）').not.toBeUndefined()
+    // ── 门后 dirty 输入（F6 夹具注入不改修订——非真实用户路径）：原确认全文、取消零 prepare/IPC/reload ──
+    act(() => {
+      useLineageStore.setState({ saveStatus: 'dirty', queue: [{ kind: 'remove-edge', id: 'e-pending' }] })
+    })
+    const confirmSpy2 = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await act(async () => {
+      document.querySelectorAll('main .ws-card')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flush()
+    expect(confirmSpy2).toHaveBeenCalledTimes(1)
+    expect(String(confirmSpy2.mock.calls[0]?.[0])).toContain('先保存全部修改')
     expect(stubApi.workspaces.switch, '用户取消=零 IPC 零 reload（拦截即不切）').not.toHaveBeenCalled()
     expect(reloadSpy).not.toHaveBeenCalled()
     expect(document.querySelector('main .ws-page'), 'dirty 取消后留在本页（可换选）').not.toBeNull()
-    confirmSpy.mockRestore()
+    confirmSpy2.mockRestore()
+    // ── 真凭证后验证可切：清写（IO 归零）→直切成功（quitDirty=false 无确认） ──
+    await act(async () => {
+      useLineageStore.setState({ saveStatus: 'clean', queue: [] })
+    })
+    await act(async () => {
+      document.querySelectorAll('main .ws-card')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flush()
+    expect(stubApi.workspaces.switch).toHaveBeenCalledWith({ id: 'w2' })
+    expect(reloadSpy, '切换成功即 reload').toHaveBeenCalledTimes(1)
     act(() => {
       useLineageStore.setState({ saveStatus: 'clean', queue: [] }) // [②U1]
     })
@@ -432,112 +509,5 @@ describe('T3-P2 旧面负锚——F-UI-03/nav 族零残留（方案切换=删除
       '壳层不再包 SplitPane（main 外零 separator；页内把手=41 号库栏）'
     ).toEqual([])
     expect(document.querySelector('button[aria-label="切换课题"]'), 'WorkspaceSwitcher 顶栏用法退役').toBeNull()
-  })
-})
-
-describe('R2-SET1 界面缩放——App 挂载 load+--ui-scale 变量（数据通道单点）', () => {
-  it('settings.uiScale=medium：挂载后 documentElement --ui-scale=1.1', async () => {
-    stubApi.settings.get.mockResolvedValue({
-      ok: true,
-      data: { contactEmail: 'a@b.c', theme: 'light', uiScale: 'medium' }
-    })
-    mount(<App />)
-    await flush()
-    expect(
-      document.documentElement.style.getPropertyValue('--ui-scale'),
-      'UI_SCALE.medium=1.1 经 App effect 写 documentElement'
-    ).toBe('1.1')
-  })
-
-  it('默认 small=1；save({uiScale:large}) 落地后变量更新 1.25（变化沿）', async () => {
-    mount(<App />)
-    await flush()
-    expect(
-      document.documentElement.style.getPropertyValue('--ui-scale'),
-      '默认档 small → 1'
-    ).toBe('1')
-    stubApi.settings.set.mockResolvedValueOnce({
-      ok: true,
-      data: { contactEmail: 'a@b.c', theme: 'light', uiScale: 'large' }
-    })
-    const { useSettingsStore } = await import('../../../src/renderer/features/settings/settings.store')
-    await act(async () => {
-      await useSettingsStore.getState().save({ uiScale: 'large' })
-    })
-    await flush()
-    expect(
-      document.documentElement.style.getPropertyValue('--ui-scale'),
-      'save 落地→store settings 替换→App 订阅重渲→变量更新 1.25'
-    ).toBe('1.25')
-  })
-})
-
-// T3-P1 主题接线（always-active——B1 后两主题；沿 R2-SET1 先例 mock settings
-// store 通道，锁 data-theme 单点=App effect）
-describe('T3-P1 主题接线——documentElement.dataset.theme 随 settings.theme（App effect 单点）', () => {
-  afterEach(() => {
-    // jsdom 全局态防跨测污染（documentElement 跨 mount 存留——显式清）
-    delete document.documentElement.dataset.theme
-  })
-
-  it('settings.theme=light → data-theme=light', async () => {
-    stubApi.settings.get.mockResolvedValue({
-      ok: true,
-      data: { contactEmail: 'a@b.c', theme: 'light', uiScale: 'small' }
-    })
-    mount(<App />)
-    await flush()
-    expect(
-      document.documentElement.dataset.theme,
-      'light 档应写 documentElement data-theme=light（显式档与裸 :root 同观感）'
-    ).toBe('light')
-  })
-
-  it('settings.theme=sepia → data-theme=sepia', async () => {
-    stubApi.settings.get.mockResolvedValue({
-      ok: true,
-      data: { contactEmail: 'a@b.c', theme: 'sepia', uiScale: 'small' }
-    })
-    mount(<App />)
-    await flush()
-    expect(document.documentElement.dataset.theme, 'sepia 档应写 data-theme=sepia').toBe('sepia')
-  })
-
-  it('settings 未载入（load 失败容忍）→ data-theme=light（?? 兜底档）', async () => {
-    // zustand 模块级 store 跨测存留：显式归零 settings 模拟「未载入」态
-    const { useSettingsStore } = await import('../../../src/renderer/features/settings/settings.store')
-    act(() => {
-      useSettingsStore.setState({ settings: null })
-    })
-    stubApi.settings.get.mockRejectedValue(new Error('settings unreachable'))
-    mount(<App />)
-    await flush()
-    expect(
-      document.documentElement.dataset.theme,
-      '未载入应兜底 light（默认档——与 App ?? light 同源）'
-    ).toBe('light')
-  })
-
-  it('save({theme}) 落地后 attr 跟随（light→sepia 变化沿）', async () => {
-    stubApi.settings.get.mockResolvedValue({
-      ok: true,
-      data: { contactEmail: 'a@b.c', theme: 'light', uiScale: 'small' }
-    })
-    mount(<App />)
-    await flush()
-    expect(document.documentElement.dataset.theme).toBe('light')
-    stubApi.settings.set.mockResolvedValueOnce({
-      ok: true,
-      data: { contactEmail: 'a@b.c', theme: 'sepia', uiScale: 'small' }
-    })
-    const { useSettingsStore } = await import('../../../src/renderer/features/settings/settings.store')
-    await act(async () => {
-      await useSettingsStore.getState().save({ theme: 'sepia' })
-    })
-    await flush()
-    expect(
-      document.documentElement.dataset.theme,
-      'save 落地→store settings 替换→App 订阅重渲→attr 跟随 sepia'
-    ).toBe('sepia')
   })
 })

@@ -74,14 +74,14 @@ export class TopicHistoryProjection {
     }
   }
 
-  rebind(snapshot: TopicHistorySnapshot): void {
+  rebind(snapshot: TopicHistorySnapshot, acknowledgedRequestId = 0): void {
     if (snapshot.status !== 'active') return
     if (snapshot.generation === this.applied?.generation) {
       this.refresh(snapshot)
       return
     }
     this.terminalResponses.clear()
-    this.localAcknowledged = 0
+    this.localAcknowledged = acknowledgedRequestId
     this.applied = snapshot
     notifyProjectionChanged()
   }

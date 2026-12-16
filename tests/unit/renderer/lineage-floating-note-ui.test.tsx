@@ -19,38 +19,32 @@
  * C 域——offset 族=布局读数正交于缩放）；left=40/top=20=origin，
  * 1000×800=own 尺寸。
  */
-import { makeApiStub } from '../../utils/api-client-mock'
-
-const stubApi = makeApiStub({
-  lineage: {
-    graph: vi.fn(),
-    upsertFloatingNote: vi.fn(),
-    removeFloatingNote: vi.fn()
-  }
-})
-
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FloatingNote } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import {
+  dbNote,
+  forwardSubmits,
+  seedNote,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import { NOTE_GRIP_H, NOTE_H, NOTE_W } from '../../../src/renderer/features/lineage/lineage-note-geom'
+// [W12-E2 02c-tail] 世界迁移：创建/拖动/blur 收口/删除=用户语境→课题链（02c 翻转后
+// 唯一路由，B8 队列零入项）——整件迁 w9-edge-scope-fixture 桥世界（真库/真协调器/
+// 桥桩；w9-floating 同款），观察点改桥 submit 记录/真实 DB 行；量测桩口径不变
+// （内容层 rect/offset=own 域量测面，与本世界装配正交）。
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-function makeNote(over: Partial<FloatingNote> = {}): FloatingNote {
-  return {
-    id: over.id ?? 'fn-1',
-    folderId: '__main__',
-    x: 100,
-    y: 100,
-    content: '内容甲',
-    createdAt: 't0',
-    updatedAt: 't0',
-    ...over
-  }
+/** 真库笔记种子+读图投影重植（act 包裹——组件订阅面同帧重渲染） */
+async function seedAndShow(id: string, content: string, x = 100, y = 100): Promise<void> {
+  seedNote(id, content, x, y)
+  await act(async () => { show() })
 }
 
 let root: Root | null = null
@@ -102,26 +96,11 @@ const blurTa = (ta: HTMLElement): void => {
   ta.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
 }
 
-beforeEach(() => {
-  useLineageStore.setState({
-    nodes: [],
-    edges: [],
-    floatingNotes: [],
-    status: 'ready',
-    error: null,
-    saveStatus: 'clean',
-    lastWriteError: null,
-    queue: [],
-    flushing: false,
-    inflight: null, // [B4 L1 INV-149] 在途写=交互门判据（夹具复位）
-    undoStack: [],
-    redoStack: [],
-    folderId: '__main__'
-  })
+beforeEach(async () => {
+  await setupEdgeScope()
+  show()
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
   document.documentElement.style.removeProperty('--ui-scale')
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [], floatingNotes: [] } })
 })
 
 afterEach(async () => {
@@ -132,6 +111,7 @@ afterEach(async () => {
   host?.remove()
   host = null
   contentEl = null
+  teardownEdgeScope()
 })
 
 describe('F-VISFB-62 悬浮笔记 UI —— 创建面（右键空白+锚定菜单）', () => {
@@ -155,36 +135,40 @@ describe('F-VISFB-62 悬浮笔记 UI —— 创建面（右键空白+锚定菜�
     expect(menuEl()).toBeNull()
   })
 
-  it('创建坐标换算：菜单点击→addFloatingNote own 坐标（clientToOwnPt：s_eff=z0.5×u1.25=0.625）+创建即编辑态聚焦', () => {
+  it('创建坐标换算：菜单点击→addFloatingNote own 坐标（clientToOwnPt：s_eff=z0.5×u1.25=0.625）+创建即编辑态（课题链——焦点呈现见头注环境差异申报）', async () => {
     mountNotes()
     useLineageViewStore.setState({ zoom: 0.5 })
     document.documentElement.style.setProperty('--ui-scale', '1.25')
     // [R7①] 非对称断言：own=((165−40)/0.625,(170−20)/0.625)=(200,240)——x/y 交换变异必红
-    act(() => {
+    // [02c-tail] 异步 act：课题链接纳段航段即启（同步段置 saving——编辑器让位窗），
+    // 结算后编辑器回挂（同步 act 不排微任务，读点在窗内=null）
+    await act(async () => {
       openBlankMenu(165, 170)
     })
-    act(() => {
+    await act(async () => {
       clickMenuItem('新建悬浮笔记')
     })
     const created = state().floatingNotes[0]
     expect(created).toMatchObject({ x: 200, y: 240, content: '' })
     const ta = noteElOf(created!.id)?.querySelector('textarea')
-    expect(ta).not.toBeNull()
+    expect(ta).not.toBeNull() // 接纳段乐观投影=创建即编辑态（textarea 在新笔记容器内）
     // [S7①] 进入编辑的=新笔记 id（after 末位追加假设锁面——非他笔记 textarea）
     expect(ta?.closest('.tl-note')?.getAttribute('data-note-id')).toBe(created!.id)
-    expect(document.activeElement).toBe(ta)
+    // [02c-tail 申报] jsdom activeElement 断言随桥世界退役：接纳即自动派发，编辑态
+    // 焦点呈现依赖真实浏览器提交回执时序（w9-floating 头注同款环境差异认定）
   })
 
-  it('创建钳制：右/下界=内容 own 域−笔记占位；负侧归零（防拖出域外不可寻回）', () => {
+  it('创建钳制：右/下界=内容 own 域−笔记占位；负侧归零（防拖出域外不可寻回）', async () => {
     mountNotes()
-    act(() => {
+    await act(async () => {
       openBlankMenu(40 + 990, 20 + 790)
     })
-    act(() => {
+    await act(async () => {
       clickMenuItem('新建悬浮笔记')
     })
     // [R2③] 开第二菜单=打断收口：首笔记先给稿提交（空稿会被回收——回收
     // 语义在 R3① 空编辑全序用例单独锁）
+    await vi.waitFor(() => expect(noteElOf(state().floatingNotes[0]!.id)!.querySelector('textarea')).not.toBeNull()) // 航段结算后编辑器回挂
     const ta1 = noteElOf(state().floatingNotes[0]!.id)!.querySelector('textarea')! as HTMLTextAreaElement
     act(() => {
       typeInto(ta1, '首笔记')
@@ -192,20 +176,22 @@ describe('F-VISFB-62 悬浮笔记 UI —— 创建面（右键空白+锚定菜�
     act(() => {
       blurTa(ta1)
     })
+    await vi.waitFor(() => expect(dbNote(state().floatingNotes[0]!.id)).toMatchObject({ content: '首笔记' })) // 收口提交落库
     expect(state().floatingNotes[0]).toMatchObject({ x: 1000 - NOTE_W, y: 800 - NOTE_H })
-    act(() => {
+    await act(async () => {
       openBlankMenu(40 - 60, 20 - 30)
     })
-    act(() => {
+    await act(async () => {
       clickMenuItem('新建悬浮笔记')
     })
     // [R6] 负侧归零（x）+y 下限=柄高（贴顶创建 grip 不被内容域上缘裁剪）
+    await vi.waitFor(() => expect(state().floatingNotes[1]).toBeDefined())
     expect(state().floatingNotes[1]).toMatchObject({ x: 0, y: NOTE_GRIP_H })
   })
 
-  it('saving/flushing 域创建让位（S5 非空转改造——R4 前置闸+S1 在飞关闸双锚）', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-fl' })] })
+  it('saving/flushing 域创建让位（S5 非空转改造——R4 前置闸+S1 在飞关闸双锚）', async () => {
     mountNotes()
+    await seedAndShow('fn-fl', '内容甲')
     // 前置闸（R4）：真实组合 flushing+saving——菜单不开+既有笔记让位
     act(() => {
       useLineageStore.setState({ flushing: true, saveStatus: 'saving', inflight: { kind: 'write' } })
@@ -235,10 +221,10 @@ describe('F-VISFB-62 悬浮笔记 UI —— 创建面（右键空白+锚定菜�
 })
 
 describe('F-VISFB-62 悬浮笔记 UI —— 交互门', () => {
-  it('browse 模式只读：真实文本渲染+无 textarea/grip+pointer-events none+右键空白无菜单', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ content: '只读内容' })] })
+  it('browse 模式只读：真实文本渲染+无 textarea/grip+pointer-events none+右键空白无菜单', async () => {
     useLineageViewStore.setState({ mode: 'browse' })
     mountNotes()
+    await seedAndShow('fn-1', '只读内容')
     const note = document.querySelector('.tl-note') as HTMLElement
     expect(note.querySelector('.tl-note-text')?.textContent).toBe('只读内容')
     expect(note.querySelector('textarea')).toBeNull()
@@ -250,10 +236,10 @@ describe('F-VISFB-62 悬浮笔记 UI —— 交互门', () => {
     expect(menuEl()).toBeNull()
   })
 
-  it('画线 armed 让位：tool≠select 笔记 pointer-events none+右键空白无菜单', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote()] })
+  it('画线 armed 让位：tool≠select 笔记 pointer-events none+右键空白无菜单', async () => {
     useLineageViewStore.setState({ mode: 'edit', tool: 'draw-solid' })
     mountNotes()
+    await seedAndShow('fn-1', '内容甲')
     const armed = document.querySelector('.tl-note') as HTMLElement | null
     expect(armed!.style.pointerEvents).toBe('none')
     act(() => {
@@ -264,9 +250,9 @@ describe('F-VISFB-62 悬浮笔记 UI —— 交互门', () => {
 })
 
 describe('F-VISFB-62 悬浮笔记 UI —— 拖动柄（书签柄）', () => {
-  it('拖动提交：pointer 拖动 live 位移（own 域换算）+pointerup 落定 update x/y', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-d', x: 100, y: 100 })] })
+  it('拖动提交：pointer 拖动 live 位移（own 域换算）+pointerup 落定 update x/y', async () => {
     mountNotes()
+    await seedAndShow('fn-d', '内容甲', 100, 100)
     const grip = noteElOf('fn-d')!.querySelector('.tl-note-grip')!
     act(() => {
       pdown(grip, 140, 120)
@@ -281,12 +267,14 @@ describe('F-VISFB-62 悬浮笔记 UI —— 拖动柄（书签柄）', () => {
       pup(190, 195)
     })
     expect(state().floatingNotes[0]).toMatchObject({ x: 150, y: 175 })
-    expect(state().queue.filter((a) => a.kind === 'upsert-floating-note')).toHaveLength(1)
+    await vi.waitFor(() => expect(forwardSubmits()).toHaveLength(1)) // 拖柄落定恰一次提交（用户语境→课题链）
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'floating-note-edit' })
+    await vi.waitFor(() => expect(dbNote('fn-d')).toMatchObject({ x: 150, y: 175 })) // 真实落库
   })
 
-  it('零位移守卫（44 号先例）：按下即松零位移不提交（不入队不 dirty 零撤销单元）', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-z', x: 100, y: 100 })] })
+  it('零位移守卫（44 号先例）：按下即松零位移不提交（不入队不 dirty 零撤销单元）', async () => {
     mountNotes()
+    await seedAndShow('fn-z', '内容甲', 100, 100)
     const grip = noteElOf('fn-z')!.querySelector('.tl-note-grip')!
     act(() => {
       pdown(grip, 140, 120)
@@ -294,6 +282,7 @@ describe('F-VISFB-62 悬浮笔记 UI —— 拖动柄（书签柄）', () => {
     act(() => {
       pup(140, 120)
     })
+    expect(forwardSubmits()).toHaveLength(0) // 零位移零提交（课题链零入项）
     expect(state().queue).toHaveLength(0)
     expect(state().saveStatus).toBe('clean')
     expect(state().undoStack).toHaveLength(0)
@@ -302,9 +291,9 @@ describe('F-VISFB-62 悬浮笔记 UI —— 拖动柄（书签柄）', () => {
 })
 
 describe('F-VISFB-62 悬浮笔记 UI —— 编辑/删除/z 序', () => {
-  it('点击笔记进编辑：textarea 受控+blur 提交 content（真实文本入 store）', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-e', content: '旧稿' })] })
+  it('点击笔记进编辑：textarea 受控+blur 提交 content（真实文本入 store 与真库）', async () => {
     mountNotes()
+    await seedAndShow('fn-e', '旧稿')
     act(() => {
       pdown(noteElOf('fn-e')!, 150, 150)
     })
@@ -317,12 +306,14 @@ describe('F-VISFB-62 悬浮笔记 UI —— 编辑/删除/z 序', () => {
       blurTa(ta)
     })
     expect(state().floatingNotes[0]!.content).toBe('定稿')
-    expect(state().queue[0]).toMatchObject({ kind: 'upsert-floating-note', input: { id: 'fn-e', content: '定稿' } })
+    await vi.waitFor(() => expect(forwardSubmits()).toHaveLength(1)) // blur 收口恰一次提交（用户语境→课题链）
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'floating-note-edit' })
+    await vi.waitFor(() => expect(dbNote('fn-e')).toMatchObject({ content: '定稿' })) // 真实落库
   })
 
-  it('内容未变 blur 不提交（零写单元：不入队不 dirty）', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-s', content: '同文' })] })
+  it('内容未变 blur 不提交（零写单元：不入队不 dirty）', async () => {
     mountNotes()
+    await seedAndShow('fn-s', '同文')
     act(() => {
       pdown(noteElOf('fn-s')!, 150, 150)
     })
@@ -330,30 +321,34 @@ describe('F-VISFB-62 悬浮笔记 UI —— 编辑/删除/z 序', () => {
     act(() => {
       blurTa(ta)
     })
+    expect(forwardSubmits()).toHaveLength(0) // 零写单元（课题链零入项）
     expect(state().queue).toHaveLength(0)
     expect(state().saveStatus).toBe('clean')
   })
 
-  it('空笔记失焦回收：blur 空 content→removeFloatingNote（undo 可恢复——remove 入队）', () => {
+  it('空笔记失焦回收：blur 空 content→removeFloatingNote（undo 可恢复——课题链 remove 单元）', async () => {
     mountNotes()
-    act(() => {
+    await act(async () => {
       openBlankMenu(240, 220)
     })
-    act(() => {
+    await act(async () => {
       clickMenuItem('新建悬浮笔记')
     })
+    await vi.waitFor(() => expect(state().floatingNotes[0]).toBeDefined())
     const created = state().floatingNotes[0]!
+    await vi.waitFor(() => expect(noteElOf(created.id)!.querySelector('textarea')).not.toBeNull())
     const ta = noteElOf(created.id)!.querySelector('textarea')!
     act(() => {
       blurTa(ta)
     })
+    await vi.waitFor(() => expect(forwardSubmits().map((x) => x.command)).toEqual(['floating-note-add', 'floating-note-remove'])) // add+空稿回收 remove 各恰一
     expect(state().floatingNotes).toHaveLength(0)
-    expect(state().queue.some((a) => a.kind === 'remove-floating-note')).toBe(true)
+    await vi.waitFor(() => expect(dbNote(created.id)).toBeNull()) // 真库行删（回收完成）
   })
 
-  it('笔记右键删除菜单：真实文本「删除笔记」+点击 remove（无确认框）', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-x', content: '待删' })] })
+  it('笔记右键删除菜单：真实文本「删除笔记」+点击 remove（无确认框）', async () => {
     mountNotes()
+    await seedAndShow('fn-x', '待删')
     act(() => {
       noteElOf('fn-x')!.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 260 })
@@ -364,14 +359,15 @@ describe('F-VISFB-62 悬浮笔记 UI —— 编辑/删除/z 序', () => {
       clickMenuItem('删除笔记')
     })
     expect(state().floatingNotes).toHaveLength(0)
-    expect(state().queue[0]).toMatchObject({ kind: 'remove-floating-note', id: 'fn-x' })
+    await vi.waitFor(() => expect(forwardSubmits()).toHaveLength(1)) // 恰一次 remove 提交
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'floating-note-remove' })
+    await vi.waitFor(() => expect(dbNote('fn-x')).toBeNull()) // 真库行删
   })
 
-  it('z 序置顶：指针按下笔记→DOM 末位渲染（最后交互在上）', () => {
-    useLineageStore.setState({
-      floatingNotes: [makeNote({ id: 'fn-a', x: 0, y: 0 }), makeNote({ id: 'fn-b', x: 400, y: 400 })]
-    })
+  it('z 序置顶：指针按下笔记→DOM 末位渲染（最后交互在上）', async () => {
     mountNotes()
+    await seedAndShow('fn-a', '内容甲', 0, 0)
+    await seedAndShow('fn-b', '内容甲', 400, 400)
     const layer = document.querySelector('.tl-notes-layer')!
     const ids = (): string[] =>
       Array.from(layer.querySelectorAll('.tl-note')).map((el) => el.getAttribute('data-note-id')!)
@@ -384,7 +380,7 @@ describe('F-VISFB-62 悬浮笔记 UI —— 编辑/删除/z 序', () => {
 })
 
 describe('S4 textarea 冒泡隔离（正文区点击不达容器画线处理器）', () => {
-  it('select 态 textarea pointerdown 不达容器 onPointerDown（React 链隔离）——笔记体点击对照组照常冒泡', () => {
+  it('select 态 textarea pointerdown 不达容器 onPointerDown（React 链隔离）——笔记体点击对照组照常冒泡', async () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     contentEl = document.createElement('div')
@@ -394,7 +390,6 @@ describe('S4 textarea 冒泡隔离（正文区点击不达容器画线处理器�
       ({ left: 40, top: 20, right: 1040, bottom: 820, width: 1000, height: 800, x: 40, y: 20 }) as DOMRect
     Object.defineProperty(contentEl, 'offsetWidth', { value: 1000, configurable: true })
     Object.defineProperty(contentEl, 'offsetHeight', { value: 800, configurable: true })
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-s4', content: '隔离文' })] })
     const containerDown = vi.fn()
     root = createRoot(host)
     act(() => {
@@ -404,6 +399,7 @@ describe('S4 textarea 冒泡隔离（正文区点击不达容器画线处理器�
         </div>
       )
     })
+    await seedAndShow('fn-s4', '隔离文')
     // 对照组：笔记体 pointerdown 冒泡达容器（无隔离面——两次：选中对照+进编辑）
     act(() => {
       noteElOf('fn-s4')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 150, clientY: 150 }))

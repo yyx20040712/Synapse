@@ -139,7 +139,7 @@ export function setupFinalizeIoWorld(): FinalizeIoWorld {
   window.apiHistoryIsolation = {
     start: async () => ({
       ok: true as const,
-      data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) }
+      data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) }
     }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
       world.submits.push(req)

@@ -30,6 +30,8 @@ notes.store 有五个模块级编辑元数据结构：`pendingEdit`（未保存�
 
 现状注记（B4-A 修订）：模块级结构数回为五——第六件 `discardGen`（弃改代际守卫）已随 B4-A 弃改路径退役删除（INV-50 重写：完整弃改入口退役，关 tab 改 unfinalized 二选）。结构数不等于元数据维度数，正交坐标仍为五。纯守卫性结构（代际/互斥类）新增不触发重审，但须随变更在本节登记。
 
+现状注记（flw-C 2026-12-13 先读后写切片）：新增 `noteReadOkByPaper` 与 `noteAuthorityUnsettledByPaper` 两个 store 级读投影（notes.store 声明、`notes-authoritative-load` 发布）——分别为 `loadedOnce`/`loadFailed` 与权威读结算的响应式镜像，只通知现有事实，不参与 pending/touched/seq 语义组合，不构成第六个编辑元数据维度（ADR-0008 重审线未触发，按本节登记）。读投影真值单源仍是五坐标＋`notesRawReady` 端口。
+
 ## 后果
 
 - 维持现状；新增编辑元数据须沿用「模块级 Map/Set + NoteDraft 镜像同步点」形状。

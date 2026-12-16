@@ -10,11 +10,18 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import type { Annotation, AnnotationKind } from '../../../src/shared/models/annotation'
 import { guardedDescribe } from '../../utils/guard'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
 // [B4-A R1 迁移] 节拍常量 IDLE_FLUSH_MS(600s)→IDLE_FLUSH_MS(1.5s，批注/总评共用单源)
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 
@@ -28,8 +35,52 @@ import { ReaderNotesPanel } from '../../../src/renderer/features/reader/panels/R
 import { FragmentNotesList } from '../../../src/renderer/features/reader/panels/FragmentNotesList'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
-import { configureReaderHistoryBackend as __pinBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-__pinBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；未显式配置的用例维持旧档(off)语义
+
+// [W12-E2 02b] 真桥世界旋钮（仅 topic 写观察格安装；到达≠结算两等待）
+const panelWorkspaceRef = { current: 'default' }
+let panelSubmitIds: number[] = []
+let panelForwards: Array<Record<string, unknown>> = []
+let panelHoldGate: W4SubmitGate | null = null
+let panelGateArmed = false
+let panelWorldUp = false
+const armPanelGate = (): void => { panelGateArmed = true }
+const releasePanelGate = (): void => { panelHoldGate?.release(); panelHoldGate = null; panelGateArmed = false }
+function setupPanelTopicWorld(): void {
+  panelSubmitIds = []; panelForwards = []; panelHoldGate = null; panelGateArmed = false
+  panelWorkspaceRef.current = 'default'
+  setupW4IsolationFixture({
+    workspaceRef: panelWorkspaceRef,
+    submitCalls: () => panelSubmitIds,
+    submitCommands: () => [],
+    submitGate: () => {
+      if (panelHoldGate !== null) return panelHoldGate
+      if (panelGateArmed && panelSubmitIds.length > 0) {
+        panelHoldGate = { requestId: panelSubmitIds[panelSubmitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      }
+      return panelHoldGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+  panelWorldUp = true
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get('p-1') === undefined) seedPaper(db, 'p-1')
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get('p-2') === undefined) seedPaper(db, 'p-2')
+  useReaderStore.setState({
+    tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-panel-1' }), 'p-2': makeTab('p-2', { instanceId: 'tab-panel-2' }) },
+    order: ['p-1', 'p-2'],
+    activeId: 'p-1'
+  })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    const unit = (req.request as { unit?: { command?: string; forward?: Record<string, unknown> } }).unit
+    if (unit?.command === 'paper-note-save' && unit.forward !== undefined) panelForwards.push(unit.forward)
+    try {
+      return await real(req)
+    } finally {
+      panelHoldGate = null
+    }
+  }
+}
 
 
 function ann(id: string, page: number, off: number, kind: AnnotationKind, comment: string): Annotation {
@@ -71,12 +122,18 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  releasePanelGate()
   act(() => {
     root?.unmount()
   })
   root = null
   host?.remove()
   host = null
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (panelWorldUp) {
+    panelWorldUp = false
+    teardownW4IsolationFixture()
+  }
   vi.useRealTimers()
 })
 
@@ -115,8 +172,10 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
   })
 
   it('编辑写草稿：pending 镜像置位→「未保存」；防抖保存成功→「已保存」', async () => {
+    // [W12-E2 02b] 普通写唯一路由=topic 正向：防抖保存=paper-note-save 提交恰一
+    // 且真实库行落为草稿值；api.notes.save 作旧正向零调用哨兵
+    setupPanelTopicWorld()
     notesGet.mockResolvedValue({ ok: true, data: null })
-    notesSave.mockResolvedValue({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: '草稿', createdAt: 't', updatedAt: 't2' } })
     mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
     await act(async () => {
       await vi.runOnlyPendingTimersAsync()
@@ -132,8 +191,12 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     expect(host?.querySelector('button')).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS + 100)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalled()
+    expect(panelSubmitIds).toHaveLength(1)
+    expect(panelForwards[0]).toMatchObject({ contentMd: '草稿', expectedRow: null })
+    expect(notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper('p-1')?.contentMd).toBe('草稿')
     expect(useNotesStore.getState().noteByPaper['p-1']?.pending).toBe(false)
     // [B6] 面板文字态反映 IO；U 的重保存意图由工具栏投影承接，不在面板合成按钮。
     expect(status.textContent).toBe('已保存')
@@ -141,52 +204,50 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
 
 
   it('挂载总评采用当前权威正文后，Ctrl+S 可重试结构冲突', async () => {
-    configureReaderHistoryBackend('reader')
-    setReaderHistoryWorkspaceId('ws-note-finalize')
-    try {
-      const authority = { id: 'n-1', paperId: 'p-1', contentMd: '导入正文', createdAt: 't', updatedAt: 't2' }
-      notesGet.mockResolvedValue({ ok: true, data: authority })
-      notesSave.mockResolvedValue({ ok: true, data: { ...authority, contentMd: '保留的草稿', updatedAt: 't3' } })
-      mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      const body = host?.querySelector('textarea[aria-label="笔记正文"]') as HTMLTextAreaElement
-      expect(body.value).toBe('导入正文')
+    // [W12-E2 02b] 显式重试唯一路由=topic 正向：expectedRow=最新权威行（真实库行
+    // ——执行体核账），提交恰一、真实库行落为草稿值；旧普通写零调用
+    setupPanelTopicWorld()
+    const authority = repos.notes.upsert({ paperId: 'p-1', contentMd: '导入正文' })
+    if (authority === null) throw new Error('权威行预置失败')
+    notesGet.mockResolvedValue({ ok: true, data: authority })
+    mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const body = host?.querySelector('textarea[aria-label="笔记正文"]') as HTMLTextAreaElement
+    expect(body.value).toBe('导入正文')
 
-      await act(async () => {
-        typeInto(body, '保留的草稿')
-        const notes = useNotesStore.getState().noteByPaper
-        useNotesStore.setState({ noteByPaper: { ...notes, 'p-1': { ...notes['p-1']!, structureConflict: true, saveFailed: true } } })
-        await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
-      })
-      expect(notesSave).not.toHaveBeenCalled()
-      expect(host?.textContent).toContain('保存失败')
+    await act(async () => {
+      typeInto(body, '保留的草稿')
+      const notes = useNotesStore.getState().noteByPaper
+      useNotesStore.setState({ noteByPaper: { ...notes, 'p-1': { ...notes['p-1']!, structureConflict: true, saveFailed: true } } })
+      await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
+    })
+    expect(notesSave).not.toHaveBeenCalled()
+    expect(panelSubmitIds).toHaveLength(0)
+    expect(host?.textContent).toContain('保存失败')
 
-      await act(async () => {
-        body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
-        await vi.advanceTimersByTimeAsync(0)
-      })
-      expect(notesSave).toHaveBeenCalledTimes(1)
-      expect(notesSave).toHaveBeenCalledWith({
-        paperId: 'p-1', contentMd: '保留的草稿',
-        expected: { workspaceId: 'ws-note-finalize', paperId: 'p-1', row: authority }
-      })
-      expect(body.value).toBe('保留的草稿')
-      expect(host?.textContent).toContain('已保存')
-    } finally {
-      resetReaderHistoryBackendForTests()
-      configureReaderHistoryBackend('off') // [W12-E1②] reset 后回到新缺省 lineage——本档用例维持旧档语义
-    }
+    await act(async () => {
+      body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+      await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
+    })
+    expect(panelSubmitIds).toHaveLength(1)
+    expect(panelForwards[0]).toMatchObject({ contentMd: '保留的草稿', expectedRow: { id: authority.id, contentMd: '导入正文' } })
+    expect(notesSave).not.toHaveBeenCalled()
+    expect(body.value).toBe('保留的草稿')
+    expect(repos.notes.findByPaper('p-1')?.contentMd).toBe('保留的草稿')
+    expect(host?.textContent).toContain('已保存')
   })
 
   it('换 tab 草稿驻 store 不失忆（per-tab 语义——切回即见草稿）', async () => {
-    notesGet.mockResolvedValue({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: 'C', createdAt: 't', updatedAt: 't' } })
     // [B4-A R1 迁移·断言翻转] 离场即关闭单元并 fire flush（§3 切 tab 行——旧「防抖
     // 定时器保持 pending」不再成立）：立存在途未落定时草稿驻 store，切回 load 走
-    // 合并保护（U2 五模块语义——pendingEdit 路径）
-    let resolveSave!: (v: unknown) => void
-    notesSave.mockImplementation(
-      () => new Promise((r) => { resolveSave = r })
-    )
+    // 合并保护（U2 五模块语义——pendingEdit 路径）。
+    // [W12-E2 02b] 立存=topic 正向提交（在途=门扣——release 后真实执行体落库）。
+    setupPanelTopicWorld()
+    const authority = repos.notes.upsert({ paperId: 'p-1', contentMd: 'C' })
+    if (authority === null) throw new Error('权威行预置失败')
+    notesGet.mockResolvedValue({ ok: true, data: authority })
     mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
     await act(async () => {
       await vi.runOnlyPendingTimersAsync()
@@ -197,14 +258,18 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     })
     // 切走：activeId=p-2（面板随 active tab 换 paperId 重新 load）
     notesGet.mockResolvedValue({ ok: true, data: null })
+    armPanelGate()
     act(() => {
       useReaderStore.setState({ activeId: 'p-2' })
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
     })
     // 离场立存已派发（载荷=窗内值，不等空闲计时）；p-1 草稿仍驻 store（未丢失）
-    expect(notesSave).toHaveBeenCalledWith({ paperId: 'p-1', contentMd: '编辑过' })
+    expect(panelSubmitIds).toHaveLength(1)
+    expect(panelForwards[0]).toMatchObject({ contentMd: '编辑过' })
+    expect(notesSave).not.toHaveBeenCalled()
     expect(useNotesStore.getState().noteByPaper['p-1']?.contentMd).toBe('编辑过')
     // 切回 p-1：合并保护保用户字段（U2 五模块语义——pendingEdit 路径）
     act(() => {
@@ -215,20 +280,23 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     })
     const bodyBack = host?.querySelector('textarea[aria-label="笔记正文"]') as HTMLTextAreaElement
     expect(bodyBack.value).toBe('编辑过')
-    // 收尾：离场立存落定（模块态跨用例——不留挂起在途）
+    // 收尾：离场立存落定（真实执行体落库——模块态跨用例不留挂起在途）
     await act(async () => {
-      resolveSave({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: '编辑过', createdAt: 't', updatedAt: 't2' } })
+      releasePanelGate()
       for (let i = 0; i < 12; i++) await Promise.resolve()
     })
+    expect(repos.notes.findByPaper('p-1')?.contentMd).toBe('编辑过')
   })
 
   it('跨 paper 周期隔离（deepseek B1）：A 保存失败落地于切到 B 之后——B 不得误显「保存失败」', async () => {
-    // A：载入既有笔记并让保存周期在飞
+    // [W12-E2 02b] A 的写=topic 正向；失败注入=权威基线（api.notes.get 虚拟行）与
+    // 真实库行指纹错位→严格条件写拒绝（真实失败路）。业务锚不变：A 的失败不串
+    // B（per-paper 分键），切回 A 失败可见。
+    setupPanelTopicWorld()
+    const dbRowA = repos.notes.upsert({ paperId: 'p-1', contentMd: 'C-库值' })
+    if (dbRowA === null) throw new Error('权威行预置失败')
+    // A：载入既有笔记（虚拟行与库行指纹错位——保存必失败）
     notesGet.mockResolvedValue({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: 'C', createdAt: 't', updatedAt: 't1' } })
-    let rejectSave: ((e: Error) => void) | null = null
-    notesSave.mockImplementation(
-      () => new Promise((_res, rej) => { rejectSave = rej })
-    )
     mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
     await act(async () => {
       await vi.runOnlyPendingTimersAsync()
@@ -239,33 +307,29 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS + 100)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
     })
-    // saving 在飞时切到 B（B 载入空笔记）
+    expect(useNotesStore.getState().noteByPaper['p-1']?.saveFailed).toBe(true)
+    // 切到 B（B 载入空笔记）
     notesGet.mockResolvedValue({ ok: true, data: null })
     act(() => {
       useReaderStore.setState({ activeId: 'p-2' })
     })
     await act(async () => {
-      await Promise.resolve()
-    })
-    // A 的保存失败此刻落地（[B3] store 镜像 saveFailed 置位；切走时卸载面 flush
-    // 已在等待在途——失败后自动以 pending 合并态重试一次=save#2 挂起）
-    await act(async () => {
-      rejectSave?.(new Error('A save failed'))
       for (let i = 0; i < 8; i++) await Promise.resolve()
     })
     // B 面板不受 A 域影响：自身 clean 态「已保存」；B 无失败态。
+    expect(useNotesStore.getState().noteByPaper['p-2']?.saveFailed ?? false).toBe(false)
     expect(host?.textContent).not.toContain('A save failed')
     expect(host?.textContent).toContain('已保存')
     // W3：切回 A——A 的保存失败必须可见（重试入口不失联；error 态 per-paper 分键）。
-    // [B3] 切回触发 load 合并（flush 重试在途）；重试亦失败→A 呈 error 钮「重试」
+    // [B3] 切回触发 load 合并（重试仍走 topic——同一指纹错位仍拒绝→A 呈失败态）
     notesGet.mockResolvedValue({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: 'A 的编辑', createdAt: 't', updatedAt: 't1' } })
     act(() => {
       useReaderStore.setState({ activeId: 'p-1' })
     })
     await act(async () => {
-      rejectSave?.(new Error('A retry failed'))
-      for (let i = 0; i < 8; i++) await Promise.resolve()
+      for (let i = 0; i < 12; i++) await Promise.resolve()
     })
     expect(host?.textContent).toContain('保存失败')
   })

@@ -16,33 +16,31 @@ import { liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
 import { historyActiveRuntime } from '../utils/history-e2e-case'
 
-export async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
+export async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd＋args:['.']、rollout 透传（缺省 reader）、退出确认
-  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选
-  // 择协议固定布局派生（守卫通过后才到达）。
+  // 缺省启动不注入 rollout（W12-E3 §6.1：撤销历史恒交付）；cwd＋args:['.']、
+  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包
+  // 目录由选择协议固定布局派生（守卫通过后才到达）。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout,
     waitDomContentLoaded: true
   })
 }
 
 /** F5：每阶段各自新建 SYNAPSE_USER_DATA＋独立 app 实例；首启迁移→close→seed→launch */
 export async function setupStage(
-  seed: (userData: string) => Promise<void>,
-  rollout = 'reader'
+  seed: (userData: string) => Promise<void>
 ): Promise<{ app: ElectronApplication; win: Page; userData: string }> {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w7-iso-'))
-  const migrationApp = await launchIsolation(userData, rollout)
+  const migrationApp = await launchIsolation(userData)
   const migrationWindow = await migrationApp.firstWindow()
   await expect(migrationWindow.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
   await migrationApp.close()
   await seed(userData)
-  const app = await launchIsolation(userData, rollout)
+  const app = await launchIsolation(userData)
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
   return { app, win, userData }

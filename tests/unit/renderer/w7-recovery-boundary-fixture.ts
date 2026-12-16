@@ -1,10 +1,13 @@
 /**
- * W7c 恢复替换边界测试夹具单源（真实 registry/store＋真实恢复宿主端口装配
- * ＋真实 W1 协调器/两域适配器/真实作用域边界服务经隔离桥桩）。可控面：确认
- * 决策（ask 回调）、takeOver save 结果、隔离桥 submit 挂起（旧 W3 回执）。
- * HISTORY_ISOLATION_BUILD 的模块桩由各测试文件自持（vi.mock 文件本地作用域）。
+ * [Task 4 T8] 作用域边界与旧回执夹具单源（真实 registry/store＋真实 W1 协调器/
+ * 两域适配器＋真实 reader 作用域边界服务经隔离桥桩）。可控面：隔离桥 submit
+ * 回执挂起（旧图请求已提交但回执未交付）。HISTORY_ISOLATION_BUILD 的模块桩由
+ * 各测试文件自持（vi.mock 文件本地作用域）。
+ *
+ * 图恢复载入/接管/替换专用流程随磁盘恢复域退役（R23）：本夹具不再装配恢复宿主
+ * 或恢复流程，只保留普通写史、reader 关页真边界与旧图回执挂起面。
  */
-import { expect, vi, type Mock } from 'vitest'
+import { expect } from 'vitest'
 import { makeLineageDb, seedPaper } from '../../utils/lineage-history-db'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
@@ -23,8 +26,6 @@ import { useLineageViewStore } from '../../../src/renderer/features/lineage/line
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
-import { buildRecoverySchedulerInit } from '../../../src/renderer/features/lineage/recovery-host-ports'
-import { createRestoreFlow } from '../../../src/renderer/features/lineage/recovery-restore-flow'
 import {
   configureReaderHistoryBackend,
   resetReaderHistoryBackendForTests,
@@ -40,7 +41,6 @@ import {
 import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { resetTopicScopeBoundaryForTests } from '../../../src/renderer/shared/history/topic-scope-boundary'
 import { defaultLineTypeNames, type LineageNode } from '@shared/models/lineage'
-import type { LineageRecoveryPayload } from '@shared/recovery/schemas'
 
 const WS = 'default'
 const MAIN = '__main__'
@@ -67,17 +67,9 @@ export interface RecoveryBoundaryHarness {
   generation: string
   boundaryCalls: BoundaryCall[]
   ackCalls: number[]
-  /** 挂起的隔离桥 submit 请求号（旧 W3 回执形态）与其释放 */
+  /** 挂起的隔离桥 submit 请求号（旧图请求已入账、回执未交付）与其释放 */
   holdRequestIds: Set<number>
   releaseHolds(): void
-  saveCalls: LineageRecoveryPayload[]
-  setSavePending(): void
-  setPayload(payload: LineageRecoveryPayload): void
-  flow: ReturnType<typeof createRestoreFlow>
-  host: ReturnType<typeof buildRecoverySchedulerInit>
-  ask: Mock
-  gateSpy: Mock
-  payload: LineageRecoveryPayload
 }
 
 const annInput = {
@@ -86,7 +78,7 @@ const annInput = {
   rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
 }
 
-export async function setupRecoveryBoundaryHarness(askImpl: (kind: string) => boolean): Promise<RecoveryBoundaryHarness> {
+export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHarness> {
   const made = makeLineageDb()
   const { db, repos } = made
   seedPaper(db, 'p-reader')
@@ -110,18 +102,15 @@ export async function setupRecoveryBoundaryHarness(askImpl: (kind: string) => bo
   const ackCalls: number[] = []
   const holdRequestIds = new Set<number>()
   const pendingHolds: Array<() => void> = []
-  const fault = { current: false }
   const boundaryService = createTopicScopeBoundaryService({
     isGenerationActive: (gen) => coordinator.getSnapshot(gen).status === 'active',
     currentWorkspaceId: () => WS,
-    isHistoryFaulted: () => fault.current,
+    isHistoryFaulted: () => false,
     evict: (gen, cause) => coordinator.evict(gen, cause),
-    markHistoryFault: () => {
-      fault.current = true
-    }
+    markHistoryFault: () => undefined
   })
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: WS, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: WS, acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
       const data = topicHistoryResponseSchema.parse(await coordinator.submit(req.generation, req.request))
       if (holdRequestIds.has(req.request.requestId)) {
@@ -164,13 +153,14 @@ export async function setupRecoveryBoundaryHarness(askImpl: (kind: string) => bo
     undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, needsReload: false, saveStatus: 'clean', lastWriteError: null
   })
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
-  // 旁图真实 W1 单元（对照面——域限定保留）；[W12-E1②] 建栈手势换保留成员
+  // 旁图真实 W1 单元（对照面——reader 边界不清图域；[W12-E1②] 建栈手势换保留成员
   // line-type-names（node-move 专链退役——域限定对照面不变）
   lineageRegistry.ensure(OTHER)
   lineageRegistry.update(OTHER, { nodes: [graphNode('B1', OTHER)], status: 'ready' })
   lineageRegistry.lane(OTHER).commands.saveLineTypeNames(NAMES_OTHER)
   await lineageRegistry.lane(OTHER).save()
-  // W2 reader 单元（同夹域限定保留面——真实 reader 适配器实写）
+  // W2 reader 单元（同夹域限定保留面——真实 reader 适配器实写；sourceInstance=
+  // tab-recovery-probe，供 reader 关页真边界清除）
   const readerPrepared = await prepareTopicAnnotationCreate({ workspaceId: WS, paperId: 'p-reader', originInstance: 'tab-recovery-probe', annotation: annInput })
   if (!readerPrepared.done) throw new Error('reader prepare failed')
   const readerOutcome = await submitPreparedTopicAnnotationCreate(readerPrepared.prepared)
@@ -189,37 +179,6 @@ export async function setupRecoveryBoundaryHarness(askImpl: (kind: string) => bo
   if (!reversePrepared.done) throw new Error(`逆向准备失败：${reversePrepared.reason}`)
   expect(await useLineageStore.getState().isolationHistoryFromTop(reversePrepared.prepared, identity)).toBe(true)
 
-  const saveCalls: LineageRecoveryPayload[] = []
-  let savePending = false
-  const payload: LineageRecoveryPayload = {
-    folderId: MAIN,
-    graph: { nodes: [graphNode('A1', MAIN, { x: 99, y: 99 }), graphNode('A1-new', MAIN, { x: 2, y: 2 })], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] },
-    queue: [{ kind: 'patch-node', id: 'A1', patch: { x: 99, y: 99 } }],
-    draft: null
-  }
-  const ask = vi.fn(async (decision: { kind: string }) => askImpl(decision.kind))
-  const gateSpy = vi.fn()
-  const host = buildRecoverySchedulerInit(ask, { workspaceId: () => WS })
-  const flow = createRestoreFlow({
-    ports: {
-      getState: () => ({ phase: 'await-decision', slotKind: 'available', file: { token: 'tok' }, busy: false, pendingChip: false }),
-      getGen: () => 0,
-      read: async () => ({ status: 'found', payload }),
-      save: async (p: unknown) => {
-        saveCalls.push(p as LineageRecoveryPayload)
-        return savePending ? { status: 'pending', token: 't', epoch: 0 } : { status: 'saved', token: 'new', epoch: 0 }
-      },
-      adoptEpoch: () => undefined,
-      emit: () => undefined,
-      setGateOpen: gateSpy
-    } as never,
-    getHost: () => host as never,
-    onLoaded: () => undefined,
-    emit: () => undefined,
-    setGateOpen: gateSpy,
-    onGateReopened: () => undefined,
-    onTakeOver: () => undefined
-  })
   return {
     db,
     coordinator,
@@ -229,22 +188,7 @@ export async function setupRecoveryBoundaryHarness(askImpl: (kind: string) => bo
     holdRequestIds,
     releaseHolds: () => {
       for (const resolve of pendingHolds.splice(0)) resolve()
-    },
-    saveCalls,
-    setSavePending: () => {
-      savePending = true
-    },
-    setPayload: (next) => {
-      payload.folderId = next.folderId
-      payload.graph = next.graph
-      payload.queue = next.queue
-      payload.draft = next.draft
-    },
-    flow,
-    host,
-    ask,
-    gateSpy,
-    payload
+    }
   }
 }
 

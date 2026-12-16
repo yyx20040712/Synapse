@@ -229,34 +229,36 @@ describe('F-LGRAPH-01②U2 工具栏形态（[B5 §2.3/§3.1] 三模式常驻）
 })
 
 describe('F-LGRAPH-01②U2 保存钮四态（§2.2——退役行 4：chip 零残留）', () => {
-  it('clean（Q0/U0）=灰暗禁用；dirty（Q≥1 且 U）=亮可点；chip testid 退役负锚', () => {
+  it('[02d] 主钮可用性=定稿 busy/quit（不按图四态）：clean/dirty/saved 均可点；chip testid 退役负锚', () => {
     mountToolbar()
-    expect(btn('lineage-save-btn').disabled).toBe(true) // saved（Q0/U0）禁
+    expect(btn('lineage-save-btn').disabled).toBe(false) // 显式定稿不依赖图 ready/Q/U/tab
     expect(q('[data-testid="lineage-save-status"]')).toBeNull() // 退役行 4
     expect(q('[data-testid="lineage-retry-save"]')).toBeNull()
-    // [B4 L1] 钮态读 IO+U：待写+未定稿=dirty（夹具拨真实 IO/U 轴——非 saveStatus 单字段）
+    // [02d] IO/U 四态不再驱动主钮禁用（busy 同槽指示见 spinner 格）——四态投影仍供 saveState 呈现
     setState({ saveStatus: 'dirty', unfinalized: true, queue: [{ kind: 'patch-node', id: 'A', patch: { x: 1 } }] })
-    expect(btn('lineage-save-btn').disabled).toBe(false) // dirty 亮
+    expect(btn('lineage-save-btn').disabled).toBe(false)
+    setState({ saveStatus: 'saved', unfinalized: false, queue: [] })
+    expect(btn('lineage-save-btn').disabled).toBe(false)
   })
 
-  it('[B4 L1] idle-flush 后保存仍可点（Q0 且 U1=dirty——即使无待写）；finalize 后回 saved 禁用', () => {
+  it('[02d] U 变迁不改主钮可用性（终态呈现走结果行/主钮 busy——四态仅 saveState 呈现面）', () => {
     mountToolbar()
     setState({ saveStatus: 'clean', unfinalized: true }) // 已落库未定稿
     expect(btn('lineage-save-btn').disabled).toBe(false)
-    setState({ unfinalized: false }) // 显式保存成功=定稿
-    expect(btn('lineage-save-btn').disabled).toBe(true)
+    setState({ unfinalized: false }) // 定稿成功（凭证面清 U）
+    expect(btn('lineage-save-btn').disabled).toBe(false)
   })
 
-  it('saving=spinner+工具组锁定（选择/画线禁用）；点击保存=显式保存 saveActiveFolder（空队列即定稿：clean+U 清）', async () => {
+  it('[02d] 点击主钮=定稿单飞（缺传输不可用零写）；工具组锁定（选择/画线禁用——INV-94）保留', async () => {
     mountToolbar()
     setState({ saveStatus: 'dirty', unfinalized: true })
     click(btn('lineage-save-btn'))
-    expect(useLineageStore.getState().saveStatus).toBe('clean') // [RR11] 具体态：空队列 drain 同步不入循环→clean
-    // [B4 L1] 定稿清账=drain 之后的链步（微任务级）——await 链落定后 U 清
     await act(async () => {
       for (let i = 0; i < 10; i++) await Promise.resolve()
     })
-    expect(useLineageStore.getState().unfinalized).toBe(false)
+    // [02d] 零旧 saveActiveFolder 旁路：缺传输=定稿 unavailable——U/saveStatus 全原样
+    expect(useLineageStore.getState().saveStatus).toBe('dirty')
+    expect(useLineageStore.getState().unfinalized).toBe(true)
   })
 
   it('error=行内错误+重试钮（新 testid lineage-save-error/lineage-save-retry）；重试=retrySave', () => {
@@ -267,16 +269,17 @@ describe('F-LGRAPH-01②U2 保存钮四态（§2.2——退役行 4：chip 零�
     expect(['saving', 'clean']).toContain(useLineageStore.getState().saveStatus)
   })
 
-  it('[回炉 R7→B4 L1] saving 断言补强：spinner 在场+编辑工具全禁用（同会话编辑锁 INV-94）；栈非空时撤销/重做**不禁用**（#13d 排队不并发——原「锁非栈空所致」翻转）', () => {
+  it('[02d] IO saving=主钮 spinner 同槽指示+编辑工具全禁用（INV-94）；撤销/重做按课题顶（缺桥如实禁用——B8 栈不再驱动）', () => {
     mountToolbar()
     setState({ saveStatus: 'saving', flushing: true, inflight: { kind: 'write' }, undoStack: [makeHistoryEntry()], redoStack: [makeHistoryEntry()] })
-    expect(q('.spinner')).not.toBeNull() // spinner 在场
+    expect(q('.spinner')).not.toBeNull() // spinner 在场（IO saving 与定稿 flight 同槽指示）
     for (const id of ['lineage-tool-select', 'lineage-tool-solid', 'lineage-tool-dashed']) {
       expect(btn(id).disabled, `${String(id)} 应禁用`).toBe(true)
     }
-    expect(btn('lineage-undo').disabled).toBe(false) // 栈非空=可点（排队）
-    expect(btn('lineage-redo').disabled).toBe(false)
-    expect(btn('lineage-save-btn').disabled).toBe(true) // saving 保存钮禁用
+    expect(btn('lineage-undo').disabled).toBe(true) // 课题空（缺桥）——栈非空不再引回钮态
+    expect(btn('lineage-redo').disabled).toBe(true)
+    // [02d] IO saving=spinner 同槽指示（不禁用主钮——禁用判=定稿 flight busy/quit）
+    expect(btn('lineage-save-btn').disabled).toBe(false)
   })
 
   it('[回炉 R7] 重试成功路径：error→重试→flush 成功回 clean（保存钮回 clean 禁用锁定）', async () => {
@@ -289,7 +292,7 @@ describe('F-LGRAPH-01②U2 保存钮四态（§2.2——退役行 4：chip 零�
     })
     expect(useLineageStore.getState().saveStatus).toBe('clean')
     expect(useLineageStore.getState().lastWriteError).toBeNull()
-    expect(btn('lineage-save-btn').disabled).toBe(true) // clean=灰暗禁用锁定
+    expect(btn('lineage-save-btn').disabled).toBe(false) // [02d] 主钮可用性=busy/frozen——clean 不禁用
     expect(q('.spinner')).toBeNull()
   })
 })
@@ -368,28 +371,9 @@ describe('F-LGRAPH-01②U2 线型图标+[F-UIRES-03 C1] 交互+线型列表', ()
     expect(q('[data-testid="lineage-linetype-list"]')).toBeNull() // 收起
   })
 
-  it('行内改名=一编辑单元：提交→saveLineTypeNames 暂存（dirty+undo 栈 1）', () => {
-    mountToolbar()
-    click(btn('lineage-tool-solid-expand'))
-    const rows = [...(q('[data-testid="lineage-linetype-list"]')?.querySelectorAll('[data-testid="lineage-linetype-row"]') ?? [])]
-    // 点名称进入编辑
-    click(req('[data-testid="lineage-linetype-list"] [data-testid="lineage-linetype-name"]'))
-    const input = q('[data-testid="lineage-linetype-name-input"]') as HTMLInputElement | null
-    expect(input).not.toBeNull()
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '主供水线')
-      input!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    act(() => {
-      input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-    })
-    // 编辑单元入会话：dirty+撤销栈 1+色行名乐观更新
-    expect(useLineageStore.getState().saveStatus).toBe('dirty')
-    expect(useLineageStore.getState().undoStack).toHaveLength(1)
-    expect(useLineageStore.getState().lineTypeNames[0]).toBe('主供水线')
-    expect(stubApi.lineage.upsertLineTypes).not.toHaveBeenCalled() // 不自动落库
-    void rows
-  })
+  // [02c-tail batch6] 行内改名写点两格（一编辑单元/R12 组词补提交）拆件迁桥世界：
+  // lineage-toolbar-names-write.test.tsx（本件 511 行锁只许降——saveLineTypeNames
+  // 课题链化需桥装配，非桥格不迁）
 
   it('[回炉 R12] IME 组词期 Enter（isComposing）→no-op：编辑态保持零写（INV-85 同面）', () => {
     mountToolbar()
@@ -407,32 +391,6 @@ describe('F-LGRAPH-01②U2 线型图标+[F-UIRES-03 C1] 交互+线型列表', ()
     expect(q('[data-testid="lineage-linetype-name-input"]')).not.toBeNull() // 编辑态保持
     expect(useLineageStore.getState().lineTypeNames[0]).toBe('待命名') // 零写
     expect(useLineageStore.getState().undoStack).toHaveLength(0)
-  })
-
-  it('[回炉 R12] 组词中 blur→拒提交；compositionend 后到=定案文本补提交（取 DOM 值非滞后 state）', () => {
-    mountToolbar()
-    click(btn('lineage-tool-solid-expand'))
-    click(req('[data-testid="lineage-linetype-list"] [data-testid="lineage-linetype-name"]'))
-    const input = q('[data-testid="lineage-linetype-name-input"]') as HTMLInputElement
-    act(() => {
-      input.focus() // 焦点态建模（组词发生在聚焦输入中）
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '组词中文本')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-    })
-    act(() => {
-      input.blur() // 序 B：blur 先行（activeElement 离开 input）
-    })
-    expect(useLineageStore.getState().lineTypeNames[0]).toBe('待命名') // 组词中 blur=拒
-    // DOM 直改定案文本（state 滞后——R2 d1-W1 同型）后 compositionend 到达
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '定案名')
-    })
-    act(() => {
-      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
-    })
-    expect(useLineageStore.getState().lineTypeNames[0]).toBe('定案名') // 补提交取 DOM 值
-    expect(useLineageStore.getState().undoStack).toHaveLength(1)
   })
 
   it('[回炉 R12] 聚焦态常规组词确认（compositionend 未失焦）→不自动提交（Enter/blur 路自负）', () => {
@@ -473,24 +431,20 @@ describe('F-LGRAPH-01②U2 撤销/重做钮（接历史栈——[B4 L1] async hi
     })
   }
 
-  it('栈空=灰暗禁用；有栈=可点=undo/redo（await 真实链结果）', async () => {
+  it('[02d] 双钮按课题顶（缺桥如实禁用）：B8 栈深不再驱动钮态、点击零写', async () => {
     mountToolbar()
     expect(btn('lineage-undo').disabled).toBe(true)
     expect(btn('lineage-redo').disabled).toBe(true)
     act(() => {
       useLineageStore.getState().moveNode('A', 10, 10)
     })
-    expect(btn('lineage-undo').disabled).toBe(false)
+    expect(btn('lineage-undo').disabled).toBe(true) // 课题空——栈非空不引回
     click(btn('lineage-undo'))
     await settle()
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(null)
-    expect(btn('lineage-redo').disabled).toBe(false)
-    click(btn('lineage-redo'))
-    await settle()
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(10)
+    expect(useLineageStore.getState().nodes[0]?.x).toBe(10) // 零写（缺传输零执行）
   })
 
-  it('[B4 L1] finalize 后 undo 可点、redo 灰（显式保存只清 redo——原「保存后 undo 灰」翻转）', async () => {
+  it('[02d] 低层 saveActiveFolder 直测（本图收口面保留）：undo 保留、redo 清——钮态不随之驱动（课题顶判据）', async () => {
     mountToolbar()
     act(() => {
       useLineageStore.getState().moveNode('A', 10, 10)
@@ -499,12 +453,8 @@ describe('F-LGRAPH-01②U2 撤销/重做钮（接历史栈——[B4 L1] async hi
       await useLineageStore.getState().saveActiveFolder()
     })
     expect(useLineageStore.getState().unfinalized).toBe(false)
-    expect(btn('lineage-save-btn').disabled).toBe(true) // saved
-    expect(btn('lineage-undo').disabled).toBe(false) // undo 保留
-    expect(btn('lineage-redo').disabled).toBe(true) // redo 清
-    click(btn('lineage-undo'))
-    await settle()
-    expect(btn('lineage-redo').disabled).toBe(false) // undo 后 redo 可点
-    expect(btn('lineage-save-btn').disabled).toBe(false) // undo 置 U→保存可点
+    expect(btn('lineage-save-btn').disabled).toBe(false) // [02d] 主钮可用性不随 saved 态
+    expect(btn('lineage-undo').disabled).toBe(true) // 课题空——B8 栈不驱动
+    expect(btn('lineage-redo').disabled).toBe(true)
   })
 })

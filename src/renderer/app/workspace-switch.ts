@@ -11,24 +11,24 @@
  *   含在途链任务落定；[B5 设计稿 §7 C2=B] 相位不入：Q0/F0 的 error 会话不进等待
  *   名单、不中止切换——告警状态在 reset 前仍存在，成功后的全域 reset 清内存错误）。
  * - reader 各打开 tab 的写链 drain（tab-write-lane）：在途 history-unit 与普通写
- *   属 IO（§2.5 #38「全量 flush 成功」含在途链任务）——清史前落定，在途 undo/redo
+ *   属 IO（§2.5 #38「全量 flush 成功」含在途链任务）——放行前落定，在途 undo/redo
  *   的回显先写回原 tab；
- * - 查态（IO 单源——U 不参与）：任一面仍 IO 脏 → false（留旧课题：不 switch、
- *   不清任何历史/草稿——失败零副作用，可重试）。[回炉 W-B2b] 编辑器已卸载的草稿残留
+ * - 查态：任一面 Q/F、课题 forwardWrite 或草稿未决 → false（留旧课题：不 switch、
+ *   不清任何历史/草稿——失败零副作用，可重试）。正常 pending 只等已派发写/重读；
+ *   U、普通历史拒绝与裸 error 不单独构成待写。[回炉 W-B2b] 编辑器已卸载的草稿残留
  *   （无收口句柄）在 ③ 之后经内部 settle 写路径落库（lineage-note-draft-settle）——
  *   否则残留会让本段恒返回 false 而用户在课题页看不到任何提示。[B5 设计稿 §7 C2=B]
- *   lineage 面只看 Q∨F：Q0/F0 的 error 不单独把会话判脏（清史时机不变）。
- * - 全 IO clean → 按档位清全部内存历史（[F-UNDOHIST-02 W6] 形态 A：B8/off 档
- *   清史仍在 prepare 内=原行为；隔离档清史跳过，移到 switch 成功后由
- *   workspace.store afterSwitch 注入 clearAllMemoryHistoryForSwitch 执行——
- *   失败窗三路径〔confirm 拒/prepare false/switch 抛错〕零失效动作），返回
- *   true；随后调用方（workspace.store.switchTo）release→switch→reload。
+ *   Q0/F0 的既往 error 不单独把会话判脏；forwardWrite 只来自真实正向写状态。
+ * - 全 IO clean → true（W12-E2 02d：prepare 不清史——清史单点=switch 成功后
+ *   workspace.store afterSwitch 注入 clearAllMemoryHistoryForSwitch；失败窗三
+ *   路径〔confirm 拒/prepare false/switch 抛错〕零失效动作）；随后调用方
+ *   （workspace.store.switchTo）switch→afterSwitch→reload。
  *
  * ── 接口层 ──
  * - export async function prepareWorkspaceSwitch(): Promise<boolean>（唯一注入
  *   面——ViewHost prepare 注入零改动）
  * - export function clearAllMemoryHistoryForSwitch(): void（[W6] 清史两行迁出
- *   ——ViewHost 隔离档 afterSwitch 条件注入消费）
+ *   ——ViewHost afterSwitch 恒注入消费）
  *
  * ── 架构层 ──
  * - app 组合根件（quit-flush 同层先例——可跨 feature 聚合）。
@@ -45,8 +45,8 @@ import {
 import { fireLineageNoteCommit, hasNoteDraftFlushHandle, noteDraftPending } from '../features/lineage/lineage-note-draft'
 import { settleNoteDraftResidual } from '../features/lineage/lineage-note-draft-settle'
 import { laneDrain } from '../shared/tab-write-lane'
+import { awaitLineageForwardWrites, lineageCommandOutstanding } from '../features/lineage/lineage-forward-exit'
 import { topicFinalizeBusy } from './topic-finalize/finalize-coordinator'
-import { topicHistoryIsolationActive } from '../shared/history/topic-history-client'
 
 /**
  * W5r1（审核 #6）：课题切换准备与 W5 定稿 flight 互斥——双向拒并发（切换准备
@@ -70,7 +70,7 @@ async function flushAllDraftHandles(): Promise<boolean> {
   return !states.some((s) => s !== 'saved' && s !== 'clean')
 }
 
-/** 收口后查态（IO 单源——U 不入）：任一面仍 IO 脏即 false */
+/** 收口后查态：Q/F、forwardWrite 或草稿未决即 false；U 与裸 error 不单独判脏 */
 function allIoClean(): boolean {
   const notes = useNotesStore.getState().noteByPaper
   const notesDirty = Object.values(notes).some((d) => d.pending || d.saveFailed)
@@ -79,32 +79,30 @@ function allIoClean(): boolean {
   if (reader.order.some((id) => reader.tabs[id]?.dirty === true)) return false
   if (hasPendingAnnotationDrafts()) return false
   if (lineageRegistry.ioDirty()) return false
+  if (lineageCommandOutstanding()) return false
   if (noteDraftPending()) return false
   return true
 }
 
 /**
- * 课题切换准备段（单一入口——[F-UNDOHIST-02 W6] 形态 A：清史档位判定在内部，
- * 签名与注入面零变）：全量 flush 成功且全部 IO clean 后按档位清全部内存历史。
- * 返回 true=可以 switch（release→switch→reload 由 workspace.store 接续）；
- * false=留旧课题（零副作用——不 discard 不清史，用户可重试）。
+ * 课题切换准备段（单一入口；W12-E2 02d：prepare 不清史——清史只经
+ * clearAllMemoryHistoryForSwitch 在 switch 成功后由 workspace.store afterSwitch
+ * 执行）：全量 flush 成功且全部 IO clean 即放行。返回 true=可以 switch
+ * （switch→afterSwitch 清史→reload 由 workspace.store 接续）；false=
+ * 留旧课题（零副作用——不 discard 不清史，用户可重试）。
  */
 export async function prepareWorkspaceSwitch(): Promise<boolean> {
   // W5r1（审核 #6）：定稿 flight 在途——拒并发（留旧课题，用户可重试）。
-  // [W6] 守卫留在 runPrepare 外层包住两档（B8/off 与隔离档共用同一互斥）
   if (topicFinalizeBusy()) return false
   prepareInFlight = true
   try {
-    // [F-UNDOHIST-02 W6] 清史档位判定单点：隔离档 false=清史跳过（清史移到
-    // switch 成功后由 workspace.store afterSwitch 注入 clearAllMemoryHistoryForSwitch
-    // 执行——reload 承接最终失效）；B8/off 档 true=原行为逐位不变
-    return await runPrepare(!topicHistoryIsolationActive())
+    return await runPrepare()
   } finally {
     prepareInFlight = false
   }
 }
 
-async function runPrepare(clearHistory: boolean): Promise<boolean> {
+async function runPrepare(): Promise<boolean> {
   // ① notes 全量立存（串行逐篇——flushAllNow）
   await useNotesStore.getState().flushAllNow()
   // ② 批注/总评挂载句柄全量 flush（clean 编辑器 no-op；failed=收口失败）
@@ -124,18 +122,14 @@ async function runPrepare(clearHistory: boolean): Promise<boolean> {
       .filter((entry) => ioUnsettled(entry.data))
       .map((entry) => entry.lane.save())
   )
-  // ⑤ reader 各打开 tab 的写链 drain：在途 history/普通写属 IO——清史前落定
+  await awaitLineageForwardWrites()
+  // ⑤ reader 各打开 tab 的写链 drain：在途 history/普通写属 IO——放行前落定
   //    （§2.5 #38；各 tab 链互不阻塞，并行等待）
   await Promise.all(useReaderStore.getState().order.map((id) => laneDrain(id)))
   // ⑥ 查态：任一面仍 IO 脏 → 留旧课题（失败零副作用）
+  //    [W12-E2 02d] prepare 不清史：任何失败/取消路径旧栈/U/focusSet 全保——
+  //    清史单点=afterSwitch（仅异课题 switch 成功后；reload 承接最终失效）
   if (!allIoClean()) return false
-  // ⑦ 清全部内存历史/U/focusSet（§2.5 #38；reload 前归零——成功路径独占）：
-  //    [B4 L2] lineage=全 registry reset（全部会话历史/U/queue/focusSet 清+owner
-  //    发布面由 prepareRecoveryWorkspaceSwitch 归 null——§8.4 行 10）
-  //    [F-UNDOHIST-02 W6] 隔离档 clearHistory=false 跳过本段——清史移到 switch
-  //    成功后由 afterSwitch 注入执行（失败窗=拒/取消/prepare false/switch 抛错
-  //    三路径均零失效动作）；B8/off 档 clearHistory=true 原行为
-  if (clearHistory) clearAllMemoryHistoryForSwitch()
   return true
 }
 

@@ -35,8 +35,11 @@ noteDraft 一切 dirty 源。另有两条并存缺陷：查态后回执前用户
    内部清理动作经 runQuitInternal origin 豁免防自锁（豁免域=同步域、
    不跨 await——跨 await 的清理链在命中闸点的同步调用处就地包裹或经
    统一清理路径）。
-3. **缓存仅分级**：dirty 缓存=分级等待判定源，非放行依据（INV-22 尾句
-   改写；聚合公式与 push 链零改）。
+3. **缓存仅分级**：dirty 缓存只决定等待时间。退出握手只等待业务写入，不补写或
+   等待图恢复副本。落定后重新检查实际待写、失败稿和未决图命令（INV-22）。正向
+   操作或撤销、重做的回执丢失时，退出握手不重交，也不推断它未执行。已知拒绝且
+   没有待写的历史错误不单独触发确认。确认框须说明未保存的内容可能丢失、退出不
+   撤销已执行的操作，并且重启不保证续办。异常终止后以实际提交为准（ADR-0027）。
 4. **abort+orphan 取消安全网**（A/B 双层）：A=新事件 quit-flush-abort
    {requestId}（C→I 用户取消时发；epoch 水线=requestId 数值比较，迟到
    abort 不误伤后续关闭序列；api-surface/shared schemas/preload/bridge
@@ -44,9 +47,12 @@ noteDraft 一切 dirty 源。另有两条并存缺陷：查态后回执前用户
    兜底。busy∨orphan-pending 期间新帧立即回执 true（不并发四步）；旧
    epoch 未 settle 转 orphan-pending 且禁止回 false；orphan settle 后
    late-write-wins 重聚合，全清才恢复新 flush。
-5. **app 退出统一路由**：窗口 close 保持唯一活入口；window-all-closed/
-   before-quit 幂等 shutdown 与 app.exit 唯一调用者（index.ts:29 启动
-   失败径）维持不变；未来新增 app 级退出入口应路由 win.close()。
+5. **退出时的数据库生命周期**：窗口 `close` 统一发起握手。`app.quit()` 会在
+   窗口握手前发出 `before-quit`，此时不得关库。用户取消后原窗口、原连接仍可
+   接受写入。窗口全部销毁时 `window-all-closed` 先执行 `shutdown` 再请求退出；
+   应用级退出可能不发该事件，另由 `will-quit` 执行同一幂等 `shutdown`，实际
+   关库一次。启动失败的 `app.exit(1)` 不作为正常退出入口。验证见
+   `tests/e2e/lineage-note-focus-boundaries.spec.ts` 的空稿退出与应用级取消后续写。
 
 ## 后果
 

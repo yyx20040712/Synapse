@@ -56,6 +56,10 @@
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { quitInterceptTwoState } from '../utils/quit-intercept'
+// [W12-E3 §4.1 #29-41 迁移] J/S 观测面（写链核账+显式定稿锚——旧 disabled/旧 patch
+// 桩前提退役；真实拒绝/未落定队列承载失败与脏态语义）
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { DEFAULT_LEGACY_CHANNELS, installTopicGate, topicGateTrace, type TopicGateEvent } from './helpers/topic-submit-gate'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -78,7 +82,6 @@ import { expectRectNear, freezeAnimations, zoomProbe } from './geo-probes'
 import {
   bootstrapMigrations,
   launch,
-  liveDbScript,
   seedAiNote,
   seedAnnotation,
   seedLineageGraph,
@@ -167,6 +170,22 @@ async function seedLineagePapers(userData: string): Promise<void> {
     writeFileSync(abs, bytes)
     await seedPaperRow(userData, fileRef, sha, p.title, p.id, { year: p.year })
   }
+}
+
+/**
+ * [W12-E3 §3.1 J] 边族写核账（#29-38 共用）：op 结果事件恰 n 笔且逐笔 committed、
+ * 旧通道零到达（lineage/upsert-edge 等——课题链唯一路由）。
+ */
+async function expectOpJ(app: Awaited<ReturnType<typeof launch>>, op: string, n: number): Promise<TopicGateEvent[]> {
+  await expect
+    .poll(async () => (await topicGateTrace(app)).filter((e) => e.op === op && e.where === 'result').length, { timeout: 10_000 })
+    .toBe(n)
+  const trace = await topicGateTrace(app)
+  const results = trace.filter((e) => e.op === op && e.where === 'result')
+  for (const e of results) expect(e.status, `${op} 真实终态 committed`).toBe('committed')
+  const legacyNames = DEFAULT_LEGACY_CHANNELS as readonly string[]
+  expect(trace.filter((e) => e.where === 'receive' && legacyNames.includes(e.ch)), '旧通道零到达').toHaveLength(0)
+  return results
 }
 
 /** reload 后回脉络视图并等画布 ready（store 模块随 reload 重置→重 load） */
@@ -258,6 +277,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // [64-e2e-hang] T3 测 cancel/confirm 真两态（自带 dialog 桩）——退出 e2e-env
     // 默认 seam（SYNAPSE_E2E_QUIT_AUTOCONFIRM=1 短路 confirmQuit 使 cancel 态不可达）。
     const app = await launch(userData, { SYNAPSE_E2E_QUIT_AUTOCONFIRM: '0' })
+    await installTopicGate(app) // [#29 §3.1 J] 写观测门（重复拒绝零提交/真实拒绝面）
     const win = await app.firstWindow()
     // [T3 CI 修] 视口固定 1024×768=CI runner 虚拟屏档（本地默认 1280×860 与
     // CI 布局分叉——两平台统一直拖径先例 F-CIFLK-01；调序落点安全带随档锁定）
@@ -308,25 +328,53 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.mouse.move(bbT3.x + 2, bbT3.y + bbT3.height / 2, { steps: 4 })
     await win.mouse.up()
     await expect(win.getByText('两节点间已存在连线')).toBeVisible({ timeout: 10_000 })
-    // 拒绝不入队——会话恒 clean（行内错误零残留）+边数种子值（2 条）
+    // 拒绝不入队——会话恒 clean（行内错误零残留）+边数种子值（2 条）+零新边提交
+    // （[#29 §3.1 J] 查重驻 store：重复画边零 edge-draw 到达、旧通道零）
     await expect(win.getByTestId('lineage-save-error')).toHaveCount(0, { timeout: 10_000 })
     await expect(win.locator('svg.tl-edges path.tl-edge')).toHaveCount(2, { timeout: 10_000 })
+    {
+      const trace = await topicGateTrace(app)
+      expect(trace.filter((e) => e.op === 'edge-draw' && e.where === 'receive'), '重复画边零提交（查重单点驻 store）').toHaveLength(0)
+      const legacyNames = DEFAULT_LEGACY_CHANNELS as readonly string[]
+      expect(trace.filter((e) => e.where === 'receive' && legacyNames.includes(e.ch)), '旧通道零到达').toHaveLength(0)
+    }
     await win.getByTestId('lineage-tool-select').click()
 
-    // ⑦ main 侧 patch 写通道 handler 抛错（系统型——票面 N8 注字面）
+    // ⑦ [#29] 故障迁真实拒绝面：topic-history/submit 的 slot-reroute 委托前拒绝
+    // （真实提交门拒=零 DB 写、写保留队列可重试——旧 lineage/patch-node 通道随课题
+    // 链退役不再承载调序写，旧桩 premise 死亡）
     await app.evaluate((electronMod) => {
       const ipcMain = (
         electronMod as unknown as {
           ipcMain: {
+            _invokeHandlers: Map<string, (event: unknown, raw: unknown) => Promise<unknown>>
             removeHandler(channel: string): void
-            handle(channel: string, handler: () => Promise<never>): void
+            handle(channel: string, handler: (event: unknown, raw: unknown) => Promise<unknown>): void
           }
         }
       ).ipcMain
-      // [F-ALIGN-01] 写通道=patch-node（upsert-node 随新建路退役换名）
-      ipcMain.removeHandler('lineage/patch-node')
-      ipcMain.handle('lineage/patch-node', async () => {
-        throw new Error('模拟写库失败（e2e 桩）')
+      const channel = 'topic-history/submit'
+      const original = ipcMain._invokeHandlers.get(channel)
+      if (original === undefined) throw new Error(`未找到 ${channel} handler`)
+      ipcMain.removeHandler(channel)
+      ipcMain.handle(channel, async (event, raw) => {
+        const envelope = (raw ?? {}) as { request?: Record<string, unknown> }
+        const inner = (envelope.request ?? (raw as Record<string, unknown>)) ?? {}
+        const unit = inner.unit as { command?: unknown } | undefined
+        // [#29 修] 结构化失败响应（同 coordinator 'failed' 形态——throw 会以 IPC
+        // reject 姿态逃逸 pending 链，渲染端未处理拒绝=页崩溃 "Target closed"）
+        if (unit?.command === 'slot-reroute') {
+          return {
+            ok: true,
+            data: {
+              status: 'failed', reason: 'coordinator-error', message: '模拟写库失败（e2e 桩）',
+              requestId: (inner as { requestId?: number }).requestId,
+              currentGeneration: (inner as { generation?: string }).generation,
+              currentVersion: 0
+            }
+          }
+        }
+        return original(event, raw)
       })
     })
 
@@ -1063,6 +1111,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       edges: []
     })
     const app = await launch(userData)
+    await installTopicGate(app) // [#30 §3.1 J] 各阶段写链核账
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -1080,9 +1129,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.mouse.down()
     await win.mouse.move(ab.x + 2, ab.y + ab.height / 2, { steps: 8 })
     await win.mouse.up()
+    await expectOpJ(app, 'edge-draw', 1) // 画边恰一笔提交且 committed
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 10_000 })
+    await finalizeTopicS(win) // 显式保存逐次 S（旧 disabled 锚退役）
     // [F-VISFB-21 C2] 建边后画线工具保持（连画域）——手动调线域=select 工具
     // 闸（editEnabled），回小手再进调线（退出径=小手钮，产品路径）
     await win.getByTestId('lineage-tool-select').click()
@@ -1112,6 +1161,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
     await hit.dblclick({ force: true, position: { x: hbMenu.width * 0.5, y: hbMenu.height / 2 } })
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
+    await expectOpJ(app, 'edge-via', 1) // 加点恰一笔（edge-via committed）
     const handle = win.locator('[data-testid="edge-handle-vertex"]').first()
     const hb = await handle.boundingBox()
     if (hb === null) throw new Error('手柄不可见')
@@ -1119,8 +1169,14 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.mouse.down()
     await win.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 30, { steps: 5 })
     await win.mouse.up()
+    // [#30 §4.1] 拖点与加点同 id 队列合并（最后写胜出）——S 后恰一笔单元、
+    // forward.via=拖后位置（合并语义核账）
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await win.getByTestId('lineage-save-btn').click()
+    await finalizeTopicS(win) // 显式保存逐次 S
+    await expectOpJ(app, 'edge-via', 1)
+    const merged = (await topicGateTrace(app)).filter((e) => e.op === 'edge-via' && e.where === 'result')[0]!
+    const viaPts = ((merged.fwd ?? {}) as { via?: Array<{ x: number; y: number }> }).via ?? []
+    expect(viaPts, '合并单元携带拖后 via（最后写胜出）').toHaveLength(1)
     await expect(win.getByTestId('lineage-save-error')).toHaveCount(0, { timeout: 10_000 })
     // 顶点右键=「顶点 #N（方柄）● 命中」+删除顶点（via-1）
     await hit.click({ force: true })
@@ -1131,7 +1187,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(vmenu.getByTestId('edge-menu-title')).toContainText('（方柄）● 命中')
     await vmenu.getByRole('menuitem', { name: '删除顶点' }).click()
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(0, { timeout: 5_000 })
-    await win.getByTestId('lineage-save-btn').click()
+    // 删顶点=第二笔单元（via 清空；与前段合并单元分立）
+    await expectOpJ(app, 'edge-via', 2)
+    await finalizeTopicS(win) // 显式保存逐次 S
     await expect(win.getByTestId('lineage-save-error')).toHaveCount(0, { timeout: 10_000 })
     await reloadToLineage(win)
     await expect(win.locator('.tl-edge')).toHaveCount(1, { timeout: 10_000 })
@@ -1155,6 +1213,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       edges: []
     })
     const app = await launch(userData)
+    await installTopicGate(app) // [#31 §3.1 J] 有效落边/落空零写
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -1200,6 +1259,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.mouse.move(ab.x + 10, ab.y + ab.height / 2, { steps: 8 })
     await win.mouse.up()
     await expect(win.locator('svg.tl-edges path.tl-edge')).toHaveCount(1, { timeout: 5_000 })
+    await expectOpJ(app, 'edge-draw', 1) // [#31] 有效落边（±10 容差）恰一笔提交且 committed
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled()
     // d) 空白松手=静默取消（无 toast 负锚+armed 保留）——先于 c 排（c 的 toast 残影防污）
     await win.getByTestId('lineage-tool-solid').click()
@@ -1223,10 +1283,13 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.waitForTimeout(60)
     await win.mouse.move(rb.x + rb.width - 2, rb.y + rb.height / 2)
     await expect(hint).toHaveCount(1)
-    // 收尾保存（quit-dirty 拦截防 close 挂死：b 建边入暂存=dirty，未保存时
-    // app.close 被 main preventDefault+确认对话框拦——T12 保存后 close 同型）
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 10_000 })
+    // [#31] 落空分层=拒绝零写（两支落空后 edge-draw 仍恰一笔——空白静默/他卡 toast
+    // 均未产生提交）
+    await expectOpJ(app, 'edge-draw', 1)
+    // 收尾显式定稿 S（quit-dirty 拦截防 close 挂死：b 建边 dirty，S 封口后 close——
+    // 旧 disabled 锚退役）
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -1558,6 +1621,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.locator('.lib-fn-row').filter({ hasText: '水处理' }).click()
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
+    // [#32 §4.1] 异值 G：S 签发凭证（④清夹=folderScope 异值、返主图=异值切图——
+    // 两步的前置义务；同夹去库=同值豁免不触）
+    await finalizeTopicS(win)
     const root = nodeG(win, '脉络根文献')
     // ①卡面退役负锚：卡内零钮（两钮已迁详情面板——B5①；无 hover 前置亦零）
     await expect(root.getByTestId('card-goto-library')).toHaveCount(0)
@@ -1631,6 +1697,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     })
 
     const app = await launch(userData)
+    await installTopicGate(app) // [§3.1 J] 写观测门
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.setViewportSize({ width: 1280, height: 860 })
@@ -1723,13 +1790,11 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
           .toBe(true)
       })
     }
-    // [RR1-4] 收尾保存步=条件式：末档落点不保证变序——无 dirty 则无 quit-dirty
-    // 拦截面（save-btn 禁用态），保存步条件跳过（无条件 click 会禁用态超时假红）
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#33 §4.1] 按实际有效拖落 J（有效变序拖=slot-reroute committed）；收尾显式
+    // 定稿 S（确有保存则 S——旧 disabled 锚退役）
+    await expectOpJ(app, 'slot-reroute', 1)
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -1762,6 +1827,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     })
     const app = await launch(userData)
     const win = await app.firstWindow()
+    await installTopicGate(app) // [§3.1 J] 写观测门
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -1860,11 +1926,11 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       expect(Math.abs(f.x - ex), `γ1 帧 ${i} x：实测 ${f.x.toFixed(1)} vs 算术 ${ex.toFixed(1)}（positionOf 同源，≤1px）`).toBeLessThanOrEqual(1)
       expect(Math.abs(f.y - ey), `γ1 帧 ${i} y：实测 ${f.y.toFixed(1)} vs 算术 ${ey.toFixed(1)}（≤1px）`).toBeLessThanOrEqual(1)
     })
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#34 §4.1] J 对库序（跨行插入=slot-reroute committed）→S 收尾（帧采样完成后
+    // ——S 不干扰采样：finalize 在 settle 断言之后）
+    await expectOpJ(app, 'slot-reroute', 1)
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -1981,11 +2047,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
         { timeout: 10_000 }
       )
       .toEqual(['脉络根文献', '脉络乙文献', '脉络甲文献', '脉络丁文献'])
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
     await app.close()
   })
 
@@ -2085,6 +2146,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     const app = await launch(userData)
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await installTopicGate(app) // [§3.1 J] 写观测门
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
@@ -2185,11 +2247,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       rowCounts.push(await frame.locator('.tl-row').nth(r).locator('.tl-card').count())
     }
     expect(rowCounts, `γ4 settle 行分布=partitionRows 同源（W=${w.toFixed(1)}）`).toEqual(partitionRows(4, w).map((r) => r.length))
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#35 §4.1] 提交用 J（奇行落点=slot-reroute committed）、收尾 S
+    await expectOpJ(app, 'slot-reroute', 1)
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -2384,6 +2445,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.setViewportSize({ width: 1280, height: 860 })
+    await installTopicGate(app) // [§3.1 J] 写观测门
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     const root = nodeG(win, '脉络根文献')
     const cardA = nodeG(win, '脉络甲文献')
@@ -2432,12 +2494,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.mouse.up()
     await expect(win.locator('svg.tl-edges path.tl-edge')).toHaveCount(1, { timeout: 5_000 })
 
-    // 落边入暂存=dirty——收尾保存防 quit 拦截
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#36 §4.1] 落边实体 J（edge-draw committed）→显式收尾 S（防 quit 拦截+封口）
+    await expectOpJ(app, 'edge-draw', 1)
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -2466,6 +2526,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
+    await installTopicGate(app) // [§3.1 J] 写观测门
     await win.getByTestId('lineage-mode-edit').click()
     // ① 物化 manual via：选线→段中点双击加点（T12 同型）
     await win.getByTestId('lineage-tool-select').click()
@@ -2476,8 +2537,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     if (hb === null) throw new Error('命中层不可见')
     await hit.dblclick({ force: true, position: { x: hb.width * 0.5, y: hb.height / 2 } })
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 10_000 })
+    await expectOpJ(app, 'edge-via', 1) // [#37 §3.1 J] via 物化恰一笔提交
+    // 仅在换端前建立已存基线 S（recipe：基线=已存态——撤销窗口锁 dirty 期的前提）
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     // manual-override 在场（via 物化——冷面 route 直证）
     await expect
       .poll(async () => await win.locator('svg.tl-edges path.tl-edge').first().evaluate((el) => (el as SVGPathElement).dataset.route ?? ''), { timeout: 10_000 })
@@ -2540,12 +2603,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     expect(marks3, `redo 回换端态端点锚恒等（②=${marks1} 现=${marks3}）`).toBe(marks1)
     const d3 = await win.locator('svg.tl-edges path.tl-edge').first().evaluate((el) => el.getAttribute('d') ?? '')
     expect(d3, `redo 回换端态路径恒等（②/现长度 ${dRC.length}/${d3.length}）`).toBe(dRC)
-    // 收尾保存（dirty 会话防 quit 拦截）
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#37] 末尾才再 S（换端 J 后封口——quit 防拦截）；重做可逆已由 redo 恒等面证
+    await expectOpJ(app, 'edge-reconnect', 1)
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -2607,6 +2668,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
     await win.getByTestId('lineage-mode-edit').click()
+    await installTopicGate(app) // [§3.1 J] 写观测门
     await win.getByTestId('lineage-tool-solid').click()
     const root = nodeG(win, '脉络根文献')
     const cardA = nodeG(win, '脉络甲文献')
@@ -2624,11 +2686,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     expect(toks).toHaveLength(2)
     expect(toks[0]!.endsWith(':r1'), `源端锚=right/1（按下锚）：${toks[0]}`).toBe(true)
     expect(toks[1]!.endsWith(':l1'), `目标端锚=left/1（落点锚）：${toks[1]}`).toBe(true)
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#38 §4.1] 落边 J→S（edge-draw committed＋显式封口——不用仅边数）
+    await expectOpJ(app, 'edge-draw', 1)
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
     await app.close()
   })
 
@@ -2911,6 +2972,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await seedLineagePapers(userData)
     await seedLineageGraph(userData, chainSeed())
     const app = await launch(userData)
+    await installTopicGate(app) // [#39 §3.1 J] 删节点写链核账
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -2918,7 +2980,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(cardA).toBeVisible({ timeout: 10_000 })
     await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-select').click()
-    const saveBtn = win.getByTestId('lineage-save-btn')
     // 基线：原节点 id+相关边（根→甲）锚记串；undo 后须逐字符恒等（原 id 恢复）
     const nodeAId = await cardA.getAttribute('data-node-id')
     const rootId = await nodeG(win, '脉络根文献').getAttribute('data-node-id')
@@ -2939,20 +3000,17 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByTestId('lineage-node-menu').getByRole('menuitem', { name: '删除节点' }).click()
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0, { timeout: 5_000 })
     await expect(allEdges).toHaveCount(1, { timeout: 5_000 })
-    await expect(saveBtn).toBeEnabled()
-    // ② 显式保存（finalize）：落库+定稿——保存钮禁用；undo 栈保留（undo 可点）
-    await saveBtn.click()
-    await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
+    // ② [#39 §4.1] 删节点 J 已落库但未全局定稿（remove-node committed；无 S——
+    // 撤销窗口=未封口历史）
+    await expectOpJ(app, 'remove-node', 1)
     await expect(win.getByTestId('lineage-undo')).toBeEnabled({ timeout: 5_000 })
-    await expect(win.getByTestId('lineage-redo')).toBeDisabled() // 定稿清 redo
-    // ③ undo：原卡片标题+原节点 id+相关边（锚记串恒等）真实恢复；U 置真→保存可点
+    // ③ undo：原卡片标题+原节点 id+相关边（锚记串恒等）真实恢复
     await win.getByTestId('lineage-undo').click()
     await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 10_000 })
     expect(await nodeG(win, '脉络甲文献').getAttribute('data-node-id'), '撤销恢复原节点 id').toBe(nodeAId)
     await expect(edgeA).toHaveCount(1, { timeout: 10_000 })
     expect(await endpointIds(), '相关边真实恢复：两端卡 id=根+原节点 id').toEqual([rootId, nodeAId].sort())
     await expect(allEdges).toHaveCount(2)
-    await expect(saveBtn).toBeEnabled()
     await expect(win.getByTestId('lineage-redo')).toBeEnabled()
     // ④ redo：再删除（卡与相关边消失）
     await win.getByTestId('lineage-redo').click()
@@ -2962,9 +3020,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByTestId('lineage-undo').click()
     await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 10_000 })
     await expect(allEdges).toHaveCount(2, { timeout: 10_000 })
-    await expect(saveBtn).toBeEnabled()
-    await saveBtn.click()
-    await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
+    // ⑤ [#39] S 清双侧（显式定稿——撤/重做两侧全清）→reload 真库回读
+    await finalizeTopicS(win)
+    await expect(win.getByTestId('lineage-undo')).toBeDisabled() // 定稿后不可再撤
+    await expect(win.getByTestId('lineage-redo')).toBeDisabled()
     await reloadToLineage(win)
     await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 10_000 })
     expect(await nodeG(win, '脉络甲文献').getAttribute('data-node-id'), 'reload 后仍为原节点 id').toBe(nodeAId)
@@ -2985,6 +3044,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await seedLineagePapers(userData)
     await seedLineageGraph(userData, chainSeed())
     const app = await launch(userData)
+    await installTopicGate(app) // [#40 §3.1 J] 空重做零写核账
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -2992,7 +3052,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(cardA).toBeVisible({ timeout: 10_000 })
     await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-select').click()
-    const saveBtn = win.getByTestId('lineage-save-btn')
     await cardA.click({ button: 'right' })
     await expect(win.getByTestId('lineage-node-menu')).toBeVisible()
     await win.getByTestId('lineage-node-menu').getByRole('menuitem', { name: '删除节点' }).click()
@@ -3007,16 +3066,26 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0, { timeout: 5_000 })
     await win.keyboard.press('Control+Shift+Z') // redo 栈已空=no-op（真无效输入）
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0)
+    // [#40 §4.1] 空重做零写（J：remove-node 结果仍恰一笔——Shift+Z 零提交零方向命令）
+    await expectOpJ(app, 'remove-node', 1)
+    const undoRedoBefore = (await topicGateTrace(app)).filter((e) => (e.op === 'undo' || e.op === 'redo') && e.where === 'receive').length
+    await win.keyboard.press('Control+Shift+Z') // 二发同键：栈仍空=仍 no-op
+    await expect(nodeG(win, '脉络甲文献')).toHaveCount(0)
+    const undoRedoAfterNoop = (await topicGateTrace(app)).filter((e) => (e.op === 'undo' || e.op === 'redo') && e.where === 'receive').length
+    expect(undoRedoAfterNoop, '空重做零方向命令（Δ=0——前序合法 undo/redo 不计）').toBe(undoRedoBefore)
     await win.keyboard.press('Control+z')
     await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 5_000 })
     await win.keyboard.press('Control+y') // 卡再消失：undo=[删节点]、redo 空
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0, { timeout: 5_000 })
-    // Ctrl+S（focus 模式）=显式保存定稿：回 edit 看保存钮禁用（已保存）、
-    // undo 栈跨显式保存存活（undo 可点）、redo 清（灰）
+    // undo+redo=方向命令各一笔（remove-node 单元不重发——课题链方向协议）
+    await expect
+      .poll(async () => (await topicGateTrace(app)).filter((e) => (e.op === 'undo' || e.op === 'redo') && e.where === 'receive').length, { timeout: 10_000 })
+      .toBe(4) // Ctrl+Z/Y 往返两次＋Shift+Z 零计（Δ=0 面已前证）
+    // Ctrl+S（focus 模式）=显式定稿 S：S 后两向均禁用（清双侧——旧「undo 栈跨
+    // 显式保存存活」前提随 S 语义退役）；课题已定稿结果行=完成锚
     await win.keyboard.press('Control+s')
-    await win.getByTestId('lineage-mode-edit').click()
-    await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    await expect(win.getByTestId('lineage-undo')).toBeEnabled()
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-undo')).toBeDisabled()
     await expect(win.getByTestId('lineage-redo')).toBeDisabled()
     await app.close()
   })
@@ -3052,6 +3121,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       edges: []
     })
     const app = await launch(userData)
+    await installTopicGate(app) // [#41 §3.1 J] 各图删节点核账
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -3081,11 +3151,26 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     }
     await expect(root).toBeVisible({ timeout: 10_000 })
     await expect(jia).toBeVisible()
-    // A（主图）编辑：删甲——A 的撤销栈一项
+    // A（主图）编辑：删甲——A 的撤销栈一项（未封口撤重：undo/redo 本图可达）
     await toEdit()
     await deleteCard(jia)
     await expect(undoBtn).toBeEnabled()
-    // 切 B（编辑）：B 图里没有 A 的卡；B 编辑：删丙——B 的撤销栈一项
+    await undoBtn.click()
+    await expect(jia).toBeVisible({ timeout: 5_000 })
+    await redoBtn.click()
+    await expect(jia).toHaveCount(0, { timeout: 5_000 })
+    // [#41 §4.1] G 先拦：A 有实际未落定写时异值切图被拒（W6b 文案+零 setFolder）
+    await win.getByTestId('lineage-nav-graph').click()
+    const menuB0 = win.getByTestId('lineage-nav-graph-menu')
+    await expect(menuB0).toBeVisible({ timeout: 5_000 })
+    await menuB0.locator('[data-folder-id="f-l2-b"]', { hasText: '图乙' }).click()
+    await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+    await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: L2.jia.title })).toHaveCount(0) // A 态未动
+    // 后封口再切：S（A 撤重往返后封口——两侧清）
+    await finalizeTopicS(win)
+    // 切 B（编辑）：B 图里没有 A 的卡；B 编辑：删丙——B 的撤销栈一项（跨图不带旧顶：
+    // B 的 undo 只作用于 B 的写）
     await switchLineageGraph(win, 'f-l2-b', '图乙')
     await expect(yi).toBeVisible({ timeout: 10_000 })
     await expect(bing).toBeVisible()
@@ -3099,639 +3184,28 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(focusCount).toHaveCount(0)
     await focusCard(yi)
     await expect(focusCount).toHaveText('聚焦 1')
-    // 聚焦中切回 A：A 的编辑驻留（甲仍被删——直接投影，不重取）；A 的聚焦集为空（不带 B 的）
-    await switchLineageGraph(win, '__main__', '主图')
-    await expect(root).toBeVisible({ timeout: 10_000 })
-    await expect(jia).toHaveCount(0)
-    await expect(yi).toHaveCount(0)
-    await expect(win.locator('.tl-card.focused')).toHaveCount(0)
-    await expect(focusCount).toHaveCount(0)
-    await focusCard(root)
-    await expect(focusCount).toHaveText('聚焦 1')
-    // 聚焦中切到 B：B 自身的聚焦集恢复（乙）；A 的卡不在 B
-    await switchLineageGraph(win, 'f-l2-b', '图乙')
+    // [凭证×会话物化边界（01a §7.2/01b U04 实证面）] 图乙本次才物化（不在 S 捕获
+    // 向量）——回 A 真实被拦：A 侧驻留/聚焦集分离义务由 W8 双向隔离承载（台账申报）
+    await win.getByTestId('lineage-nav-graph').click()
+    const menuA2 = win.getByTestId('lineage-nav-graph-menu')
+    await expect(menuA2).toBeVisible({ timeout: 5_000 })
+    await menuA2.locator('[data-folder-id="__main__"]', { hasText: '主图' }).click()
+    await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+    await expect(win.getByTestId('lineage-nav-graph')).toContainText('图乙') // 驻留图乙
+    // B 侧 focusSet 各驻：乙聚焦未被切图意图打断
     await expect(yi).toHaveClass(/focused/)
     await expect(focusCount).toHaveText('聚焦 1')
-    await expect(root).toHaveCount(0)
-    // 聚焦中回 A：根聚焦恢复；甲仍被删
-    await switchLineageGraph(win, '__main__', '主图')
-    await expect(root).toHaveClass(/focused/)
-    await expect(focusCount).toHaveText('聚焦 1')
-    await expect(jia).toHaveCount(0)
-    // A 撤销（退出聚焦清的是 A 自己的聚焦集——P-3）：甲恢复（真实卡片文本）——只动 A 的栈
-    await toEdit()
-    await expect(undoBtn).toBeEnabled()
-    await undoBtn.click()
-    await expect(jia).toBeVisible({ timeout: 10_000 })
-    await expect(jia).toContainText(L2.jia.title)
-    await expect(redoBtn).toBeEnabled()
-    // B：丙仍被删（A 的撤销不动 B）；B 的聚焦集未被 A 退出聚焦清掉——乙仍聚焦
-    await switchLineageGraph(win, 'f-l2-b', '图乙')
-    await expect(yi).toBeVisible({ timeout: 10_000 })
-    await expect(bing).toHaveCount(0)
-    await win.getByTestId('lineage-mode-focus').click()
-    await expect(yi).toHaveClass(/focused/)
-    await expect(focusCount).toHaveText('聚焦 1')
-    await expect(win.locator('.tl-card.focused')).toHaveCount(1)
-    // B 撤销：丙恢复——只动 B 的栈
+    await expect(root).toHaveCount(0) // A 的卡不在 B
+    // B 撤销：丙恢复——只动 B 的栈（跨图不带旧顶：A 已封口清侧，B 独立可撤）
     await toEdit()
     await expect(undoBtn).toBeEnabled()
     await undoBtn.click()
     await expect(bing).toBeVisible({ timeout: 10_000 })
     await expect(bing).toContainText(L2.bing.title)
-    // 回 A：甲在、A 的重做栈仍可点（未被 B 的撤销消费）→重做→甲再消失
-    await switchLineageGraph(win, '__main__', '主图')
-    await expect(jia).toBeVisible({ timeout: 10_000 })
-    await expect(jia).toContainText(L2.jia.title)
-    await toEdit()
-    await expect(redoBtn).toBeEnabled()
-    await redoBtn.click()
-    await expect(jia).toHaveCount(0, { timeout: 10_000 })
-    // B：丙仍在（A 的重做不动 B）
-    await switchLineageGraph(win, 'f-l2-b', '图乙')
-    await expect(bing).toBeVisible({ timeout: 10_000 })
-    await expect(bing).toContainText(L2.bing.title)
+    await expect(win.getByTestId('lineage-redo')).toBeEnabled()
     await app.close()
   })
 })
 
-// ══ [B5 设计稿 §12 B5-E01~E05/E07/E09/E10/E12/E14——wave C 2026-11-25 新增] ══
-// 工具栏稳定外壳／模式与聚焦生命周期／写失败告警分流 e2e 验收（E06/E08 宿主=lineage-conflict.spec，
-// E11=lineage-sidebar.spec，E13 归 D 波）。断言面=真实渲染文本+真实状态（类名/computed/DB 回读）；
-// CI 窄视口规则：点击工具栏控件前 scrollIntoViewIfNeeded（1024×768 下工具栏自身横滚）。
-// main 侧桩一律走既有 handler 表（ipcMain 单例的 handler Map）：取原 handler 后包裹——
-// 「失败 N 次/挂起→再委托真实 handler」，不用 page 级 mock 冒充落库。always-active（K3）。
-
-/** B5 新例视口（§12：1024×768=CI runner 档；1280×800=本地默认档） */
-const B5_NARROW = { width: 1024, height: 768 }
-const B5_WIDE = { width: 1280, height: 800 }
-
-/** 既有 IPC 桩的 main 侧句柄（Electron 内部 handler 表＋桩状态；桩状态挂 ipcMain 单例） */
-interface IpcMainStub {
-  _invokeHandlers: Map<string, (...args: unknown[]) => Promise<unknown>>
-  removeHandler(channel: string): void
-  handle(channel: string, handler: (...args: unknown[]) => Promise<unknown>): void
-  /** E01：lineage/graph 调用计数 */
-  b5GraphCalls?: number
-  /** E07：悬浮笔记写通道失败开关（true=拒绝；false=委托原 handler） */
-  b5FailNote?: boolean
-  /** E12：首载 graph 阶段机放行（'fail'=以「db locked」拒绝挂起请求；'real'=委托原 handler） */
-  b5Stage?(stage: 'fail' | 'real'): void
-}
-
-/** B5 新例种子：主图三篇（根/甲/乙——chainSeed 形态；甲=真实 PDF） */
-async function b5Seed(userData: string): Promise<void> {
-  await firstHop(userData)
-  await seedLineagePapers(userData)
-  await seedLineageGraph(userData, chainSeed())
-}
-
-/** 进脉络页（先钉视口）并等主图 ready（readyTitle=该图一张真实卡标题在场——非 loading 占位）。
- *  轨钮名一律 exact（侧板「去文献库」钮使非精确名歧义） */
-async function b5Open(win: Page, vp: { width: number; height: number }, readyTitle: string): Promise<void> {
-  await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
-  await win.setViewportSize(vp)
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await expect(nodeG(win, readyTitle)).toBeVisible({ timeout: 10_000 })
-}
-
-/** 卡片基态读数：真实标题＋computed opacity＋dim/focused 类计数 */
-const cardState = (win: Page): Promise<{ titles: string[]; ops: string[]; dimNodes: number; focused: number }> =>
-  win.evaluate(() => {
-    const cards = Array.from(document.querySelectorAll('.tl-card'))
-    return {
-      titles: cards.map((c) => c.querySelector('.c-title')?.textContent ?? ''),
-      ops: cards.map((c) => getComputedStyle(c).opacity),
-      dimNodes: document.querySelectorAll('.tl-card.dim, .tl-edge.dim, .dimmed-focus').length,
-      focused: document.querySelectorAll('.tl-card.focused').length
-    }
-  })
-
-/** 渲染落定屏障（两帧＋宏任务：负向断言前让挂载 effect 已发出的 IPC 出门——非固定 sleep） */
-const settleFrames = (win: Page): Promise<void> =>
-  win.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(), 0)))
-      })
-  )
-
-/** 关掉在场的通知卡（toast 卡自身 role=alert 且遮画布——lineage-conflict.spec 同型） */
-async function b5DismissToasts(win: Page): Promise<void> {
-  const closeBtn = win.getByRole('button', { name: '关闭通知' })
-  for (let i = 0; i < 4 && (await closeBtn.count()) > 0; i++) await closeBtn.first().click()
-  await expect(closeBtn).toHaveCount(0)
-}
-
-/** 右键空白新建悬浮笔记并 blur 收口（入队 upsert；lineage-conflict.spec createNote 同型） */
-async function b5CreateNote(win: Page, text: string): Promise<void> {
-  const content = win.locator('.tl-content')
-  const cb = await content.boundingBox()
-  if (cb === null) throw new Error('内容层不可见')
-  await content.click({ button: 'right', position: { x: cb.width - 60, y: cb.height - 60 } })
-  await win.getByTestId('note-anchor-menu').getByRole('menuitem', { name: '新建悬浮笔记' }).click()
-  await win.locator('.tl-note-input').fill(text)
-  await content.click({ position: { x: 40, y: 40 } }) // blur 收口
-  await expect(win.locator('.tl-note-text').filter({ hasText: text })).toBeVisible({ timeout: 5_000 })
-}
-
-test.describe('B5 设计稿 §12——工具栏稳定外壳/模式与聚焦生命周期/告警分流 e2e', () => {
-  test('B5-E01 重挂记忆 focus（1280×800）：冷启动 browse→聚焦甲→离开脉络→返回——mode 仍 focus、「聚焦 1」、甲真实标题+accent 恢复；graph 不双取', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e01-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, '脉络根文献')
-    const jia = nodeG(win, '脉络甲文献')
-    await expect(win.getByTestId('lineage-mode-browse')).toHaveAttribute('aria-pressed', 'true') // 冷启动缺省 browse
-    await win.getByTestId('lineage-mode-focus').click()
-    await jia.click()
-    await expect(jia).toHaveClass(/focused/)
-    await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
-    // graph 不双取——直接观测面：首载 ready 后开始计 lineage/graph IPC 调用（委托原 handler，行为不变）
-    await app.evaluate(({ ipcMain }) => {
-      const im = ipcMain as unknown as IpcMainStub
-      const real = im._invokeHandlers.get('lineage/graph')
-      if (real === undefined) throw new Error('lineage/graph handler 缺席')
-      im.b5GraphCalls = 0
-      im.removeHandler('lineage/graph')
-      im.handle('lineage/graph', (...args) => {
-        im.b5GraphCalls = (im.b5GraphCalls ?? 0) + 1
-        return real(...args)
-      })
-    })
-    // 旁证：返回期间 loading 占位（aria-busy=true）出现次数
-    await win.evaluate(() => {
-      const g = window as unknown as { b5BusySeen?: number }
-      g.b5BusySeen = 0
-      new MutationObserver(() => {
-        if (document.querySelector('[data-testid="lineage-timeline"][aria-busy="true"]') !== null) g.b5BusySeen = (g.b5BusySeen ?? 0) + 1
-      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy'] })
-    })
-    await win.getByRole('button', { name: '文献库', exact: true }).click() // 离开脉络（视图卸载）
-    await expect(win.getByTestId('lineage-mode-focus')).toHaveCount(0)
-    await win.getByRole('button', { name: '脉络', exact: true }).click() // 返回
-    await expect(jia).toBeVisible({ timeout: 10_000 })
-    await settleFrames(win)
-    await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true') // mode 仍 focus
-    await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
-    await expect(jia).toHaveClass(/focused/)
-    await expect(jia).toContainText('脉络甲文献') // 真实标题
-    expect(await app.evaluate(({ ipcMain }) => (ipcMain as unknown as IpcMainStub).b5GraphCalls ?? 0), '返回零 graph IPC').toBe(0)
-    expect(await win.evaluate(() => (window as unknown as { b5BusySeen: number }).b5BusySeen), '返回零 loading 占位').toBe(0)
-    await app.close()
-  })
-
-  test('B5-E02 focus 多卡→切 browse/edit→回 focus：集合不丢（仅 focus 模式显示描边与计数）；再点当前 mode 完全 no-op；Esc 只收工具不清聚焦', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e02-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, '脉络根文献')
-    const focusCount = win.getByTestId('lineage-focus-count')
-    await win.getByTestId('lineage-mode-focus').click()
-    await nodeG(win, '脉络根文献').click()
-    await nodeG(win, '脉络甲文献').click()
-    await expect(focusCount).toHaveText('聚焦 2')
-    for (const button of ['lineage-mode-browse', 'lineage-mode-edit']) {
-      await win.getByTestId(button).click()
-      await expect(focusCount).toHaveCount(0) // 计数仅 focus 模式显示
-      await expect(win.locator('.tl-card.focused')).toHaveCount(0) // 非 focus 模式不显示聚焦描边
-    }
-    await win.getByTestId('lineage-mode-focus').click()
-    await expect(focusCount).toHaveText('聚焦 2') // 集合不丢（不重建第二份）
-    await expect(win.locator('.tl-card.focused')).toHaveCount(2)
-    await expect(nodeG(win, '脉络根文献')).toHaveClass(/focused/)
-    await expect(nodeG(win, '脉络甲文献')).toHaveClass(/focused/)
-    // 再点当前 mode（focus）=完全 no-op：集合与工具态均不变
-    await win.getByTestId('lineage-mode-focus').click()
-    await expect(focusCount).toHaveText('聚焦 2')
-    await expect(win.locator('.tl-card.focused')).toHaveCount(2)
-    await expect(win.getByTestId('lineage-tool-solid')).not.toHaveClass(/\bon\b/)
-    // Esc 只收工具：edit 态 armed 画线→Esc 退画线；模式不动
-    await win.getByTestId('lineage-mode-edit').click()
-    await win.getByTestId('lineage-tool-solid').click()
-    await expect(win.getByTestId('lineage-tool-solid')).toHaveClass(/\bon\b/)
-    await win.keyboard.press('Escape')
-    await expect(win.getByTestId('lineage-tool-solid')).not.toHaveClass(/\bon\b/)
-    await expect(win.getByTestId('lineage-mode-edit')).toHaveAttribute('aria-pressed', 'true')
-    // Esc 不是清空聚焦入口：focus 态按 Esc→集合与模式不变
-    await win.getByTestId('lineage-mode-focus').click()
-    await expect(focusCount).toHaveText('聚焦 2')
-    await win.keyboard.press('Escape')
-    await settleFrames(win)
-    await expect(focusCount).toHaveText('聚焦 2')
-    await expect(win.locator('.tl-card.focused')).toHaveCount(2)
-    await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true')
-    await app.close()
-  })
-
-  test('B5-E03 清空聚焦：停留 focus、计数消失、按钮禁用、全部真实卡标题可见且基态 opacity=1；再聚焦其他卡可用', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e03-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, '脉络根文献')
-    await win.getByTestId('lineage-mode-focus').click()
-    await nodeG(win, '脉络根文献').click()
-    await nodeG(win, '脉络甲文献').click()
-    await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 2')
-    const clearBtn = win.getByTestId('lineage-focus-clear')
-    await expect(clearBtn).toBeEnabled()
-    await clearBtn.click()
-    await expect(win.getByTestId('lineage-focus-count')).toHaveCount(0) // 计数消失
-    await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true') // 停留 focus
-    await expect(clearBtn).toBeDisabled()
-    const after = await cardState(win)
-    expect(after.titles).toEqual(['脉络根文献', '脉络甲文献', '脉络乙文献']) // 所有真实卡标题在场
-    expect(after.ops).toEqual(['1', '1', '1']) // 基态全亮
-    expect(after.focused).toBe(0)
-    expect(after.dimNodes).toBe(0)
-    // 再聚焦其他卡（乙）可用
-    await nodeG(win, '脉络乙文献').click()
-    await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
-    await expect(nodeG(win, '脉络乙文献')).toHaveClass(/focused/)
-    await expect(clearBtn).toBeEnabled()
-    await app.close()
-  })
-
-  test('B5-E04 A/B 各聚焦不同真实卡，A→B→A→B：各自计数/accent/标题恢复（图域隔离；新图不继承）', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e04-'))
-    await firstHop(userData)
-    const E4 = [
-      { id: 'e2e-e4-jia', title: 'E4主图甲文献', year: 2021, folderId: undefined },
-      { id: 'e2e-e4-yi', title: 'E4图乙乙文献', year: 2022, folderId: 'f-e4-b' },
-      { id: 'e2e-e4-bing', title: 'E4图乙丙文献', year: 2022, folderId: 'f-e4-b' }
-    ] as const
-    for (const p of E4) {
-      const ghostSha = createHash('sha256').update(`e4-ghost-${p.id}`).digest('hex')
-      await seedPaperRow(userData, `${ghostSha.slice(0, 2)}/${ghostSha.slice(2, 4)}/${ghostSha}.pdf`, ghostSha, p.title, p.id, { year: p.year })
-    }
-    await seedLineageGraph(userData, {
-      folders: [{ id: 'f-e4-b', name: 'E4图乙' }],
-      nodes: E4.map((p) => ({ paperId: p.id, title: p.title, year: p.year, folderId: p.folderId })),
-      edges: []
-    })
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, E4[0].title) // 甲=主图；乙/丙=图乙
-    const jia = nodeG(win, E4[0].title)
-    const yi = nodeG(win, E4[1].title)
-    const bing = nodeG(win, E4[2].title)
-    const focusCount = win.getByTestId('lineage-focus-count')
-    await win.getByTestId('lineage-mode-focus').click()
-    await jia.click()
-    await expect(focusCount).toHaveText('聚焦 1')
-    // A→B：B 的集合为空（新图不继承 A 的成员）；模式保持 focus
-    await switchLineageGraph(win, 'f-e4-b', 'E4图乙')
-    await expect(bing).toBeVisible({ timeout: 10_000 })
-    await expect(jia).toHaveCount(0)
-    await expect(focusCount).toHaveCount(0)
-    await bing.click()
-    await expect(focusCount).toHaveText('聚焦 1')
-    // B→A：A 的集合恢复（甲聚焦）；B 的卡不在 A
-    await switchLineageGraph(win, '__main__', '主图')
-    await expect(jia).toBeVisible({ timeout: 10_000 })
-    await expect(jia).toHaveClass(/focused/)
-    await expect(jia).toContainText(E4[0].title)
-    await expect(focusCount).toHaveText('聚焦 1')
-    await expect(yi).toHaveCount(0)
-    await expect(bing).toHaveCount(0)
-    // A→B：B 的集合恢复（丙聚焦；乙未聚焦）
-    await switchLineageGraph(win, 'f-e4-b', 'E4图乙')
-    await expect(bing).toHaveClass(/focused/)
-    await expect(bing).toContainText(E4[2].title)
-    await expect(yi).not.toHaveClass(/focused/)
-    await expect(focusCount).toHaveText('聚焦 1')
-    await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true')
-    await app.close()
-  })
-
-  test('B5-E05 删除甲→undo 恢复→focus 甲→redo 删除：真实卡消失、集合收敛（无「聚焦 1」）、其余卡全亮，DB 与 UI 一致', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e05-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, '脉络根文献')
-    const jia = nodeG(win, '脉络甲文献')
-    const focusCount = win.getByTestId('lineage-focus-count')
-    await win.getByTestId('lineage-mode-edit').click()
-    await jia.click({ button: 'right' })
-    await win.getByTestId('lineage-node-menu').getByRole('menuitem', { name: '删除节点' }).click()
-    await expect(jia).toHaveCount(0)
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    await expect(saveBtn).toBeEnabled({ timeout: 10_000 })
-    await saveBtn.click()
-    await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    expect(await liveDbScript(userData, 'all', 'SELECT n.id FROM lineage_nodes n JOIN papers p ON p.id = n.paper_id WHERE p.id = ?', ['e2e-lg-a'])).toEqual([]) // 删除已落库
-    // undo 恢复甲（真实标题）
-    await win.getByTestId('lineage-undo').click()
-    await expect(jia).toBeVisible({ timeout: 10_000 })
-    await expect(jia).toContainText('脉络甲文献')
-    // 聚焦甲（删除时成员已同帧出集——undo 恢复的卡不自动回到集合）
-    await win.getByTestId('lineage-mode-focus').click()
-    await expect(jia).not.toHaveClass(/focused/)
-    await jia.click()
-    await expect(focusCount).toHaveText('聚焦 1')
-    // redo 再删除（聚焦模式下同一命令面）：卡消失且 id 同帧出集
-    await win.getByTestId('lineage-redo').click()
-    await expect(jia).toHaveCount(0, { timeout: 10_000 })
-    await expect(focusCount).toHaveCount(0) // 集合收敛——无「聚焦 1」
-    await expect(win.locator('.tl-card.focused')).toHaveCount(0)
-    await expect(win.getByTestId('lineage-focus-clear')).toBeDisabled()
-    await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true') // 停留 focus
-    const state = await cardState(win)
-    expect(state.titles).toEqual(['脉络根文献', '脉络乙文献'])
-    expect(state.ops).toEqual(['1', '1']) // 其余卡全亮
-    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 10_000 })
-    expect(await liveDbScript(userData, 'all', 'SELECT n.id FROM lineage_nodes n JOIN papers p ON p.id = n.paper_id WHERE p.id = ?', ['e2e-lg-a'])).toEqual([]) // DB 与 UI 一致
-    await app.close()
-  })
-
-  test('B5-E07 普通写失败：「保存失败」+保存重试在场（主保存钮名称恒为显式保存）；重试成功清告警且笔记真实落库', async ({}, testInfo) => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e07-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    // 既有 IPC 桩：悬浮笔记写通道失败（b5FailNote=true）→关桩后委托真实 handler
-    await app.evaluate(({ ipcMain }) => {
-      const im = ipcMain as unknown as IpcMainStub
-      const real = im._invokeHandlers.get('lineage/upsert-floating-note')
-      if (real === undefined) throw new Error('lineage/upsert-floating-note handler 缺席')
-      im.b5FailNote = true
-      im.removeHandler('lineage/upsert-floating-note')
-      im.handle('lineage/upsert-floating-note', (...args) =>
-        im.b5FailNote === true ? Promise.reject(new Error('模拟写库失败（e2e 桩）')) : Promise.resolve(real(...args))
-      )
-    })
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, '脉络根文献')
-    await win.getByTestId('lineage-mode-edit').click()
-    await win.getByTestId('lineage-tool-select').click()
-    const NOTE = 'B5保存失败探针笔记'
-    await b5CreateNote(win, NOTE)
-    const errorRow = win.getByTestId('lineage-save-error')
-    await expect(errorRow).toBeVisible({ timeout: 15_000 })
-    await expect(errorRow).toContainText('保存失败：')
-    await expect(errorRow).toContainText('模拟写库失败（e2e 桩）') // main 真实原因
-    await expect(win.getByTestId('lineage-save-retry')).toBeVisible() // save 来源=保存重试在场
-    await expect(win.getByTestId('lineage-stale-drop')).toHaveCount(0) // 无 history 失败=无丢弃出口
-    // 主保存钮名称恒定（§6.2：failed 态不变通用重试）
-    await expect(win.getByTestId('lineage-save-btn')).toHaveAttribute('title', '保存全部修改（Ctrl+S——落库并标记为已保存）')
-    await b5DismissToasts(win)
-    await win.screenshot({ path: testInfo.outputPath('b5-e07-save-error-1280x800.png') })
-    // 关桩→点保存重试→告警消失、笔记真实落库
-    await app.evaluate(({ ipcMain }) => {
-      ;(ipcMain as unknown as IpcMainStub).b5FailNote = false
-    })
-    await win.getByTestId('lineage-save-retry').click()
-    await expect(errorRow).toHaveCount(0, { timeout: 10_000 })
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 10_000 }) // 定稿=已保存
-    expect(await liveDbScript(userData, 'all', 'SELECT content FROM floating_notes WHERE content = ?', [NOTE])).toEqual([{ content: NOTE }])
-    await expect(win.locator('.tl-note-text').filter({ hasText: NOTE })).toBeVisible()
-    await app.close()
-  })
-
-  test('B5-E09 工具栏横滚（1024×768）：控件单行同心、轨道不增高；scrollWidth>clientWidth；滚到最右真实点击右详情开关；告警前后轨道高度不变', async ({}, testInfo) => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e09-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_NARROW, '脉络根文献')
-    const rowGeo = (): Promise<{ centers: number[]; height: number; top: number; scrollW: number; clientW: number }> =>
-      win.evaluate(() => {
-        const t = document.querySelector('.lg-toolbar')
-        const s = document.querySelector('.lg-toolbar-scroll')
-        if (t === null || s === null) throw new Error('.lg-toolbar/.lg-toolbar-scroll 缺席')
-        const centers = Array.from(t.children).map((c) => {
-          const r = c.getBoundingClientRect()
-          return r.y + r.height / 2
-        })
-        const tr = t.getBoundingClientRect()
-        return { centers, height: tr.height, top: tr.y, scrollW: s.scrollWidth, clientW: s.clientWidth }
-      })
-    const before = await rowGeo()
-    expect(before.scrollW, `工具栏横滚（scrollWidth ${before.scrollW}>clientWidth ${before.clientW}）`).toBeGreaterThan(before.clientW)
-    // 页面级零横向溢出（§3.2「overflow 只发生在 .lg-toolbar-scroll，不得把 body/画布/侧栏一起撑宽」）：
-    // main 不出页面级横向滚动条（原缺陷：轨内 sr-only 标签 absolute 的包含块=壳层 relative，逃出横滚
-    // 容器裁剪面→main 右溢 4px→页面底部多出 15px 横向滚动条）
-    const page = await win.evaluate(() => {
-      const m = document.querySelector<HTMLElement>('main.app-main')
-      if (m === null) throw new Error('main.app-main 缺席')
-      return { sw: m.scrollWidth, cw: m.clientWidth, sb: m.offsetHeight - m.clientHeight }
-    })
-    expect(page.sw, `页面级零横向溢出（main scrollWidth ${page.sw}===clientWidth ${page.cw}）`).toBe(page.cw)
-    expect(page.sb, 'main 无横向滚动条占位（offsetHeight−clientHeight）').toBe(0)
-    const spread = Math.max(...before.centers) - Math.min(...before.centers)
-    expect(spread, `控件单行（各直接子组垂直中心离散 ${spread.toFixed(1)}px ≤1——不折行）`).toBeLessThanOrEqual(1)
-    expect(before.height, `控件轨道高度 ${before.height}（<60——原 1024 下 172.75px 高工具组不复现）`).toBeLessThan(60)
-    // 滚到最右→右详情开关落壳层可视区→真实点击→右栏收起（宿主零 DOM）
-    await expect(win.getByTestId('lineage-sidebar')).toBeVisible()
-    await win.locator('.lg-toolbar-scroll').evaluate((el) => {
-      el.scrollLeft = el.scrollWidth
-    })
-    const toggle = win.getByTestId('lineage-sidebar-collapse')
-    await toggle.scrollIntoViewIfNeeded()
-    expect(
-      await toggle.evaluate((el) => {
-        const r = el.getBoundingClientRect()
-        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-        return at !== null && el.contains(at)
-      }),
-      '滚到最右后右详情开关可点（中心命中自身）'
-    ).toBe(true)
-    await toggle.click()
-    await expect(win.getByTestId('lineage-sidebar')).toHaveCount(0)
-    await expect(win.getByTestId('lineage-sidebar-expand')).toHaveAttribute('aria-label', '展开详情面板')
-    // 写失败告警（悬浮笔记通道恒失败）：告警前后控件轨道 top/height 不变（告警=滚动容器的兄弟节点）
-    await app.evaluate(({ ipcMain }) => {
-      const im = ipcMain as unknown as IpcMainStub
-      im.removeHandler('lineage/upsert-floating-note')
-      im.handle('lineage/upsert-floating-note', () => Promise.reject(new Error('模拟写库失败（e2e 桩）')))
-    })
-    await win.getByTestId('lineage-mode-edit').click()
-    await win.getByTestId('lineage-tool-select').click()
-    await b5CreateNote(win, 'B5窄屏告警探针笔记')
-    const errorRow = win.getByTestId('lineage-save-error')
-    await expect(errorRow).toContainText('保存失败：', { timeout: 15_000 })
-    await expect(errorRow).toContainText('模拟写库失败（e2e 桩）')
-    await b5DismissToasts(win)
-    const after = await rowGeo()
-    expect(Math.abs(after.top - before.top), '告警前后控件轨道 top 不变').toBeLessThanOrEqual(0.5)
-    expect(Math.abs(after.height - before.height), '告警前后控件轨道 height 不变（不增高）').toBeLessThanOrEqual(0.5)
-    const alertGeo = await win.evaluate(() => {
-      const a = document.querySelector('.lg-save-error')
-      const s = document.querySelector('.lg-toolbar-scroll')
-      if (a === null || s === null) return null
-      return { inScroll: s.contains(a), h: a.getBoundingClientRect().height }
-    })
-    expect(alertGeo, '告警在场').not.toBeNull()
-    expect(alertGeo!.inScroll, '告警不在滚动容器内').toBe(false)
-    expect(alertGeo!.h, '告警区高度<80（完整可读，不挤压控件轨道）').toBeLessThan(80)
-    await win.screenshot({ path: testInfo.outputPath('b5-e09-narrow-alert-1024x768.png') })
-    await app.close()
-  })
-
-  test('B5-E10 工具栏满宽（1280×800）：轨道左右缘=页面内容缘；−/+ 到边界禁用；百分比复位 110%→100%；.tl-content transform 与真实卡同步', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e10-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    const win = await app.firstWindow()
-    await b5Open(win, B5_WIDE, '脉络根文献')
-    const trackBox = (await win.locator('.lg-toolbar').boundingBox())!
-    const mainBox = (await win.locator('main.app-main').boundingBox())!
-    expect(Math.abs(trackBox.x - mainBox.x), '轨道左缘与页面内容左缘一致').toBeLessThanOrEqual(1)
-    expect(Math.abs(trackBox.x + trackBox.width - (mainBox.x + mainBox.width)), '轨道右缘与页面内容右缘一致（满宽）').toBeLessThanOrEqual(1)
-    const out = win.getByTestId('lineage-zoom-out')
-    const inn = win.getByTestId('lineage-zoom-in')
-    const badge = win.getByTestId('zoom-badge')
-    await expect(badge).toHaveText('100%')
-    for (let i = 0; i < 10; i++) await inn.click()
-    await expect(badge).toHaveText('200%')
-    await expect(inn).toBeDisabled() // 上边界
-    await expect(out).toBeEnabled()
-    await badge.click()
-    await expect(badge).toHaveText('100%')
-    for (let i = 0; i < 5; i++) await out.click()
-    await expect(badge).toHaveText('50%')
-    await expect(out).toBeDisabled() // 下边界
-    await expect(inn).toBeEnabled()
-    await badge.click()
-    await expect(badge).toHaveText('100%')
-    const card = nodeG(win, '脉络甲文献')
-    const transformOf = (): Promise<string> => win.locator('.tl-content').evaluate((el) => getComputedStyle(el).transform)
-    const w100 = (await card.boundingBox())!.width
-    expect(await transformOf(), '100%=无变换').toBe('none')
-    await inn.click()
-    await expect(badge).toHaveText('110%')
-    await expect.poll(transformOf, { timeout: 5_000 }).toBe('matrix(1.1, 0, 0, 1.1, 0, 0)')
-    const w110 = (await card.boundingBox())!.width
-    expect(w110 / w100, '真实卡随 .tl-content transform 同步缩放').toBeCloseTo(1.1, 1)
-    await expect(card).toContainText('脉络甲文献')
-    await badge.click() // 百分比复位
-    await expect(badge).toHaveText('100%')
-    await expect.poll(transformOf, { timeout: 5_000 }).toBe('none')
-    expect(((await card.boundingBox())!.width) / w100, '复位后卡宽回基态').toBeCloseTo(1, 1)
-    await expect(card).toContainText('脉络甲文献')
-    await app.close()
-  })
-
-  test('B5-E12 loading 共壳→graph「db locked」失败告警→lineage-load-retry 后真实卡标题出现（1024×768）', async ({}, testInfo) => {
-    test.slow()
-    const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e12-'))
-    await b5Seed(userData)
-    const app = await launch(userData)
-    // 既有 IPC 桩：首载 lineage/graph 挂起（请求入 parked）；b5Stage('fail')=挂起请求以「db locked」
-    // 拒绝；b5Stage('real')=此后委托原 handler（阶段推进由测试显式触发——无固定 sleep）
-    await app.evaluate(({ ipcMain }) => {
-      const im = ipcMain as unknown as IpcMainStub
-      const real = im._invokeHandlers.get('lineage/graph')
-      if (real === undefined) throw new Error('lineage/graph handler 缺席')
-      let stage: 'hang' | 'fail' | 'real' = 'hang'
-      const parked: Array<{ args: unknown[]; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = []
-      const run = (args: unknown[]): Promise<unknown> =>
-        stage === 'fail' ? Promise.reject(new Error('db locked')) : Promise.resolve(real(...args))
-      im.b5Stage = (next) => {
-        stage = next
-        for (const p of parked.splice(0)) run(p.args).then(p.resolve, p.reject)
-      }
-      im.removeHandler('lineage/graph')
-      im.handle('lineage/graph', (...args) =>
-        stage === 'hang' ? new Promise((resolve, reject) => parked.push({ args, resolve, reject })) : run(args)
-      )
-    })
-    const win = await app.firstWindow()
-    const setStage = (stage: 'fail' | 'real'): Promise<void> =>
-      app.evaluate(({ ipcMain }, s) => {
-        (ipcMain as unknown as IpcMainStub).b5Stage?.(s)
-      }, stage)
-    await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
-    await win.setViewportSize(B5_NARROW)
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
-    // loading 共壳：画布占位 aria-busy=true＋sr-only 文案；同一工具栏在场；三模式钮可达；数据控件禁用
-    const loadingHost = win.getByTestId('lineage-timeline') // loading 共壳的画布占位宿主
-    await expect(loadingHost).toHaveAttribute('aria-busy', 'true', { timeout: 10_000 })
-    await expect(loadingHost).toHaveText('正在加载脉络图')
-    await expect(win.locator('.tl-content')).toHaveCount(0)
-    await expect(win.getByTestId('lineage-toolbar')).toBeVisible()
-    for (const id of ['lineage-mode-browse', 'lineage-mode-focus', 'lineage-mode-edit']) {
-      await expect(win.getByTestId(id)).toBeEnabled()
-      await expect(win.getByTestId(id)).toBeInViewport()
-    }
-    for (const id of [
-      'lineage-save-btn',
-      'lineage-undo',
-      'lineage-redo',
-      'lineage-tool-select',
-      'lineage-tool-solid',
-      'lineage-zoom-out',
-      'zoom-badge',
-      'lineage-zoom-in',
-      'lineage-focus-clear'
-    ]) {
-      await expect(win.getByTestId(id), `${id}：loading 态禁用`).toBeDisabled()
-    }
-    await expect(win.getByTestId('lineage-nav-collapse')).toBeInViewport()
-    await win.screenshot({ path: testInfo.outputPath('b5-e12-loading-1024x768.png') })
-    // graph 以真实「db locked」失败：同一工具栏仍在；role=alert 含该原因；与写失败告警分离
-    await setStage('fail')
-    const loadAlert = win.getByRole('alert').filter({ hasText: '脉络图加载失败' })
-    await expect(loadAlert).toBeVisible({ timeout: 10_000 })
-    await expect(loadAlert).toContainText('db locked')
-    await expect(win.getByTestId('lineage-toolbar')).toBeVisible()
-    await expect(win.getByTestId('lineage-save-error')).toHaveCount(0)
-    await expect(win.getByTestId('lineage-save-retry')).toHaveCount(0)
-    // 点 lineage-load-retry（只调 load()）→真实卡标题出现
-    await setStage('real')
-    await win.getByTestId('lineage-load-retry').click()
-    await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 10_000 })
-    await expect(loadAlert).toHaveCount(0)
-    await expect(win.getByTestId('lineage-zoom-in')).toBeEnabled()
-    await app.close()
-  })
-
-  for (const vp of [
-    { ...B5_NARROW, tag: '1024x768' },
-    { ...B5_WIDE, tag: '1280x800' }
-  ]) {
-    test(`B5-E14 focus 视觉（${vp.tag}）：非空/空聚焦——真实卡标题、基态 opacity=1、无 dim 类、accent 描边；两张截图`, async ({}, testInfo) => {
-      const userData = await mkdtemp(join(tmpdir(), `synapse-b5-e14-${vp.tag}-`))
-      await b5Seed(userData)
-      const app = await launch(userData)
-      const win = await app.firstWindow()
-      await b5Open(win, vp, '脉络甲文献')
-      const TITLES = ['脉络根文献', '脉络甲文献', '脉络乙文献']
-      await win.getByTestId('lineage-mode-focus').click()
-      await nodeG(win, '脉络甲文献').click()
-      await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
-      await win.mouse.move(1, 1) // 指针离卡（无 hover 的基态读数）
-      // 非空聚焦
-      const full = await cardState(win)
-      expect(full.titles).toEqual(TITLES) // 真实卡标题
-      expect(full.ops).toEqual(['1', '1', '1']) // 基态 computed opacity=1
-      expect(full.dimNodes).toBe(0) // 无 dim 类
-      expect(full.focused).toBe(1)
-      const accent = await win
-        .locator('.tl-card.focused')
-        .evaluate((el) => `${getComputedStyle(el).outlineStyle} ${getComputedStyle(el).outlineWidth} ${getComputedStyle(el).outlineOffset}`)
-      expect(accent, '聚焦卡 accent 描边').toBe('solid 2px 1px')
-      await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
-      await win.screenshot({ path: testInfo.outputPath(`b5-focus-nonempty-${vp.tag}.png`) })
-      // 空聚焦（清空后停留 focus——视觉与非空集下的未聚焦卡同为基态）
-      const clearBtn = win.getByTestId('lineage-focus-clear')
-      await clearBtn.scrollIntoViewIfNeeded()
-      await clearBtn.click()
-      await expect(win.getByTestId('lineage-focus-count')).toHaveCount(0)
-      await win.mouse.move(1, 1)
-      const empty = await cardState(win)
-      expect(empty.titles).toEqual(TITLES)
-      expect(empty.ops).toEqual(['1', '1', '1'])
-      expect(empty.dimNodes).toBe(0)
-      expect(empty.focused).toBe(0)
-      await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true')
-      await win.screenshot({ path: testInfo.outputPath(`b5-focus-empty-${vp.tag}.png`) })
-      await app.close()
-    })
-  }
-})
+// [W12-E3 02a 中性拆件] B5 设计稿 §12 十二格迁驻 lineage-b5-focus.spec（E01-E05）/
+// lineage-b5-toolbar.spec（E07/E09/E10/E12），共享夹具 helpers/lineage-b5-fixtures。

@@ -1,37 +1,27 @@
-import { test, expect, type ElectronApplication } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isTicketDone } from '../../tickets/registry'
 import { createMultiLinePdf, createMultiPagePdf, createOpaqueBackgroundPdf, createRotatedCropPdf, createTinyPdf, PDF_KNOWN_TEXT, PDF_MULTILINE_TEXT, PDF_ROTATED_CROP_TEXT } from '../utils/pdf-factory'
-import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { bootstrapMigrations, launch, liveDbScript, seedPaperRow } from './e2e-env'
 import { stableRel } from './stable-rel'
+import { A3_DEPS, ANNOTATION_DEPS, C_DEPS, COLUMN_DEPS, F02_DEPS, F03_DEPS, F06_DEPS, P7A_DEPS, TABS_DEPS, seedAndLaunch, skipIfPending } from './reader-text-shared'
+import { installTopicGate, topicGateSnapshot, topicGateTrace, type TopicGateEvent } from './helpers/topic-submit-gate'
 
 /**
  * 阅读器 e2e：断言渲染出 PDF 里的真实文本。
  * 历史教训 D1/L7：Synapse 52 个测试全绿但文字不可见——运行时视觉验证必须存在。
  * 激活条件：渲染链路的全部依赖工单完成（PdfCanvas 渲染 / 列表 / 页面组装）——
  * 只看 SR-RDR-02 会在依赖未就绪时以「非实现错误」的方式误红。
+ * [W12-E3 批01a] 依赖门/延期哨/种子配方单源迁 reader-text-shared.ts；跨根选区
+ * 防线定性（F-ARCH4-M1）迁 reader-text-crosspage.spec.ts——中性拆件（行数锁
+ * 1658 已顶、两层历史格迁移需增行；标题映射不丢）。
  */
-const DEPS = ['SR-RDR-02', 'SR-LIB-01', 'SR-LIB-02', 'SR-RDR-04'] as const
-/** 标注链后半的依赖：渲染链 + 两个标注层（划选保存/渲染命中） */
-const ANNOTATION_DEPS = [...DEPS, 'SR-RDR-05', 'SR-RDR-06'] as const
-/** F-02 批 2 依赖：四层多页化收口（动态锚定根+跳页兼容——划选链回归承载） */
-const F02_DEPS = [...ANNOTATION_DEPS, 'SR2-F-02'] as const
-
-/** 依赖未就绪则整测延期（翻 done 即激活）；逐测声明——标注链不绑架渲染断言 */
-function skipIfPending(deps: readonly string[]): void {
-  const pending = deps.filter((d) => !isTicketDone(d))
-  test.skip(pending.length > 0, `延期：依赖工单未完成 [${pending.join(', ')}]`)
-}
 
 /** [F-R2e 修] 稳态原子测量已随 F-TESTREF-W4 下沉共享助手（stable-rel.ts，
  * INV-51 口径单源——配方代码逐字迁驻、头注为删节改写） */
-
-/** F-01 批 1 依赖：渲染链 + 页列几何/懒渲染（多页可见断言的承载者） */
-const COLUMN_DEPS = [...DEPS, 'SR2-F-01'] as const
 
 test('打开文献后页列渲染出多页文本（连续滚动逐页可见+INV-01 保持）', async () => {
   skipIfPending(COLUMN_DEPS)
@@ -286,8 +276,6 @@ test('F-A11 笔记编辑：自动保存已保存标记+撤销重做+关闭重开
 })
 
 /** P7-B 三序列依赖：渲染链 + tab 骨架（TABS-01/02）+ 退出拦截（TABS-04） */
-const TABS_DEPS = [...DEPS, 'SR2-TABS-01', 'SR2-TABS-02', 'SR2-TABS-04'] as const
-
 test('P7-B 收官三序列：换 tab 状态保持 / 关 tab（含 error tab）/ 退出拦截', async () => {
   skipIfPending(TABS_DEPS)
   const userData = await mkdtemp(join(tmpdir(), 'synapse-p7b-'))
@@ -381,8 +369,6 @@ test('P7-B 收官三序列：换 tab 状态保持 / 关 tab（含 error tab）/ 
 })
 
 /** F-03 批 3 依赖：渲染链 + 页列（F-01）+ tab 骨架（关 tab flush）+ 本单 */
-const F03_DEPS = [...DEPS, 'SR2-F-01', 'SR2-TABS-01', 'SR2-F-03'] as const
-
 test('F-03 批 3：滚动进度回写恢复+键位滚动步+选区工具条滚动不闪收', async () => {
   skipIfPending(F03_DEPS)
   const userData = await mkdtemp(join(tmpdir(), 'synapse-f03-'))
@@ -470,24 +456,6 @@ test('F-03 批 3：滚动进度回写恢复+键位滚动步+选区工具条滚�
   await app.close()
 })
 
-/** 种子+首跳建库+受管文件落盘+二次启动（标注链各测共用配方；标题区分文献；
- *  bytes 可换多行 fixture——F-A1 多行划选） */
-async function seedAndLaunch(
-  title: string,
-  bytes: Uint8Array = createTinyPdf(`${title} ${PDF_KNOWN_TEXT}`)
-): Promise<{ app: ElectronApplication; userData: string }> {
-  const userData = await mkdtemp(join(tmpdir(), 'synapse-annot-'))
-  // 第一跳：让应用自己完成建库迁移（不 import src 内部模块——Playwright 不认 ?raw）
-  await bootstrapMigrations(userData)
-  const sha = createHash('sha256').update(bytes).digest('hex')
-  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
-  const abs = join(userData, 'files', ...fileRef.split('/'))
-  mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(abs, bytes)
-  await seedPaperRow(userData, fileRef, sha, title)
-  return { app: await launch(userData), userData }
-}
-
 test('划选下划线后渲染为行盒下沿 2px 实条（INV-06 感知断言）', async () => {
   skipIfPending(ANNOTATION_DEPS)
   const title = '智慧水务 e2e 下划线链文献'
@@ -545,8 +513,6 @@ test('划选备注后渲染为整行色块（note kind 渲染存在性，INV-06�
 })
 
 /** P7-A 交互基建依赖：快捷键两单 + 菜单 + 分隔条（v2 首批四单） */
-const P7A_DEPS = [...ANNOTATION_DEPS, 'SR2-KEY-01', 'SR2-KEY-02', 'SR2-UIK-01'] as const
-
 test('P7-A 交互：侧栏分隔条拖拽（SplitPane 集成）', async () => {
   skipIfPending(P7A_DEPS)
   const title = '智慧水务 e2e 交互链文献'
@@ -611,8 +577,6 @@ test('P7-A 复制：ctrl+c 将文本层选区写入系统剪贴板（ReaderShort
 })
 
 /** P7-C 收官依赖：渲染链 + 三栏宿主（C-04）+ 笔记面（C-03）+ 定位服务（C-05）+ 库侧下线（C-06） */
-const C_DEPS = [...DEPS, 'SR2-C-03', 'SR2-C-04', 'SR2-C-05', 'SR2-C-06'] as const
-
 test('P7-C 收官：侧栏笔记面——片段列表（文档序）+总评 autosave+片段单击定位闪烁+重启持久', async () => {
   skipIfPending(C_DEPS)
   const title = '智慧水务 e2e 笔记面板文献'
@@ -682,8 +646,6 @@ test('P7-C 收官：侧栏笔记面——片段列表（文档序）+总评 auto
 })
 
 /** F-06 视觉小票依赖：渲染链 + 页列（F-01 页盒载体）+ 本单（验收缺陷 B+C） */
-const F06_DEPS = [...COLUMN_DEPS, 'SR2-F-06'] as const
-
 test('F-06 视觉小票：页盒 panel 底+阴影页缘可辨；划选视觉=自绘并集层（F-A4/ADR-0019 R1 修订）', async () => {
   skipIfPending(F06_DEPS)
   const userData = await mkdtemp(join(tmpdir(), 'synapse-f06-'))
@@ -1064,196 +1026,6 @@ test('F-A6-d 拖选随动：连发 selectionchange（3 次×~50ms、每轮+1 字
   await app.close()
 })
 
-/**
- * [C-2②/F-ARCH4-M1] 跨根选区防线真浏览器定性（三向对照）：
- * - E3 真鼠标跨页拖选（真用户路径+INV-02 锁）→ toast `选区跨页，不支持创建
- *   标注` 可见 + 无 selection-toolbar；
- * - E1 程序化同页跨 textLayer 边界（anchor=页 canvas offset0 / focus=textLayer
- *   文本节点 offset>0——closestPageRoot 同页根、过 SelectionLayer 边界检查；
- *   真 Chromium 语义实验，jsdom 做不到的形态）→ 静默不建锚（无 toast 且无
- *   工具条——selectionToAnchor 内 root.contains 防线拒）；
- * - E0 对照页内有效选区（同 textLayer 两文本节点）→ selection-toolbar 出现
- *   ——证明 E1 的静默是防线拒绝而非夹具失灵。
- * 定性结论（实证落 scripts/audits/c2-impl.report.md E2 变异矩阵）：
- * - 真浏览器不塌缩跨界选区（E1/E3 断言 isCollapsed=false——jsdom 才塌缩，
- *   isCollapsed 先兜在真机不可达）；
- * - 跨页拒绝由 SelectionLayer 的 closestPageRoot 边界检查承担（变异 A 单点
- *   摘除→E3 红：无 toast）；同页跨 textLayer 拒绝归属见变异 B 实测。
- */
-test('F-ARCH4-M1 跨根选区防线真浏览器定性：跨页真鼠标=toast 拒绝；同页跨 textLayer 边界=静默不建锚；页内选区=工具条（三向对照）', async () => {
-  skipIfPending(F02_DEPS)
-  const title = '智慧水务 e2e 跨根防线文献'
-  const { app } = await seedAndLaunch(title, createCrossPagePdf())
-  const win = await app.firstWindow()
-  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  await win.getByText(title).first().dblclick()
-  await expect(win.getByText('P1A SMART WATER TEST DOC').first()).toBeVisible({ timeout: 20_000 })
-
-  // 滚到两页交界：按页盒几何（全长真实占位——P2 文本层未渲染也可算）把
-  // 页1 盒底×页2 盒顶的中点对到视口中心
-  await win.evaluate(() => {
-    const boxes = Array.from(document.querySelectorAll('[data-page-box]'))
-    const col = document.querySelector('[data-page-column="ready"]')
-    const scroller = col?.closest('.overflow-auto') as HTMLElement | null
-    if (boxes.length < 2 || scroller === null) {
-      throw new Error(`交界前提不成立: pageBoxes=${boxes.length} scroller=${scroller !== null}`)
-    }
-    const r1 = boxes[0]!.getBoundingClientRect()
-    const r2 = boxes[1]!.getBoundingClientRect()
-    const mid = (Math.min(r1.bottom, r2.bottom) + Math.max(r1.top, r2.top)) / 2
-    scroller.scrollTop += mid - scroller.clientHeight / 2
-  })
-  // 条件轮询：两交界行同视口（P2 页懒渲染入窗即就绪——占位盒驱动）
-  await win.waitForFunction(
-    () => {
-      const vis = (prefix: string): boolean => {
-        const s = Array.from(document.querySelectorAll('.textLayer span')).find((el) =>
-          (el.textContent ?? '').startsWith(prefix)
-        )
-        if (s === undefined) return false
-        const r = s.getBoundingClientRect()
-        return r.top > 0 && r.bottom < window.innerHeight - 4 && r.width > 5
-      }
-      return vis('P1B ') && vis('P2 ')
-    },
-    undefined,
-    { timeout: 10_000, polling: 200 }
-  )
-
-  // —— E3：真鼠标跨页拖选（P1B 行→P2 行；crib f-a3-verify dragSelect 的
-  //    12 步插值+16ms 步进=手势时序）→ toast 拒绝可见+无工具条 ——
-  const e3 = await win.evaluate(() => {
-    const spans = Array.from(document.querySelectorAll('.textLayer span'))
-    const p1b = spans.find((s) => (s.textContent ?? '').startsWith('P1B '))
-    const p2 = spans.find((s) => (s.textContent ?? '').startsWith('P2 '))
-    if (p1b === undefined || p2 === undefined) throw new Error('E3 前提不成立（交界 span 缺失）')
-    const r1 = p1b.getBoundingClientRect()
-    const r2 = p2.getBoundingClientRect()
-    return { x1: r1.x + r1.width * 0.3, y1: r1.y + r1.height / 2, x2: r2.x + r2.width * 0.7, y2: r2.y + r2.height / 2 }
-  })
-  await win.mouse.move(e3.x1, e3.y1)
-  await win.mouse.down()
-  for (let i = 1; i <= 12; i += 1) {
-    await win.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 16)))
-    await win.mouse.move(e3.x1 + ((e3.x2 - e3.x1) * i) / 12, e3.y1 + ((e3.y2 - e3.y1) * i) / 12)
-  }
-  await win.mouse.up()
-  // toast 可见=mouseup 评估已完成的正向锚（同次 evaluate 内 pending 已清——
-  // 工具条缺席断言自此即刻有效，无需观察窗）
-  await expect(win.getByText('选区跨页，不支持创建标注')).toBeVisible({ timeout: 3_000 })
-  await expect(win.getByTestId('selection-toolbar')).toHaveCount(0)
-  // 定性锚：真浏览器不塌缩跨界选区（jsdom 才塌缩——isCollapsed 先兜不可达）
-  const e3sel = await win.evaluate(() => {
-    const s = window.getSelection()
-    return { collapsed: s?.isCollapsed ?? true, len: s !== null && !s.isCollapsed ? s.toString().length : 0 }
-  })
-  expect(e3sel.collapsed, 'E3 跨页选区在真浏览器不塌缩').toBe(false)
-  expect(e3sel.len).toBeGreaterThan(0)
-  await win.evaluate(() => window.getSelection()?.removeAllRanges())
-  // toast 退场（info 档 3500ms 自动消失——条件轮询等隐；防 E1 的无 toast
-  // 断言被 E3 残留卡片误红）
-  await expect(win.getByText('选区跨页，不支持创建标注')).toBeHidden({ timeout: 8_000 })
-
-  // —— E1：程序化同页跨 textLayer 边界（canvas anchor×textLayer focus）→
-  //    静默不建锚：无 toast 且无工具条 ——
-  const e1collapsed = await win.evaluate(() => {
-    const root = document.querySelector('[data-page-root]')
-    const canvas = root?.querySelector('canvas') ?? null
-    const span = Array.from(root?.querySelectorAll('.textLayer span') ?? []).find((s) =>
-      (s.textContent ?? '').startsWith('P1A ')
-    )
-    if (root === null || canvas === null || span === undefined || span.firstChild === null) {
-      throw new Error('E1 前提不成立（页根/canvas/P1A span 缺失）')
-    }
-    const sel = window.getSelection()
-    sel?.removeAllRanges()
-    sel?.setBaseAndExtent(canvas, 0, span.firstChild, 3)
-    document.dispatchEvent(new Event('selectionchange'))
-    return sel?.isCollapsed ?? true
-  })
-  expect(e1collapsed, 'E1 跨 textLayer 选区在真浏览器不塌缩（jsdom 才塌缩）').toBe(false)
-  // 防抖 settled 观察窗（票面处方：≥600ms 条件轮询——SELECTION_DEBOUNCE_MS
-  // =200 的 trailing 评估余量；时间下限经 poll 表达，非固定 sleep）
-  const t0 = await win.evaluate(() => performance.now())
-  await expect
-    .poll(() => win.evaluate(() => performance.now()), { timeout: 5_000 })
-    .toBeGreaterThanOrEqual(t0 + 600)
-  await expect(win.getByTestId('selection-toolbar')).toHaveCount(0)
-  await expect(win.getByText('选区跨页，不支持创建标注')).toHaveCount(0)
-  await win.evaluate(() => window.getSelection()?.removeAllRanges())
-
-  // —— E0 对照：同 textLayer 两文本节点（P1A 行首×P1B 行内）→ 工具条出现 ——
-  await win.evaluate(() => {
-    const spans = Array.from(document.querySelectorAll('[data-page-root] .textLayer span'))
-    const a = spans.find((s) => (s.textContent ?? '').startsWith('P1A '))
-    const b = spans.find((s) => (s.textContent ?? '').startsWith('P1B '))
-    if (a === undefined || b === undefined || a.firstChild === null || b.firstChild === null) {
-      throw new Error('E0 前提不成立（P1A/P1B span 缺失）')
-    }
-    const sel = window.getSelection()
-    sel?.removeAllRanges()
-    sel?.setBaseAndExtent(a.firstChild, 0, b.firstChild, 4)
-    document.dispatchEvent(new Event('selectionchange'))
-  })
-  await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 3_000 })
-  await win.evaluate(() => window.getSelection()?.removeAllRanges())
-  await app.close()
-})
-
-/**
- * [C-2②] 跨页交界 fixture：页1 双行（y=100 上行 P1A=E1/E0 素材/y=72 底行
- * P1B=E3 起点）+页2 顶行（y=720=E3 终点）——两交界行几何距离 ~220px < 视口
- * 高，滚到交界即可同视口（pdf-factory 全高页相邻行距 ~1056px 做不到）。
- * 组装器 crib tests/utils/pdf-factory.ts assemblePdf（受锁不可改——本文件
- * 内联同款，UTF-8 字节口径一致；正文纯 ASCII 无需 esc）。对象布局：
- * 1=Catalog 2=Pages 3/4=Page 5/6=Contents 7=Font。
- */
-function createCrossPagePdf(): Uint8Array {
-  const stream1 = [
-    'BT /F1 18 Tf 72 100 Td (P1A SMART WATER TEST DOC) Tj ET',
-    'BT /F1 18 Tf 72 72 Td (P1B SMART WATER TEST DOC) Tj ET'
-  ].join('\n')
-  const stream2 = 'BT /F1 18 Tf 72 720 Td (P2 SMART WATER TEST DOC) Tj ET'
-  const enc = new TextEncoder()
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',
-    `<< /Length ${enc.encode(stream1).length} >>\nstream\n${stream1}\nendstream`,
-    `<< /Length ${enc.encode(stream2).length} >>\nstream\n${stream2}\nendstream`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
-  ]
-  const parts: Uint8Array[] = []
-  let byteLen = 0
-  const push = (s: string): void => {
-    const b = enc.encode(s)
-    parts.push(b)
-    byteLen += b.length
-  }
-  push('%PDF-1.4\n')
-  const offsets: number[] = []
-  objects.forEach((body, i) => {
-    offsets.push(byteLen)
-    push(`${i + 1} 0 obj\n${body}\nendobj\n`)
-  })
-  const xrefStart = byteLen
-  push(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`)
-  for (const off of offsets) {
-    push(`${String(off).padStart(10, '0')} 00000 n \n`)
-  }
-  push(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`)
-  const out = new Uint8Array(byteLen)
-  let cursor = 0
-  for (const part of parts) {
-    out.set(part, cursor)
-    cursor += part.length
-  }
-  return out
-}
-
-/** A3 悬置写修票依赖：P7-C 面板链 + tab 骨架 + 灰点关闭确认（弃改收口点） */
-const A3_DEPS = [...C_DEPS, 'SR2-TABS-01', 'SR2-TABS-02', 'SR2-TABS-03'] as const
 
 test('A3 端到端：防抖窗内关脏 tab（flush-first 立存）→重开同文献→笔记=已存值', async () => {
   skipIfPending(A3_DEPS)
@@ -1302,23 +1074,88 @@ test('A3 端到端：防抖窗内关脏 tab（flush-first 立存）→重开同�
   await app.close()
 })
 
-/** [B4-A R1 §3/§4/§15] reader 两层历史真链（api+db 回读）：
+/**
+ * [B4-A R1 §3/§4/§15→W12-E3 §5.7 相位 C] reader 两层历史真链（api+db 回读＋
+ * topic 提交观测——J 共享观测门全程在场）：
  *  - 文本值层（批注/总评 textarea 接管 ctrl+z / ctrl+y）：单元级 undo·redo；
- *  - 显式保存 ctrl+s（tab 级 finalize）：redo 清、undo 保留；
- *  - 操作层（非 editable 焦点的页面级 ctrl+z / ctrl+y）：撤/复最近的批注编辑
- *    操作项，恢复后该批注的文本历史代际失效（编辑器 undo/redo 均禁用）；
- *  - 重开应用回读真实文本（DB 真相源）。灰点/关闭二选归 R2，不在本用例。 */
+ *  - 显式保存 ctrl+s（tab 级 finalize）：redo 清、undo 保留；按 committed/和解
+ *    取实际提交单元（链式 before/after 核账），不按会话数猜次数；
+ *  - 操作层（非 editable 焦点的页面级 ctrl+z / ctrl+y）：只走全局键——逐次核
+ *    「甲 丁→甲 →空→甲 →甲 丁」提交前后值/unitId/快照/库行/原批注身份；
+ *  - 重开局部栈：锁原局部投影（值），可执行按钮单独分支检验——可执行⇒按键
+ *    实变且 redo 可逆；禁用⇒按键零变零写（不拿 enabled 代替实际可执行）；
+ *  - 总评：局部撤重与 Ctrl+S、本篇不清全局（双侧不变）、idle 后 U 仍在；
+ *  - 重开应用回读真实文本（DB 真相源）。灰点/关闭二选归 R2，不在本用例。
+ */
 test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 redo+操作层 undo·redo+重开回读', async () => {
   skipIfPending(C_DEPS)
   const title = '智慧水务 B4-A R1 文本历史文献'
   const { app, userData } = await seedAndLaunch(title)
   const win = await app.firstWindow()
+  // J 共享观测门（先于一切用户写进场）：submit 观测＋旧通道透传计数
+  await installTopicGate(app)
+  const trace = () => topicGateTrace(app)
+  const sides = () => topicGateSnapshot(app)
+  const dbAnnotation = async (): Promise<{ id: string; comment: string } | null> =>
+    liveDbScript(userData, 'get', 'SELECT id, comment FROM annotations ORDER BY created_at LIMIT 1', []) as Promise<{ id: string; comment: string } | null>
+  const dbComment = async (): Promise<string | null> => (await dbAnnotation())?.comment ?? null
+  const annotationCommentSaves = async (): Promise<TopicGateEvent[]> =>
+    (await trace()).filter((e) => e.op === 'annotation-comment-save' && e.where === 'receive')
+  /** 已提交 comment 单元链核账（不猜次数）：before/after 首尾相接、首元 before=''；
+   *  currentValue 在场时末元 after=当前值；返回 [unitId, before, after] 序列。 */
+  const committedChain = async (currentValue?: string): Promise<Array<[string, string, string]>> => {
+    const now = await sides()
+    const units = now.p.filter(([, command]) => command === 'annotation-comment-save')
+    const byId = new Map((await annotationCommentSaves()).map((e) => [e.unit, e]))
+    const chain = units.map(([unitId]) => {
+      const e = byId.get(unitId)
+      if (e === undefined) throw new Error(`提交观测缺单元：${unitId}`)
+      if (e.commentBefore === undefined || e.commentAfter === undefined) throw new Error(`comment 载荷缺失：${unitId}`)
+      return [unitId, e.commentBefore, e.commentAfter] as [string, string, string]
+    })
+    expect(chain.length, '已提交 comment 单元≥1').toBeGreaterThan(0)
+    expect(chain[0]![1], '链首 before=空串').toBe('')
+    if (currentValue !== undefined) {
+      expect(chain.at(-1)![2], `链尾 after=当前界面值（链=${JSON.stringify(chain)}）`).toBe(currentValue)
+    }
+    // §5.7「多笔确由预写/和解生成，列清每笔 before/after 与版本」——逐笔枚举入证
+    console.log(`[R1 提交链] ${JSON.stringify(chain)}`)
+    return chain
+  }
+  /** 全局单步（只走全局键）：按快照顶核 expectedUnitId、方向信封、恰一收一返
+   *  committed、无 stale；返回该步提交事件。 */
+  const globalStep = async (direction: 'undo' | 'redo'): Promise<TopicGateEvent> => {
+    const before = await sides()
+    const top = direction === 'undo' ? before.p.at(-1) : before.f.at(0)
+    if (top === undefined) throw new Error(`${direction} 顶缺失`)
+    const beforeReceives = (await trace()).filter((e) => e.op === direction && e.where === 'receive').length
+    await win.keyboard.press(direction === 'undo' ? 'Control+z' : 'Control+y')
+    await expect.poll(
+      async () => (await trace()).filter((e) => e.op === direction && e.where === 'receive').length,
+      { timeout: 12_000 }
+    ).toBe(beforeReceives + 1)
+    const events = (await trace()).filter((e) => e.op === direction)
+    const req = events.filter((e) => e.where === 'receive').at(-1)!
+    const res = events.filter((e) => e.where === 'result').at(-1)!
+    expect(req.expectedUnit, `${direction} 信封 expectedUnitId=实际顶`).toBe(top[0])
+    expect(req.expected, `${direction} 信封 expectedHistoryVersion 在场`).toBeTruthy()
+    expect(req.origin, '逆请求携来源实例（执行许可面）').toBeTruthy()
+    expect(res.status, `${direction} 即 committed`).toBe('committed')
+    expect(res.reason, '无 stale/丢弃拒因').toBeUndefined()
+    return res
+  }
+  /** 重开批注编辑器并锁原局部投影（值——不从全局操作推断局部代际清空）。 */
+  const reopenEditor = async (value: string): Promise<void> => {
+    await win.getByTestId('annotation-rect').first().click()
+    await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+    await expect(ta).toHaveValue(value)
+  }
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByText(title).first().dblclick()
   const known = win.getByText(PDF_KNOWN_TEXT).first()
   await expect(known).toBeVisible({ timeout: 20_000 })
 
-  // 划选高亮→开批注编辑器
+  // 划选高亮→开批注编辑器（正向 annotation-create 经 J 门真实提交）
   await known.selectText()
   await expect(win.getByTestId('selection-toolbar')).toBeVisible()
   await win.getByRole('button', { name: '高亮' }).click()
@@ -1330,6 +1167,7 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   const ta = editor.getByRole('textbox', { name: '批注内容' })
   const undoBtn = editor.getByTestId('annotation-editor-undo')
   const redoBtn = editor.getByTestId('annotation-editor-redo')
+  await expect.poll(async () => (await sides()).p.map(([, c]) => c), { timeout: 10_000 }).toEqual(['annotation-create'])
 
   // fill=一个输入事件=一个单元；逐键键入「空格+乙」——空格关闭当前单元、乙开新单元
   await ta.fill('甲')
@@ -1353,48 +1191,88 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   await expect(ta).toHaveValue('')
   await ta.press('Control+y')
   await expect(ta).toHaveValue('甲 ')
-  // 追加续写→1.5s 空闲落库（「已保存」标记在场）
+  // ── 真实保存分界核账：分界时已提交 comment 单元链枚举（不猜次数；单元由
+  // 预写/和解生成——分界时链尾=已提交端态，与框内本地值的差由「改指」在后续
+  // 会话提交时结算，不在此强设尾值）──
+  const annotationId = (await dbAnnotation())?.id
+  expect(annotationId, '批注行已真实落库').toBeTruthy()
+  const savedChain = await committedChain()
+  // 提交观测按链核算：每笔收=恰一笔终态（无同号重试）、同批注身份、真提交版本
+  const saves = await annotationCommentSaves()
+  const saveResults = (await trace()).filter((e) => e.op === 'annotation-comment-save' && e.where === 'result')
+  expect(saveResults.length, '每笔收恰一笔终态').toBe(saves.length)
+  for (const e of saveResults) {
+    expect(e.annotation, '提交目标=原批注身份').toBe(annotationId)
+    expect(e.cv, '提交版本在场').toBeTruthy()
+  }
+  // 追加续写→1.5s 空闲落库（「已保存」标记在场=真实 idle 非静态等待）
   await ta.pressSequentially('丁')
   await expect(ta).toHaveValue('甲 丁')
   await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 8_000 })
   await ta.press('Escape')
   await expect(editor).toHaveCount(0)
+  // 提交/和解异步落定：expect.poll 对回调抛错不重试——非抛错轮询至链尾落定
+  const chainTailAfter = async (value: string): Promise<string> => {
+    try {
+      return (await committedChain(value)).at(-1)![2]
+    } catch (e) {
+      return `ERR:${e instanceof Error ? e.message.split('\n')[0] : String(e)}`
+    }
+  }
+  await expect.poll(() => chainTailAfter('甲 丁'), { timeout: 15_000 }).toBe('甲 丁')
+  const idleChain = await committedChain('甲 丁')
+  // 保存分界→续写：单元 ID 序前缀稳定（「改指」重写分界单元 after 侧不换 ID；
+  // 追加只增不重排）
+  expect(idleChain.length, '和解后链不短于分界链').toBeGreaterThanOrEqual(savedChain.length)
+  expect(idleChain.slice(0, savedChain.length).map(([u]) => u), '前缀单元 ID 稳定').toEqual(savedChain.map(([u]) => u))
 
-  // ③ 操作层（焦点已回页面——非 editable）。ctrl+s 已结束定稿前的编辑合并会话
-  //    （§4.2：定稿后的新输入开启新操作项）——操作栈两条 comment-edit：
-  //    会话一「''→'甲 '」、会话二「'甲 '→'甲 丁'」。ctrl+z 撤会话二→批注回到
-  //    '甲 '；该批注文本历史代际失效（编辑器 undo/redo 均禁用）
-  await win.keyboard.press('Control+z')
-  await win.getByTestId('annotation-rect').first().click()
-  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
-  await expect(ta).toHaveValue('甲 ')
-  await expect(undoBtn).toBeDisabled()
-  await expect(redoBtn).toBeDisabled()
+  // ③ 操作层（焦点已回页面——只走全局键）。逐次核「甲 丁→甲 →空→甲 →甲 丁」：
+  // 每步信封顶=快照实际顶、提交前后值=链值、库行与原批注身份不变、快照双侧演化
+  await globalStep('undo')
+  await expect.poll(dbComment, { timeout: 10_000 }).toBe(idleChain.at(-1)![1])
+  await reopenEditor('甲 ')
   await ta.press('Escape')
   await expect(editor).toHaveCount(0)
-  //    再撤会话一→回到编辑前的空批注
-  await win.keyboard.press('Control+z')
-  await win.getByTestId('annotation-rect').first().click()
-  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
-  await expect(ta).toHaveValue('')
-  await expect(undoBtn).toBeDisabled()
+  await globalStep('undo')
+  await expect.poll(dbComment, { timeout: 10_000 }).toBe('')
+  await reopenEditor('')
   await ta.press('Escape')
   await expect(editor).toHaveCount(0)
-  //    ctrl+y 逐步重做：'甲 '→'甲 丁'
-  await win.keyboard.press('Control+y')
-  await win.getByTestId('annotation-rect').first().click()
-  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
-  await expect(ta).toHaveValue('甲 ')
+  // ctrl+y 逐步重做：'甲 '→'甲 丁'（redo 顶=原单元同 ID，重建不换批注身份）
+  await globalStep('redo')
+  await expect.poll(dbComment, { timeout: 10_000 }).toBe('甲 ')
+  await reopenEditor('甲 ')
   await ta.press('Escape')
   await expect(editor).toHaveCount(0)
-  await win.keyboard.press('Control+y')
-  await win.getByTestId('annotation-rect').first().click()
-  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
-  await expect(ta).toHaveValue('甲 丁')
+  await globalStep('redo')
+  await expect.poll(dbComment, { timeout: 10_000 }).toBe('甲 丁')
+  // 重开局部栈·单独分支检验（不拿 enabled 代替实际可执行）：undo 可执行⇒按键
+  // 实变且 redo 可逆回原投影；禁用⇒按键零变（局部冲突零写分支）。往返净零→
+  // 收口 flush 折叠 no_change（零单元），随后按终态快照复核。
+  await reopenEditor('甲 丁')
+  const undoEnabled = await undoBtn.isEnabled()
+  const submitsBeforeKeyProbe = (await trace()).filter((e) => e.ch === 'submit' && e.where === 'receive').length
+  await ta.press('Control+z')
+  if (undoEnabled) {
+    await expect(ta).not.toHaveValue('甲 丁') // 可执行=实际生效
+    await expect(redoBtn).toBeEnabled()
+    await ta.press('Control+y')
+  }
+  await expect(ta).toHaveValue('甲 丁') // 往返（或禁用零变）后回原局部投影
+  if (!undoEnabled) {
+    await win.waitForTimeout(400)
+    expect((await trace()).filter((e) => e.ch === 'submit' && e.where === 'receive')).toHaveLength(submitsBeforeKeyProbe)
+  }
+  expect((await dbAnnotation())?.comment).toBe('甲 丁')
+  expect((await dbAnnotation())?.id).toBe(annotationId) // 原批注身份（未删建）
   await ta.press('Escape')
   await expect(editor).toHaveCount(0)
+  // 全局快照终态：comment-save 链回到全量（highlight 正向单元仍在位）、future 空
+  await expect.poll(async () => (await sides()).p.filter(([, c]) => c === 'annotation-comment-save').map(([, c]) => c), { timeout: 10_000 })
+    .toEqual(idleChain.map(() => 'annotation-comment-save'))
+  expect((await sides()).f).toHaveLength(0)
 
-  // ④ 总评（同共享文本控制器——只有文本值层）
+  // ④ 总评（同共享文本控制器——只有文本值层；本篇不清全局）
   const research = win.getByTestId('reader-research')
   await research.getByRole('tab', { name: '笔记' }).click()
   const panel = win.getByTestId('reader-notes-panel')
@@ -1410,10 +1288,13 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   await expect(body).toHaveValue('总评甲 乙')
   await body.press('Control+z')
   await expect(body).toHaveValue('总评甲 ')
+  // 本篇 Ctrl+S 不清全局：双侧逐项不变（逐篇保存不转接全局清史）
+  const sidesBeforeNoteSave = await sides()
   await body.press('Control+s')
+  await win.waitForTimeout(600)
+  expect(await sides()).toEqual(sidesBeforeNoteSave)
   // 定稿清 redo：重做不再可用（反向写为 IPC 往返——留出落定窗口后断值不变）
   await body.press('Control+y')
-  await win.waitForTimeout(600)
   await expect(body).toHaveValue('总评甲 ')
   await body.press('Control+y')
   await expect(body).toHaveValue('总评甲 ')
@@ -1424,18 +1305,20 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   await expect(body).toHaveValue('总评甲 ')
   await body.pressSequentially('丙')
   await expect(body).toHaveValue('总评甲 丙')
-  // [B6 返工 4] 真实 idle 落库后 Q0+U1=dirty，保存入口仍可点（idle-flush≠
-  // 定稿）；再关闭并用⑤重开回读证 DB 值。
+  // [B6 返工 4] 真实 idle 落库后 Q0+U1=dirty：U 仍在（灰点在）＋保存入口仍可点
+  //（idle-flush≠定稿）；再关闭并用⑤重开回读证 DB 值。
   await win.waitForTimeout(2_200)
   await expect(win.getByTestId('reader-toolbar-save')).toBeEnabled()
+  await expect(win.getByRole('tablist', { name: '打开的文献' }).getByTestId('tab-dirty-dot')).toHaveCount(1)
   await app.close()
 
-  // ⑤ 重开应用：DB 真相源回读（批注+总评真实文本）
+  // ⑤ 重开应用：DB 真相源回读（批注+总评真实文本＋PDF 实字；原批注身份不变）
   const app2 = await launch(userData)
   const win2 = await app2.firstWindow()
   await expect(win2.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win2.getByText(title).first().dblclick()
   await expect(win2.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+  expect(((await liveDbScript(userData, 'get', 'SELECT id, comment FROM annotations ORDER BY created_at LIMIT 1', [])) as { id: string; comment: string })).toEqual({ id: annotationId, comment: '甲 丁' })
   await win2.getByTestId('annotation-rect').first().click()
   await win2.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   await expect(win2.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' })).toHaveValue('甲 丁')

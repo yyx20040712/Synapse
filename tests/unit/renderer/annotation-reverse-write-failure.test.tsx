@@ -19,13 +19,17 @@
  * - 反向写在途窗内新输入且反向写失败：新输入仍是待写（由控制器落库调度承接并落库），
  *   旗标不因反向写失败置位；
  * - 对照（条件边界）：普通写失败仍置旗标、toast=真实失败原因。
+ * [W12-E2 02b] 观察面迁移：正向写（空闲/收口）唯一路由=annotation-comment-save topic
+ * 提交——统一真桥世界（submit 观测＋真实 DB 行）；反向写（undo/redo）仍走 strict
+ * update IPC——updateAnnotation 桩只承载反向写（写序按 comment 记录、可控回包、
+ * 成功回包同步真实 DB 行保「显示值=库值」语义）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import { makeApiStub, toastSpy } from '../../utils/api-client-mock'
-import { makeAnnotation, makeTab } from '../../utils/factories'
+import { makeTab } from '../../utils/factories'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
 
 const mocks = vi.hoisted(() => ({ updateAnnotation: vi.fn(), deleteAnnotation: vi.fn() }))
@@ -52,16 +56,32 @@ import {
   canUndoText,
   clearAllTextHistory
 } from '../../../src/renderer/features/reader/state/reader-text-history'
-import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
-
+import { setupW4IsolationFixture, teardownW4IsolationFixture, db, repos, type W4SubmitGate } from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
 
 const P = 'p-reverse-write-failure'
-const ANNO = 'anno-reverse-write-failure'
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
-const KEY = { paperId: P, kind: 'annotation-comment', annotationId: ANNO } as const
+/** 文本 target 键（annotationId=真实 DB 行 id——beforeEach 生成后取） */
+const keyOf = (): { paperId: string; kind: 'annotation-comment'; annotationId: string } => ({
+  paperId: P,
+  kind: 'annotation-comment',
+  annotationId: annotation.id
+})
 const REVERSE_WRITE_FAILED = '标注保存失败，撤销/重做未生效'
+
+// [W12-E2 02b] 统一真桥世界旋钮＋桥 submit 观测
+const workspaceRef = { current: 'default' }
+let submitIds: number[] = []
+let contentLog: string[] = []
+let settledSubmits = 0
+let failIds = new Set<number>()
+let holdGate: W4SubmitGate | null = null
+let gateArmed = false
+const drain = async (turns = 40): Promise<void> => { for (let i = 0; i < turns; i++) await Promise.resolve() }
+const waitForSettles = async (n: number): Promise<void> => {
+  for (let i = 0; i < 5000 && settledSubmits < n; i++) await Promise.resolve()
+  await drain(200)
+}
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -71,14 +91,45 @@ let annotation: Annotation
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
-  mocks.updateAnnotation.mockReset()
-  resetTabLanes()
+  workspaceRef.current = 'default'
+  submitIds = []; contentLog = []; settledSubmits = 0; failIds = new Set(); holdGate = null; gateArmed = false
   clearAllTextHistory()
   clearStack(P)
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-  annotation = { ...makeAnnotation(''), id: ANNO, paperId: P }
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => [],
+    submitCommands: () => [],
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (gateArmed && submitIds.length > 0) holdGate = { requestId: submitIds[submitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      return holdGate
+    },
+    failRequestIds: () => failIds
+  })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    submitIds.push(req.request.requestId)
+    const fwd = (req.request as { unit?: { forward?: { after?: { comment?: string } } } }).unit?.forward
+    contentLog.push(fwd?.after?.comment ?? '')
+    try { return await real(req) } finally { settledSubmits += 1 }
+  }
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get(P) === undefined) seedPaper(db, P)
+  annotation = repos.annotations.insert(P, {
+    page: 0,
+    kind: 'highlight',
+    color: 'yellow',
+    quoteText: '被标注的引文内容',
+    prefixText: '',
+    suffixText: '',
+    startOffset: 1,
+    endOffset: 10,
+    rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }],
+    comment: ''
+  })
   useReaderStore.setState({
-    tabs: { [P]: makeTab(P, { annotations: [annotation] }) },
+    tabs: { [P]: makeTab(P, { annotations: [annotation], instanceId: `i-${annotation.id}` }) },
     order: [P],
     activeId: P
   })
@@ -99,10 +150,10 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.clearAllTimers()
   vi.useRealTimers()
-  resetTabLanes()
   clearStack(P)
   clearAllTextHistory()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  teardownW4IsolationFixture()
 })
 
 function render(): void {
@@ -155,12 +206,14 @@ async function settle(): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0)
   })
+  await drain(200)
 }
 
 async function idle(): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
   })
+  await drain(200)
 }
 
 /** 在 act 内等待并冲完其后的微任务续体 */
@@ -173,33 +226,33 @@ async function awaitAct<T>(p: Promise<T>): Promise<T> {
   return out
 }
 
-/** 编辑器世界：updateAnnotation 桩记录写序（按 comment）并落闭包库；setWriteBody 给定
- *  某些值的自定义回包（返回 Promise=挂起/失败，undefined=即落库） */
+/** 编辑器世界：正向写走 topic 真链（submit 观测＋真实 DB）；反向写桩只承载 undo/redo
+ *  的 strict update（写序按 comment 记录；setWriteBody 给定某些值的自定义回包——
+ *  返回 Promise=挂起/失败，undefined=即落库；成功回包同步真实 DB 行保「显示值=库值」） */
 function mountWorld(): {
   order: string[]
   db(): string
   setWriteBody(body: (comment: string) => Promise<unknown> | undefined): void
 } {
   const order: string[] = []
-  let db = ''
   let body: (comment: string) => Promise<unknown> | undefined = () => undefined
   mocks.updateAnnotation.mockImplementation((arg: { annotation: Annotation }) => {
     const { comment } = arg.annotation
     order.push(comment)
     const held = body(comment)
     if (held === undefined) {
-      db = comment
+      repos.annotations.update(arg.annotation)
       return Promise.resolve({ ok: true, data: arg.annotation })
     }
     return held.then((r) => {
-      if ((r as { ok: boolean }).ok === true) db = comment
+      if ((r as { ok: boolean }).ok === true) repos.annotations.update(arg.annotation)
       return r
     })
   })
   render()
   return {
     order,
-    db: () => db,
+    db: () => repos.annotations.findById(annotation.id)?.comment ?? '',
     setWriteBody: (b) => {
       body = b
     }
@@ -213,13 +266,15 @@ describe('批注文本层反向写失败的残留', () => {
     const w = mountWorld()
     typeInto('a')
     await idle()
-    expect(w.db()).toBe('a')
+    await waitForSettles(1)
+    expect(w.db()).toBe('a') // 正向写经 topic 真实落库
+    expect(submitIds).toHaveLength(1)
     w.setWriteBody((comment) => (comment === '' ? Promise.resolve(FAILED) : undefined))
     await pressUndo()
-    expect(w.order).toEqual(['a', '']) // 反向写已尝试并失败
+    expect(w.order).toEqual(['']) // 反向写已尝试并失败（正向写不再触 update IPC）
     // 失败两栈不动：值不变；past 顶仍在（undo 可点）；future 不新增（redo 不可点）
     expect({ db: w.db(), view: textarea().value }).toEqual({ db: 'a', view: 'a' })
-    expect({ canUndo: canUndoText(KEY), canRedo: canRedoText(KEY) }).toEqual({ canUndo: true, canRedo: false })
+    expect({ canUndo: canUndoText(keyOf()), canRedo: canRedoText(keyOf()) }).toEqual({ canUndo: true, canRedo: false })
     expect({ undoDisabled: undoBtn().disabled, redoDisabled: redoBtn().disabled }).toEqual({
       undoDisabled: false,
       redoDisabled: true
@@ -234,12 +289,13 @@ describe('批注文本层反向写失败的残留', () => {
     const w = mountWorld()
     typeInto('a')
     await idle()
+    await waitForSettles(1)
     w.setWriteBody((comment) => (comment === '' ? Promise.resolve(FAILED) : undefined))
     await pressUndo()
     expect(w.db()).toBe('a')
     w.setWriteBody(() => undefined)
     await pressUndo()
-    expect(w.order).toEqual(['a', '', ''])
+    expect(w.order).toEqual(['', ''])
     expect({ db: w.db(), view: textarea().value }).toEqual({ db: '', view: '' })
   })
 
@@ -247,11 +303,12 @@ describe('批注文本层反向写失败的残留', () => {
     const w = mountWorld()
     typeInto('a') // 新输入：U=1
     await idle()
+    await waitForSettles(1)
     w.setWriteBody((comment) => (comment === '' ? Promise.resolve(FAILED) : undefined))
     await pressUndo()
     // 切目标卸载（AnnotationLayer 同序：fire-first flush → setEditing(null) → dispose）
     act(() => {
-      void flushAnnotationDraft(ANNO)
+      void flushAnnotationDraft(annotation.id)
     })
     editing = null
     render()
@@ -285,6 +342,7 @@ describe('批注文本层反向写失败的残留', () => {
     const w = mountWorld()
     typeInto('a')
     await idle()
+    await waitForSettles(1)
     let rejectReverse!: () => void
     w.setWriteBody((comment) =>
       comment === ''
@@ -304,23 +362,26 @@ describe('批注文本层反向写失败的残留', () => {
       rejectReverse()
       for (let i = 0; i < 30; i++) await Promise.resolve()
     })
+    await drain(200)
     expect({ db: w.db(), view: textarea().value }).toEqual({ db: 'a', view: 'y' })
     expect(tabFlushError(P)).toBeNull()
-    // 新输入由控制器空闲计时落库
+    // 新输入由控制器空闲计时落库（正向写经 topic 真链——观察点=真实 DB）
     await idle()
-    expect(w.order).toEqual(['a', '', 'y'])
     expect({ db: w.db(), view: textarea().value }).toEqual({ db: 'y', view: 'y' })
     expect(tabFlushError(P)).toBeNull()
   })
 
   it('对照（条件边界）：普通写失败仍置旗标、toast=真实失败原因', async () => {
-    const w = mountWorld()
-    w.setWriteBody(() => Promise.resolve(FAILED))
+    mountWorld()
+    // [W12-E2 02b] 正向写真实失败注入=执行刻装配陈旧（workspace-stale 严格条件写拒绝）
+    workspaceRef.current = 'stale'
     typeInto('b')
     await idle()
-    expect(w.order).toEqual(['b'])
+    await waitForSettles(1)
+    expect(repos.annotations.findById(annotation.id)?.comment).toBe('')
     expect(useReaderStore.getState().tabs[P]?.dirty).toBe(true)
+    // tabFlushError=协调器通用落库失败文字（真实原因经 toast 呈现）
     expect(tabFlushError(P)).toBe('标注写失败')
-    expect(toastSpy).toHaveBeenLastCalledWith('写盘失败', 'error')
+    expect(toastSpy).toHaveBeenLastCalledWith('标注保存失败（workspace-stale）', 'error')
   })
 })

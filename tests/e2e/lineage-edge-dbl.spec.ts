@@ -1,5 +1,12 @@
 // [F-EDGEDBL-01] lineage-edge-dbl —— 真实双击加点持久化（P2-D1/P2-D2）。
 //
+// [W12-E3 02a D5 分锁落格（主控已批）] 受控换靶不可达已实测定格（探针归档
+// $W/e3/02a/logs/pw-edge-dbl-probe-r1.log）：回执时延 ~115ms＞双击识别窗
+// （gap=205ms 处 detail=1、无 dblclick 事件），自然两拍（tap2 +3.6ms）
+// detail=2 落 tl-edge-hit 且恰一笔 edge-via 提交——「自然两拍不重复」层
+// 在本件落锁；「换靶凭据 adopt」层（lineage-edge-hit-double 真门链）由
+// unit 契约承载（V 腿 v-gate-r1.log 11 件 99 例含本契约绿）。
+//
 // 修法真相源=src/renderer/features/lineage/use-edge-hit-gestures.ts 头注；
 // 旧缺陷（仓外 20261207-p2/edge-dbl/ 两拍真窗探针）=已选自动线首拍零位移
 // 物化一个 via 后，第二拍原生 mousedown/click/dblclick（detail=2）换靶落
@@ -16,6 +23,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
 import { expectSegmentAt, readRoutePts } from './helpers/lineage-edge-geometry'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { DEFAULT_LEGACY_CHANNELS, installTopicGate, topicGateTrace, type TopicGateEvent } from './helpers/topic-submit-gate'
+
+/** [§3.1 J] 边写核账（#13/#14 共用）：op 结果恰 n 笔且逐笔 committed、旧通道零到达 */
+async function expectEdgeViaJ(app: Awaited<ReturnType<typeof launch>>, op: string, n: number): Promise<TopicGateEvent[]> {
+  await expect
+    .poll(async () => (await topicGateTrace(app)).filter((e) => e.op === op && e.where === 'result').length, { timeout: 10_000 })
+    .toBe(n)
+  const trace = await topicGateTrace(app)
+  const results = trace.filter((e) => e.op === op && e.where === 'result')
+  for (const e of results) expect(e.status, `${op} 真实终态 committed`).toBe('committed')
+  const legacyNames = DEFAULT_LEGACY_CHANNELS as readonly string[]
+  expect(trace.filter((e) => e.where === 'receive' && legacyNames.includes(e.ch)), '旧通道零到达').toHaveLength(0)
+  return results
+}
 
 const NODES = [
   { paperId: 'e2e-lg-root', title: '脉络根文献', year: 2020 },
@@ -119,19 +141,22 @@ test('P2-D1 已选自动线中点双击只物化一个点，冷读保留', async
   const userData = await mkdtemp(join(tmpdir(), 'synapse-p2-dbl-d1-'))
   await seed(userData)
   const app = await launch(userData)
+  await installTopicGate(app) // [#13 D5 分锁] 自然两拍恰一笔核账
   const win = await app.firstWindow()
   try {
     const { edgeId } = await openAndSelect(win)
     const hit = win.locator('.tl-edge-hit').nth(0)
     const hb = (await hit.boundingBox())!
     await installDocRecorder(win)
-    // 原生两拍（Playwright dblclick=CDP 第二拍 clickCount=2——第二拍落首拍
-    // 刚物化的顶点柄；旧缺陷=该原生 dblclick 漏消费，修后=手势凭据采纳）；无 force=归属实证在先
+    // 原生两拍（Playwright dblclick=CDP 第二拍 clickCount=2——两拍均落命中层
+    // 线身：回执时延（~115ms 实测）＞双击识别窗，第二拍先于回执/柄到达——
+    // [D5 分锁·探针实测] pw-edge-dbl-probe-r1.log）
     await expectSegmentAt(win, hb.x + hb.width * 0.5, hb.y + hb.height / 2, edgeId)
     await win.mouse.dblclick(hb.x + hb.width * 0.5, hb.y + hb.height / 2)
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
-    // 因果面：首按来源=命中层线身，第二拍 mousedown/click/dblclick detail=2
-    // 真实 target=新增顶点柄（换靶事实），恰一次原生 dblclick
+    // 因果面（自然两拍实况——探针同型事实）：首按来源=命中层线身 detail=1，
+    // 第二拍 detail=2 真实 target=命中层线身（受控换靶不可达——柄未及到达），
+    // 恰一次原生 dblclick
     const recs = await dumpRec(win)
     const downs = recs.filter((r) => r.k === 'dom:mousedown')
     expect(downs.length).toBeGreaterThanOrEqual(2)
@@ -139,18 +164,21 @@ test('P2-D1 已选自动线中点双击只物化一个点，冷读保留', async
     expect(downs[0]!.detail).toBe(1)
     const lastDown = downs[downs.length - 1]!
     expect(lastDown.detail).toBe(2)
-    expect(lastDown.target).toContain('edge-handle-vertex')
+    expect(lastDown.target).toContain('tl-edge-hit')
     const dbls = recs.filter((r) => r.k === 'dom:dblclick')
     expect(dbls).toHaveLength(1)
-    expect(dbls[0]!.target).toContain('edge-handle-vertex')
+    expect(dbls[0]!.target).toContain('tl-edge-hit')
+    // [#13 D5 分锁] 自然两拍恰一笔 edge-via 提交（不重复写）＋旧通道零
+    await expectEdgeViaJ(app, 'edge-via', 1)
     // 恰一点+一步撤销回初态+redo
     await win.getByTestId('lineage-undo').click()
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(0, { timeout: 5_000 })
     await win.getByTestId('lineage-redo').click()
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
-    // 定稿+按边 id 真库回读解析精确坐标
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 15_000 })
+    // 显式定稿 S（封口后不产生重放提交——提交量仍恰一笔）
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 15_000 })
+    await finalizeTopicS(win)
+    await expectEdgeViaJ(app, 'edge-via', 1)
     const via = await readVia(userData, edgeId)
     expect(via, '真库 via 恰一点').toHaveLength(1)
     expect(Number.isFinite(via[0]!.x) && Number.isFinite(via[0]!.y)).toBe(true)
@@ -183,6 +211,7 @@ test('P2-D2 已有 via 的另一条合法段单击不变、真实双击恰增一
   const userData = await mkdtemp(join(tmpdir(), 'synapse-p2-dbl-d2-'))
   await seed(userData)
   const app = await launch(userData)
+  await installTopicGate(app) // [#14] 各段写核账
   const win = await app.firstWindow()
   try {
     const { edgeId } = await openAndSelect(win)
@@ -192,8 +221,10 @@ test('P2-D2 已有 via 的另一条合法段单击不变、真实双击恰增一
     await expectSegmentAt(win, hb0.x + hb0.width * 0.5, hb0.y + hb0.height / 2, edgeId)
     await win.mouse.dblclick(hb0.x + hb0.width * 0.5, hb0.y + hb0.height / 2)
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 15_000 })
+    // [#14 §4.1] 初始一点后显式定稿 S＋J（恰一笔提交）
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 15_000 })
+    await finalizeTopicS(win)
+    await expectEdgeViaJ(app, 'edge-via', 1)
     const viaBefore = await readVia(userData, edgeId)
     expect(viaBefore).toHaveLength(1)
     // 另一条合法段=首点与锚端之间（按 id 定位+quarter 段身——非柄非首点；
@@ -205,7 +236,8 @@ test('P2-D2 已有 via 的另一条合法段单击不变、真实双击恰增一
     await win.mouse.click(hb.x + hb.width * 0.25, hb.y + hb.height / 2)
     await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1)
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled()
+    // [#14 §4.1] 另一合法段单击=零写（J：edge-via 提交仍恰一笔）
+    await expectEdgeViaJ(app, 'edge-via', 1)
     expect(await readVia(userData, edgeId)).toEqual(viaBefore)
     const oldHandle = (await win.locator('[data-testid="edge-handle-vertex"]').first().boundingBox())!
     // 真实双击恰增一点（同段）：保旧点+恰一撤销单元+redo（同点复双击——归属实证在先）
@@ -219,9 +251,11 @@ test('P2-D2 已有 via 的另一条合法段单击不变、真实双击恰增一
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(1, { timeout: 5_000 })
     await win.getByTestId('lineage-redo').click()
     await expect(win.locator('[data-testid="edge-handle-vertex"]')).toHaveCount(2, { timeout: 5_000 })
-    // 定稿+按 id 真库回读：保旧点精确坐标恒等+恰两点；reload 同两点+两端卡真标题
-    await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 15_000 })
+    // [#14] 二次双击恰一笔新单元（首次已 S 封口）→显式定稿 S＋J 恰两笔
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 15_000 })
+    await finalizeTopicS(win)
+    await expectEdgeViaJ(app, 'edge-via', 2)
+    // 按 id 真库回读：保旧点精确坐标恒等+恰两点；reload 同两点+两端卡真标题
     const viaAfter = await readVia(userData, edgeId)
     expect(viaAfter).toHaveLength(2)
     // 新点插入在被点段（锚端→首点）的段首——旧点保序断言用坐标恒等（与序无关）

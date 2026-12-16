@@ -26,14 +26,13 @@
  *    全量收口，不限开 tab 键集）；
  *    annotations：开 tab TabState.dirty（API 失败残留——关 tab 卸载注册承接
  *    不属本判定）∨ 句柄终态未落库 ∨ 注册表未落盘残留（hasPending）；
- *    lineage：任一会话实际待写（Q∨在途 F——lineage-io-phase.ioUnsettled 单源；
- *    [回炉 W-B2·R-B3] 直接按 Q/F 计算，不以 saveStatus≠clean 代替：相位写点漏同步时后者
- *    漏报在途写；[B5 设计稿 §7 C2=B] Q0/F0 的 error 只保留可见告警与重试，不单独构成
- *    stillDirty——普通写失败 Q≥1 仍计入）；
+ *    lineage：任一会话实际待写（Q∨在途 F——lineage-io-phase.ioUnsettled 单源）
+ *    或课题正向写未决、逆向结果未知；U、已知历史拒绝与裸 error 不单独计入。
+ *    正常 pending 只等已派发写/重读，unknown/rollback 等留稿不自动重发；
  *    noteDraft〔F-VISFB-63〕：noteDraftPending()=未收口草稿残留（②.5 fire
  *    no-op〔flushing 窗〕/句柄同步 throw 面——pending 保真承接）。[回炉 W-B2b] 编辑器
  *    已卸载的残留（无挂载句柄）在 ②.5 之后经内部 settle 写路径落库
- *    （lineage-note-draft-settle）；落不了库的（笔记已不在任何会话/恢复冻结期）仍由
+ *    （lineage-note-draft-settle）；落不了库的（笔记已不在任何会话）仍由
  *    本查态如实呈现。
  */
 import { useNotesStore } from '../features/notes/notes.store'
@@ -46,11 +45,8 @@ import {
 } from '../features/reader/interact/annotation-draft-registry'
 import { fireLineageNoteCommit, hasNoteDraftFlushHandle, noteDraftPending } from '../features/lineage/lineage-note-draft'
 import { settleNoteDraftResidual } from '../features/lineage/lineage-note-draft-settle'
-import {
-  awaitRecoveryQuitSettled,
-  strongQuitRecoveryBestEffort
-} from '../features/lineage/recoveryScheduler'
 import { laneDrain } from '../shared/tab-write-lane'
+import { awaitLineageForwardWrites, lineageCommandOutstanding } from '../features/lineage/lineage-forward-exit'
 import { runQuitInternal } from './quit-closing-gate'
 
 /**
@@ -92,6 +88,8 @@ export async function runQuitFlush(): Promise<boolean> {
       .filter((entry) => ioUnsettled(entry.data))
       .map((entry) => entry.lane.save())
   )
+  // 已接纳的课题正向写不等同 Q/F：只等已派发写/重读，失败留稿不自动重发。
+  await awaitLineageForwardWrites()
   // ③.5 [B4-A R2 §2.5 #37] reader 各打开 tab 的写链 drain——在途 history/普通写
   // 属 IO：最终查态前落定（各 tab 链互不阻塞，并行等待）
   await Promise.all(useReaderStore.getState().order.map((id) => laneDrain(id)))
@@ -102,15 +100,9 @@ export async function runQuitFlush(): Promise<boolean> {
   const reader = useReaderStore.getState()
   const tabsAnnoDirty = reader.order.some((id) => reader.tabs[id]?.dirty === true)
   const annotationDirty = annotationHandleDirty || tabsAnnoDirty || hasPendingAnnotationDrafts()
-  const lineageDirty = lineageRegistry.ioDirty() // 全 registry IO（U 不入——#37）
-  const stillDirty = notesDirty || annotationDirty || lineageDirty || noteDraftPending()
-  // [F-VISFB-65] 退出窗收口（§4）：clean=flush 收口已触发 release——await 收
-  // 束（release 自带 1500ms 硬超时 fail-open）再回执；强退（flush 失败确认
-  // 退出路径）=最后 saveNow 尽力**不 release**（副本承载未落库状态）
-  if (stillDirty) {
-    strongQuitRecoveryBestEffort()
-  } else {
-    await awaitRecoveryQuitSettled()
-  }
+  const lineageDirty = lineageRegistry.ioDirty() // 全 registry Q/F（U 与裸 error 不入——#37）
+  const stillDirty = notesDirty || annotationDirty || lineageDirty || lineageCommandOutstanding() || noteDraftPending()
+  // 回执只取本末查：Task 4（R23）常态恢复副本退役后，退出不补写副本、不等副本
+  // release；握手与超时语义见 ADR-0026
   return stillDirty
 }

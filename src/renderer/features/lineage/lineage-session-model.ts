@@ -44,12 +44,13 @@ import type {
 } from '@shared/ipc/lineage-history.schemas'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
 import type { FloatingNote, LineageEdge, LineageNode } from '@shared/models/lineage'
-import type { LineageRecoveryPayload, WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import type { EditCommands } from './lineage-edit-commands'
 import type { NoteOps } from './lineage-note-ops'
 import type { LineageStaleHistory } from './lineage-history-stale'
 // [B5 §6.1] 写失败来源类型单源=lineage-write-failure（本件只消费——type-only import，零运行时环）
 import type { LineageWriteErrorSource } from './lineage-write-failure'
+import type { ForwardWrite } from './lineage-forward-state'
 // [W8/S2] 逆向前置 prepared 类型（type-only，零运行时环）
 import type { PreparedTopicHistoryUnitReverse } from '../../shared/history/topic-history-client'
 
@@ -147,20 +148,21 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** [B5 §6.1] 最近一次失败的来源（消息元数据——与 lastWriteError、saveStatus 在同一 patch 写入或清除；
    *  告警呈现与重试入口只看它：save 才有保存重试，history 指引重按原方向命令，缺源 fail closed） */
   lastWriteErrorSource: LineageWriteErrorSource
+  forwardWrite: ForwardWrite | null
+  reverseUnknown: boolean
+  awaitForwardWrite(): Promise<boolean>
+  discardForwardWrite(issue: ForwardWrite): Promise<boolean>
   /** 暂存动作队列（仅实际待落库普通编辑——历史项不入队，§6.2） */
   queue: WriteAction[]
   /** 在途写在场（F≠0）——同会话 saving 编辑锁判据 */
   flushing: boolean
   inflight: LineageInflight | null
-  /** [INV-175] 图态与库态偏离待和解（清位=权威应用分支+discardSession） */
+  /** [INV-175] 图态与库态偏离待和解（清位=权威应用分支——lineage-session-loader 和解应用） */
   needsReload: boolean
-  /** [回炉 W-B2c] 恢复待令：恢复载入后、本会话写链尚无任务起步（会话字段——定义见 lineage-session-registry
-   *  头注「恢复待令」）；活动投影读点=LineagePage 挂载效应 */
-  restoredAwaitingCommand: boolean
   /** [回炉 W-B3·R-D1] 过期历史标记：history-unit 以 CONFLICT 拒绝的方向栈顶历史项（方向＋历史项 id＋拒因与
    *  消息——定义与适用性判据=lineage-history-stale）。出口须用户在保存错误行点击并确认，不静默跳过 */
   staleHistory: LineageStaleHistory | null
-  /** [§2.3] 失效代际（恢复替换/弃会话推进；和解读捕获值≠当前=旧读不可应用） */
+  /** [§2.3] 失效代际（结构事件与 remap 迁移推进；和解读捕获值≠当前=旧读不可应用） */
   invalidationEpoch: number
   /** [§5.1] 历史：受影响实体的可逆命令对（各≤10；页面切换与 flush 保留） */
   undoStack: LineageHistoryEntry[]
@@ -174,7 +176,7 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** [B5 设计稿 §2.2/§5.2] 活动投影同步口（LineagePage 同图 ready 重挂消费面——零 graph IPC）：对活动集合做
    *  恒等防御剪枝（合法集合同值同引用，既有死 id 才移除）；不覆写 mode、不重置工具态 */
   syncActiveSession(): void
-  /** [B4 L2] 当前会话代际（恢复替换/删除重建递增——迟到响应身份键之一） */
+  /** [B4 L2] 当前会话代际（新建会话（首次创建、移除后同键重建）与 remap 原位换代递增——迟到响应身份键之一） */
   sessionGeneration: number
   /** [B4 L2 §2.5 #32/§8.1] 切图：flush-first（取消 timer→A 未落定写即发落库，不等回执、
    *  不弹弃改框）→activeFolder 同步切；每图 U/历史/focusSet 驻留；saving 不阻切 */
@@ -183,7 +185,7 @@ export interface LineageStore extends EditCommands, NoteOps {
    *  串行入原会话写链（不经用户编辑闸）；true=已被写链接纳，false=目标会话已失效（丢弃并提示）。
    *  [W9⑦] draggedNodeId=实际被拖卡（W8 逆向定位身份透传——隔离档冻结取原 entry 值） */
   reorderMonthSlots(target: LineageDragTarget, nodeIds: string[], draggedNodeId?: string): boolean
-  /** IO 收口（不定稿）：退出握手/课题切换/恢复落定消费面——[F-VISFB-14] 可等待 */
+  /** IO 收口（不定稿）：退出握手/课题切换消费面——[F-VISFB-14] 可等待 */
   /** 退出握手走 save() 正道消费，不旁路队列；flushing 中让位早退=调用方收口后查 saveStatus，INV-141 fulfilled≠已落库 */
   save(): Promise<void>
   /** 显式保存（§2.5 #20-#23）：drain 成功后 finalize——清 redo+U，undo 保留；
@@ -195,22 +197,11 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** [W8/S2] 键盘形隔离逆向：prepared 与冻结图会话身份同批过错图前置门后入同一 entry 的图
    *  lane（实现按 identity.folderId 解析同一会话 entry——不得 await 后另找 activeEntry 代执行）。 */
   isolationHistoryFromTop(prepared: PreparedTopicHistoryUnitReverse, identity: LineageGraphIdentity): Promise<boolean>
-  /** [B4 L2 §6.1 O2] 已恢复会话放弃副本的目标会话清理（queue/IO/历史/U/needsReload
-   *  清——不落库）；缺省=活动会话 */
-  discardSession(folderId?: string): void
   /** error 态重试=再次显式保存（[B5 §6.1] source guard：只有 save 来源才 finalize，history／缺源=no-op） */
   retrySave(): void
   /** [回炉 W-B3·R-D1] 丢弃过期历史（保存错误行出口——用户确认后调用；不写数据库）：只移除该方向栈顶的过期项，
    *  清该次失败的错误态；needsReload 保留。项已不在栈顶或写链在途＝不适用（零副作用） */
   discardStaleHistory(): void
-  /** [F-VISFB-65] 恢复载入：queue 恢复（重放幂等）+U 置真+历史清+needsReload */
-  applyRecoverySession(payload: LineageRecoveryPayload): void
-  /** [F-VISFB-65 回炉 W1] 恢复后派生面合并（载荷不含派生数据） */
-  applyDerivedFields(derived: {
-    paperMetrics: Record<string, LineagePaperMetrics>
-    pubNos: Record<string, number>
-    tagNames: Record<string, string[]>
-  }): void
   /** [F-DBCAMP-01 DB-4 / F-STAR-01 A3] 节点星标切换（非图结构面：不入队列/历史
    *  ——直写库通道 papers/set-starred；乐观本地翻转+失败回滚 toast） */
   /** 载荷=调用面节点快照（卡/侧板 props 节点——与 store 节点面解耦：store 未含该 id 仍可切，本地补丁按 id 命中面） */

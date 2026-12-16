@@ -34,7 +34,7 @@ import {
   type TextTargetKey
 } from './reader-text-history'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
-import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import {
   normalizeTextRawWriteResult,
   type TextPreflightStart,
@@ -155,12 +155,14 @@ export function captureTextPreflush(input: TextPreflushInput): { pending: string
       // [回炉 B3] 过期结果（起步代际已进）不进 settleWrite(false)、不撤新代 timer——
       // 控制器视图与调度留给新代；只有真实同代失败进失败结算
       const epochAtStart = input.start?.ticket?.authorityEpochAtStart ?? input.commandContext?.authorityEpochAtStart
+      // W12-E2 02b：唯一路由——epoch 失配不 settle（不撤新代 timer），两支均保留
+      // normalized 结构（真实 row/echoUnits，不退化布尔）
       if (epochAtStart !== undefined && epochAtStart !== currentReaderAuthorityEpoch()) {
-        return currentReaderHistoryBackend() === 'off' ? false : normalized
+        return normalized
       }
       input.settle(payload, normalized.ok)
       if (!normalized.ok) input.onPreflightFailure?.(payload)
-      return currentReaderHistoryBackend() === 'off' ? normalized.ok : normalized
+      return normalized
     }
   }
 }

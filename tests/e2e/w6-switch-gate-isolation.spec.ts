@@ -2,8 +2,8 @@
  * W6 切换定稿门隔离验收（F-UNDOHIST-02 W6；显式隔离构建+临时课题目录，逐阶段
  * setup）。真实 UI 驱动三入口门：库页选夹/右键进图/去文献库（W6a 文案）、图页
  * picker 与挂载效应（W6b 文案）、课题卡与新建即切（W6a/W6c 文案）、busy 三面
- * 共用文案、定稿后放行全链、恢复同图例零拦截（Q4——异图被拦分支由 jsdom
- * lineage-switch-gate.test.tsx 承接，已决④）。断言一律真实文本（1024×768 滚动
+ * 共用文案、定稿后放行全链、全新空课题豁免（裁决 13）。异图被拦分支由 jsdom
+ * lineage-switch-gate.test.tsx 承接（已决④）。断言一律真实文本（1024×768 滚动
  * 锚定）。常规 reader/off 负向在 w6-switch-gate-regular.spec.ts（同一轮常规产物）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
@@ -40,33 +40,31 @@ const REQUIRED_TEXT = '请先到脉络图定稿课题，再切换'
 const REQUIRED_GRAPH_TEXT = '请先定稿课题，再切换'
 const BUSY_TEXT = '定稿进行中，请稍候'
 
-async function launchIsolation(userData: string, rollout = 'reader'): Promise<ElectronApplication> {
+async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd＋args:['.']、rollout 透传（缺省 reader）、退出确认
-  // seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选
-  // 择协议固定布局派生（historyActiveRuntime——守卫通过后才到达）。
+  // 缺省启动不注入 rollout（W12-E3 §6.1：撤销历史恒交付）；cwd＋args:['.']、
+  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包
+  // 目录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才到达）。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout,
     waitDomContentLoaded: true
   })
 }
 
 /** C5：每阶段各自新建 SYNAPSE_USER_DATA+独立 app 实例；首启迁移→close→seed→launch */
 async function setupStage(
-  seed: (userData: string) => Promise<void>,
-  rollout = 'reader'
+  seed: (userData: string) => Promise<void>
 ): Promise<{ app: ElectronApplication; win: Page; userData: string }> {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w6-iso-'))
-  const migrationApp = await launchIsolation(userData, rollout)
+  const migrationApp = await launchIsolation(userData)
   const migrationWindow = await migrationApp.firstWindow()
   await expect(migrationWindow.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
   await migrationApp.close()
   await seed(userData)
-  const app = await launchIsolation(userData, rollout)
+  const app = await launchIsolation(userData)
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
   return { app, win, userData }
@@ -394,53 +392,6 @@ test('W6b 隔离档图页 picker 选异图被拦：当前图名不变+toast=W6b 
     await expectGateToast(win, REQUIRED_GRAPH_TEXT)
     await expect(pickerButton, '当前图名不变（零 setFolder）').toContainText('主图')
     await expect(win.locator('[data-testid="lineage-nav-graph-menu"]')).toHaveCount(0)
-  } finally {
-    await app.close()
-  }
-})
-
-test('W6 隔离档恢复载入同图例：图显示+零拦截 toast（Q4——恢复段只做同图例）', async () => {
-  guardHistoryCase()
-  const userData = await mkdtemp(join(tmpdir(), 'synapse-w6-iso-rec-'))
-  const migrationApp = await launchIsolation(userData)
-  const migrationWindow = await migrationApp.firstWindow()
-  await expect(migrationWindow.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
-  await migrationApp.close()
-  // 恢复图=启动时库 scope 目标（缺省全部文献→主图，同图）：预置可用槽（主图+真文本笔记）
-  const slotPath = join(userData, 'recovery', 'default', 'lineage-session.json')
-  mkdirSync(dirname(slotPath), { recursive: true })
-  writeFileSync(
-    slotPath,
-    JSON.stringify({
-      type: 'lineage-session',
-      schemaVersion: 1,
-      token: 'tok-w6-rec',
-      writtenAt: new Date().toISOString(),
-      lastWriterSession: 'ghost-w6',
-      payload: {
-        folderId: '__main__',
-        graph: {
-          nodes: [],
-          edges: [],
-          lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'],
-          floatingNotes: [
-            { id: 'fn-w6', folderId: '__main__', x: 10, y: 10, content: 'W6 恢复正文', createdAt: 't', updatedAt: 't' }
-          ]
-        },
-        queue: [],
-        draft: null
-      }
-    })
-  )
-  const app = await launchIsolation(userData)
-  const win = await app.firstWindow()
-  try {
-    const bar = win.getByTestId('recovery-bar')
-    await expect(bar).toBeVisible({ timeout: 20_000 })
-    await win.getByTestId('recovery-restore').click()
-    await expect(win.locator('.tl-note-text')).toHaveText('W6 恢复正文', { timeout: 15_000 })
-    await expect(win.getByText(REQUIRED_GRAPH_TEXT), '同图恢复零拦截 toast').toHaveCount(0)
-    await expect(win.getByText(REQUIRED_TEXT)).toHaveCount(0)
   } finally {
     await app.close()
   }

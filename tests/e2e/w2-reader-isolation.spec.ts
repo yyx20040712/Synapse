@@ -23,15 +23,15 @@ async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
   // 主控实证：cwd=私有包根 + "." 让 Electron 读该 package.json 的 main。
   // ③-B：包目录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才
-  // 到达；找不到本次包即报错，不回落 out/）。隔离档口径保留：rollout=reader、
-  // 退出确认 seam 默认开、首窗显式 show 兜底（Xvfb 夹具专用：首窗系统隐藏态时
-  // 真实 dblclick/PDF 文本不可交互）＋DOMContentLoaded 等待。组相标识=activeCell。
+  // 到达；找不到本次包即报错，不回落 out/）。缺省启动不注入 rollout（W12-E3
+  // §6.1：撤销历史恒交付，缺省 launch 不传旧参数）；退出确认 seam 默认开、首窗
+  // 显式 show 兜底（Xvfb 夹具专用：首窗系统隐藏态时真实 dblclick/PDF 文本不可
+  // 交互）＋DOMContentLoaded 等待。组相标识=activeCell。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout: 'reader',
     waitDomContentLoaded: true
   })
 }

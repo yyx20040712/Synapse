@@ -23,6 +23,14 @@ import { noteAuthority, noteAuthorityReading, noteAuthorityWriteBlocked, recordN
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { makeTab } from '../../utils/factories'
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import type { Annotation } from '../../../src/shared/models/annotation'
 import type { Note } from '@shared/models/note'
@@ -40,6 +48,47 @@ function annotationFor(id: string, paperId: string, comment: string): Annotation
     prefixText: '', suffixText: '', startOffset: 0, endOffset: 1,
     rects: [{ page: 0, x: 0, y: 0, w: 1, h: 1 }], comment, createdAt: 't', updatedAt: 't'
   }
+}
+
+// [W12-E2 02b] 真桥世界旋钮（仅 topic 写观察格安装；到达≠结算两等待）
+let authoritySubmitIds: number[] = []
+let authorityForwards: Array<Record<string, unknown>> = []
+let authorityHoldGate: W4SubmitGate | null = null
+let authorityGateArmed = false
+let authorityWorldUp = false
+function armAuthorityGate(): void { authorityGateArmed = true }
+function releaseAuthorityGate(): void { authorityHoldGate?.release(); authorityHoldGate = null; authorityGateArmed = false }
+function setupAuthorityTopicWorld(): Note {
+  setupW4IsolationFixture({
+    workspaceRef: { current: 'default' },
+    submitCalls: () => authoritySubmitIds,
+    submitCommands: () => [],
+    submitGate: () => {
+      if (authorityHoldGate !== null) return authorityHoldGate
+      if (authorityGateArmed && authoritySubmitIds.length > 0) {
+        authorityHoldGate = { requestId: authoritySubmitIds[authoritySubmitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      }
+      return authorityHoldGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+  authorityWorldUp = true
+  seedPaper(db, 'p-a')
+  const realRow = repos.notes.upsert({ paperId: 'p-a', contentMd: 'A 权威' })
+  if (realRow === null) throw new Error('权威行预置失败')
+  useReaderStore.setState({
+    tabs: { 'p-a': makeTab('p-a', { instanceId: 'tab-auth' }), 'p-b': makeTab('p-b') },
+    order: ['p-a', 'p-b'],
+    activeId: 'p-a'
+  })
+  const bridge = window.apiHistoryIsolation!
+  const realSubmit = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    const unit = (req.request as { unit?: { command?: string; forward?: Record<string, unknown> } }).unit
+    if (unit?.command === 'paper-note-save' && unit.forward !== undefined) authorityForwards.push(unit.forward)
+    return realSubmit(req)
+  }
+  return realRow
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
@@ -65,6 +114,7 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('ws-authority')
   for (const m of [mocks.listAnnotations, mocks.get, mocks.save]) m.mockReset()
+  authoritySubmitIds = []; authorityForwards = []; authorityHoldGate = null; authorityGateArmed = false
   resetReaderStructureReconcileForTests()
   resetNotesAuthoritativeLoadForTests()
   resetNoteAuthorityForTests()
@@ -79,6 +129,11 @@ beforeEach(() => {
 
 afterEach(() => {
   resetReaderHistoryBackendForTests()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (authorityWorldUp) {
+    authorityWorldUp = false
+    teardownW4IsolationFixture()
+  }
   vi.clearAllTimers()
   vi.useRealTimers()
 })
@@ -154,13 +209,14 @@ describe('reader 权威和解 R1 矩阵', () => {
 
   it('读期间总评新输入保留并保持冲突；自动口零写，显式保存用最新权威 expected', async () => {
     const note = deferred<{ ok: true; data: Note | null }>()
+    const realRow = setupAuthorityTopicWorld()
     mocks.get.mockImplementation((req: { paperId: string }) => req.paperId === 'p-a' ? note.promise : Promise.resolve({ ok: true as const, data: NOTE_B }))
     mocks.listAnnotations.mockResolvedValue({ ok: true as const, data: [] })
     const dispose = bindStructureEvents()
     callback(mocks.folders)()
     await turns()
     useNotesStore.getState().edit('p-a', { contentMd: '本地新输入' })
-    note.resolve({ ok: true as const, data: noteFor(NOTE_A.id, 'A 权威') })
+    note.resolve({ ok: true as const, data: realRow })
     await turns()
     const draft = useNotesStore.getState().noteByPaper['p-a']!
     expect(draft.contentMd).toBe('本地新输入')
@@ -168,13 +224,12 @@ describe('reader 权威和解 R1 矩阵', () => {
     expect(draft.saveFailed).toBe(true)
     await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     expect(mocks.save).not.toHaveBeenCalled()
-    mocks.save.mockImplementation(async (req: { paperId: string; contentMd: string }) => ({ ok: true as const, data: noteFor(NOTE_A.id, req.contentMd) }))
+    // [W12-E2 02b] 显式保存唯一路由=topic 正向：提交恰一 paper-note-save，
+    // expectedRow=最新权威行（真实库行——执行体核账）；旧普通写零降级
     await useNotesStore.getState().saveNow('p-a')
-    expect(mocks.save).toHaveBeenCalledWith({
-      paperId: 'p-a',
-      contentMd: '本地新输入',
-      expected: { workspaceId: 'ws-authority', paperId: 'p-a', row: noteFor(NOTE_A.id, 'A 权威') }
-    })
+    expect(authoritySubmitIds).toHaveLength(1)
+    expect(authorityForwards[0]).toMatchObject({ contentMd: '本地新输入', expectedRow: { id: realRow.id, contentMd: 'A 权威' } })
+    expect(mocks.save).not.toHaveBeenCalled()
     dispose()
   })
 
@@ -208,26 +263,27 @@ describe('reader 权威和解 R1 矩阵', () => {
   })
 
   it('在途 persistNow 落定后遇到结构代际变化零续写', async () => {
+    const realRow = setupAuthorityTopicWorld()
     mocks.listAnnotations.mockResolvedValue({ ok: true as const, data: [] })
-    mocks.get.mockResolvedValue({ ok: true as const, data: noteFor(NOTE_A.id, 'A 权威') })
+    mocks.get.mockImplementation((req: { paperId: string }) => Promise.resolve({ ok: true as const, data: req.paperId === 'p-a' ? realRow : NOTE_B }))
     const dispose = bindStructureEvents()
     callback(mocks.folders)()
     await turns()
     useNotesStore.getState().edit('p-a', { contentMd: '在途本地值' })
-    const saveGate = deferred<{ ok: true; data: Note }>()
-    mocks.save.mockImplementation((request: { paperId: string; contentMd: string }) => (
-      request.paperId === 'p-a' ? saveGate.promise : Promise.resolve({ ok: true as const, data: noteFor('n-b', request.contentMd) })
-    ))
+    // [W12-E2 02b] 在途=夹具门扣（到达≠结算）：门扣住提交、事件推进权威代际后
+    // 释放——回执按过期代际处理（onFailed），零续写
+    armAuthorityGate()
     const persisting = useNotesStore.getState().persistNow('p-a')
     await turns()
-    expect(mocks.save).toHaveBeenCalledTimes(1)
+    expect(authoritySubmitIds).toHaveLength(1)
 
     callback(mocks.folders)()
     await turns()
-    saveGate.resolve({ ok: true as const, data: noteFor(NOTE_A.id, '在途本地值') })
+    releaseAuthorityGate()
     await turns()
     await expect(persisting).resolves.toBe(false)
-    expect(mocks.save).toHaveBeenCalledTimes(1)
+    expect(authoritySubmitIds).toHaveLength(1)
+    expect(mocks.save).not.toHaveBeenCalled()
     expect(useNotesStore.getState().noteByPaper['p-a']).toMatchObject({
       pending: true,
       saveFailed: true,

@@ -1,13 +1,14 @@
 /**
- * [W11 片 U] 工具栏撤销/重做的课题级方向可执行态（隔离档；常规档 inactive——
- * 两工具栏按档回落 B8 命令态与 B8 命令入口）。派生=同代只读投影的顶
- * （nextUndo/future.at(0)，与 readTopicReverseTop 同判据含开放命令集）＋原冻结
- * ／在途／可见图／原 tab 门——不另持 past/future、不为按钮各自选顶（点击仍走
- * runGlobalHistory 同一入场槽权威读顶；态只是可执行性投影）。
+ * [W11 片 U→W12-E2 02d 唯一语义] 工具栏撤销/重做的课题级方向可执行态（两工具
+ * 栏同源消费；B8 命令态/命令入口回落面已删——钮态只用课题面）。派生=同代只读
+ * 投影的顶（nextUndo/future.at(0)，与 readTopicReverseTop 同判据含开放命令集）
+ * ＋原冻结／在途／可见图／原 tab 门——不另持 past/future、不为按钮各自选顶
+ * （点击仍走 runGlobalHistory 同一入场槽权威读顶；态只是可执行性投影）。
  *
  * 门（与命令入口判定同口径）：
- * - 冻结〔quit closing/recovery/conflict〕→ 两方向禁用（与 B8 按钮投影同谓词族；
- *   quit 用按钮投影视图 quitUserCommandFrozen）。
+ * - 冻结〔quit closing/conflict〕→ 两方向禁用（与 B8 按钮投影同谓词族；
+ *   quit 用按钮投影视图 quitUserCommandFrozen；Task 4（R23）恢复冻结随常态
+ *   恢复副本退役，不再订阅恢复状态）。
  * - 同向未决核账路径（reader pending／可见图 lane 的 running∨unknown）→ 保持
  *   可点——同向核账不能被双禁（点击经入场槽领取共享执行或原号核账）。
  * - 反向在途不静默失联（锁定口径）：在途≠反向钮禁用——有反向顶或反向核账路径
@@ -17,14 +18,13 @@
  *   （reader 顶）→ 如实禁用。
  *
  * 订阅面=投影变更（含边界清史：删除 evicted→refresh、定稿→refresh、换代→重
- * 绑/首绑的 applied 改写）＋入口在途＋quit/recovery/conflict 冻结事件＋reader/
+ * 绑/首绑的 applied 改写）＋入口在途＋quit/conflict 冻结事件＋reader/
  * lineage 域 store（原 tab/可见图读点随域变更沿重推导）。派发落定经入口在途清
  * 除沿重推导。W10 只读投影消费零改动（本件只读，不 push 不订阅结构事件）。
  */
 import { useSyncExternalStore } from 'react'
 import {
-  peekTopicHistorySession,
-  topicHistoryIsolationActive
+  peekTopicHistorySession
 } from '../../shared/history/topic-history-client'
 import { subscribeTopicHistoryProjectionChanges } from '../../shared/history/topic-history-projection'
 import { OPEN_REVERSE_COMMANDS } from '../../shared/history/topic-reverse-top'
@@ -34,7 +34,6 @@ import { useReaderStore } from '../../features/reader/state/reader.store'
 import { useLineageStore } from '../../features/lineage/lineage.store'
 import { captureVisibleGraphIdentity } from '../../features/lineage/lineage-history-locate'
 import { conflictWaitBlocked, subscribeConflictState } from '../../features/lineage/conflictResolution'
-import { recoveryBlocked, subscribeRecoveryState } from '../../features/lineage/recoveryScheduler'
 import { quitUserCommandFrozen } from '../quit-closing-gate'
 import { lineageGlobalHistoryPort } from '../../features/lineage/lineage-global-history-port'
 import {
@@ -43,7 +42,7 @@ import {
   subscribeGlobalHistorySurface
 } from './global-history-surface'
 
-/** 工具栏撤销/重做接线（隔离档驱动面；inactive=回落 B8 命令态/命令入口）。 */
+/** 工具栏撤销/重做接线（课题驱动面；active 恒真——02d 起无档位分支）。 */
 export interface TopicToolbarHistoryState {
   active: boolean
   canUndo: boolean
@@ -57,22 +56,13 @@ const runToolbarDirection = (direction: 'undo' | 'redo'): void => {
   void runGlobalHistorySurface(direction)
 }
 
-const TOPIC_TOOLBAR_INACTIVE: TopicToolbarHistoryState = {
-  active: false,
-  canUndo: false,
-  canRedo: false,
-  busy: false,
-  run: runToolbarDirection
-}
-
 // ── 组合订阅与版本（模块级计数值=useSyncExternalStore 稳定快照；任一源变更沿 bump） ──
 
 let revision = 0
 
 function subscribeToolbarHistorySources(onStoreChange: () => void): () => void {
-  // 常规档零订阅（inactive 态静态——B8 钮态由各工具栏既有 hook 自驱动；亦不对
-  // 域 store 提订阅要求）。档位会话内恒定，订阅集以挂载时档位为准。
-  if (!topicHistoryIsolationActive()) return () => undefined
+  // W12-E2 02d：档位判据删除——订阅恒装（同代投影订退成对；域 store 读点随域
+  // 变更沿重推导）。
   const bump = (): void => {
     revision += 1
     onStoreChange()
@@ -81,7 +71,6 @@ function subscribeToolbarHistorySources(onStoreChange: () => void): () => void {
     subscribeGlobalHistorySurface(bump),
     subscribeTopicHistoryProjectionChanges(bump),
     subscribeQuitFreezeChanged(() => bump()),
-    subscribeRecoveryState(bump),
     subscribeConflictState(bump),
     useReaderStore.subscribe(bump),
     useLineageStore.subscribe(bump)
@@ -125,15 +114,15 @@ function topicTopExecutable(direction: 'undo' | 'redo'): boolean {
 }
 
 function directionExecutable(direction: 'undo' | 'redo'): boolean {
-  if (quitUserCommandFrozen() || recoveryBlocked() || conflictWaitBlocked()) return false
+  if (quitUserCommandFrozen() || conflictWaitBlocked()) return false
   if (hasSameDirectionReconciliation(direction)) return true
   return topicTopExecutable(direction)
 }
 
-/** 隔离档工具栏撤销/重做的课题级方向可执行态（hook——两工具栏同源消费；常规档返回 inactive）。 */
+/** 工具栏撤销/重做的课题级方向可执行态（hook——两工具栏同源消费；W12-E2 02d
+ *  起唯一语义：缺桥/空顶经可执行态如实禁用，无 inactive 分支）。 */
 export function useTopicToolbarHistory(): TopicToolbarHistoryState {
   useSyncExternalStore(subscribeToolbarHistorySources, readToolbarHistoryRevision)
-  if (!topicHistoryIsolationActive()) return TOPIC_TOOLBAR_INACTIVE
   return {
     active: true,
     canUndo: directionExecutable('undo'),

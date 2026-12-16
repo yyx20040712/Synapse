@@ -1,13 +1,13 @@
 /**
- * [B4 L2 / 设计稿 §2.3 会话身份、§2.5 #34/#35、§2.6 34a/#41/#43、§8.1、§8.4「后台删夹」行、
+ * [B4 L2 / 设计稿 §2.3 会话身份、§2.5 #34/#35、§2.6 34a/#41/#43、§8.1、
  * INV-175、INV-188、§11.2] lineage-session-remap —— ghost 降级 remap 落库后的会话终态迁移
- * （[回炉 W-B1·R-remap/R-B1b] 处置单五点终态规则的机器形态；自 registry 外移成件）。
+ * （[回炉 W-B1·R-remap/R-B1b] 处置单终态规则①–④的机器形态；自 registry 外移成件）。
  *
  * 触发点：被矫正会话 X 的写链 drain 成功收尾——队列空、全部写 IPC 已 await 落地（链的
  * inflight 标记在任务体 finally 才清）。在此之前 remap 只改写队列里的动作目标与乐观笔记行，
  * 不改写会话 data.folderId——注册表里不出现「键≠数据键」的中间态。
  *
- * ── 行为层（处置单五点）──
+ * ── 行为层（处置单①–④）──
  * ① 注册表里目标图恰一个会话：键与 data.folderId 都是目标键，并取新的 sessionGeneration
  *    （会话身份已变）；在途 keyed 读句柄弃置——其迟到响应按身份键丢弃后由 loader 续拉。
  * ② 该会话的数据=原目标键缓存会话的数据（若有：保留其队列、在途写、草稿、focusSet、
@@ -18,8 +18,6 @@
  * ④ 被矫正的原文件夹会话移除：两栈清空（历史项携带的实体归属图已变，保留只会
  *    HISTORY_STALE），unfinalized 并入存活会话（灰点留到下次显式保存）；草稿先提交
  *    （草稿属活动图：存活会话成为活动会话后经既有 commit 入口入其队列）。
- * ⑤ 恢复 owner 按既有离场路径处置：通知 owner 该会话已移除（§8.4「后台删夹」行——
- *    转移或置 null）。先于和解起步：存活会话的 reconcile 在途不得被算作「下一需保护会话」。
  *
  * ── 存活会话的图态即时面 ──
  * X 图内已改投目标图的笔记行并入存活会话 floatingNotes（id 不在场者）：③「图态显示落库后
@@ -34,14 +32,13 @@
  *
  * ── 接口层 ── export function createRemapFinalizer(core): (from, to) => RemapSurvivor | null
  *
- * ── 架构层 ── 纯编排件：经 RegistryCore 读写注册表内部面；owner 钩与草稿入口=调度器/
- * note-draft 既有导出（不 import registry 运行时）。
+ * ── 架构层 ── 纯编排件：经 RegistryCore 读写注册表内部面；草稿入口=note-draft 既有导出
+ * （不 import registry 运行时）。
  */
 import type { LineageSession, SessionEntry } from './lineage-session-registry'
 import type { RegistryCore } from './lineage-session-core'
 import type { ReconcileOutcome } from './lineage-write-conflicts'
 import { fireLineageNoteCommit, noteDraftPending } from './lineage-note-draft'
-import { notifyRecoveryFolderRemoved } from './recoveryScheduler'
 
 /** remap 落库后交还给 X 写链的存活会话句柄 */
 export interface RemapSurvivor {
@@ -88,7 +85,6 @@ export function createRemapFinalizer(core: RegistryCore): (from: SessionEntry, t
       core.activate(to)
       fireLineageNoteCommit() // ④ 草稿先提交（活动会话已是存活会话且不在 flushing——经既有 commit 入口入其队列）
     }
-    notifyRecoveryFolderRemoved(from.key) // ⑤ owner 离场裁决
     core.notify()
     const active = core.activeFolder() === survivor.key
     const ioClean = survivor.data.queue.length === 0 && survivor.data.inflight === null && !(active && noteDraftPending())

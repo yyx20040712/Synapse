@@ -39,22 +39,24 @@ import { SelectionLayer } from '../../../src/renderer/features/reader/interact/S
 import { clearAffinityShortcut } from '../../../src/renderer/features/reader/interact/selection-evaluate'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import { createReaderStoreInitialState, useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
-
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
+import {
+  setupSelectionTopicWorld,
+  teardownSelectionTopicWorld,
+  type SelectionTopicWorld
+} from '../../utils/selection-topic-world'
+
+let selWorld: SelectionTopicWorld | null = null
 stubUnwrap(async (p: Promise<{ ok: boolean; data: unknown }>): Promise<unknown> => {
   const r = await p
   return r.data
 })
-
 /** jsdom 无布局：元素 rect 按预设表返回（全字段 domRect——控制器 boxOf 读
  *  四边、evaluate 链读 x/y/width/height，两链同桩通吃） */
 const rects = new Map<Element, StubBox>()
 let rangeStub: { restore(): void } | null = null
 const rangeRect = { x: 10, y: 900, width: 200, height: 20 }
-
 /** 标记夹具（A1/B/C 组判别轴）：乱序 DOM 形（mk 夹在 DOM 中段、视觉序在
  *  末行下方——pdf.js transform 乱序真实形态）。行1 'AB' (10,20)-(110,30)、
  *  行2 'CD' (10,60)-(110,70)、末行下方空文本标记 (10,80)-(10,100)。 */
@@ -133,14 +135,18 @@ function seedTwocolPage(): void {
     row('RCOLSENT1', 210, 20), row('RCOLSENT2', 210, 36), row('RCOLSENT3', 210, 52)
   ]), 0, [0, 0, 300, 120])
 }
-
 function setZoom(z: number): void {
+  // [W12-E2 02b] zoom 桩沿现 tab 形态合并（保留 instanceId/annotations——
+  // topic 保存链 fail-closed 需 tab 实例身份，字面量整体替换会丢身份）
   act(() => {
     useReaderStore.setState({
       tabs: {
         'p-1': {
-          paperId: 'p-1', fileUrl: '', fileName: '', title: '', page: 0, totalPages: 0, zoom: z,
-          color: 'yellow', annotations: [], status: 'ready', dirty: false
+          ...(useReaderStore.getState().tabs['p-1'] ?? {
+            paperId: 'p-1', fileUrl: '', fileName: '', title: '', page: 0, totalPages: 0,
+            color: 'yellow', annotations: [], status: 'ready' as const, dirty: false
+          }),
+          zoom: z
         }
       },
       activeId: 'p-1'
@@ -174,7 +180,7 @@ const advance = async (ms: number): Promise<void> => {
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
-
+/** 挂 SelectionLayer（act 内） */
 async function mountLayer(pageRoot: HTMLElement): Promise<void> {
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -196,16 +202,16 @@ const allBlocksInLeftColumn = (): boolean =>
 
 /** 点击工具条「高亮」并走完保存（quote/anchor 通道经 saveMock 入参锚） */
 async function clickHighlightSave(): Promise<void> {
-  const saved = {
-    id: 'a-53', paperId: 'p-1', page: 0, kind: 'highlight', color: 'yellow',
-    quoteText: '', prefixText: '', suffixText: '', startOffset: 0, endOffset: 0,
-    rects: [], comment: '', createdAt: '2026-10-17T00:00:00Z', updatedAt: '2026-10-17T00:00:00Z'
-  }
-  saveMock.mockResolvedValue({ ok: true, data: saved })
+  // [W12-E2 02b] 保存=topic 正向真实落库（点击→提交到达有界自旋——D1 多轮
+  // 交错流的提交链深不定，固定轮数会在断言刻漏记到达）
+  const before = selWorld?.createInputs.length ?? 0
   await act(async () => {
     const highlight = Array.from(toolbar()!.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '高亮')!
     highlight.click()
     await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 5000 && (selWorld?.createInputs.length ?? 0) === before; i++) await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 40; i++) await Promise.resolve()
   })
 }
 
@@ -226,8 +232,8 @@ beforeEach(() => {
   })
   rangeStub = stubRangeGBCR(() => rangeRect)
   window.getSelection()?.removeAllRanges()
+  selWorld = setupSelectionTopicWorld()
 })
-
 afterEach(() => {
   act(() => {
     root?.unmount()
@@ -239,8 +245,11 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
   vi.useRealTimers()
+  if (selWorld !== null) {
+    selWorld = null
+    teardownSelectionTopicWorld()
+  }
 })
-
 describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁重复 paint）', () => {
   it('A1 快慢统一（标记形态）：末行下方标记 focus 的 visual 帧经 settle 全量后不清帧不跳变（现状 full 把 end 解到行2 行首→丢行2=双几何交替在此红）', async () => {
     const f = mountMarkerFixture()
@@ -258,7 +267,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     expect(blockStyles(), 'settle 全量产物=visual 帧同几何（双行块保持——无双几何交替）').toEqual(visualFrame)
     expect(toolbar(), 'settle 后工具条在场（quote=ABCD 未退化）').not.toBeNull()
   })
-
   it('A2 双栏哨兵同源（0C 同构）：授权拖选左栏——quote/paint/anchor 三通道无右栏文本（quote=slice(12,39) 长 27+块域左栏+偏移锚）', async () => {
     const f = mountTwocolFixture()
     seedTwocolPage()
@@ -273,13 +281,12 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     expect(paintBlocks().length).toBe(3)
     expect(allBlocksInLeftColumn()).toBe(true)
     await clickHighlightSave()
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { quoteText: string; startOffset: number; endOffset: number } }
-    expect(arg.annotation.quoteText).toBe('LCOLSENT1LCOLSENT2LCOLSENT3')
-    expect(arg.annotation.quoteText).not.toContain('RCOL')
-    expect(arg.annotation.startOffset).toBe(12)
-    expect(arg.annotation.endOffset).toBe(39)
+    const arg = selWorld?.createInputs[0] ?? {}
+    expect(arg.quoteText).toBe('LCOLSENT1LCOLSENT2LCOLSENT3')
+    expect(arg.quoteText).not.toContain('RCOL')
+    expect(arg.startOffset).toBe(12)
+    expect(arg.endOffset).toBe(39)
   })
-
   it('A2b 入栏出现退回消失（§7）：会话内外部写 focus 入右栏→selectionchange 钳制回锚栏→paint 无右栏块+quote 无 RCOL', async () => {
     const f = mountTwocolFixture()
     seedTwocolPage()
@@ -295,10 +302,9 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     await advance(200)
     expect(allBlocksInLeftColumn()).toBe(true)
     await clickHighlightSave()
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { quoteText: string } }
-    expect(arg.annotation.quoteText).not.toContain('RCOL')
+    const arg = selWorld?.createInputs[selWorld.createInputs.length - 1] ?? {}
+    expect(arg.quoteText).not.toContain('RCOL')
   })
-
   it('B1 visual 同签名禁重复 paint（zoom 差分轴）：同签名重复 selectionchange 到达前改 zoom——重画则几何漂移、幂等则保持 zoom1', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()
@@ -313,7 +319,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     await advance(16)
     expect(parseFloat(firstRect()!.style.top), '同签名不触发第二次 paint（保持 zoom1 几何 16.67%）').toBeCloseTo((20 / 120) * 100, 2)
   })
-
   it('B2 终局 echo 调度器幂等（W-4）：mouseup 终态后 S5 窗外多次到达的同签名 selectionchange 不覆盖终态', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()
@@ -332,7 +337,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     await advance(200)
     expect(parseFloat(firstRect()!.style.top), '终局 echo 同签名跳过（终态保持 mouseup 时刻 zoom1）').toBeCloseTo((20 / 120) * 100, 2)
   })
-
   it('B3 settle 路同签名幂等：停顿 settle 已评估后同签名再到达——全量不重排（zoom 差分轴保持）', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()
@@ -349,7 +353,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     expect(parseFloat(firstRect()!.style.top), 'settle 同签名跳过（保持 zoom1）').toBeCloseTo((20 / 120) * 100, 2)
     expect(toolbar()).not.toBeNull()
   })
-
   it('B4 保存清选区后同段再选有 paint（签名缓存失效锚：save 的 removeAllRanges 路径不残留旧签名）', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()
@@ -368,7 +371,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     await advance(200)
     expect(toolbar()).not.toBeNull()
   })
-
   it('C1 慢拖逐 rAF+>200ms 停顿无空帧（§7）：逐帧拖到末行下方标记——每帧块在场+停顿帧几何=停顿前帧+终局工具条', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()
@@ -396,7 +398,6 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     await advance(16)
     expect(toolbar(), '终局 mouseup 工具条在场（quote=ABCD 未退化）').not.toBeNull()
   })
-
   it('D1 双写竞态交错（W-4 观察面）：控制器投影写与外部写多轮交错——中途每帧 paint 左域+终态 quote/选区锚栏一致', async () => {
     const f = mountTwocolFixture()
     seedTwocolPage()
@@ -441,10 +442,9 @@ describe('F-VISFB-53 闪烁收口（统一快慢 effective boundary+同签名禁
     expect(parseFloat(paintBlocks()[0]!.style.top), '新纪首帧读新 zoom（zoom2 带校准顶 36/120）').toBeCloseTo((36 / 120) * 100, 2)
     expect(parseFloat(paintBlocks()[0]!.style.top), '新纪首帧≠拖选期 zoom1 几何（20/120）').not.toBeCloseTo((20 / 120) * 100, 2)
     await clickHighlightSave()
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { quoteText: string } }
-    expect(arg.annotation.quoteText).not.toContain('RCOL')
+    const arg = selWorld?.createInputs[selWorld.createInputs.length - 1] ?? {}
+    expect(arg.quoteText).not.toContain('RCOL')
   })
-
   it('W1 终局 echo 双缓存同步（回炉轮1 B）：affinity 改写终局签名 A≠拖选期 R 后，S5 窗外到达的签名 A echo 两路均吸收（零重画——zoom 差分轴保持终局几何）', async () => {
     const f = mountMarkerFixture()
     seedMarkerPage()

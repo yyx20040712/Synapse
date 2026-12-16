@@ -2,18 +2,18 @@
 /**
  * [回炉 W-B2·R-B2 / 设计稿 §2.5 #30/#32/#37、§9.2「quit/workspace 全量 flush」行、§9.3、
  * §12.2 quit-gate 行「内部 flush 放行」] 拖拽落位的内部 settle 写路径——落位数据写不得被普通
- * 用户编辑闸（quit/recovery/conflict 冻结、同会话 saving 锁）静默吞掉。
+ * 用户编辑闸（quit/conflict 冻结、同会话 saving 锁）静默吞掉。
  *
- * 锁链（真实 LineageTimeline 拖拽链：card-drag-session→useCardDrag 桥接→store.reorderMonthSlots）：
- * - 态二（FlightJob 已建）quit：await settleFlight 句柄后落位写入原会话并由退出握手落库；
- * - 落位写失败计入 stillDirty（error+队首保留），不得静默算 clean；
- * - recovery 冻结 / conflict 挂起期落位照常成单元入队（冻结闸只拦新用户交互，不拦有界收口的数据写），
- *   随后由 idle-flush 落库；
- * - 同会话写链忙时落位串行：排在在途任务之后入队，不丢；
- * - 会话已失效（恢复替换）＝丢弃并提示，不写新会话（回归守卫）；
+ * [W12-E2 02c] 落位写唯一路由=课题链 slot-reroute（计划行 321）：真桥世界装配
+ * （lineage-drag-topic-world——真库/真协调器/桥桩；folder='__main__'）。锁链
+ * （真实 LineageTimeline 拖拽链：card-drag-session→useCardDrag 桥接→store.reorderMonthSlots）：
+ * - 态二（FlightJob 已建）quit：await settleFlight 句柄后落位经课题链入链，退出握手等链落定→clean 回执；
+ * - 链上失败写计入 stillDirty（error+队首保留，INV-04），落位在其后被 drain 拒=零提交零假成功；
+ * - conflict 挂起期落位照常入课题链（冻结闸只拦新用户交互，不拦有界收口的数据写）；
+ *   [Task 4 T5] 原「recovery 冻结期」格随磁盘恢复域退役（恢复闸与调度器删除——该输入不复存在）；
+ * - 同会话写链忙时落位串行：排在在途任务之后入链，不丢；
+ * - 会话已失效（失活重建=同名新代）＝丢弃并提示，不写新会话（回归守卫）；
  * - 页面切换的态一出口同走该路径（回归守卫）。
- * 落位写自身留在暂存（Q=1）：落库由出口紧随其后的 flush 或 idle timer 承担（lineage-drag-twostate
- * 既有合约「落位后队列非空」不回归）。fake timer 真实计时 1_500（IDLE_FLUSH_MS 单源）。
  * always-active 裸 describe（K3）。（jsdom 零布局：flight 走零位移立即落定分支。）
  */
 import { act } from 'react'
@@ -35,15 +35,14 @@ const stubApi = makeApiStub({
     removeFloatingNote: vi.fn(),
     historyUnit: vi.fn()
   },
-  notes: { get: vi.fn(), save: vi.fn() },
-  recovery: { save: vi.fn(), release: vi.fn() }
+  notes: { get: vi.fn(), save: vi.fn() }
 })
 
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { initRecoveryScheduler, resetRecoveryScheduler } from '../../../src/renderer/features/lineage/recoveryScheduler'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import {
   requestGhostFolderDecision,
   resetConflictResolution,
@@ -56,6 +55,7 @@ import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { defaultLineTypeNames, MAIN_GRAPH_ID, type LineageNode } from '../../../src/shared/models/lineage'
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
+import { forwardSubmits, seedDragNode, setupDragTopicWorld, teardownDragTopicWorld, dbNode } from './lineage-drag-topic-world'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -130,7 +130,7 @@ function landNormally(): void {
   fireEnd(cardOf('A'))
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers()
   rafs = []
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => {
@@ -138,21 +138,23 @@ beforeEach(() => {
     return rafs.length
   })
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  await setupDragTopicWorld({ folder: MAIN }) // [W12-E2 02c] 真桥世界（落位=课题链 slot-reroute）
+  seedDragNode('A', null, null, null)
+  seedDragNode('B', null, null, null)
+  seedDragNode('C', null, null, null)
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: graphOf([node('B1', 'f-b')]) })
   stubApi.lineage.patchNode.mockImplementation(patchOk)
-  stubApi.recovery.save.mockResolvedValue({ ok: true, data: { status: 'saved', token: 'tok', epoch: 0 } })
-  stubApi.recovery.release.mockResolvedValue({ ok: true, data: { status: 'released', epoch: 1 } })
   toastStoreSpy.mockClear()
   setQuitClosing(false)
   resetConflictResolution()
-  resetRecoveryScheduler()
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useLineageStore.setState({
     nodes: [node('A'), node('B'), node('C')], edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {},
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
-    needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
+    needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN,
+    sessionGeneration: lineageRegistry.ensure(MAIN).data.sessionGeneration
   })
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
 })
@@ -164,13 +166,13 @@ afterEach(() => {
   hostEl?.remove()
   hostEl = null
   resetConflictResolution()
-  resetRecoveryScheduler()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  teardownDragTopicWorld()
 })
 
 describe('退出握手中的落位（§9.3 两态出口）', () => {
-  it('态二（FlightJob 已建）：quit 等待 settleFlight 句柄→落位写入原会话并由退出握手落库→clean 回执', async () => {
+  it('态二（FlightJob 已建）：quit 等待 settleFlight 句柄→落位经课题链入链并由握手等链落定→clean 回执', async () => {
     dragIntoStateOne()
     releaseIntoStateTwo()
     setQuitClosing(true)
@@ -178,88 +180,79 @@ describe('退出握手中的落位（§9.3 两态出口）', () => {
     await settle()
     fireEnd(cardOf('A')) // 飞行完成（jsdom 无真过渡——事件驱动）
     const stillDirty = await quit
-    expect(entry().data.undoStack).toHaveLength(1) // 落位=一复合单元
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled()
+    expect(entry().data.undoStack).toHaveLength(0) // 落位=课题链单元（零 B8 栈——[W12-E2 02c]）
+    expect(forwardSubmits()).toHaveLength(1) // 恰一 slot-reroute（握手等链落定后已提交）
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+    expect(dbNode('A')!.slot).toBe(1) // SQLite slot 落库（B、A、C→0/1/2）
+    expect(dbNode('B')!.slot).toBe(0)
+    expect(dbNode('C')!.slot).toBe(2)
     expect(entry().data.queue).toEqual([])
     expect(entry().data.saveStatus).toBe('clean')
     expect(stillDirty).toBe(false)
   })
 
-  it('落位写失败计入 stillDirty：error+队首保留，不得静默算 clean', async () => {
+  it('链上失败写计入 stillDirty：error+队首保留（INV-04），落位在其后被 drain 拒=零提交零假成功', async () => {
     stubApi.lineage.patchNode.mockResolvedValue({ ok: false, error: { code: 'DB_ERROR', message: '落位落库失败' } })
+    act(() => { state().moveNode('C', 7, 7) }) // 链上 B8 写（先于拖拽——失败写主体）
     dragIntoStateOne()
+    releaseIntoStateTwo()
     setQuitClosing(true)
     const quit = runQuitFlush()
     await settle()
-    fireEnd(cardOf('A'))
+    fireEnd(cardOf('A')) // 飞行完成→落位入链（排在失败写之后）
     const stillDirty = await quit
-    expect(entry().data.undoStack).toHaveLength(1) // 落位已成编辑单元（未被闸吞）
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled() // 确曾尝试落库
+    expect(stubApi.lineage.patchNode).toHaveBeenCalled() // 失败写确曾尝试落库
     expect(entry().data.saveStatus).toBe('error')
-    expect(entry().data.queue.length).toBeGreaterThan(0) // 失败写保留
-    expect(stillDirty, '落位未落库=仍有未落库写').toBe(true)
+    expect(entry().data.queue.length).toBeGreaterThan(0) // 失败写保留（队首）
+    expect(forwardSubmits(), '落位被 drain 拒=零提交（未假成功）').toHaveLength(0)
+    expect(stillDirty, '链上失败写未落库=仍有未落库写').toBe(true)
   })
 
-  it('会话已失效（恢复替换）：松手后的落位丢弃并提示，不写新会话（回归守卫）', async () => {
+  it('会话已失效（失活重建=同名新代）：松手后的落位丢弃并提示，不写新会话（回归守卫）', async () => {
     dragIntoStateOne()
+    const stale = entry()
+    const generationAtDragStart = stale.data.sessionGeneration
     act(() => {
-      state().applyRecoverySession({
-        folderId: MAIN,
-        graph: { nodes: [node('A'), node('B'), node('C')], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] },
-        queue: [],
-        draft: null
+      // [Task 4 T5] 原输入=恢复替换；现=真实移除＋同名新代（图态同形带入，与原替换输入等强）：
+      // 旧 entry 出表成孤儿，新 entry 桥接态空、无重锚记录
+      rebuildLineageEntry(lineageRegistry, MAIN, {
+        nodes: [node('A'), node('B'), node('C')], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready'
       })
     })
     const generation = entry().data.sessionGeneration
+    expect(entry() === stale, '失活重建=新 entry（非同 entry 原位换代——原位换代的落位按 dragId 重锚，见 lineage-drag-landing-reanchor）').toBe(false)
+    expect(generation, '同名新代').toBeGreaterThan(generationAtDragStart)
     pUp(350, 40)
     fireEnd(cardOf('A'))
     await settle()
     expect(entry().data.sessionGeneration).toBe(generation)
     expect(entry().data.undoStack).toHaveLength(0)
     expect(entry().data.queue).toEqual([])
+    expect(forwardSubmits()).toHaveLength(0)
     expect(stubApi.lineage.patchNode).not.toHaveBeenCalled()
     expect(toastStoreSpy).toHaveBeenCalledWith(LANDED_TOAST, 'error')
   })
 })
 
-describe('冻结闸不拦有界收口的数据写', () => {
-  it('recovery 冻结期：落位照常成单元入队，随 idle-flush 落库（闸只拦新用户编辑）', async () => {
-    initRecoveryScheduler({
-      workspaceId: () => 'ws-1',
-      snapshot: () => null,
-      loadPayload: () => undefined,
-      onRestored: () => undefined,
-      openLineageView: () => undefined,
-      discardLoadedSession: () => undefined
-    }) // 装配即冻结（开门权唯一归 enterWorkspaceRecovery）
-    state().moveNode('A', 5, 5)
-    expect(state().queue).toHaveLength(0) // 前提：冻结期新用户编辑被拒
-    landNormally()
-    expect(entry().data.undoStack, '落位不被 recovery 冻结门吞').toHaveLength(1)
-    expect(entry().data.queue.length).toBeGreaterThan(0)
-    await advance(IDLE_FLUSH_MS)
-    await settle()
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled()
-    expect(entry().data.saveStatus).toBe('clean')
-  })
-
-  it('conflict 挂起期：落位照常成单元入队，随 idle-flush 落库', async () => {
+describe('conflict 挂起不拦有界收口的数据写', () => {
+  it('conflict 挂起期：落位照常入课题链——SQLite slot 落库', async () => {
     const waiting = requestGhostFolderDecision('f-ghost')
     state().moveNode('A', 5, 5)
     expect(state().queue).toHaveLength(0) // 前提：挂起期新用户编辑被拒
     landNormally()
-    expect(entry().data.undoStack).toHaveLength(1)
+    expect(entry().data.undoStack).toHaveLength(0)
     await advance(IDLE_FLUSH_MS)
     await settle()
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled()
-    expect(entry().data.saveStatus).toBe('clean')
+    expect(forwardSubmits()).toHaveLength(1)
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+    expect(dbNode('A')!.slot).toBe(1)
     resolveGhostFolderDecision('discard')
     await waiting
   })
 })
 
 describe('同会话写链串行', () => {
-  it('链忙（前一写 IPC 在途）时落位：排在在途任务之后入队，不丢；随后照常落库', async () => {
+  it('链忙（前一写 IPC 在途）时落位：排在在途任务之后入链，不丢；随后照常提交落库', async () => {
     let release: ((v: { ok: true; data: LineageNode }) => void) | null = null
     stubApi.lineage.patchNode.mockImplementationOnce(() => new Promise((r) => { release = r })) // 首写 IPC 挂起
     act(() => {
@@ -269,36 +262,36 @@ describe('同会话写链串行', () => {
     await settle()
     expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
     landNormally() // 落位到达时会话链忙
-    expect(entry().data.undoStack).toHaveLength(1) // 链在途：落位尚未应用（排在在途任务之后）
+    expect(entry().data.undoStack).toHaveLength(1) // B8 单元仅 moveNode（落位=课题链排在链后）
+    expect(forwardSubmits()).toHaveLength(0) // 落位尚未提交（串行等待）
     release!({ ok: true, data: { ...node('A'), x: 5, y: 5, updatedAt: 'server' } })
     await settle(40)
-    expect(entry().data.undoStack, '链忙时的落位不得被 saving 锁吞掉').toHaveLength(2) // moveNode + 落位
-    expect(entry().data.queue.length).toBeGreaterThan(0) // 落位写在暂存
-    const callsBefore = stubApi.lineage.patchNode.mock.calls.length
-    await advance(IDLE_FLUSH_MS)
-    await settle()
-    expect(stubApi.lineage.patchNode.mock.calls.length).toBeGreaterThan(callsBefore) // 落位的写在前写之后发送
+    expect(forwardSubmits(), '链忙时的落位不得被 saving 锁吞掉').toHaveLength(1) // 在途写后照常提交
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+    expect(dbNode('A')!.slot).toBe(1) // slot 落库（坐标=B8 写值，槽=落位值）
+    await act(async () => { await lineageRegistry.lane(MAIN).save() })
     expect(entry().data.queue).toEqual([])
     expect(entry().data.saveStatus).toBe('clean')
   })
 
-  it('对照：链空闲时落位立即成编辑单元（暂存 Q=1）；其后的收口触发落库', async () => {
+  it('对照：链空闲时落位立即经课题链提交（零 B8 暂存）；其后的收口照常 clean', async () => {
     landNormally()
     await settle() // settle 任务起步/收尾的微任务落定
-    expect(entry().data.undoStack).toHaveLength(1)
-    expect(entry().data.queue.length).toBeGreaterThan(0)
-    expect(entry().data.saveStatus).toBe('dirty')
-    expect(stubApi.lineage.patchNode).not.toHaveBeenCalled()
+    expect(entry().data.undoStack).toHaveLength(0)
+    expect(entry().data.queue).toHaveLength(0) // 落位=课题链单元（零旧暂存）
+    expect(forwardSubmits()).toHaveLength(1)
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+    expect(dbNode('A')!.slot).toBe(1) // 已落库（提交即落——无暂存窗）
+    expect(stubApi.lineage.patchNode).not.toHaveBeenCalled() // 落位不另写 patch
     await act(async () => {
       await lineageRegistry.lane(MAIN).save()
     })
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled()
     expect(entry().data.saveStatus).toBe('clean')
   })
 })
 
 describe('页面切换的态一出口（§2.5 #30）', () => {
-  it('离场 lineage：有界 settle 的落位写入原会话并 fire flush（不阻路由）', async () => {
+  it('离场 lineage：有界 settle 的落位写入原会话（课题链）并不阻路由', async () => {
     dragIntoStateOne()
     const setView = vi.fn()
     act(() => { switchViewWithFlush('lineage', 'library', setView) })
@@ -306,8 +299,10 @@ describe('页面切换的态一出口（§2.5 #30）', () => {
     await settle()
     fireEnd(cardOf('A'))
     await settle(40)
-    expect(entry().data.undoStack).toHaveLength(1)
-    expect(stubApi.lineage.patchNode).toHaveBeenCalled()
+    expect(entry().data.undoStack).toHaveLength(0)
+    expect(forwardSubmits()).toHaveLength(1)
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+    expect(dbNode('A')!.slot).toBe(1)
     expect(entry().data.saveStatus).toBe('clean')
   })
 })

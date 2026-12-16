@@ -15,6 +15,21 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+// [W12-E2 02c-tail batch6] 世界迁移：重连/删边=用户语境→课题链（isolatedEdge 唯一路由，
+// 无桥=拒绝零写）——迁 w9-edge-scope-fixture 桥世界（edge-edit-ui 同配方：几何入库+
+// show 投影；观察点换轨语义不变：undoStack 计数→snap().past；store 边行=提交回执后
+// 观察＋dbEdge 实读；删边格观察点后移至回执沿——选中手柄随回执投影清除）
+import {
+  dbEdge,
+  removeRepoNode,
+  seedEdgeExact,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { makeApiStub } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
@@ -98,9 +113,16 @@ const rc = (el: Element, x = 10, y = 10): void => {
     el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
   })
 }
+/** 课题链航段结算排水（提交派发→协调器落库→回执应用——微任务级联） */
+const settle = async (turns = 24): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < turns; i++) await Promise.resolve()
+  })
+}
 
-beforeEach(() => {
-  useLineageStore.setState({ saveStatus: 'clean', queue: [], undoStack: [], redoStack: [] })
+beforeEach(async () => {
+  vi.clearAllMocks()
+  await setupEdgeScope()
 })
 afterEach(() => {
   act(() => {
@@ -111,15 +133,24 @@ afterEach(() => {
   host = null
   vi.restoreAllMocks()
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
-  useLineageStore.setState({ edges: [], nodes: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
+  teardownEdgeScope()
 })
 
-/** 布局：A(12,30) B(412,30) 同月框；边 e1（A→B）——store 态同步直置 */
+/** 布局：A(12,30) B(412,30) 同月框；边 e1（A→B）——[batch6] repo 种子+show 投影
+ *  （store 直置面退役——夹具预置节点清除防锚位漂移，edge-edit-ui 同款） */
 function layout(edgeVia?: Array<{ x: number; y: number }>, third = false): void {
-  const nodes = third ? [node('A'), node('B'), node('C')] : [node('A'), node('B')]
-  const edges = [edgeVia === undefined ? { ...edge('e1', 'A', 'B', []), via: undefined } : edge('e1', 'A', 'B', edgeVia)]
-  useLineageStore.setState({ nodes, edges: edges as LineageEdge[], saveStatus: 'clean', queue: [], undoStack: [], redoStack: [] })
-  mount(nodes, edges as LineageEdge[])
+  removeRepoNode('n-a')
+  removeRepoNode('n-b')
+  seedFramePaper('pA')
+  seedFramePaper('pB')
+  if (third) seedFramePaper('pC')
+  seedFrameNode('A', 'pA', '节点A', 0)
+  seedFrameNode('B', 'pB', '节点B', 0)
+  if (third) seedFrameNode('C', 'pC', '节点C', 0)
+  if (edgeVia === undefined) seedEdgeExact('e1', 'A', 'B', '线e1', undefined)
+  else seedEdgeExact('e1', 'A', 'B', '线e1', edgeVia)
+  show()
+  mount(useLineageStore.getState().nodes, useLineageStore.getState().edges)
   const frame = host!.querySelector('.month-frame') as HTMLElement
   stubRect(frame, 0, 0, 800, 200)
   // [F-LANEGRID-01 B2b] content rect 桩（contentH=车道 y 域上界——旧零盒下
@@ -197,7 +228,7 @@ describe('U5 [RR5→B5 §4.1] focus 态线 hover 扫描（独立 focusMode 信�
 })
 
 describe('U5 [RR8/RR10] effect deps 收敛+edges 响应式订阅+hover 回升 inline（回炉轮 2）', () => {
-  it('边消失=selected 失效防御响应化：选中 e1→store.removeEdge→选中态即时撤（手柄消）', () => {
+  it('边消失=selected 失效防御响应化：选中 e1→store.removeEdge→回执沿选中态撤（手柄消）', async () => {
     layout([{ x: 200, y: 66 }])
     click(hitOf('e1'))
     expect(host!.querySelector('[data-testid="edge-handles"]')).not.toBeNull()
@@ -205,6 +236,10 @@ describe('U5 [RR8/RR10] effect deps 收敛+edges 响应式订阅+hover 回升 in
       useLineageStore.getState().removeEdge('e1')
     })
     // [RR8] 原 deps getState().edges 直读=静态 props 挂载下删除不触发（悬挂选中）
+    // [batch6] 删边=课题链正向——回执沿投影清除（观察点随异步结算后移；防御响应
+    // 化面沿承：edges 响应式订阅驱动手柄清除）
+    await settle()
+    expect(dbEdge('e1')).toBeNull() // 提交落库（删除真写）
     expect(host!.querySelector('[data-testid="edge-handles"]')).toBeNull()
   })
 
@@ -244,7 +279,7 @@ describe('U5 [RR8/RR10] effect deps 收敛+edges 响应式订阅+hover 回升 in
     expect(readFileSync(join(process.cwd(), 'src/renderer/features/lineage/edge-overlay-geom.ts'), 'utf8')).not.toContain('focusDim')
   })
 
-  it('拖拽会话期零 rect 重采集：vertex 拖动三次 move 期间卡 gBCR 零调用（原无 deps 逐渲染采集）', () => {
+  it('拖拽会话期零 rect 重采集：vertex 拖动三次 move 期间卡 gBCR 零调用（原无 deps 逐渲染采集）', async () => {
     layout([{ x: 200, y: 66 }])
     click(hitOf('e1'))
     // 计数包装（不依赖 spy 内部形态——defineProperty 包住既有 stub 值）
@@ -271,6 +306,7 @@ describe('U5 [RR8/RR10] effect deps 收敛+edges 响应式订阅+hover 回升 in
     act(() => {
       document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 260, clientY: 120 }))
     })
+    await settle() // [batch6] 拖放提交已入课题链——排干航段防跨用例异步泄漏
   })
 })
 
@@ -352,45 +388,51 @@ describe('U5 端点重连统一（回炉 R11——空 via 归一/物化/L 重正
     expect(host!.querySelector('[data-testid="edge-handles"]')).not.toBeNull()
   })
 
-  it('[F-VISFB-66 裁定 3] manual 线跨卡换端=语义反转：清 via 重算自动路径+落端钉定锚（无视既有 via 调整）', () => {
+  it('[F-VISFB-66 裁定 3] manual 线跨卡换端=语义反转：清 via 重算自动路径+落端钉定锚（无视既有 via 调整）', async () => {
     layout([{ x: 200, y: 66 }], true)
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     dragEndTo('to', 612, 266) // C 左中锚（C 于下一行）
+    await settle()
     const s = useLineageStore.getState()
     const e = s.edges.find((x) => x.id === 'e1')!
     expect(e.toNode).toBe('C') // 跨卡换端
     expect(e.via).toBeUndefined() // 换端=清 via（裁定 3 反转「via 保留」——重算自动路径）
     expect(e.toAnchor).toEqual({ side: 'left', slot: 1 }) // 落端钉定新锚（B-03r2）
     expect(e.fromAnchor).toBeUndefined() // 固定端保持现值（legacy NULL 边仍 NULL）
-    expect(s.undoStack.length).toBe(before + 1) // 一重连=一编辑单元
+    expect(snap().past.length).toBe(before + 1) // 一重连=一编辑单元（课题链账面）
+    expect(dbEdge('e1')?.toAnchor).toEqual({ side: 'left', slot: 1 }) // 提交落库=双锚身份
   })
 
-  it('[F-VISFB-66] 自动线（空 via）跨卡换端：换端清 via（恒自动路径）+落端钉定锚（R11 物化种子面随语义反转退役）', () => {
+  it('[F-VISFB-66] 自动线（空 via）跨卡换端：换端清 via（恒自动路径）+落端钉定锚（R11 物化种子面随语义反转退役）', async () => {
     layout(undefined, true)
     click(hitOf('e1'))
     // 前置：自动线直连（0 方柄）——空 via 分支在场
     expect(host!.querySelectorAll('[data-testid="edge-handle-vertex"]').length).toBe(0)
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     dragEndTo('to', 612, 266) // →C 左中锚
+    await settle()
     const e = useLineageStore.getState().edges.find((x) => x.id === 'e1')!
     expect(e.toNode).toBe('C')
     expect(e.via).toBeUndefined() // 清 via=自动路径（空数组禁穿透面消亡——恒 undefined）
     expect(e.toAnchor).toEqual({ side: 'left', slot: 1 })
-    expect(useLineageStore.getState().undoStack.length).toBe(before + 1)
+    expect(snap().past.length).toBe(before + 1)
+    expect(dbEdge('e1')?.toNode).toBe('C') // 提交落库
   })
 
-  it('[F-VISFB-66 终裁修正] 本端卡异锚=合法换锚（端点身份变更）：同卡不换端+清 via+锚重钉（物化承载面退役）', () => {
+  it('[F-VISFB-66 终裁修正] 本端卡异锚=合法换锚（端点身份变更）：同卡不换端+清 via+锚重钉（物化承载面退役）', async () => {
     layout(undefined)
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     dragEndTo('to', 476, 30) // B 顶中锚（同卡异锚——12 own 域命中）
+    await settle()
     const e = useLineageStore.getState().edges.find((x) => x.id === 'e1')!
     expect(e.fromNode).toBe('A')
     expect(e.toNode).toBe('B') // 同卡=端点 node 不变
     expect(e.via).toBeUndefined() // 换锚=身份变更清 via（C1a 终裁恢复）
     expect(e.toAnchor).toEqual({ side: 'top', slot: 1 }) // 重钉命中锚
-    expect(useLineageStore.getState().undoStack.length).toBe(before + 1)
+    expect(snap().past.length).toBe(before + 1)
+    expect(dbEdge('e1')?.toAnchor).toEqual({ side: 'top', slot: 1 }) // 提交落库=双锚身份
   })
 
   it('R11④ reconnect 中断=回锚：blur abort 零写入（端点/undo 栈不动）', () => {

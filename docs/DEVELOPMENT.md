@@ -39,7 +39,7 @@ Xvfb 只用于 Linux Electron 真窗，内层命令和外层会话都成功才�
 
 - **取数据**：`import { api, unwrap } from '../../api/client'`；`await unwrap(api.library.list({...}))`，失败抛 `ApiClientError`（catch 后 toast）。
 - **Result 形状**：service 内抛错（`DomainError` 带 code），`register` 统一折叠；renderer 永远拿 Result。
-- **新 IPC 通道**：改 `src/shared/ipc/api-surface.ts` + 对应域 schema（分布四处：ipc/schemas.ts、ipc/ai-schemas.ts、shared/recovery/schemas.ts、models/*——按通道域归属；变更须在提交说明申报）。
+- **新 IPC 通道**：主桥更新 `src/shared/ipc/api-surface.ts` 和对应域的 `ipc/schemas.ts`、`ipc/ai-schemas.ts` 或 `models/` 校验；独立历史桥的共享契约在 `src/shared/history/`。共享面变更须在提交说明中申报。
 - **SQL**：`db.prepare('... WHERE id = ?').run(id)`；FTS 匹配串必须 `escapeFtsQuery(userInput)`。
 - **多表写入**：service 层组合多条写入必须 `repos.withTransaction(() => {...})` 包裹
   （attach 失败整体回滚，防「failed 的文献已入库且 sha 被占用」半写状态）。

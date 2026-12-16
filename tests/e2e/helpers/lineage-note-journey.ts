@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, seedPaperRow } from '../e2e-env'
+import { finalizeTopicS } from './lineage-finalize-s'
 
 export const JOURNEY_PAPER = { id: 'e2e-nr-root', title: '重开锚文献', year: 2021 } as const
 
@@ -65,11 +66,13 @@ export async function createNoteTyped(win: Page, text: string): Promise<void> {
   await clickBlank(win)
 }
 
-/** 显式保存等写链落定（按钮 enabled→click→disabled） */
+/**
+ * 显式图定稿（[W12-E3 §3.1 S]——#21 迁移：旧「按钮 enabled→click→disabled」完成锚
+ * 已随 W5 薄钮退役：主保存钮文案恒=定稿课题、定稿后可重复发起，完成锚=「课题已定稿」
+ * 结果行）。委托共享 S 步（helpers/lineage-finalize-s——Rule of Three 抽件面）。
+ */
 export async function saveAndWait(win: Page): Promise<void> {
-  await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-  await win.getByTestId('lineage-save-btn').click()
-  await expect(win.getByTestId('lineage-save-btn')).toBeDisabled({ timeout: 10_000 })
+  await finalizeTopicS(win)
 }
 
 /** reload 后回脉络 edit/select；返回在场笔记 id（展示态原文由调用面断言） */
@@ -95,10 +98,10 @@ export async function clickNoteTextOnce(win: Page, id: string): Promise<void> {
 }
 
 /** 点空白左键（textarea blur 收口——默认移焦到 body 的产品 blur 路径）。
- *  收口后的 idle 稳定窗（2.2s——P2-0 探针同口径）：blur 收口/恢复副本清理的尾巴要
- *  跨过 idle 到期；紧随的显式保存+reload 若打断该尾巴，会把未收口会话带进重载
- *  ——恢复冻结让笔记交互门恒关（2026-12-07 探针 commit1/specflow-probe-run2~run5
- *  对照实证：窗在保存前=门开，窗缺失或在保存后=门关）。 */
+ *  收口后的 idle 稳定窗（2.2s——P2-0 探针同口径）：blur 收口的尾巴要跨过 idle 到期；
+ *  紧随的显式保存+reload 若打断它，会把未收口会话带进重载。窗口的依据是提交观测——
+ *  先等 blur 收口的提交落定，后续步骤读到的才是已提交正文（2026-12-07 探针
+ *  commit1/specflow-probe-run2~run5 对照实证：窗在保存前=门开，窗缺失或在保存后=门关）。 */
 export async function clickBlank(win: Page): Promise<void> {
   const content = win.locator('.tl-content')
   const cb = await content.boundingBox()

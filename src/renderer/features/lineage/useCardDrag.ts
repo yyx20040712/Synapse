@@ -25,9 +25,9 @@
  *
  * ── 写路径（无乐观写——P7B R5 同族）──
  * settle flight finish 清场后写 onReorderMonthSlots(月组全序, 身份)→
- * store.reorderMonthSlots→原会话 lane.applyObstacleReroute 复合单元；routeEpoch
- * bump 时点=布局终局 layoutFinishOnce（B3 §3.5.4）。写失败=error 保存态+toast+重试
- * 沿 store 既有，UI 位置不回滚。
+ * store.reorderMonthSlots→原会话课题链 slot-reroute（[W12-E2 02c] 唯一路由——冻结
+ * null/拒绝=终止零写）；routeEpoch bump 时点=布局终局 layoutFinishOnce（B3 §3.5.4）。
+ * 写失败=error 保存态+toast（重试=保留意图原号核账），UI 位置不回滚。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'

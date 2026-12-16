@@ -11,7 +11,7 @@
  *    终值；合成期 blur 提交定案值恰一次；
  * 4) 坐标拖动/删除/空稿 blur 回收各自 W1 往返＋W8 键盘双向（SQLite 行同步）；
  * 5) 来源区分（§3.1 第四条）：纯 refresh 零业务项；活草稿卸载残稿按原代结算
- *    恰一次；恢复重放建笔记走 B8（undoStack+queue 入项、W1 零）；
+ *    恰一次；非空内存缺行残稿经恢复重放只排原队列（不入用户历史、W1 零）；
  * 6) 切图扣住回执：原 owner 会话只回显一次、新活动夹字节不动、换图 W8 键盘拒。
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -25,8 +25,9 @@ import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
-import { noteDraftSnapshot, stashRestoreDraft, fireLineageNoteIdleCommit } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { noteDraftSnapshot, setNoteDraftSnapshot, fireLineageNoteIdleCommit } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { settleNoteDraftResidual } from '../../../src/renderer/features/lineage/lineage-note-draft-settle'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { subscribeNoteCreateFact, type NoteCreateFact } from '../../../src/renderer/features/lineage/note-create-write-receipt'
 import { runWithNoteWriteSource } from '../../../src/renderer/features/lineage/lineage-note-draft-identity'
 import { createRoot, type Root } from 'react-dom/client'
@@ -207,7 +208,7 @@ it('空稿 blur 回收=remove 往返；拖动改坐标；W8 键盘双向 SQLite 
   expect(dbNote('fn-d')).toMatchObject({ id: 'fn-d', content: '待删', x: 70, y: 80 }) // 恢复同 id
 })
 
-it('来源区分：纯 refresh 零业务项；活草稿卸载残稿按原代结算恰一次；恢复重放走 B8', async () => {
+it('来源区分：纯 refresh 零业务项；活草稿卸载残稿按原代结算恰一次；非空内存缺行残稿经恢复重放只排原队列（无入栈）', async () => {
   seedNote('fn-s', '起点')
   await redraw()
   // ① 纯 refresh：读图投影重植——零 W1/零 B8
@@ -239,9 +240,13 @@ it('来源区分：纯 refresh 零业务项；活草稿卸载残稿按原代结�
   expect(forwardSubmits()[0]).toMatchObject({ command: 'floating-note-edit', originInstance: String(generationAtEdit) }) // 原意图身份
   expect(dbNote('fn-s')).toMatchObject({ content: '卸载残留正文' })
   expect(undoStackDepth()).toBe(0) // 残稿不经 B8 recorder
-  // ③ 恢复重放建笔记：asNewNote 计划→createNewNote——B8 链（undoStack+queue），W1 零
-  await act(async () => { showOther() })
-  stashRestoreDraft({ noteId: 'fn-s', text: '恢复稿', asNewNote: true })
+  // ③ 非空内存缺行残稿（原笔记不在当前图）：重挂经 restoreCtl.createNewNote→
+  // 恢复重放——只排原队列（无入栈；recorder 零接纳），W1 相对 ② 零增量；落库由
+  // 队列正道承担（同 ID/folder B/正文「恢复稿」）
+  await act(async () => {
+    showOther()
+    setNoteDraftSnapshot({ noteId: 'fn-s', text: '恢复稿' })
+  })
   host = document.createElement('div')
   host.className = 'tl-content'
   document.body.appendChild(host)
@@ -251,13 +256,14 @@ it('来源区分：纯 refresh 零业务项；活草稿卸载残稿按原代结�
     root.render(<LineageFloatingNotes contentRef={contentRef} />)
     useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
   })
-  await vi.waitFor(() => expect(undoStackDepth()).toBe(1)) // 恢复建笔记=B8 用户项
-  expect(useLineageStore.getState().queue).toHaveLength(1)
-  expect(forwardSubmits()).toHaveLength(1) // W1 零增量（仍为 ② 的一条）
-  const replayId = storeNotes().at(-1)!.id
+  await vi.waitFor(() => expect(useLineageStore.getState().queue).toHaveLength(1)) // 原队列恰一（时间锚——防提前断言）
+  const replayId = storeNotes().at(-1)!.id // 乐观笔记随接纳在场
   expect(storeNotes().at(-1)).toMatchObject({ content: '恢复稿' })
+  expect(undoStackDepth()).toBe(0) // 恢复重放零入栈（recorder 零）
+  expect(forwardSubmits()).toHaveLength(1) // topic 相对 :238 无增量（仍为 ② 的一条）
   await act(async () => { useLineageStore.getState().save() })
   expect(dbNote(replayId)).toMatchObject({ content: '恢复稿', folderId: FOLDER_B })
+  expect(useLineageStore.getState().queue).toHaveLength(0) // 队列排空落库
 })
 
 it('切图扣住回执：原 owner 会话只回显一次；新活动夹字节不动；换图 W8 键盘拒', async () => {
@@ -324,12 +330,12 @@ it('B1 跨图同 ID：原 owner 笔记失踪后他图同 id 不得承接残稿�
   expect(dbNote('fn-r1')).toMatchObject({ folderId: FOLDER_B, content: '乙图同 id 笔记' }) // 乙夹 DB 行字节不动
 })
 
-it('B1 换代同 ID：replace 新代后旧代残稿不得写入新代同 id 笔记（保快照零写——跨代不共用身份）', async () => {
+it('B1 换代同 ID：失活重建新代后旧代残稿不得写入新代同 id 笔记（保快照零写——跨代不共用身份）', async () => {
   const b8Before = b8NoteIpcCalls()
   await captureResidualDraft('fn-r2', '换代残留正文')
   const oldGen = entryData(FOLDER).sessionGeneration
-  // registry.replace=恢复替换/换代路径：旧 entry 标死、同夹建新代且恰有同 id 笔记
-  lineageRegistry.replace(FOLDER, {
+  // [T5 助手] 失活重建=真实移除旧 entry＋同名新代且恰有同 id 笔记（原 replace 随恢复域退役）
+  rebuildLineageEntry(lineageRegistry, FOLDER, {
     status: 'ready', folderId: FOLDER, nodes: [], edges: [], lineTypeNames: useLineageStore.getState().lineTypeNames,
     floatingNotes: [{ id: 'fn-r2', folderId: FOLDER, x: 30, y: 40, content: '新代同 id 笔记', createdAt: 't', updatedAt: 't' }]
   })

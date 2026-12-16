@@ -48,8 +48,14 @@ it('空目录 override 空：默认完整装配（无条件装配——协调器
   expect(captured.coordinator).toHaveBeenCalledTimes(1)
   expect(captured.isolation).not.toBeNull()
   expect(captured.isolation!.generation()).toBe('gen:default:1')
-  expect(captured.load?.isolationHistoryEnabled).toBe(true)
-  expect(captured.load?.undoRollout).toBeUndefined()
+  // W12-E2 02a：enabled/undoRollout 两业务字段自 MainWindowLoad 删除——先断
+  // 实际捕获 load 非空（不以可选链在 load=null 假绿），再断两字段读值缺席且非自有
+  expect(captured.load).not.toBeNull()
+  const loadRecord = captured.load as unknown as Record<string, unknown>
+  expect(loadRecord.isolationHistoryEnabled).toBeUndefined()
+  expect(Object.prototype.hasOwnProperty.call(loadRecord, 'isolationHistoryEnabled')).toBe(false)
+  expect(loadRecord.undoRollout).toBeUndefined()
+  expect(Object.prototype.hasOwnProperty.call(loadRecord, 'undoRollout')).toBe(false)
 })
 
 it('同课题 default 改名目录迁移保留会话代次（改名不换代）', async () => {

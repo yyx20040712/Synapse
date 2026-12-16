@@ -247,7 +247,7 @@ describe('F-UIRES-02 批 B 脉络域', () => {
 
   // [A1b F-CONTRACTA-01] LineageSideTags ＋钮/chip × 用例随脉络私有标签域退役删除。
 
-  it('LineageToolbar：保存钮 svg+title/aria-label 同源（[B5 §6.2] 恒为显式保存名称）+textContent 恰=保存；撤销/重做补 aria-label', () => {
+  it('[02d] LineageToolbar：主保存钮 svg+title/aria-label 同源（恒=定稿课题＋sr-only 态语）＋清双侧说明；撤销/重做补 aria-label', () => {
     useLineageStore.setState({
       nodes: [], edges: [], lineTypeNames: ['', '', '', '', '', ''],
       status: 'ready', error: null, saveStatus: 'dirty', lastWriteError: null,
@@ -261,10 +261,14 @@ describe('F-UIRES-02 批 B 脉络域', () => {
     })
     mount(<ToolbarHarness />)
     const save = host!.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')!
-    expect(save.textContent).toBe('保存')
-    expectSvg(save, '保存钮')
+    // [02d] 主钮=定稿模式：title/aria 恒「定稿课题」，sr-only 态语同值（覆盖语替换四态文本——W5b 契约）
+    expect(save.textContent).toBe('定稿课题')
+    expectSvg(save, '主保存钮')
     expectSameLabel(save)
-    expect(save.title, '[B5 §6.2] dirty 态名称=显式保存（不变通用重试）').toBe('保存全部修改（Ctrl+S——落库并标记为已保存）')
+    expect(save.title, '[02d] 恒=定稿课题（busy/quit 判可用）').toBe('定稿课题')
+    const descId = save.getAttribute('aria-describedby')
+    expect(descId, '清双侧说明可发现').not.toBeNull()
+    expect(document.getElementById(descId!)?.textContent).toContain('清空本课题的全局撤销和重做')
     const hand = host!.querySelector<HTMLButtonElement>('[data-testid="lineage-tool-select"]')!
     expect(hand.textContent).toBe('选择')
     expectSvg(hand, '小手选择钮')

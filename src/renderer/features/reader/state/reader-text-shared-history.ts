@@ -247,10 +247,25 @@ function settleShared(
   if (session === undefined) return
   const stack = readerTextHistoryRegistry.lookup<SharedTextUnitChanges>(session.scope)
   if (stack === undefined) return
-  const selected = stack.peek(direction)
-  if (selected === null || selected.unitId !== entry.id) return
+  // W12-E2 02b 观察面迁移修正：legacy settle 按条目身份在源栈内定位（在途窗内闭合
+  // 的新单元入栈后，被撤条目不在顶）；shared 侧顶匹配检查会使该场景零动作——
+  // 改按 unitId 解析，方向不符/缺席由 settle 的 skipMissing 承接（零动作）。
+  const selected = stack.orderedUnits().find((unit) => unit.unitId === entry.id) ?? null
+  if (selected === null) return
   const opposite = unitOf(key, current, selected.changes.afterText)
-  const pendingUnits = pending.map((commit) => unitOf(key, commit.before, commit.after, commit.operationUnitId, commit.unitId))
+  // W12-E2 02b 观察面迁移修正：legacy pushPending 的首单元重基语义在 shared settle
+  // 缺席（§5.3「双向重基」保留项）——undo 后物理库值=被撤单元 before、redo 后=被撤
+  // 单元 after；在途窗内闭合的首个新单元 before 改指该落库值，其余按捕获值。
+  const pendingBaseline = direction === 'undo' ? selected.changes.value : selected.changes.afterText
+  const pendingUnits = pending.map((commit, index) =>
+    unitOf(
+      key,
+      index === 0 ? pendingBaseline : commit.before,
+      commit.after,
+      commit.operationUnitId,
+      commit.unitId
+    )
+  )
   const settled = stack.settle(
     { ...session.scope, direction, unitId: selected.unitId, unit: selected },
     opposite,
@@ -341,6 +356,13 @@ export function bumpSharedTextGeneration(key: TextTargetKey, value?: string): vo
 
 export function textSharedGeneration(key: TextTargetKey): number {
   return sessions.get(textTargetId(key))?.generation ?? 0
+}
+
+/** 注册表条目数（测试锚——关 tab 清理/条目不泄漏断言；W12-E2 02b 观察点迁移：
+ *  legacy reader-text-legacy-stack 同名口随写路退役恒 0，facade 的 textTargetSize
+ *  再导出改指本口——同生命周期语义，clearTab/clearAll 即出表）。 */
+export function sharedTextTargetSize(): number {
+  return sessions.size
 }
 
 export function subscribeSharedTextTarget(key: TextTargetKey, listener: (event: TextTargetEvent) => void): () => void {

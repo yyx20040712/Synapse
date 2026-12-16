@@ -16,17 +16,14 @@ import './shared/theme-lineage-tools.css' // [F-LGRAPH-01②] 工具组/线型�
 import './shared/theme-lineage-nav.css'
 import './shared/theme-lineage-card.css' // [F-LGRAPH-01②U4] 卡三层+详情面板皮肤（分域拆件）
 import './shared/theme-lineage-notes.css' // [F-VISFB-62] 画布悬浮笔记层皮肤（分域拆件）
-import { resolveStartupUndoRollout } from '@shared/undo-rollout'
 import { configureReaderHistoryBackend } from './features/reader/state/reader-history-backend'
 import { installTopicBusinessSurfaces } from './app/topic-business-assembly'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('找不到 #root 挂载点')
-// 统一撤销启动档只在入口读一次（W12 §2：缺省与一切可解析输入都落唯一交付档
-// lineage——query 不能关闭撤销；query 消费面随 E2 删除，现行由 main 决定）。
-const undoRollout = resolveStartupUndoRollout(window.location.search)
-if (undoRollout.diagnostic !== null) console.warn(undoRollout.diagnostic)
-configureReaderHistoryBackend(undoRollout.rollout)
+// W12-E2 02a：统一撤销启动档=唯一交付档 lineage 直配（URL query 取档链随 E2
+// 删除——query 不能增加授权也不能关闭撤销；档位诊断只属 main 侧装配点）。
+configureReaderHistoryBackend('lineage')
 // W11 片 A/T：业务面（总评 tab 实例桥＋evicted 订阅）由业务装配态驱动安装；
 // W2/W5 测试驱动对象已随消费者清零退役（W11-T：W2 逆向走工具栏钮/三键同一入
 // 场槽；W5 失败/延迟窗由真实 IO 测试世界承载——tests/w11-t-finalize-io）；

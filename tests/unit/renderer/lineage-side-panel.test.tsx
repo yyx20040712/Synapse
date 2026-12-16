@@ -52,7 +52,7 @@ const { openPaperStub, locateAnchorStub, requestAnchoredStub } = vi.hoisted(() =
 // 主件 500 行红线拆分，B1 tag-dropdown 先例）：reader.store 仅需
 // getState().openPaper（open-paper-anchor 面）；本件 mock 沿承供 Page 编排级
 vi.mock('../../../src/renderer/features/reader/state/reader.store', () => ({
-  useReaderStore: { getState: () => ({ openPaper: openPaperStub }) }
+  useReaderStore: { getState: () => ({ openPaper: openPaperStub }), subscribe: () => () => undefined } // 02d 订阅恒装
 }))
 vi.mock('../../../src/renderer/features/reader/anchors/anchor-locate', () => ({
   locateAnchor: locateAnchorStub

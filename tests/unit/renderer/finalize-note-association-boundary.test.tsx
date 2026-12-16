@@ -48,7 +48,7 @@ function installBridge(): void {
   bridgeVersion = 0
   submittedRequests = []
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
       submittedRequests.push(req)
       bridgeVersion += 1

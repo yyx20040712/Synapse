@@ -55,8 +55,59 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { configureReaderHistoryBackend, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
+
+// [W12-E2 02b] 真桥世界旋钮：comment 普通写/独立删除唯一路由=topic 正向——
+// update/delete 桩降级为零调用哨兵（保留注入面仅作旧行为对照）；在途=门扣，
+// 失败=release 后执行刻 workspace 陈旧
+const fioWorkspaceRef = { current: 'default' }
+const fioSubmitIds: number[] = []
+let fioHoldGate: W4SubmitGate | null = null
+let fioGateArmed = false
+let fioWorldUp = false
+const fioArmGate = (): void => { fioGateArmed = true }
+const fioReleaseGateStale = (): void => {
+  fioHoldGate?.release(); fioHoldGate = null; fioGateArmed = false
+  fioWorkspaceRef.current = 'stale'
+}
+function setupFinalizeIoWorld(): void {
+  fioSubmitIds.length = 0
+  fioHoldGate = null; fioGateArmed = false
+  fioWorkspaceRef.current = 'default'
+  configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('default')
+  setupW4IsolationFixture({
+    workspaceRef: fioWorkspaceRef,
+    submitCalls: () => fioSubmitIds,
+    submitCommands: () => [],
+    submitGate: () => {
+      if (fioHoldGate !== null) return fioHoldGate
+      if (fioGateArmed && fioSubmitIds.length > 0) {
+        fioHoldGate = { requestId: fioSubmitIds[fioSubmitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      }
+      return fioHoldGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+  fioWorldUp = true
+}
+/** 真实标注行（store 行与冻结载荷同对象——comment 写/独立删除执行体核账需行在场） */
+function insertRealFioAnno(paperId: string): Annotation {
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get(paperId) === undefined) seedPaper(db, paperId)
+  return repos.annotations.insert(paperId, {
+    page: 0, kind: 'highlight', color: 'yellow', quoteText: '被标注的引文内容',
+    prefixText: '', suffixText: '', startOffset: 1, endOffset: 10,
+    rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }], comment: ''
+  })
+}
 
 
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
@@ -84,6 +135,7 @@ beforeEach(() => {
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.getState().resetEditStateForTests()
+  setupFinalizeIoWorld()
 })
 
 afterEach(() => {
@@ -99,12 +151,22 @@ afterEach(() => {
   for (const id of useReaderStore.getState().order) clearStack(id)
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.getState().resetEditStateForTests()
+  if (fioHoldGate !== null) {
+    fioHoldGate.release()
+    fioHoldGate = null
+  }
+  fioGateArmed = false
+  fioWorkspaceRef.current = 'default'
+  if (fioWorldUp) {
+    fioWorldUp = false
+    teardownW4IsolationFixture()
+  }
 })
 
 /** 单 tab 夹具（活动=该篇） */
 function seedTab(paperId: string, annotations: Annotation[] = []): void {
   useReaderStore.setState({
-    tabs: { [paperId]: makeTab(paperId, { annotations }) },
+    tabs: { [paperId]: makeTab(paperId, { annotations, instanceId: `tab-${paperId}` }) },
     order: [paperId],
     activeId: paperId
   })
@@ -197,25 +259,27 @@ function typeInto(text: string): void {
 
 describe('finalize drain 后复查 IO（§4.3 #4/§2.5 #23）—— 失败不定稿、账目全保留', () => {
   it('链上普通写失败（删除 API 失败）：finalize=false，redo/undo/U 全保留', async () => {
+    // [W12-E2 02b] 独立删除唯一路由=topic 正向：在途=门扣，失败=release 后执行刻
+    // workspace 陈旧；mocks.deleteAnnotation 作旧正向零调用哨兵
     const P = 'p-finalize-failure'
-    const a = annoOf('a-delete-fails', P)
+    const a = insertRealFioAnno(P)
     seedTab(P, [a])
     useReaderStore.getState().markTabUnfinalized(P)
     seedRedo(P)
-    let release!: (v: unknown) => void
-    const flight = new Promise((r) => {
-      release = r
-    })
-    mocks.deleteAnnotation.mockImplementation(() => flight)
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const actions = mountActions()
+    fioArmGate()
     void actions.deleteAnnotation(a)
     await turns()
-    expect(mocks.deleteAnnotation).toHaveBeenCalledTimes(1)
+    expect(fioSubmitIds).toHaveLength(1)
+    expect(mocks.deleteAnnotation).not.toHaveBeenCalled()
     // 删除在途时定稿：句柄面无失败（未挂载编辑器）——失败只能由 drain 后复查 IO 呈现
     const finalizing = finalizeTab(P)
     await turns()
-    release({ ok: false, error: { code: 'E', message: 'delete failed' } })
+    await act(async () => {
+      fioReleaseGateStale()
+      await turns()
+    })
     expect(await finalizing).toBe(false)
     expect(useReaderStore.getState().tabs[P]?.dirty).toBe(true)
     expectLedgerIntact(P)
@@ -262,12 +326,11 @@ describe('finalize drain 后复查 IO（§4.3 #4/§2.5 #23）—— 失败不定
 
 describe('editRevision 只认用户编辑动作（§2.2）—— 落库回显/写回不递增', () => {
   it('批注输入后不等 idle 直接显式保存：finalize 成功、灰点清、revision 不因自身写回前进', async () => {
+    // [W12-E2 02b] comment 普通写唯一路由=topic 正向（真实库行落值）；updateAnnotation
+    // 作旧正向零调用哨兵
     const P = 'p-immediate-save'
-    const a = annoOf('a-immediate-save', P)
+    const a = insertRealFioAnno(P)
     seedTab(P, [a])
-    mocks.updateAnnotation.mockImplementation((req: { annotation: Annotation }) =>
-      Promise.resolve({ ok: true, data: req.annotation })
-    )
     mountEditorWithTabBar(a)
     typeInto('new comment')
     // 输入刻即 U=1、revision=1（§2.5 #1）
@@ -276,25 +339,24 @@ describe('editRevision 只认用户编辑动作（§2.2）—— 落库回显/�
     expect(dirtyDots()).toHaveLength(1)
     await act(async () => {
       await finalizeActiveTab()
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
-    expect(mocks.updateAnnotation).toHaveBeenCalledTimes(1)
-    expect(mocks.updateAnnotation).toHaveBeenCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: 'new comment' }) })
-    )
+    expect(fioSubmitIds).toHaveLength(1)
+    expect(mocks.updateAnnotation).not.toHaveBeenCalled()
     // 自身写回已落库：revision 仍=1 → 定稿清 U、灰点清（#21）
     expect(useReaderStore.getState().tabs[P]?.editRevision).toBe(1)
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)
     expect(dirtyDots()).toHaveLength(0)
+    expect(repos.annotations.findById(a.id)?.comment).toBe('new comment')
     expect(useReaderStore.getState().tabs[P]?.annotations[0]?.comment).toBe('new comment')
   })
 
   it('文本写回显不递增 revision；删除成功（操作单元提交）递增', async () => {
+    // [W12-E2 02b] 普通写/删除唯一路由=topic 正向（真实库行核账）；update/delete
+    // 桩作旧正向零调用哨兵
     const P = 'p-revision-semantics'
-    const a = annoOf('a-rev', P)
+    const a = insertRealFioAnno(P)
     seedTab(P, [a])
-    mocks.updateAnnotation.mockImplementation((req: { annotation: Annotation }) =>
-      Promise.resolve({ ok: true, data: req.annotation })
-    )
     const actions = mountActions()
     // 落库回显（无用户输入先行）：U/revision 不动
     expect(await actions.autosaveComment(a, '回显值')).toBe(true)
@@ -305,11 +367,12 @@ describe('editRevision 只认用户编辑动作（§2.2）—— 落库回显/�
     expect(await actions.autosaveComment(a, '回显值2')).toBe(true)
     expect(useReaderStore.getState().tabs[P]?.editRevision).toBe(1)
     // 删除成功=操作单元提交（§2.5 #2）→ revision=2
-    mocks.deleteAnnotation.mockResolvedValue({ ok: true, data: undefined })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     void actions.deleteAnnotation(a)
     await turns()
-    expect(mocks.deleteAnnotation).toHaveBeenCalledTimes(1)
+    expect(fioSubmitIds.length).toBeGreaterThanOrEqual(3)
+    expect(mocks.deleteAnnotation).not.toHaveBeenCalled()
+    expect(repos.annotations.findById(a.id)).toBeNull()
     expect(useReaderStore.getState().tabs[P]?.editRevision).toBe(2)
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
   })

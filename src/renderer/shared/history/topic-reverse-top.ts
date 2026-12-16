@@ -12,7 +12,6 @@ import type { TopicHistoryUnit } from '../../../shared/history/topic-contract'
 import {
   failure,
   syncSnapshot,
-  topicHistoryIsolationActive,
   type TopicHistoryClientState,
   type TopicHistoryFailureReason
 } from './topic-history-client'
@@ -57,11 +56,13 @@ export type FrozenReverseTopResult =
   | { done: false; reason: TopicHistoryFailureReason; detail?: string }
 
 export async function readTopicReverseTop(direction: 'undo' | 'redo'): Promise<FrozenReverseTopResult> {
-  if (!topicHistoryIsolationActive()) return failure('unavailable')
+  // W12-E2 02d：去档位门（唯一业务路由）——不试旧栈；缺传输（桥缺席，api 抛
+  // 错）=顶面不可用 failure('unavailable')，离代/传输失败同「顶不可信」=stale。
   let session: TopicHistoryClientState
   try {
     session = await syncSnapshot()
   } catch (error) {
+    if (window.apiHistoryIsolation === undefined) return failure('unavailable')
     // 离代（syncSnapshot 对响应代际漂移抛错）与传输失败同为「顶不可信」——直接
     // 返回，不在本交互内重读重试；下一次意图重新读顶。
     return failure('stale', error instanceof Error ? error.message : undefined)

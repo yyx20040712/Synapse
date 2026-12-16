@@ -9,8 +9,8 @@
  * 2) W8 键盘 undo/redo：DB 与 UI 同步（原 id/createdAt 恢复、via 恢复/复清）、
  *    focusSet 定位恢复的原节点、无关节点/边不动；
  * 3) 同图单 owner 槽：在途占用时第二手势 busy 拒（零乐观投影零第二提交）；
- * 4) 冻结后新加相关边→主侧集合重验拒绝零写（拒绝后乐观投影不回滚——与④⑤⑥
- *    ⑦同族边界，权威值随图和解重读）；
+ * 4) 冻结后新加相关边→主侧集合重验拒绝零写（拒绝/回滚后自动 keyed 实读恢复，
+ *    不把乐观删除留在屏上）；
  * 5) 移夹/永久删 paper（FK 级联后节点缺席）→相应过期命令拒绝、不复活不造行、
  *    文献行删除面原样（papers 删除仅由 bypass 预置）。
  * e2e 真实节点菜单旅程在 w8-graph-scope-isolation.spec.ts（w9-remove-node-journey
@@ -111,22 +111,64 @@ it('同图单 owner 槽：在途占用时第二手势 busy 零写（不排 B8 �
   expect(dbNode('n-b')).not.toBeNull()
 })
 
-it('冻结后新加相关边→主侧集合重验拒绝零写（拒绝后乐观投影不回滚——同族边界）', async () => {
-  holdMain()
-  useLineageStore.getState().removeNode('n-a')
-  await vi.waitFor(() => expect(requestIds()).toHaveLength(1))
-  seedEdge('e-late', 'n-a', 'n-c') // 冻结后新加相关边（bypass 直写库——触 n-a 入级联集）
-  releaseMain()
-  await save() // 串行于提交任务结算——终态判据为 DB/snap（flush 成功尾清错误三字段=B8 既有语义）
-  expect(forwardSubmits()).toHaveLength(1) // 主侧重验拒绝=零移栈零提交项
-  // 零删除写：库保持 bypass 后状态（节点/级联边/新边全在）
-  expect(dbNode('n-a')).not.toBeNull()
-  expect(dbEdge('e-casc')).not.toBeNull()
-  expect(dbEdge('e-late')).not.toBeNull()
-  expect(snap()).toMatchObject({ version: 0, past: [] }) // 零移栈
+it('冻结后新加相关边→主侧集合重验拒绝零写；自动 keyed 实读恢复整组投影', async () => {
+  const previousGraph = api.lineage.graph.getMockImplementation()
+  const graphSpy = vi.fn(async () => ({ ok: true as const, data: graphPayload() }))
+  api.lineage.graph.mockImplementation(graphSpy)
+  try {
+    holdMain()
+    useLineageStore.getState().removeNode('n-a')
+    await vi.waitFor(() => expect(requestIds()).toHaveLength(1))
+    seedEdge('e-late', 'n-a', 'n-c') // 冻结后新加相关边（bypass 直写库——触 n-a 入级联集）
+    releaseMain()
+    await save()
+    expect(forwardSubmits()).toHaveLength(1) // 主侧重验拒绝=零移栈零提交项
+    // 零删除写：库保持 bypass 后状态（节点/级联边/新边全在）
+    expect(dbNode('n-a')).not.toBeNull()
+    expect(dbEdge('e-casc')).not.toBeNull()
+    expect(dbEdge('e-late')).not.toBeNull()
+    expect(snap()).toMatchObject({ version: 0, past: [] }) // 零移栈
+    expect(graphSpy).toHaveBeenCalled() // 明确拒绝后自动 keyed 读，不把乐观删除留在屏上
+    await vi.waitFor(() => expect(storeHas('n-a')).toBe(true))
+    expect(storeEdges().some((e) => e.id === 'e-casc')).toBe(true)
+    expect(storeEdges().some((e) => e.id === 'e-late')).toBe(true)
+    expect(storeEdges().find((e) => e.id === 'e-surv')!.via).toEqual([{ x: 5, y: 5 }])
+  } finally {
+    api.lineage.graph.mockReset()
+    if (previousGraph !== undefined) api.lineage.graph.mockImplementation(previousGraph)
+  }
+})
+
+it('主协调器事务回滚后自动 keyed 实读：SQLite 未删，UI 恢复节点与级联边', async () => {
+  const previousGraph = api.lineage.graph.getMockImplementation()
+  const graphSpy = vi.fn(async () => ({ ok: true as const, data: graphPayload() }))
+  api.lineage.graph.mockImplementation(graphSpy)
+  try {
+    bypassSql('PRAGMA query_only = ON')
+    try {
+      useLineageStore.getState().removeNode('n-a')
+      await save()
+    } finally {
+      bypassSql('PRAGMA query_only = OFF')
+    }
+    expect(forwardSubmits()).toHaveLength(1)
+    expect(snap()).toMatchObject({ version: 0, past: [] })
+    expect(dbNode('n-a')).not.toBeNull()
+    expect(dbEdge('e-casc')).not.toBeNull()
+    expect(graphSpy).toHaveBeenCalled()
+    await vi.waitFor(() => expect(storeHas('n-a')).toBe(true))
+    expect(storeEdges().some((e) => e.id === 'e-casc')).toBe(true)
+    expect(storeEdges().find((e) => e.id === 'e-surv')!.via).toEqual([{ x: 5, y: 5 }])
+  } finally {
+    api.lineage.graph.mockReset()
+    if (previousGraph !== undefined) api.lineage.graph.mockImplementation(previousGraph)
+  }
 })
 
 it('移夹/永久删 paper→相应过期命令拒绝：不复活不造行；papers 删除面仅由预置承担', async () => {
+  // 两次拒绝都由真实图读恢复；第一次未恢复时不允许第二次手势进入。
+  const read = async () => ({ ok: true as const, data: graphPayload() })
+  api.lineage.graph.mockImplementationOnce(read).mockImplementationOnce(read)
   // 移夹：pa 归属图改乙图（冻结后 paper→folder 不符）
   holdMain()
   useLineageStore.getState().removeNode('n-a')
@@ -138,7 +180,9 @@ it('移夹/永久删 paper→相应过期命令拒绝：不复活不造行；pap
   expect(dbNode('n-a')).not.toBeNull() // 零删除写
   expect(dbEdge('e-casc')).not.toBeNull()
   // 永久删 paper：FK 级联撤走节点行→目标缺席=拒复活（不造行不造项）。
-  // 第二窗用 n-c（首窗接纳已把 n-a 移出投影——同一节点不可再经菜单冻结）
+  expect(useLineageStore.getState().needsReload).toBe(false)
+  expect(storeHas('n-a')).toBe(true) // 第一次被拒，未删除的节点已经恢复
+  // 第二窗用独立的 n-c 验证级联删除后不复活行。
   holdMain()
   useLineageStore.getState().removeNode('n-c')
   await vi.waitFor(() => expect(requestIds()).toHaveLength(2))
@@ -200,21 +244,21 @@ it('[W11-G 回炉 B2] R4 分支清理：undo 恢复后同族新正向（删另�
   expect(dbNode('n-b')).toBeNull() // 库行=新正向端态
 })
 
-it('[W11-G 回炉 B5] 缺行真实路径（隔离档）：removeNode 缺行走旧 IPC 无条件 ok、零半写、B8 本地项语义如实', async () => {
+it('[W12-E2 02c] 缺行真实路径：removeNode 缺行=先 noop——零队列零 IPC 零入栈（不进旧删除队列）', async () => {
   // 测试侧 SQL 直删制造缺行（FK 级联随删相关边——show() 重植后 store 同步缺席）
   bypassSql('DELETE FROM lineage_nodes WHERE id = ?', ['n-b'])
   show()
   expect(storeHas('n-b')).toBe(false)
-  useLineageStore.getState().removeNode('n-b') // n=undefined→缺行沿既有 B8 路径（lineage-edit-commands:289-292 注释明文＋ADR-0034 决策 14）
-  expect(undoStackDepth()).toBe(0) // B8 本地项语义如实：缺行删除=语义 no-op 不入栈（lineage-session-ops:114「零变化=不入栈不清 redo」——缺行 watches before/after 双缺席剔除）
+  useLineageStore.getState().removeNode('n-b') // n=undefined→缺行先 noop（计划行 109：不进旧队列）
+  expect(undoStackDepth()).toBe(0) // 零入栈
   expect(useLineageStore.getState().redoStack).toHaveLength(0)
-  expect(useLineageStore.getState().queue).toHaveLength(1) // 旧写队列照排 remove-node（写动作仍派旧 IPC）
+  expect(useLineageStore.getState().queue).toHaveLength(0) // 不进旧删除队列
+  expect((api.lineage.removeNode as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0) // 旧 IPC 零调用
   expect(snap().version).toBe(0) // topic 层零接触（零 W1 单元）
   expect(forwardSubmits()).toHaveLength(0)
-  await save() // 旧 IPC 无条件 ok:true（src/main/ipc/lineage.ts removeNode 不回传 changes）→队列排空零错误面
-  expect((api.lineage.removeNode as ReturnType<typeof vi.fn>).mock.calls.at(-1)).toEqual([{ id: 'n-b' }]) // 旧 IPC 真实走到
-  expect(useLineageStore.getState().saveStatus).toBe('clean')
-  expect(dbNode('n-b')).toBeNull() // changes=0：零半写（零复活零造行——行仍缺席）
+  expect(useLineageStore.getState().saveStatus).toBe('clean') // noop 零写零错误面
+  await save() // 空队列 flush 成功收口
+  expect(dbNode('n-b')).toBeNull() // 行仍缺席（零复活零造行）
   expect(storeHas('n-b')).toBe(false)
-  expect(undoStackDepth()).toBe(0) // flush 不产生本地项（如实：缺行删除无可撤本地项——非「已持久化可撤」假象）
+  expect(undoStackDepth()).toBe(0)
 })

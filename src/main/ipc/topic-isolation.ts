@@ -1,6 +1,6 @@
 /**
- * W2 隔离课题历史 IPC 装配。只做 schema 校验、Result 折叠和 coordinator 转发；
- * 只有隔离构建且显式临时课题目录时由 bootstrap 注册。
+ * 课题历史 IPC 随常规启动注册。只做 schema 校验、Result 折叠和 coordinator 转发；
+ * start 只读组合根已绑定的活动课题及同代确认进度。
  */
 import { ipcMain, BrowserWindow } from 'electron'
 import type { z } from 'zod'
@@ -30,6 +30,7 @@ type Coordinator = {
   newSession: (workspaceId: string) => { workspaceId: string; sessionGeneration: string }
   submit: (generation: string, request: TopicHistoryRequest) => Promise<TopicHistoryResponse>
   getSnapshot: (generation: string) => TopicHistorySnapshot
+  getAcknowledgedRequestId: (generation: string) => number | undefined
   acknowledgeThrough: (generation: string, requestId: number) => boolean
   /** 返回登记后的实际终态响应；响应形状由 topicHistoryCancelResSchema 校验。 */
   cancelRequest: (generation: string, request: TopicHistoryRequest) => unknown
@@ -47,13 +48,17 @@ export function registerTopicHistoryIsolationIpc(input: {
   workspaceId: () => string
   /** 组合根在启动和换库成功后显式更新；IPC 只读当前绑定。 */
   generation: () => string
-  /** W7d/R3：关页作用域边界幂等提交（隔离装配恒提供；常规根不注册本通道）。 */
+  /** W7d/R3：关页作用域边界幂等提交，由课题历史组合根提供。 */
   scopeBoundary: ScopeBoundaryHandler
 }): void {
-  const start: StartHandler = async () => topicHistoryStartResSchema.parse({
-    workspaceId: input.workspaceId(),
-    snapshot: input.coordinator.getSnapshot(input.generation())
-  })
+  const start: StartHandler = async () => {
+    const generation = input.generation()
+    return topicHistoryStartResSchema.parse({
+      workspaceId: input.workspaceId(),
+      acknowledgedRequestId: input.coordinator.getAcknowledgedRequestId(generation),
+      snapshot: input.coordinator.getSnapshot(generation)
+    })
+  }
   const submit: SubmitHandler = async (req) => topicHistoryResponseSchema.parse(
     await input.coordinator.submit(req.generation, req.request as TopicHistoryRequest)
   )

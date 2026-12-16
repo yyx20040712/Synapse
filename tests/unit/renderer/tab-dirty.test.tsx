@@ -12,7 +12,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
-import { makeAnnotation, makeTab } from '../../utils/factories'
+import { makeTab } from '../../utils/factories'
 import { useTabUnfinalizedAggregate, useTabAutosaveSignals, switchTabFlushFirst } from '../../../src/renderer/features/reader/state/tab-dirty'
 import { finalizeActiveTab } from '../../../src/renderer/features/reader/state/reader-save-coordinator'
 import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
@@ -21,8 +21,13 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import type { TabState } from '../../../src/renderer/features/reader/state/reader.store'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos
+} from '../../utils/w4-isolation-fixture'
 
 
 const mocks = vi.hoisted(() => ({
@@ -37,6 +42,30 @@ makeApiStub({
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+
+// [W12-E2 02b] 真桥世界：普通写唯一路由=topic 正向（comment→annotation-comment-save、
+// 离场立存→paper-note-save）；updateAnnotation 桩只承载文本 undo/redo 反向写
+// （严格条件写）；落库观察=真实 DB 行
+let tabDirtyWorldUp = false
+function setupTabDirtyWorld(): void {
+  setupW4IsolationFixture({
+    workspaceRef: { current: 'default' },
+    submitCalls: () => [],
+    submitCommands: () => [],
+    submitGate: () => null,
+    failRequestIds: () => new Set<number>()
+  })
+  tabDirtyWorldUp = true
+}
+/** 真实标注行（store 行与冻结载荷同对象——comment 写执行体核账需行在场） */
+function insertRealAnno(paperId: string): Annotation {
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get(paperId) === undefined) seedPaper(db, paperId)
+  return repos.annotations.insert(paperId, {
+    page: 0, kind: 'highlight', color: 'yellow', quoteText: '被标注的引文内容',
+    prefixText: '前', suffixText: '后', startOffset: 1, endOffset: 10,
+    rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }], comment: ''
+  })
+}
 
 /** 注入 reader store 状态并挂载 TabBar（组件级灰点用例共用） */
 function mountWith(props: {
@@ -65,6 +94,7 @@ beforeEach(() => {
   mocks.notesSave.mockReset()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.setState({ noteByPaper: {} })
+  setupTabDirtyWorld()
 })
 
 afterEach(() => {
@@ -74,6 +104,11 @@ afterEach(() => {
   host?.remove()
   root = null
   host = null
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (tabDirtyWorldUp) {
+    tabDirtyWorldUp = false
+    teardownW4IsolationFixture()
+  }
 })
 
 // ── U 轴生命周期（store 写点）──
@@ -197,9 +232,11 @@ it('集成链：批注输入→U=1 灰点出；1.5s idle 落库（Q0/句柄 save
   vi.useFakeTimers()
   try {
     const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
-    const anno = { ...makeAnnotation(''), id: 'anno-u1', paperId: 'p-u1' }
+    // [W12-E2 02b] comment 普通写唯一路由=topic 正向：真实库行（store 行同对象）；
+    // updateAnnotation 作旧正向零调用哨兵，落库观察=真实 DB 行
+    const anno = insertRealAnno('p-u1')
     useReaderStore.setState({
-      tabs: { 'p-u1': makeTab('p-u1', { annotations: [anno] }) },
+      tabs: { 'p-u1': makeTab('p-u1', { annotations: [anno], instanceId: 'tab-u1' }) },
       order: ['p-u1'],
       activeId: 'p-u1'
     })
@@ -222,8 +259,10 @@ it('集成链：批注输入→U=1 灰点出；1.5s idle 落库（Q0/句柄 save
     // 1.5s idle：单元提交+落库（Q→0——句柄 saved）；灰点仍在（idle-flush≠定稿）
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_500)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
+    expect(mocks.annoUpdate).not.toHaveBeenCalled()
+    expect(repos.annotations.findById(anno.id)?.comment).toBe('新文')
     expect(useReaderStore.getState().tabs['p-u1']?.dirty).toBe(false)
     expect(useNotesStore.getState().noteByPaper['p-u1']).toBeUndefined()
     expect(dirtyDots()).toHaveLength(1)
@@ -244,13 +283,18 @@ it('集成链：显式保存清 U 后文本 undo 成功→revision 前进、U=1 
   vi.useFakeTimers()
   try {
     const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
-    const anno = { ...makeAnnotation(''), id: 'anno-u2', paperId: 'p-u2' }
+    // [W12-E2 02b] 正向写走 topic；undo/redo 反向写=strict update（桩承载——成功
+    // 回包同步真实库行保「显示值=库值」）
+    const anno = insertRealAnno('p-u2')
     useReaderStore.setState({
-      tabs: { 'p-u2': makeTab('p-u2', { annotations: [anno] }) },
+      tabs: { 'p-u2': makeTab('p-u2', { annotations: [anno], instanceId: 'tab-u2' }) },
       order: ['p-u2'],
       activeId: 'p-u2'
     })
-    mocks.annoUpdate.mockResolvedValue({ ok: true, data: { ...anno, comment: '可撤文本' } })
+    mocks.annoUpdate.mockImplementation(async (arg: { annotation: Annotation }) => {
+      repos.annotations.update(arg.annotation)
+      return { ok: true, data: arg.annotation }
+    })
     mountWith({
       tabs: useReaderStore.getState().tabs,
       order: ['p-u2'],
@@ -265,6 +309,7 @@ it('集成链：显式保存清 U 后文本 undo 成功→revision 前进、U=1 
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_500)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
     await act(async () => {
       await finalizeActiveTab()
@@ -277,9 +322,10 @@ it('集成链：显式保存清 U 后文本 undo 成功→revision 前进、U=1 
     await act(async () => {
       undoBtn.click()
       await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
     expect(ta.value).toBe('')
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(2)
+    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
     expect(useReaderStore.getState().tabs['p-u2']?.editRevision).toBe(2)
     expect(useReaderStore.getState().tabs['p-u2']?.unfinalized).toBe(true)
     expect(dirtyDots()).toHaveLength(1)
@@ -290,7 +336,7 @@ it('集成链：显式保存清 U 后文本 undo 成功→revision 前进、U=1 
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(ta.value).toBe('可撤文本')
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(3)
+    expect(mocks.annoUpdate).toHaveBeenCalledTimes(2)
     expect(useReaderStore.getState().tabs['p-u2']?.editRevision).toBe(3)
     expect(useReaderStore.getState().tabs['p-u2']?.unfinalized).toBe(true)
     expect(dirtyDots()).toHaveLength(1)
@@ -337,20 +383,25 @@ afterEach(() => {
 
 // ── 切 tab flush-first（迁移沿承：两 tab 栈/U 均不动）──
 it('switchTabFlushFirst：离场篇 pending 立存 fire-first 不阻切换；U 不因切换清除', async () => {
+  // [W12-E2 02b] 离场立存=topic 正向（真实库行落值）；api.notes.save 作旧正向零调用哨兵
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get('ps-1') === undefined) seedPaper(db, 'ps-1')
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get('ps-2') === undefined) seedPaper(db, 'ps-2')
+  const baseline = repos.notes.upsert({ paperId: 'ps-1', contentMd: '基线' })
+  if (baseline === null) throw new Error('权威行预置失败')
   useReaderStore.setState({
-    tabs: { 'ps-1': makeTab('ps-1'), 'ps-2': makeTab('ps-2') },
+    tabs: { 'ps-1': makeTab('ps-1', { instanceId: 'tab-ps1' }), 'ps-2': makeTab('ps-2', { instanceId: 'tab-ps2' }) },
     order: ['ps-1', 'ps-2'],
     activeId: 'ps-1'
   })
   useReaderStore.getState().markTabUnfinalized('ps-1')
-  mocks.notesGet.mockResolvedValueOnce({ ok: true, data: { id: 'n-ps1', paperId: 'ps-1', contentMd: '基线', createdAt: 't0', updatedAt: 't1' } })
+  mocks.notesGet.mockResolvedValueOnce({ ok: true, data: baseline })
   await useNotesStore.getState().load('ps-1')
   useNotesStore.getState().edit('ps-1', { contentMd: '切走前最新值' })
-  mocks.notesSave.mockResolvedValueOnce({ ok: true, data: { id: 'n-ps1', paperId: 'ps-1', contentMd: '切走前最新值', createdAt: 't0', updatedAt: 't2' } })
   switchTabFlushFirst('ps-2')
   expect(useReaderStore.getState().activeId).toBe('ps-2')
-  for (let i = 0; i < 12; i++) await Promise.resolve()
-  expect(mocks.notesSave).toHaveBeenCalledWith({ paperId: 'ps-1', contentMd: '切走前最新值' })
+  for (let i = 0; i < 40; i++) await Promise.resolve()
+  expect(repos.notes.findByPaper('ps-1')?.contentMd).toBe('切走前最新值')
+  expect(mocks.notesSave).not.toHaveBeenCalled()
   // §2.5 #31：切换不是定稿——U 保留
   expect(useReaderStore.getState().tabs['ps-1']?.unfinalized).toBe(true)
 })

@@ -36,6 +36,7 @@ import {
   settleLineageEntry,
   clearLineageEntryUnfinalized,
   settleFloatingNoteDraft,
+  captureLineageForwardWaits,
   type LineageEntryCapture
 } from '../../features/lineage/lineage-closeout-port'
 import {
@@ -44,6 +45,9 @@ import {
 import { laneDrain } from '../../shared/tab-write-lane'
 import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
 import { ioUnsettled } from '../../features/lineage/lineage-io-phase'
+import { hasOutstandingForward } from '../../features/lineage/lineage-forward-state'
+import { noteDraftSnapshot } from '../../features/lineage/lineage-note-draft'
+import type { NoteDraftSnapshot } from '@shared/models/lineage-edit'
 
 export interface ReaderTabParticipant {
   paperId: string
@@ -56,21 +60,40 @@ export interface FinalizeCapture {
   generation: string
   readerTabs: ReaderTabParticipant[]
   lineageEntries: LineageEntryCapture[]
+  /** 悬浮笔记单槽；成功交接后同步更新基准，封口前新稿必须判 changed。 */
+  noteDraft: NoteDraftSnapshot | null
+  /** 仅本轮 settling 使用；成功建长期凭证前必须剥离，避免保留旧 Promise。 */
+  forwardWaits: Map<string, Promise<boolean>>
+}
+
+export type FinalizeCaptureVector = Omit<FinalizeCapture, 'forwardWaits'>
+
+export function finalizeCaptureVector(capture: FinalizeCapture): FinalizeCaptureVector {
+  return {
+    workspaceId: capture.workspaceId,
+    generation: capture.generation,
+    readerTabs: capture.readerTabs,
+    lineageEntries: capture.lineageEntries,
+    noteDraft: capture.noteDraft
+  }
 }
 
 /** 同步捕获（发起/checking 各一次；两捕获之间的修订前进=新用户意图）。 */
-export function captureParticipants(workspaceId: string, generation: string): FinalizeCapture {
+export function captureParticipants(workspaceId: string, generation: string, withForwardWaits = false): FinalizeCapture {
   const reader = useReaderStore.getState()
   const readerTabs = reader.order.map((paperId) => ({
     paperId,
     instanceId: reader.tabs[paperId]?.instanceId,
     editRevision: reader.tabs[paperId]?.editRevision ?? 0
   }))
+  const lineageEntries = captureLineageEntries()
   return {
     workspaceId,
     generation,
     readerTabs,
-    lineageEntries: captureLineageEntries()
+    lineageEntries,
+    noteDraft: noteDraftSnapshot(),
+    forwardWaits: withForwardWaits ? captureLineageForwardWaits() : new Map()
   }
 }
 
@@ -102,6 +125,15 @@ async function waitForIntentsSettled(): Promise<boolean> {
   return !hasUnsettledTopicFinalizeIntents()
 }
 
+function mergeForwardWaits(target: Map<string, Promise<boolean>>, current: Map<string, Promise<boolean>>): void {
+  for (const [folderId, next] of current) {
+    const prior = target.get(folderId)
+    target.set(folderId, prior === undefined
+      ? next
+      : Promise.all([prior, next]).then(([priorOk, nextOk]) => priorOk && nextOk))
+  }
+}
+
 /**
  * 参与者收口（settling 相位）。notes 先全量立存（未开 tab 的待写篇在此落库；
  * flushNow 幂等——挂载总评不双写）；reader/lineage 并行、失败也等待全部已启动
@@ -114,7 +146,11 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
   // 留走内部 settle 写路径；交接产生的 entry 修订前进随后并入捕获基准（同一草
   // 稿的交接结果更新可确认修订，单调输入修订只挡真正新编辑），再逐图收口
   // drain 落库。
-  const floatingNote = await settleFloatingNoteDraft()
+  const floatingNoteFlight = settleFloatingNoteDraft()
+  // 挂载句柄 fire 在调用同步段发生；必须先取等待 Promise，再让出微任务。
+  mergeForwardWaits(capture.forwardWaits, captureLineageForwardWaits())
+  const floatingNote = await floatingNoteFlight
+  mergeForwardWaits(capture.forwardWaits, captureLineageForwardWaits())
   for (const folderId of floatingNote.folderIds) {
     const entry = lineageRegistry.entry(folderId)
     if (entry !== undefined && lineageRegistry.isAlive(entry)) {
@@ -124,6 +160,8 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
   }
   if (!floatingNote.ok) {
     failures.push({ kind: 'floating-note', label: '悬浮笔记', message: '悬浮笔记草稿未落库' })
+  } else {
+    capture.noteDraft = noteDraftSnapshot()
   }
   // notes 全量立存（workspace-switch ① 同源语义——未开 tab 的待写篇在此收口）
   await useNotesStore.getState().flushAllNow().catch(() => undefined)
@@ -175,8 +213,13 @@ export async function settleParticipants(capture: FinalizeCapture): Promise<Sett
   const lineageResults = await Promise.all(
     capture.lineageEntries.map(async (entryCapture) => {
       const entryBefore = lineageRegistry.entry(entryCapture.folderId)
-      const hadWork = entryBefore !== undefined && ioUnsettled(entryBefore.data)
-      const outcome = await settleLineageEntry(entryCapture)
+      const hadWork = entryBefore !== undefined && (
+        ioUnsettled(entryBefore.data) ||
+        hasOutstandingForward(entryBefore.data) ||
+        entryCapture.forwardWrite != null ||
+        capture.forwardWaits.has(entryCapture.folderId)
+      )
+      const outcome = await settleLineageEntry(entryCapture, capture.forwardWaits.get(entryCapture.folderId))
       if (outcome.ok) return { ok: true, actualWork: hadWork }
       return {
         ok: false,
@@ -237,6 +280,13 @@ export interface RecaptureResult {
 export function recaptureParticipants(capture: FinalizeCapture): RecaptureResult {
   const current = captureParticipants(capture.workspaceId, capture.generation)
   let changed = false
+  const draftBefore = capture.noteDraft
+  const draftAfter = current.noteDraft
+  if (
+    (draftBefore === null) !== (draftAfter === null) ||
+    (draftBefore !== null && draftAfter !== null &&
+      (draftBefore.noteId !== draftAfter.noteId || draftBefore.text !== draftAfter.text))
+  ) changed = true
   // reader：修订前进、实例换代或集合增减
   if (current.readerTabs.length !== capture.readerTabs.length) changed = true
   for (const tab of current.readerTabs) {
@@ -251,6 +301,8 @@ export function recaptureParticipants(capture: FinalizeCapture): RecaptureResult
     const before = capture.lineageEntries.find((item) => item.folderId === entry.folderId)
     if (before === undefined || entry.editRevision !== before.editRevision || entry.sessionGeneration !== before.sessionGeneration) {
       changed = true
+    } else if (entry.forwardWrite != null && entry.forwardWrite !== before.forwardWrite) {
+      changed = true
     }
   }
   return { changed, current }
@@ -258,7 +310,7 @@ export function recaptureParticipants(capture: FinalizeCapture): RecaptureResult
 
 /** 定稿成功后按捕获身份清参与者 U（W5r1 审核 #9：reader 面核对 workspace/
  *  paperId/instanceId/修订；lineage 面核对同代/修订）。 */
-export function clearParticipantUnfinalized(capture: FinalizeCapture): void {
+export function clearParticipantUnfinalized(capture: FinalizeCaptureVector): void {
   for (const tab of capture.readerTabs) {
     clearReaderTabUnfinalized(tab.paperId, tab.editRevision, {
       workspaceId: capture.workspaceId,

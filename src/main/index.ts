@@ -93,7 +93,9 @@ if (!app.requestSingleInstanceLock()) {
     app.quit()
   })
 
-  app.on('before-quit', () => {
+  // app.quit() 在关窗握手前发送 before-quit，此时仍需落库，也可能取消退出。
+  // 应用级退出不保证发出 window-all-closed；窗口确实关闭后由 will-quit 兜底。
+  app.on('will-quit', () => {
     ctx?.shutdown()
   })
 }

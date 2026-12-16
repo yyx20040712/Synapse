@@ -9,13 +9,26 @@
  * 旧 via 自由坐标显示不改写（遗产面沿承）。期望值按车道锚定公式
  * 「锚定边±(10+8k)」手推，算式注于断言旁。always-active 裸 describe。
  */
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({ lineage: { graph: vi.fn() } })
 void stubApi
 
-import type { LineageAnchor, LineageEdge, LineageNode, LineageViaPoint } from '../../../src/shared/models/lineage'
+// [W12-E2 02c-tail] 世界迁移：setEdgeVia=用户语境→课题链——迁桥世界（同 edge-via-commit 配方）
+import {
+  dbEdge,
+  seedEdgeExact,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
+
+import type { LineageAnchor, LineageEdge, LineageViaPoint } from '../../../src/shared/models/lineage'
 import {
   laneSnapPoint,
   nearestLaneIntersection,
@@ -105,10 +118,6 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
   ]
   let content: HTMLElement | null = null
 
-  const node = (id: string): LineageNode => ({
-    id, paperId: `p-${id}`, title: id, year: 2022, x: null, y: null, month: 5, slot: null,
-    folderId: '__main__', createdAt: 't', updatedAt: 't'
-  })
   const edgeOf = (): LineageEdge => ({
     id: 'e1', fromNode: 'A', toNode: 'B', label: '', dashed: false, color: '#1e3a8a', createdAt: 't', updatedAt: 't'
   })
@@ -141,31 +150,34 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
     return host
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await setupEdgeScope()
     toastStoreSpy.mockClear()
-    useLineageStore.setState({
-      nodes: CARDS.map(([id]) => node(id)),
-      edges: [edgeOf()],
-      saveStatus: 'clean', queue: [], undoStack: [], redoStack: []
-    })
+    seedFramePaper('p-A')
+    seedFramePaper('p-B')
+    seedFramePaper('p-C')
+    for (const [id] of CARDS) seedFrameNode(id, `p-${id}`, id, 0)
+    seedEdgeExact('e1', 'A', 'B', '', undefined)
+    await act(async () => { show() })
   })
   afterEach(() => {
     content?.remove()
     content = null
-    useLineageStore.setState({ nodes: [], edges: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
+    teardownEdgeScope()
   })
 
-  it('格点正交 via 过检：写入+一撤销单元（302=238+8·8 行隙 v 道；136/336=A/B 锚 h 道）', () => {
+  it('格点正交 via 过检：写入+一课题链单元（302=238+8·8 行隙 v 道；136/336=A/B 锚 h 道）', async () => {
     const via: LineageViaPoint[] = [
       { x: 302, y: 136 },
       { x: 302, y: 336 }
     ]
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     expect(commitEdgeVia({ host: mountHost(), edge: edgeOf(), via })).toBe(true)
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     const s = useLineageStore.getState()
     expect(s.edges[0]!.via).toEqual(via)
-    expect(s.undoStack.length).toBe(before + 1)
-    expect(s.saveStatus).toBe('dirty')
+    expect(snap().past.length).toBe(before + 1)
+    expect(dbEdge('e1')?.via).toEqual(via) // 提交落库
   })
 
   it('离格点拒绝：零写零单元零 dirty+toast「落点未在车道格点上」恰一次（与 blocked 同拦截面、文案分立）', () => {
@@ -205,7 +217,7 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
     expect(toastStoreSpy).toHaveBeenCalledWith('落点未在车道格点上，已回弹', 'error')
   })
 
-  it('[B3 回炉⑥] 近轴 0.4px 全链过门后写库=精确格点（GRID_TOL 仅判定容差）+占用生效（后继同道直连边冲突区间可观测）', () => {
+  it('[B3 回炉⑥] 近轴 0.4px 全链过门后写库=精确格点（GRID_TOL 仅判定容差）+占用生效（后继同道直连边冲突区间可观测）', async () => {
     // via=(164.4,136)/(164,336)：dx=0.4≤0.6 判「竖直」过门；写库钳制到
     // (164,136)/(164,336) 精确格点——chain 登记口径（CELL_EPS 整段）对精确
     // 轴对齐段全段生效（近轴斜段不入占用表的口径分裂绝源）
@@ -215,11 +227,13 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
     ]
     const host = mountHost()
     expect(commitEdgeVia({ host, edge: edgeOf(), via })).toBe(true)
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     const written = useLineageStore.getState().edges[0]!.via
     expect(written).toEqual([
       { x: 164, y: 136 },
       { x: 164, y: 336 }
     ])
+    expect(dbEdge('e1')?.via).toEqual([{ x: 164, y: 136 }, { x: 164, y: 336 }]) // 提交落库
     // 占用生效：写库值（精确格点）作 manual 边参算 → 同道直连自动边
     // （A:b1(164,172)→B:t1(164,300) 直连 v164）冲突区间照记 overlapSpans
     const manual: EdgeGeomInput = {

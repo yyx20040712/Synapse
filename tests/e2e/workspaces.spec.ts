@@ -1,18 +1,44 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
-import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { test, expect, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import {
   bootstrapMigrations,
   launch,
   liveDbScript,
-  seedLineageGraph,
-  seedPaperRow,
-  switchLineageGraph
+  seedPaperRow
 } from './e2e-env'
-import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import {
+  closeWorkspaceNoteRetryGate,
+  createFailedWorkspaceNote,
+  expectWorkspaceNoteFailure,
+  expectWorkspaceNoteNoAutomaticRetry,
+  finalizeRetriedWorkspaceNote,
+  installWorkspaceNoteRetryGate,
+  releaseAndRetryWorkspaceNote,
+  retryWorkspaceNoteWhileBlocked
+} from './helpers/workspace-note-retry'
+import {
+  L2_FOLDER_A,
+  L2_FOLDER_B,
+  L2_NEW_WS,
+  L2_NEW_WS_FAIL,
+  L2_NOTE_A,
+  L2_NOTE_B,
+  L2_PAPER,
+  L2_REVIEW,
+  L2_FAILED_NOTE,
+  createNote,
+  createWorkspaceAndSwitch,
+  libraryTotal,
+  marker,
+  openReaderNotesPanel,
+  railWsName,
+  seedL2Fixture,
+  setMarker,
+  typeReaderNote
+} from './workspaces-l2-fixture'
 
 /**
  * [R1-WS2] 课题切换 e2e（验收判据场景，ADR-0018——always-active，无工单门）。
@@ -20,15 +46,9 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
  * 入口。[F-WS-02] 弹层 WsRailPopover 退役：课题钮=路由 workspaces 管理页
  * （卡片列表/新建/改名/切换），设置页课题管理节同批退役；断言锚=课题真实文本
  * （[B5 wave C 2026-11-25] 状态条整删——原「状态条课题名/篇数」锚改管理页当前卡/rail 短名/文献库计数，
- * 见下方替代锚 helper；脉络空态锚改画布在场——见 expectEmptyLineageCanvas）+管理页卡片真实文本。
- *
- * 链路（[F-WS-02] R5 定向锚：点课题按钮→新页在场→新建/改名/切换链）：
- * 旧布局种子（文献直写 userData 根——L0 兼容面，paperCount=1 打破引导态）
- * →启动（ensure 迁移 M→W-pvalid(default)）→rail 课题短名（COUNT 实测由管理页卡承载）
- * →点课题钮→管理页在场（卡片=实名/篇数/色标片/.on）→页内新建课题 B
- * （dirty=false 无确认直切）→location.reload 后文献库空+rail 短名示 B
- * →页内行内改名课题 B→rail 短名就地自新（不 reload）→页内切回 default
- * →种子文献在场（课题隔离=库级分目录的字面验收）。
+ * 见下方替代锚 helper；脉络空态锚改画布在场）+管理页卡片真实文本。
+ * [W12-E3 批02c] #70/#71 在空 add 已成功后拦 floating-note-edit 的传输，锁
+ * 原稿回页、同号显式重试和最终 S；#71 取消链=U10 门后链（01b 已迁）。
  *
  * reload 注意：Electron 下 location.reload 重载同 webContents，playwright 的
  * win 句柄仍有效；断言用 auto-retry expect 重同步（不手等 timeout）。
@@ -96,8 +116,8 @@ test('课题切换：管理页新建课题 B 后库/脉络整体切换，改名�
   await expect(page.locator('.ws-card', { hasText: '智慧水务课题 B' })).toBeVisible()
   await expect(win.locator('.rail-ws .lb')).toHaveText('智慧水务', { timeout: 10_000 })
   // [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原状态条课题名/篇数锚的替代=其余真实 UI 锚：课题全名+篇数=管理页当前卡（rail 短名=前 4 码点截断，全名只在此处）
-  await expect(currentWsCard(win)).toContainText('智慧水务课题 B')
-  await expect(currentWsCard(win).locator('.ct')).toHaveText('0 篇')
+  await expect(win.locator('.ws-page .ws-card.on')).toContainText('智慧水务课题 B')
+  await expect(win.locator('.ws-page .ws-card.on .ct')).toHaveText('0 篇')
 
   // 切回 default（锚④：点卡切换→reload→rail 课题短名自新；篇数由种子文献在场承载）
   await page.locator('.ws-card', { hasText: '默认课题' }).click()
@@ -106,26 +126,6 @@ test('课题切换：管理页新建课题 B 后库/脉络整体切换，改名�
 
   await app.close()
 })
-
-// ── [B4 L2 / 设计稿 §2.5 #38、§12.3] 有未落库 reader＋多 folder 写时切换 ──
-
-/** 主图文献（真实 PDF——阅读器可打开） */
-const L2_PAPER = { id: 'e2e-ws-l2-paper', title: '智慧水务 e2e 课题切换文献', year: 2020 } as const
-const L2_FOLDER_A = { id: 'f-ws-a', name: '甲图' } as const
-const L2_FOLDER_B = { id: 'f-ws-b', name: '乙图' } as const
-const L2_NOTE_A = '甲图切换前的悬浮笔记'
-const L2_NOTE_B = '乙图切换前的悬浮笔记'
-const L2_REVIEW = '课题切换前的总评正文'
-const L2_FAILED_NOTE = '乙图写失败的悬浮笔记'
-const L2_NEW_WS = '回炉课题丙'
-const L2_NEW_WS_FAIL = '回炉课题丁'
-/** [B5 wave C] 原状态条课题锚的替代锚（状态条整删）：管理页当前卡（.ws-card.on——实名+.ct 篇数，需管理页在场） */
-const currentWsCard = (win: Page): Locator => win.locator('.ws-page .ws-card.on')
-/** [B5 wave C] rail 课题短名（管理页不在场时的课题名锚——name 前 4 码点） */
-const railWsName = (win: Page): Locator => win.locator('.rail-ws .lb')
-/** [B5 wave C] 文献库「全部文献」导航行计数（篇数锚——课题内文献数，lib-fn-ct 真文本） */
-const libraryTotal = (win: Page): Locator =>
-  win.locator('.lib-fn-row').filter({ hasText: '全部文献' }).locator('.lib-fn-ct')
 
 /** [B5 设计稿 §3.3/§3.5——wave C 2026-11-25] 空图画布在场（原「暂无脉络图」空态文案锚退役）：
  *  内容层可见、非 loading 占位（aria-busy 不为 true）、零卡、旧文案零残留 */
@@ -136,110 +136,50 @@ async function expectEmptyLineageCanvas(win: Page): Promise<void> {
   await expect(win.getByText('暂无脉络图')).toHaveCount(0)
 }
 
+// ── [B4 L2 / 设计稿 §2.5 #38、§12.3] 有未落库 reader＋多 folder 写时切换 ──
+
+const GATE_GRAPH_TEXT = '请先定稿课题，再切换'
+/** [#69-71 门编排] 异图 pick 守卫步：W6b 文案一次＋菜单收起＋图名不变（零
+ *  setFolder）＋当前卡仍在——原「主图▾未切」实红面锁进断言（D1=A） */
+async function expectGraphPickGated(win: Page, targetName: string, stayCardText: string): Promise<void> {
+  const picker = win.getByTestId('lineage-nav-graph')
+  await picker.click()
+  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: targetName, exact: true }).click()
+  await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
+  await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
+  await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: stayCardText }), '留原图（零 setFolder）').toBeVisible()
+}
+/** 甲乙两图 switchLineageGraph 语义的等价步（原 helper 不自动定稿——门在 picker
+ *  守卫内，放行段=已封口/凭证有效后重点） */
+async function pickGraph(win: Page, folderId: string, name: string): Promise<void> {
+  await win.getByTestId('lineage-nav-graph').click()
+  await win.getByTestId('lineage-nav-graph-menu').locator(`[data-folder-id="${folderId}"]`, { hasText: name }).click()
+  await expect(win.getByTestId('lineage-nav-graph')).toContainText(name, { timeout: 5_000 })
+}
 /**
- * 种子（主 launch 之前）：主图文献带真实 PDF（阅读器面）+两个文件夹各一篇文献与节点——
- * 三个年份各一组，主图删节点不与文件夹节点挤占槽位。
+ * [B4 L2 §2.5 #38 / §12.3][W12-E3 #69 迁移] 成功链按门语义编排：主图聚焦集＋
+ * 甲/乙各建悬浮笔记＋reader 笔记未落库→**分图封口**（每物化一图即重定稿换凭
+ * 证——D1=A 捕获向量）＋reader 写随末次 S 落库→手动切（干净直切零确认）→
+ * reload 进新课题；旧课题库三处写全部落库（DB 回读）；切回旧课题后笔记正文与
+ * 两条悬浮笔记真实文本在（回读）；内存史与 focusSet 全清。原「切换前全量
+ * flush 承载落库」语义=U11 门后链（01b 已迁）。
  */
-async function seedL2Fixture(userData: string): Promise<void> {
-  const bytes = createTinyPdf(`${L2_PAPER.title} ${PDF_KNOWN_TEXT}`)
-  const sha = createHash('sha256').update(bytes).digest('hex')
-  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
-  const abs = join(userData, 'files', ...fileRef.split('/'))
-  mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(abs, bytes)
-  await seedPaperRow(userData, fileRef, sha, L2_PAPER.title, L2_PAPER.id, { year: L2_PAPER.year })
-  const ghost = async (id: string, title: string, year: number): Promise<void> => {
-    const g = createHash('sha256').update(`ws-l2-${id}`).digest('hex')
-    await seedPaperRow(userData, `${g.slice(0, 2)}/${g.slice(2, 4)}/${g}.pdf`, g, title, id, { year })
-  }
-  await ghost('e2e-ws-l2-pa', '甲图文献', 2021)
-  await ghost('e2e-ws-l2-pb', '乙图文献', 2022)
-  await seedLineageGraph(userData, {
-    folders: [
-      { id: L2_FOLDER_A.id, name: L2_FOLDER_A.name },
-      { id: L2_FOLDER_B.id, name: L2_FOLDER_B.name }
-    ],
-    nodes: [
-      { paperId: L2_PAPER.id, title: L2_PAPER.title, year: L2_PAPER.year },
-      { paperId: 'e2e-ws-l2-pa', title: '甲图文献', year: 2021, folderId: L2_FOLDER_A.id },
-      { paperId: 'e2e-ws-l2-pb', title: '乙图文献', year: 2022, folderId: L2_FOLDER_B.id }
-    ]
-  })
-}
-
-/** 右键空白新建悬浮笔记并 blur 收口（入队 upsert——lineage-conflict.spec 同型） */
-async function createNote(win: Page, text: string): Promise<void> {
-  const content = win.locator('.tl-content')
-  const cb = await content.boundingBox()
-  if (cb === null) throw new Error('内容层不可见')
-  await content.click({ button: 'right', position: { x: cb.width - 60, y: cb.height - 60 } })
-  const menu = win.getByTestId('note-anchor-menu')
-  await expect(menu).toBeVisible({ timeout: 5_000 })
-  await menu.getByRole('menuitem', { name: '新建悬浮笔记' }).click()
-  await win.locator('.tl-note-input').fill(text)
-  await content.click({ position: { x: 40, y: 40 } })
-  await expect(win.locator('.tl-note-text').filter({ hasText: text })).toBeVisible({ timeout: 5_000 })
-}
-
-/** 从文献库打开主图文献并切到「笔记」页签；返回笔记面板（载入完成锚=「已保存」在场） */
-async function openReaderNotesPanel(win: Page): Promise<Locator> {
-  await win.getByRole('button', { name: '文献库' }).click()
-  await win.getByText(L2_PAPER.title).first().dblclick()
-  await win.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
-  const panel = win.getByTestId('reader-notes-panel')
-  await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
-  return panel
-}
-
-/** 在「笔记正文」输入（reader 文本单元——1.5s 空闲窗内为未落库写；不显式保存） */
-async function typeReaderNote(win: Page, text: string): Promise<void> {
-  const panel = await openReaderNotesPanel(win)
-  await panel.getByLabel('笔记正文').fill(text)
-  await expect(win.getByTestId('reader-toolbar-save')).toBeEnabled()
-}
-
-/** 管理页：新建课题并切换（「创建即切」） */
-async function createWorkspaceAndSwitch(win: Page, name: string): Promise<void> {
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  const page = win.locator('.ws-page')
-  await expect(page).toBeVisible({ timeout: 10_000 })
-  await page.getByLabel('新课题名称').fill(name)
-  await page.getByRole('button', { name: '创建并切换' }).click()
-}
-
-/** reload 探针：往 window 挂标记——reload 后 window 重建，标记消失 */
-const setMarker = (win: Page): Promise<void> =>
-  win.evaluate(() => {
-    ;(window as unknown as { __wsSwitchMarker?: string }).__wsSwitchMarker = 'before'
-  })
-const marker = (win: Page): Promise<string | null> =>
-  win.evaluate(() => (window as unknown as { __wsSwitchMarker?: string }).__wsSwitchMarker ?? null)
-
-/**
- * [B4 L2 §2.5 #38 / §12.3] 成功链：切换前主图设聚焦、甲乙两图各建一条悬浮笔记（多 folder 写）、
- * 阅读器笔记正文输入后立即切换。断言：reload 进新课题；旧课题库里三处写全部落库（此时应用
- * 已不在该库上写——行在场=切换完成前落库）；切回旧课题后笔记正文与两条悬浮笔记真实文本在
- * （回读）；内存史与 focusSet 全清（撤销/重做不可用、无聚焦卡）。
- */
-test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部落库后 reload 进新课题→旧课题回读文本在→内存史/focusSet 全清', async () => {
+test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部分图封口落库后 reload 进新课题→旧课题回读文本在→内存史/focusSet 全清', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ws-l2-'))
   await bootstrapMigrations(userData)
   await seedL2Fixture(userData)
   const app = await launch(userData)
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  // [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原状态条「课题 默认课题 · 3 篇」的替代=其余真实 UI 锚：课题名=rail 短名；篇数=文献库「全部文献」计数（.lib-fn-ct 真文本）
   await expect(railWsName(win)).toHaveText('默认课题')
   await expect(libraryTotal(win)).toHaveText('3')
-  // IO 脏时切换经原生 window.confirm（「有未落库修改，切换前将先保存全部修改。确认切换？」）——
-  // Playwright 缺省自动取消；本例接受并记录文案
   const confirms: string[] = []
   win.on('dialog', (d) => {
     confirms.push(d.message())
     void d.accept()
   })
 
-  // 脉络：主图设聚焦（focusSet）；甲、乙两图各建一条悬浮笔记（各自会话的未落库写+历史）
+  // 脉络：主图设聚焦（focusSet）；甲、乙两图各建一条悬浮笔记（各自会话写）
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   const rootCard = win.locator('.tl-card[data-node-id]').filter({ hasText: L2_PAPER.title })
   await expect(rootCard).toBeVisible({ timeout: 10_000 })
@@ -248,23 +188,31 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   await expect(rootCard).toHaveClass(/focused/)
   await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
-  await switchLineageGraph(win, L2_FOLDER_A.id, L2_FOLDER_A.name)
+  // [#69 门编排] 甲图 pick 先拦（W6b＋零 setFolder）→S(主图)→放行建笔 A
+  await expectGraphPickGated(win, L2_FOLDER_A.name, L2_PAPER.title)
+  await finalizeTopicS(win)
+  await pickGraph(win, L2_FOLDER_A.id, L2_FOLDER_A.name)
   await createNote(win, L2_NOTE_A)
-  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+  // 乙图：物化甲后凭证失配再拦→S(甲图)→放行建笔 B
+  await expectGraphPickGated(win, L2_FOLDER_B.name, '甲图文献')
+  await finalizeTopicS(win)
+  await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
   await createNote(win, L2_NOTE_B)
-  // reader 未落库写：笔记正文输入后即去切换（不显式保存）
+  // 回主图（乙物化再拦→S(乙图)）→reader 未落库写→末次 S 封口落库（capture 含打开篇）
+  await expectGraphPickGated(win, '主图', '乙图文献')
+  await finalizeTopicS(win)
   await typeReaderNote(win, L2_REVIEW)
+  await win.getByRole('button', { name: '脉络', exact: true }).click()
+  await finalizeTopicS(win)
 
-  // 切换：全量 flush 成功→release→switch→reload
+  // 切换：凭证有效且零脏——零确认直切→release→switch→reload
   await setMarker(win)
   await createWorkspaceAndSwitch(win, L2_NEW_WS)
-  // [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原状态条课题名/篇数锚的替代=其余真实 UI 锚：reload 完成=rail 课题短名自新（window 重建标记在下一行判定）
   await expect(railWsName(win)).toHaveText(L2_NEW_WS.slice(0, 4), { timeout: 20_000 })
   expect(await marker(win), '已 reload（window 重建，标记消失）').toBeNull()
-  for (const message of confirms) expect(message).toContain('切换前将先保存全部修改')
+  expect(confirms, '干净切换零确认窗（脏态确认链=U10/U11）').toEqual([])
   await expect(win.getByText('正在加载文献列表…')).toBeHidden({ timeout: 10_000 })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  // [B5 §3.3/§3.5] 新课题空库=画布在场零卡（原「暂无脉络图」空态文案锚退役）
   await expectEmptyLineageCanvas(win)
 
   // DB 回读（旧课题库——应用此刻已切到新课题库，不再写它）：三处写全部落库
@@ -282,13 +230,12 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   await win.getByRole('button', { name: '课题', exact: true }).click()
   const page = win.locator('.ws-page')
   await page.locator('.ws-card', { hasText: '默认课题' }).click()
-  // [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原状态条课题名/篇数锚的替代=其余真实 UI 锚：reload 重同步锚=rail 课题短名（切回默认课题后）；篇数=文献库「全部文献」计数（下一行）
   await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
   await expect(libraryTotal(win)).toHaveText('3') // 篇数=文献库「全部文献」计数（reload 后缺省视图=文献库——管理页卡不在场）
   const panel = await openReaderNotesPanel(win)
   await expect(panel.getByLabel('笔记正文')).toHaveValue(L2_REVIEW)
 
-  // 脉络：两条悬浮笔记真实文本在；内存史全清（撤销/重做不可用——切换前各会话有历史）；focusSet 全清
+  // 脉络：两条悬浮笔记真实文本在；内存史全清（reload 重建会话零历史）；focusSet 全清
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(rootCard).toBeVisible({ timeout: 10_000 })
   await win.getByTestId('lineage-mode-focus').click()
@@ -297,199 +244,133 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   await win.getByTestId('lineage-mode-edit').click()
   await expect(win.getByTestId('lineage-undo')).toBeDisabled()
   await expect(win.getByTestId('lineage-redo')).toBeDisabled()
-  await switchLineageGraph(win, L2_FOLDER_A.id, L2_FOLDER_A.name)
+  // 甲/乙回读按门编排：S(主图)→甲放行→S(甲)→乙放行（reload 后无凭证——每图
+  // 物化即失配重拦，与首轮同径）
+  await expectGraphPickGated(win, L2_FOLDER_A.name, L2_PAPER.title)
+  await finalizeTopicS(win)
+  await pickGraph(win, L2_FOLDER_A.id, L2_FOLDER_A.name)
   await expect(win.locator('.tl-note-text')).toHaveText(L2_NOTE_A)
   await expect(win.getByTestId('lineage-undo')).toBeDisabled()
-  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+  await expectGraphPickGated(win, L2_FOLDER_B.name, '甲图文献')
+  await finalizeTopicS(win)
+  await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
   await expect(win.locator('.tl-note-text')).toHaveText(L2_NOTE_B)
   await expect(win.getByTestId('lineage-undo')).toBeDisabled()
   await app.close()
 })
 
 /**
- * [B4 L2 §2.5 #38] 失败链：切换前任一写落不了库→留旧课题（不 reload、不清史、不丢弃）。写失败=
- * main 侧把悬浮笔记写通道 lineage/upsert-floating-note 重注册为抛错（lineage.spec T3「写通道 patch
- * 抛错」同型——真实应用内确定性驱动）；主图删节点走未打桩的通道照常落库（多 folder 写一成一败）。
- * 断言：未 reload（标记在）、rail 课题短名仍是旧课题、新课题卡在清单但不为当前；能落的写都落了
- * （主图删节点、reader 笔记正文——DB 回读），落不了的没落（乙图笔记零行）；状态保留（乙图
- * 会话的笔记在场、错误行与重试钮可见）。
+ * [B4 L2 §2.5 #38][W12-E3 #70/PF2] 先让空 add 真实成功，再阻断 floating-note-edit
+ * 的传输。W6 拦切后，原课题、原 id、原位置、失败正文和真实原因均保留；失败中再次
+ * 显式重试仍只发同号原 edit。解除后重试核账落库，最终 S 前为 add→edit，S 后清史。
  */
-test('[B4 L2 §2.5 #38] 切换前全量 flush 失败（乙图悬浮笔记写失败）：留旧课题不 reload、状态保留', async () => {
+test('[B4 L2 §2.5 #38] 切换前写失败（乙图悬浮笔记课题链 fail-each）：W6 门拦零 reload、状态保留、解除后重试落库', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ws-l2-fail-'))
   await bootstrapMigrations(userData)
   await seedL2Fixture(userData)
   const app = await launch(userData)
-  const win = await app.firstWindow()
-  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  // [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原状态条「课题 默认课题 · 3 篇」（启动态=默认课题）的替代=其余真实 UI 锚：课题名=rail 短名；篇数=文献库「全部文献」计数
-  await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
-  await expect(libraryTotal(win)).toHaveText('3')
-  win.on('dialog', (d) => void d.accept())
-  // 写失败注入：悬浮笔记写通道抛错（系统型失败——写保留可重试）
-  await app.evaluate((electronMod) => {
-    const ipcMain = (
-      electronMod as unknown as {
-        ipcMain: { removeHandler(channel: string): void; handle(channel: string, handler: () => Promise<never>): void }
-      }
-    ).ipcMain
-    ipcMain.removeHandler('lineage/upsert-floating-note')
-    ipcMain.handle('lineage/upsert-floating-note', async () => {
-      throw new Error('模拟写库失败（e2e 桩）')
+  const message = '模拟写库失败（e2e 桩）'
+  try {
+    const win = await app.firstWindow()
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    await expect(libraryTotal(win)).toHaveText('3')
+    const messages: string[] = []
+    win.on('dialog', (d) => {
+      messages.push(d.message())
+      void d.dismiss()
     })
-  })
+    await installWorkspaceNoteRetryGate(app, message)
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    const rootCard = win.locator('.tl-card[data-node-id]').filter({ hasText: L2_PAPER.title })
+    await expect(rootCard).toBeVisible({ timeout: 10_000 })
+    await win.getByTestId('lineage-mode-edit').click()
+    await win.getByTestId('lineage-tool-select').click()
+    await expectGraphPickGated(win, L2_FOLDER_B.name, L2_PAPER.title)
+    await finalizeTopicS(win, app)
+    await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+    const note = await createFailedWorkspaceNote(app, win, userData, L2_FOLDER_B.id, L2_FAILED_NOTE, message)
 
-  // 主图：删节点（未打桩通道）
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  const rootCard = win.locator('.tl-card[data-node-id]').filter({ hasText: L2_PAPER.title })
-  await expect(rootCard).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
-  await win.getByTestId('lineage-tool-select').click()
-  await rootCard.click({ button: 'right' })
-  await expect(win.getByTestId('lineage-node-menu')).toBeVisible()
-  await win.getByTestId('lineage-node-menu').getByRole('menuitem', { name: '删除节点' }).click()
-  await expect(rootCard).toHaveCount(0, { timeout: 5_000 })
-  // 乙图：新建悬浮笔记→入队→idle flush 撞桩→错误可见（写保留）
-  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
-  await createNote(win, L2_FAILED_NOTE)
-  const errorRow = win.getByTestId('lineage-save-error')
-  await expect(errorRow).toBeVisible({ timeout: 10_000 })
-  await expect(errorRow).toContainText('保存失败：')
-  await expect(errorRow).toContainText('模拟写库失败（e2e 桩）') // 经未过 register 折叠的原始 handler 抛错——Electron 外包一层调用文案
-  // reader 写：输入后等它落库再离开（本例的失败源只有乙图那一条——reader 写不在途，不与本例断言混因）
-  await typeReaderNote(win, L2_REVIEW)
-  await expect
-    .poll(() => liveDbScript(userData, 'all', 'SELECT content_md FROM notes WHERE paper_id = ?', [L2_PAPER.id]))
-    .toEqual([{ content_md: L2_REVIEW }])
+    await setMarker(win)
+    await createWorkspaceAndSwitch(win, L2_NEW_WS_FAIL)
+    await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
+    expect(await marker(win), 'W6 门拦未 reload').toBe('before')
+    expect(messages, '门拦零 confirm').toEqual([])
+    await expect(railWsName(win)).toHaveText('默认课题')
+    await expect(win.locator('.ws-page .ws-card.on')).toContainText('默认课题')
+    await expect(win.locator('.ws-card', { hasText: L2_NEW_WS_FAIL })).not.toHaveClass(/\bon\b/)
+    // 零 prepare/switch 由真实 store 计数格 workspace.store-switch-gate.test.ts 联证；
+    // 本真窗同时锁零 confirm/reload、原 currentId 与零额外 edit 到达。
+    await expectWorkspaceNoteNoAutomaticRetry(note)
 
-  // 切换：全量 flush 失败→留旧课题
-  await setMarker(win)
-  await createWorkspaceAndSwitch(win, L2_NEW_WS_FAIL)
-  const page = win.locator('.ws-page')
-  await expect(page.locator('.ws-card', { hasText: L2_NEW_WS_FAIL })).toBeVisible({ timeout: 10_000 }) // 新课题已建
-  // 全量 flush 段把能落库的都落了：主图删节点、reader 笔记正文（DB 回读）
-  await expect
-    .poll(() => liveDbScript(userData, 'get', 'SELECT COUNT(*) AS c FROM lineage_nodes WHERE paper_id = ?', [L2_PAPER.id]))
-    .toEqual({ c: 0 })
-  await expect
-    .poll(() => liveDbScript(userData, 'all', 'SELECT content_md FROM notes WHERE paper_id = ?', [L2_PAPER.id]))
-    .toEqual([{ content_md: L2_REVIEW }])
-  // 落不了的没落：乙图笔记零行
-  expect(await liveDbScript(userData, 'get', 'SELECT COUNT(*) AS c FROM floating_notes WHERE folder_id = ?', [L2_FOLDER_B.id])).toEqual(
-    { c: 0 }
-  )
-  // 留旧课题：留出一次错误 reload 的窗口后，标记仍在、当前课题不变、管理页仍在
-  await win.waitForTimeout(1_000)
-  expect(await marker(win), '未 reload（留旧课题）').toBe('before')
-  // [B5 wave C] 原状态条「课题 默认课题 · 3 篇」→rail 课题短名（当前课题未变）+管理页当前卡（下一行）
-  await expect(railWsName(win)).toHaveText('默认课题')
-  await expect(page.locator('.ws-card.on')).toContainText('默认课题')
-  await expect(page.locator('.ws-card.on .ct')).toHaveText('3 篇')
-  // 状态保留：进脉络页后切到乙图——该会话的笔记（未落库）在场、错误行与重试钮可见
-  //（进页缺省打开文献库上下文对应的图=主图——LineagePage 挂载同步的既有行为，与本例无关）
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
-  await expect(win.locator('.tl-note-text')).toHaveText(L2_FAILED_NOTE)
-  // [B5 设计稿 §6.3 R4——wave C 2026-11-25] 写失败告警挂稳定 Page 外壳、三模式可达：原「先进 edit 才见错误行」
-  // 退役——进页缺省 browse 下直接断言错误行与保存重试钮可见（保存重试只随 save 来源——本例失败源=普通写）
-  await expect(errorRow).toBeVisible()
-  await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
-  await app.close()
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+    await expectWorkspaceNoteFailure(note)
+    await retryWorkspaceNoteWhileBlocked(note)
+    await releaseAndRetryWorkspaceNote(note)
+    await finalizeRetriedWorkspaceNote(note)
+  } finally {
+    await closeWorkspaceNoteRetryGate(app)
+    await app.close().catch(() => undefined)
+  }
 })
 
 /**
- * [W11 片 L fix-r1——课题切换取消面] 有未落库修改时切换确认「取消」：留旧课题
- * 零副作用（不 reload、不切选中、状态保留），且**取消后零 prepare 触发的写入
- * 尝试**（写通道调用计数直证——区分「取消早返」与「确认窗在场但取消被忽略→
- * prepare 重试撞桩→同终态」：终态断言对二者不敏感，计数是判别面）。与上方
- * 两例同型种子。脏源=写失败残留（悬浮笔记写通道抛错——idle flush 撞桩
- * saveFailed 持久化，确定性驱动；不用 reader 笔记输入做脏源——1.5s 空闲自动
- * 立存与页面导航竞速，确认窗是否出现非确定）。确认窗本例 dismiss（取消语义）；
- * 「接受→成功切换」路径由上方成功链例承载（同一确认窗），本例不再重复。
+ * [B4 L2 §2.5 #38][W12-E3 #71/PF2] 已建空笔记的 edit 传输未知必须拦住异课题卡：
+ * 零 confirm/prepare/switch/reload，取消后原稿与原错误保留。失败中显式重试一次仍败；
+ * 解除后同号原件真实落库，再由独立 S 验证确认连续并清史。
  */
-test('[B4 L2 §2.5 #38] 有未落库修改（写失败残留）时切换确认取消：留旧课题零 reload 零切换＋取消后零 prepare 写入尝试', async () => {
+test('[B4 L2 §2.5 #38] 无凭证切换必拦：零 confirm/prepare/switch/reload＋取消后零额外写尝试＋状态保留', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ws-l2-cancel-'))
   await bootstrapMigrations(userData)
   await seedL2Fixture(userData)
   const app = await launch(userData)
-  const win = await app.firstWindow()
-  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
-  const cancelTarget = '回炉课题戊'
-  // 干净目标卡：创建即切→reload 进新课题，再切回默认课题（此后才有可点的异课题卡）
-  await createWorkspaceAndSwitch(win, cancelTarget)
-  await expect(railWsName(win)).toHaveText(cancelTarget.slice(0, 4), { timeout: 20_000 })
-  const messages: string[] = []
-  win.on('dialog', (d) => {
-    messages.push(d.message())
-    void d.dismiss()
-  })
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  const page = win.locator('.ws-page')
-  await page.locator('.ws-card', { hasText: '默认课题' }).click()
-  await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
-  // 确定性脏源：悬浮笔记写通道抛错（系统型失败——写保留可重试，脏态持久不随
-  // 空闲窗消失；写失败例同型注入）；main 侧计数每次写尝试（判别面数据源）
-  await app.evaluate((electronMod) => {
-    const g = globalThis as unknown as { __wsStubCalls?: number }
-    g.__wsStubCalls = 0
-    const ipcMain = (
-      electronMod as unknown as {
-        ipcMain: { removeHandler(channel: string): void; handle(channel: string, handler: () => Promise<never>): void }
-      }
-    ).ipcMain
-    ipcMain.removeHandler('lineage/upsert-floating-note')
-    ipcMain.handle('lineage/upsert-floating-note', async () => {
-      g.__wsStubCalls = (g.__wsStubCalls ?? 0) + 1
-      throw new Error('模拟写库失败（e2e 桩）')
+  const message = '模拟写库失败（e2e 桩）'
+  try {
+    const win = await app.firstWindow()
+    await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    const cancelTarget = '回炉课题戊'
+    await createWorkspaceAndSwitch(win, cancelTarget)
+    await expect(railWsName(win)).toHaveText(cancelTarget.slice(0, 4), { timeout: 20_000 })
+    const messages: string[] = []
+    win.on('dialog', (d) => {
+      messages.push(d.message())
+      void d.dismiss()
     })
-  })
-  const stubCalls = (): Promise<number> =>
-    app.evaluate(() => (globalThis as unknown as { __wsStubCalls?: number }).__wsStubCalls ?? 0)
-  // 计数收敛读数：等在途异步链（fire-first 不等回执）落定——两次间隔读数相等
-  // 才返回（不假设增/不增，增减方向留给断言面）
-  const settleCalls = async (): Promise<number> => {
-    for (;;) {
-      await win.waitForTimeout(600)
-      const a = await stubCalls()
-      await win.waitForTimeout(400)
-      const b = await stubCalls()
-      if (b === a) return b
-    }
+    await win.getByRole('button', { name: '课题', exact: true }).click()
+    const page = win.locator('.ws-page')
+    await page.locator('.ws-card', { hasText: '默认课题' }).click()
+    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    await installWorkspaceNoteRetryGate(app, message)
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await win.getByTestId('lineage-mode-edit').click()
+    await win.getByTestId('lineage-tool-select').click()
+    await expectGraphPickGated(win, L2_FOLDER_B.name, L2_PAPER.title)
+    await finalizeTopicS(win, app)
+    await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+    const note = await createFailedWorkspaceNote(app, win, userData, L2_FOLDER_B.id, L2_FAILED_NOTE, message)
+
+    await setMarker(win)
+    await win.getByRole('button', { name: '课题', exact: true }).click()
+    await expect(page).toBeVisible({ timeout: 10_000 })
+    await expectWorkspaceNoteNoAutomaticRetry(note)
+    await page.locator('.ws-card', { hasText: cancelTarget }).click()
+    await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
+    expect(await marker(win), 'W6 门拦零 reload').toBe('before')
+    expect(messages, '门在 confirm 前，零取消对话框').toEqual([])
+    await expect(railWsName(win)).toHaveText('默认课题')
+    await expect(page.locator('.ws-card.on')).toContainText('默认课题')
+    await expectWorkspaceNoteNoAutomaticRetry(note)
+
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
+    await expectWorkspaceNoteFailure(note)
+    await retryWorkspaceNoteWhileBlocked(note)
+    await releaseAndRetryWorkspaceNote(note)
+    await finalizeRetriedWorkspaceNote(note)
+  } finally {
+    await closeWorkspaceNoteRetryGate(app)
+    await app.close().catch(() => undefined)
   }
-  // 乙图新建悬浮笔记→idle flush 撞桩→错误可见（IO 脏锁定；重挂页先入编辑
-  // 模式＋选工具——新建锚菜单在编辑模式，写败例同序）
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await win.getByTestId('lineage-mode-edit').click()
-  await win.getByTestId('lineage-tool-select').click()
-  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
-  await createNote(win, L2_FAILED_NOTE)
-  const errorRow = win.getByTestId('lineage-save-error')
-  await expect(errorRow).toBeVisible({ timeout: 10_000 })
-  const callsAfterDirty = await settleCalls()
-  expect(callsAfterDirty).toBeGreaterThanOrEqual(1)
-  // 发起切换：IO 脏→确认窗→本例 dismiss=取消
-  await setMarker(win)
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await expect(page).toBeVisible({ timeout: 10_000 })
-  // 分开观测①：离开脉络页的离场 flush（fire-first 不等回执）是既有正常路径，
-  // 可能携一次写尝试——先等计数收敛并记录基线，与待测动作（取消）分开
-  const callsAfterLeave = await settleCalls()
-  await page.locator('.ws-card', { hasText: cancelTarget }).click()
-  expect(messages.some((m) => m.includes('切换前将先保存全部修改'))).toBe(true)
-  // 留旧课题：未 reload、选中未变
-  await win.waitForTimeout(1_000)
-  expect(await marker(win), '取消后未 reload（留旧课题）').toBe('before')
-  await expect(railWsName(win)).toHaveText('默认课题')
-  await expect(page.locator('.ws-card.on')).toContainText('默认课题')
-  // 分开观测②（判别面）：取消后零 prepare 触发的写入尝试——收敛计数不增。
-  // 若取消被忽略（confirm 结果不被消费），switchTo 进 prepare→lane.save 重试
-  // 撞桩，计数必增而终态断言（未 reload/留旧课题）同绿——本断言专判该缺陷类
-  expect(await settleCalls()).toBe(callsAfterLeave)
-  // 状态保留：乙图会话的未落库笔记在场、错误行与重试钮可见（脏态原样——可重试）
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await switchLineageGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
-  await expect(win.locator('.tl-note-text')).toHaveText(L2_FAILED_NOTE)
-  await expect(win.getByTestId('lineage-save-error')).toBeVisible()
-  await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
-  await app.close()
 })

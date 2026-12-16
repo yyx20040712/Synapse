@@ -128,7 +128,9 @@ describe('workspace.store', () => {
 // ── A3 悬置写修票（2026-09-02→B4-A R2 迁移 2026-11-23）──
 // 旧「确认后 discardAll notes 悬置编辑」弃改收口随 R2 退役（§2.5 #38）：
 // 确认通过后必须全量 prepare（flush+清史编排）成功才 switch——失败留旧课题
-// 零副作用（不 discard 不清史）；U 单独不触发确认。
+// 零副作用（不 discard 不清史）；U 单独不触发确认。[Task 4 L2/R23] release
+// （onConfirmed）步随磁盘恢复副本退役撤出；确认→prepare→switch 的调用序记录在
+// workspace.store-switch-gate.test.ts（本格 calls 只记 prepare、switch）。
 describe('workspace.store switchTo 全量 prepare 编排（B4-A R2 §2.5 #38）', () => {
   beforeEach(() => {
     useNotesStore.setState({ noteByPaper: {} })
@@ -147,7 +149,7 @@ describe('workspace.store switchTo 全量 prepare 编排（B4-A R2 §2.5 #38）'
     expect(useNotesStore.getState().noteByPaper['p-1']?.pending).toBe(true)
   })
 
-  it('prepare 成功：release（onConfirmed）→switch→reload；确认在 prepare 之前', async () => {
+  it('prepare 成功：switch→reload；确认在 prepare 之前', async () => {
     vi.spyOn(window, 'confirm').mockImplementation(() => true)
     useWorkspaceStore.setState({ items: [WS_A, WS_B], currentId: 'a' })
     const calls: string[] = []
@@ -155,15 +157,12 @@ describe('workspace.store switchTo 全量 prepare 编排（B4-A R2 §2.5 #38）'
       calls.push('prepare')
       return true
     })
-    const onConfirmed = vi.fn(async () => {
-      calls.push('release')
-    })
     stubApi.workspaces.switch.mockImplementation(async () => {
       calls.push('switch')
       return { ok: true, data: { ok: true } }
     })
-    await useWorkspaceStore.getState().switchTo('b', { dirty: true, prepare, onConfirmed })
-    expect(calls).toEqual(['prepare', 'release', 'switch'])
+    await useWorkspaceStore.getState().switchTo('b', { dirty: true, prepare })
+    expect(calls).toEqual(['prepare', 'switch'])
     expect(reloadSpy).toHaveBeenCalledTimes(1)
   })
 

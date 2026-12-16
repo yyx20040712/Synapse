@@ -99,7 +99,7 @@ export async function setupW8Scope(): Promise<void> {
   })
   generation = coordinator.newSession('default').sessionGeneration
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req) => {
       submitCalls.push('direction' in req.request
         ? { requestId: req.request.requestId, direction: req.request.direction, expectedUnitId: req.request.expectedUnitId, originInstance: req.request.originInstance }
@@ -184,7 +184,7 @@ export function show(folderId: string): void {
   useLineageStore.setState({
     nodes: [structuredClone(dbNode(folderId === FOLDER_A ? 'n-a' : 'n-b'))], folderId, status: 'ready',
     queue: [], undoStack: [], redoStack: [], saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null,
-    flushing: false, inflight: null, unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false
+    flushing: false, inflight: null, unfinalized: false, editRevision: 0, needsReload: false
   })
 }
 

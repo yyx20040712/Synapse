@@ -11,13 +11,22 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
+// [W12-E2 02c-tail] 世界迁移：drawEdge=用户语境→课题链（anchfix01 同配方）——
+// 观察点换轨：B8 upsert-edge IPC→桥 submit 记录＋dbEdge 实读；undoStack→snap().past
+import {
+  dbEdge,
+  forwardSubmits,
+  removeRepoNode,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
+import { stubApi, node, edge, mockGeometry } from './lineage-drawline-world'
+import { toastStoreSpy } from '../../utils/api-client-mock'
 
-const stubApi = makeApiStub({
-  lineage: { graph: vi.fn(), upsertNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn() }
-})
-
-import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
@@ -25,60 +34,20 @@ import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageT
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-function node(id: string): LineageNode {
-  return {
-    id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022,
-    x: null, y: null, month: 9, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't'
-  }
-}
-
-function edge(id: string, from: string, to: string): LineageEdge {
-  return { id, fromNode: from, toNode: to, label: '', dashed: false, color: '#1e3a8a', createdAt: 't', updatedAt: 't' }
-}
-
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 
-/** 卡 rect mock（内容坐标域——content rect=(0,0) 基准）：A(100,100) B(100,300)
- *  C(400,100)〔F-VISFB-21 C2 连画面——第三卡槽位〕 */
-function mockGeometry(): void {
-  const content = document.querySelector('.tl-content') as HTMLElement | null
-  if (content === null) throw new Error('.tl-content 未渲染')
-  Object.defineProperty(content, 'getBoundingClientRect', {
-    value: () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect,
-    configurable: true
-  })
-  const rects: Record<string, { x: number; y: number }> = { A: { x: 100, y: 100 }, B: { x: 100, y: 300 }, C: { x: 400, y: 100 } }
-  for (const el of Array.from(content.querySelectorAll('.tl-card[data-node-id]'))) {
-    const id = (el as HTMLElement).dataset.nodeId ?? ''
-    const base = rects[id] ?? { x: 0, y: 0 }
-    Object.defineProperty(el, 'getBoundingClientRect', {
-      value: () => ({ left: base.x, top: base.y, right: base.x + 128, bottom: base.y + 72, width: 128, height: 72, x: base.x, y: base.y, toJSON: () => ({}) }) as DOMRect,
-      configurable: true
-    })
-  }
-}
-
-function mountTimeline(onNodeClick?: (id: string) => void): void {
+function mountTimeline(onNodeClick?: (id: string) => void, three = false): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
-    root?.render(<LineageTimeline nodes={[node('A'), node('B')]} edges={[]} onNodeClick={onNodeClick ? (id) => onNodeClick(id) : undefined} />)
+    const nodes = useLineageStore.getState().nodes.slice(0, three ? 3 : 2)
+    root?.render(<LineageTimeline nodes={nodes} edges={useLineageStore.getState().edges} onNodeClick={onNodeClick ? (id) => onNodeClick(id) : undefined} />)
   })
   mockGeometry()
 }
-
-/** [F-VISFB-21 C2] 三卡挂载（连画面——A/B/C） */
-function mountTimeline3(): void {
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  root = createRoot(host)
-  act(() => {
-    root?.render(<LineageTimeline nodes={[node('A'), node('B'), node('C')]} edges={[]} />)
-  })
-  mockGeometry()
-}
+const mountTimeline3 = (): void => mountTimeline(undefined, true)
 
 const q = (sel: string): Element | null => host?.querySelector(sel) ?? null
 const req = (sel: string): Element => {
@@ -95,19 +64,22 @@ const pointer = (el: Element, type: 'pointerdown' | 'pointermove' | 'pointerup',
   })
 }
 
-beforeEach(() => {
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({
-    ok: true, data: { nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }
-  })
-  stubApi.lineage.upsertEdge.mockImplementation(async (req: { id?: string; from: string; to: string }) =>
-    ({ ok: true, data: edge(req.id ?? `e-${req.from}-${req.to}`, req.from, req.to) })
-  )
-  useLineageStore.setState({
-    nodes: [node('A'), node('B')], edges: [], lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
-    queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
-  })
+const drain = async (turns = 24): Promise<void> => {
+  await act(async () => { for (let i = 0; i < turns; i++) await Promise.resolve() })
+}
+
+beforeEach(async () => {
+  await setupEdgeScope()
+  removeRepoNode('n-a') // 清夹具预置节点——drawline 自种 A/B 几何（锚位防漂移）
+  removeRepoNode('n-b')
+  seedFramePaper('paper-A')
+  seedFramePaper('paper-B')
+  seedFrameNode('A', 'paper-A', '节点A', 0)
+  seedFrameNode('B', 'paper-B', '节点B', 0)
+  seedFramePaper('paper-C')
+  seedFrameNode('C', 'paper-C', '节点C', 0)
+  show()
+  useLineageStore.setState({ lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'] })
   useLineageViewStore.setState({
     mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
@@ -121,6 +93,7 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
+  teardownEdgeScope()
 })
 
 describe('F-LGRAPH-01②U3 画线子态机（§2.4——armed/近锚/down/up）', () => {
@@ -136,7 +109,8 @@ describe('F-LGRAPH-01②U3 画线子态机（§2.4——armed/近锚/down/up）'
     expect(q('[data-testid="draw-preview"]')).not.toBeNull()
     pointer(content, 'pointermove', 120, 330)
     pointer(content, 'pointerup', 100, 336) // B 左中锚=(100,336) 精确命中
-    // 建边：store 暂存+撤销栈 1+tool 回 select
+    await drain()
+    // 建边：store 暂存+课题链 1 单元+tool 回 select
     expect(useLineageStore.getState().edges).toHaveLength(1)
     const e = useLineageStore.getState().edges[0]!
     expect(e.fromNode).toBe('A')
@@ -144,7 +118,8 @@ describe('F-LGRAPH-01②U3 画线子态机（§2.4——armed/近锚/down/up）'
     expect(e.dashed).toBe(false) // solid 工具
     expect(e.color).toBe(LINE_TYPE_COLORS[0])
     expect(e.label).toBe('主供水线') // P-14：当前色行名快照
-    expect(useLineageStore.getState().undoStack).toHaveLength(1) // 一单元=一撤销步
+    expect(snap().past).toHaveLength(1) // 一单元=一课题链账面
+    expect(dbEdge(e.id)).not.toBeNull() // 提交落库
     expect(useLineageViewStore.getState().tool).toBe('draw-solid') // [F-VISFB-21 C2] 建边后保持连画（§2.4「回 select」旧文偏差——21 票面裁）
     expect(q('[data-testid="draw-preview"]')).toBeNull() // 预览线清
     expect(stubApi.lineage.upsertEdge).not.toHaveBeenCalled() // 不发 IPC（A7 暂存）
@@ -163,10 +138,12 @@ describe('F-LGRAPH-01②U3 画线子态机（§2.4——armed/近锚/down/up）'
     const content = req('.tl-content')
     pointer(content, 'pointerdown', 228, 136) // A 右中锚
     pointer(content, 'pointerup', 100, 336) // B 左中锚
+    await drain()
     const e = useLineageStore.getState().edges[0]!
     expect(e.dashed).toBe(true)
     expect(e.color).toBe(LINE_TYPE_COLORS[1])
     expect(e.label).toBe('对比线')
+    expect(dbEdge(e.id)).toMatchObject({ dashed: true, label: '对比线' }) // 提交落库
   })
 
   it('取消径①：pointerup 空白=无边+armed 保留（§2.4）', async () => {
@@ -250,8 +227,10 @@ describe('F-LGRAPH-01②U3 画线中断收尾（回炉 R1/R13/R15——document 
     docPointer('pointermove', 120, 330) // document 面 move（非 .tl-content）
     expect(q('[data-testid="draw-preview"]')).not.toBeNull() // 会话仍跟随
     docPointer('pointerup', 100, 336) // document 面 up→B 左中锚建边
+    await drain()
     expect(useLineageStore.getState().edges).toHaveLength(1)
     expect(useLineageStore.getState().edges[0]!.toNode).toBe('B')
+    expect(dbEdge(useLineageStore.getState().edges[0]!.id)).not.toBeNull() // 提交落库
     expect(q('[data-testid="draw-preview"]')).toBeNull() // 收尾无残留
   })
 
@@ -285,7 +264,6 @@ describe('F-LGRAPH-01②U3 画线中断收尾（回炉 R1/R13/R15——document 
     docPointer('pointerup', 100, 336)
     expect(useLineageStore.getState().edges).toHaveLength(0)
   })
-
 
   it('R1② 切模式下降沿中止：mid-drag setMode→预览清+document up 落目标锚不建边', async () => {
     mountTimeline()
@@ -441,9 +419,11 @@ describe('lnfix1 画线锚点指示+容差 12+落空分层反馈（armed hint/±
     pointer(content, 'pointerdown', 218, 136)
     expect(q('[data-testid="draw-preview"]')).not.toBeNull()
     pointer(content, 'pointerup', 110, 336)
+    await drain()
     const e = useLineageStore.getState().edges[0]!
     expect(e.fromNode).toBe('A')
     expect(e.toNode).toBe('B')
+    expect(dbEdge(e.id)).not.toBeNull() // 提交落库
   })
 
   it('落点=他卡卡身中心（膨胀圈内非锚）→toast 落点未在连接点上+无边+armed 保留', async () => {
@@ -517,16 +497,24 @@ describe('F-VISFB-21 C2 拖拽径画线保持（建边后不 resetTool——两�
     // 第一边：A 右中锚(228,136)→B 左中锚(100,336)
     pointer(content, 'pointerdown', 228, 136)
     pointer(content, 'pointerup', 100, 336)
+    await drain()
     expect(useLineageStore.getState().edges).toHaveLength(1)
     expect(useLineageViewStore.getState().tool).toBe('draw-solid') // 建边后保持（C2 票面）
     // 第二边：不重新 armed（同工具态直拖）B 左中锚→C 左中锚(400,136)
     pointer(content, 'pointerdown', 100, 336)
     expect(q('[data-testid="draw-preview"]')).not.toBeNull() // armed 仍在=可起拖（持工具的直证）
     pointer(content, 'pointerup', 400, 136)
-    expect(useLineageStore.getState().edges).toHaveLength(2)
+    await drain(60)
+    const s2 = useLineageStore.getState()
+    // [02c-tail 申报 8 对账（batch7）] 本格实测全绿（26/26）：第二边经同锚位起拖
+    // （B 左中——首边钉定锚）照常派发落库，钉定模型连画无零派发面。原申报 8 的
+    // 「自由锚（B 右）起拖零派发」前提与本格断言形态不符＝标注残留（格断言已是
+    // 落库形态）——台账 v5 更正为已解
+    expect(s2.edges).toHaveLength(2)
     const e2 = useLineageStore.getState().edges[1]!
     expect(e2.fromNode).toBe('B')
     expect(e2.toNode).toBe('C')
+    expect(dbEdge(e2.id)).not.toBeNull() // 第二边提交落库
     expect(useLineageViewStore.getState().tool).toBe('draw-solid') // 两边后仍连画域
   })
 
@@ -546,7 +534,7 @@ describe('F-VISFB-21 C2 拖拽径画线保持（建边后不 resetTool——两�
     expect(toastStoreSpy).not.toHaveBeenCalled() // UI 静默（无 duplicate/toast 面——S3 判别位）
   })
 
-  it('拖拽径查重拒绝不拆工具：A→B 建边后再拖同对→toast+零新增+tool 保持 draw-solid', async () => {
+  it('拖拽径查重拒绝不拆工具：A→B 建边后再拖同对→零新增+tool 保持 draw-solid', async () => {
     mountTimeline3()
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid')
@@ -554,11 +542,14 @@ describe('F-VISFB-21 C2 拖拽径画线保持（建边后不 resetTool——两�
     const content = req('.tl-content')
     pointer(content, 'pointerdown', 228, 136)
     pointer(content, 'pointerup', 100, 336)
+    await drain()
     expect(useLineageStore.getState().edges).toHaveLength(1)
     // 同端点对重拖（无向查重）→拒绝路径同样不拆工具
     pointer(content, 'pointerdown', 228, 136)
     pointer(content, 'pointerup', 100, 336)
+    await drain()
     expect(useLineageStore.getState().edges).toHaveLength(1) // 未新增
+    expect(forwardSubmits().filter((c) => c.command === 'edge-add').length + forwardSubmits().filter((c) => c.command === 'edge-create').length + forwardSubmits().filter((c) => c.command === 'edge-upsert').length).toBeLessThanOrEqual(1) // 重拖零第二提交
     expect(useLineageViewStore.getState().tool).toBe('draw-solid')
   })
 })

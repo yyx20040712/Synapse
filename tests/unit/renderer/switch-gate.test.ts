@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
 /**
- * [F-UNDOHIST-02 W6 切片 G] switch-gate 常规档矩阵（复审条件 C1/F5c——
- * 文件级 vi.mock(isolation-build) 一文件一档位：本文件锁 HISTORY_ISOLATION_BUILD=false，
- * 隔离档矩阵在 switch-gate-isolation.test.ts）。
+ * [F-UNDOHIST-02 W6 切片 G] switch-gate 判定矩阵（W12-E2 02d：档位短路退役——
+ * verdict 按现态单点判定，无桥/坏桥不直通；隔离档孪生矩阵在
+ * switch-gate-isolation.test.ts）。
  *
- * 锁面：常规构建与显式 off 档=零门装配的单点证词——verdict 恒 'pass'、三守卫
- * 恒返回 false、零 toast（toastStoreSpy 零调用——门件经 toast-store 直连，
- * Toast.tsx 模块入口的 toastSpy 捕获不到本件输出）。always-active。
+ * 锁面：第零级空课题豁免（W5 参与面五类全空 ∧ W1 两侧零单元→pass，不要求桥与
+ * 凭证）；参与者非空（lineage 会话图内容承载）缺凭证→blocked——桥缺席/在场均
+ * 不直通；值级豁免键先于门判定（同图同夹）；三守卫 toast 恰一次、文案常量原样。
+ * 纯同步只读：verdict 不触传输（零 start/snapshot 面可达）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: false }))
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
 makeApiStub({})
 
@@ -24,21 +23,38 @@ import {
   topicSwitchGateVerdict
 } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { sameFolderScope } from '../../../src/renderer/features/library/library.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
 beforeEach(() => {
   toastStoreSpy.mockClear()
+  resetLineageSessionsForTests()
 })
 
 afterEach(() => {
   vi.clearAllMocks()
+  resetLineageSessionsForTests()
 })
 
-describe('W6 常规档：verdict 恒 pass（构建位 false 单点短路——零门装配）', () => {
-  it('无桥无凭证（缺省 jsdom 形态）：verdict=pass', () => {
+/** 参与者非空最小形态：registry 会话带图内容（可定稿承载——topic-work-empty ③） */
+function seedContentSession(): void {
+  const entry = lineageRegistry.ensure('f-content')
+  entry.data.nodes = [{ id: 'n1', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'f-content', x: 0, y: 0, createdAt: '', updatedAt: '' }]
+  lineageRegistry.activate('f-content')
+}
+
+describe('W6 verdict 按现态判定（02d 去短路——缺桥不直通）', () => {
+  it('全空裸 jsdom（无桥无参与者）：第零级空课题豁免 pass（不要求桥与凭证）', () => {
+    expect(window.apiHistoryIsolation).toBeUndefined()
     expect(topicSwitchGateVerdict()).toBe('pass')
   })
 
-  it('即使桥在场（backend=reader）：构建位 false 仍单点短路 pass（不依赖调用方判档）', async () => {
+  it('参与者非空且无凭证：无桥亦 blocked（不能直通）', () => {
+    seedContentSession()
+    expect(topicSwitchGateVerdict()).toBe('blocked')
+  })
+
+  it('桥在场（backend=reader）仍按现态：非空缺凭证 blocked；清空后全空豁免 pass', async () => {
     const { configureReaderHistoryBackend } = await import(
       '../../../src/renderer/shared/history/reader-history-backend'
     )
@@ -47,7 +63,10 @@ describe('W6 常规档：verdict 恒 pass（构建位 false 单点短路——�
     } as unknown as NonNullable<typeof window.apiHistoryIsolation>
     configureReaderHistoryBackend('reader')
     try {
-      expect(topicSwitchGateVerdict()).toBe('pass')
+      seedContentSession()
+      expect(topicSwitchGateVerdict()).toBe('blocked')
+      resetLineageSessionsForTests()
+      expect(topicSwitchGateVerdict()).toBe('pass') // 全空豁免不要求凭证
     } finally {
       configureReaderHistoryBackend('off')
       delete window.apiHistoryIsolation
@@ -55,34 +74,45 @@ describe('W6 常规档：verdict 恒 pass（构建位 false 单点短路——�
   })
 })
 
-describe('W6 常规档：三守卫恒 false 且零 toast（原切换行为逐位不变）', () => {
-  it('blockTopicSwitchUnlessFinalized：false+零 toast', () => {
+describe('W6 三守卫（现态判定；toast 恰一次）', () => {
+  it('blockTopicSwitchUnlessFinalized：全空 false+零 toast；非空缺凭证 true+REQUIRED 恰一次', () => {
     expect(blockTopicSwitchUnlessFinalized()).toBe(false)
     expect(toastStoreSpy).not.toHaveBeenCalled()
+    seedContentSession()
+    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
   })
 
-  it('blockFolderScopeSwitchUnlessFinalized：异值 false+零 toast（门不装配时异值切换照常放行）', () => {
+  it('blockFolderScopeSwitchUnlessFinalized：异值+非空 true；同值豁免 false（值级键先于门）', () => {
+    seedContentSession()
     expect(
       blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)
-    ).toBe(false)
-    expect(
-      blockFolderScopeSwitchUnlessFinalized(undefined, { kind: 'folder', folderId: 'f-1' })
-    ).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
-  })
-
-  it('blockFolderScopeSwitchUnlessFinalized：同值豁免 false（sameFolderScope 委托键）', () => {
+    ).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(
       blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, { kind: 'folder', folderId: 'f-1' })
     ).toBe(false)
     expect(blockFolderScopeSwitchUnlessFinalized(undefined, undefined)).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1) // 豁免零新 toast
+    resetLineageSessionsForTests()
+    expect(
+      blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)
+    ).toBe(false) // 全空豁免放行
   })
 
-  it('blockGraphSwitchUnlessFinalized：异 id false+零 toast；同 id 豁免 false', () => {
-    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(false)
+  it('blockGraphSwitchUnlessFinalized：异 id+非空 true（GRAPH 文案）；同 id 豁免 false', () => {
+    seedContentSession()
+    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(true)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     expect(blockGraphSwitchUnlessFinalized('f-1', 'f-1')).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1) // 同图豁免零新 toast
+  })
+
+  it('busy 与两拦面共用单点出口：busy 文案常量与 REQUIRED 族互异（出口内分流的数据面）', () => {
+    expect(TOPIC_SWITCH_FINALIZE_BUSY).not.toBe(TOPIC_SWITCH_FINALIZE_REQUIRED)
+    expect(TOPIC_SWITCH_FINALIZE_BUSY).not.toBe(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH)
   })
 })
 

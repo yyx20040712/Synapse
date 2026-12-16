@@ -14,23 +14,32 @@
  *   全图该边 clearance 全等（提交门谓词=终门谓词同源断言，免 DOM）。
  * always-active 裸 describe。
  */
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({ lineage: { graph: vi.fn() } })
 void stubApi
 
-import type { LineageEdge, LineageNode, LineageViaPoint } from '../../../src/shared/models/lineage'
+// [W12-E2 02c-tail] 世界迁移：setEdgeVia=用户语境→课题链（isolatedEdge 唯一路由）——
+// 迁 w9-edge-scope-fixture 桥世界（测试几何入库，show() 投影=store 直置等价面）。
+// 观察点换轨（语义不变）：undoStack 计数→snap().past；B8 队列 upsert-edge→dbEdge 实读
+// （载荷=门后钳制规范化值）；同步断言后置 settle（意图乐观段微任务后回流）。
+import {
+  dbEdge,
+  seedEdgeExact,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
+
+import type { LineageEdge, LineageViaPoint } from '../../../src/shared/models/lineage'
 import { commitEdgeVia } from '../../../src/renderer/features/lineage/edge-via-commit'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { routeAll, routeEdge, type EdgeGeomInput, type LayoutSnapshot } from '../../../src/renderer/features/lineage/lineage-routing'
-
-function node(id: string): LineageNode {
-  return {
-    id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022,
-    x: null, y: null, month: 5, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't'
-  }
-}
 
 function edge(id: string, from: string, to: string, via?: LineageViaPoint[]): LineageEdge {
   return { id, fromNode: from, toNode: to, label: `线${id}`, dashed: false, color: '#1e3a8a', ...(via !== undefined ? { via } : {}), createdAt: 't', updatedAt: 't' }
@@ -83,38 +92,45 @@ function mountHost(): SVGSVGElement {
   return host
 }
 
-/** store 直置图态（load 互锁面绕开——lineage-edge-edit-ui 同型） */
+/** 图态入库+投影（[02c-tail] store 直置面退役——repo 种子+show 投影同值） */
 function seedStore(e: LineageEdge): void {
-  useLineageStore.setState({
-    nodes: CARDS.map(([id]) => node(id)),
-    edges: [e],
-    saveStatus: 'clean', queue: [], undoStack: [], redoStack: []
+  for (const [id] of CARDS) seedFramePaper(`paper-${id}`)
+  for (const [id] of CARDS) seedFrameNode(id, `paper-${id}`, `节点${id}`, 0)
+  seedEdgeExact(e.id, e.fromNode, e.toNode, e.label, e.via, { dashed: e.dashed, color: e.color })
+  show()
+}
+
+const settle = async (turns = 24): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < turns; i++) await Promise.resolve()
   })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await setupEdgeScope()
   toastStoreSpy.mockClear()
 })
 
 afterEach(() => {
   content?.remove()
   content = null
-  useLineageStore.setState({ nodes: [], edges: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
+  teardownEdgeScope()
 })
 
 describe('R2-C3 手动调线统一提交门 commitEdgeVia', () => {
-  it('合法 via：提交返回 true+store via 更新+一撤销单元（dirty 入队）', () => {
+  it('合法 via：提交返回 true+store via 更新+一课题链单元（落库=规范化值）', async () => {
     seedStore(edge('e1', 'A', 'B', [{ x: 200, y: 200 }]))
     const host = mountHost()
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     const ok = commitEdgeVia({ host, edge: useLineageStore.getState().edges[0]!, via: VIA_LEGAL })
     expect(ok).toBe(true)
+    await settle()
     const s = useLineageStore.getState()
     expect(s.edges[0]!.via).toEqual(VIA_LEGAL)
-    expect(s.undoStack.length).toBe(before + 1) // 一提交=一编辑单元
-    expect(s.saveStatus).toBe('dirty')
-    // [B3 回炉⑥] 落库=门后钳制的规范化值（新数组——引用断言退役，值等沿承）
-    expect(s.queue.some((a) => a.kind === 'upsert-edge' && a.input.via != null && a.input.via.length === VIA_LEGAL.length && a.input.via.every((q: LineageViaPoint, i: number) => q.x === VIA_LEGAL[i]!.x && q.y === VIA_LEGAL[i]!.y))).toBe(true)
+    expect(snap().past.length).toBe(before + 1) // 一提交=一编辑单元（课题链账面）
+    expect(s.saveStatus).toBe('clean')
+    // [B3 回炉⑥] 落库=门后钳制的规范化值（dbEdge 实读——值等沿承）
+    expect(dbEdge('e1')?.via).toEqual(VIA_LEGAL)
   })
 
   it('via 穿第三卡：返回 false+via 原样+零单元零 dirty 零入队+toast 精确文案恰一次', () => {
@@ -132,25 +148,32 @@ describe('R2-C3 手动调线统一提交门 commitEdgeVia', () => {
     expect(toastStoreSpy).toHaveBeenCalledWith('落点无可行走线，已回弹', 'error')
   })
 
-  it('via=null：免门直写（返回 true+via 清除回自动路由）；host=null 同样成立（null 分支先于宿主检查）', () => {
+  it('via=null：免门直写（返回 true+via 清除回自动路由）；host=null 同样成立（null 分支先于宿主检查）', async () => {
     seedStore(edge('e1', 'A', 'B', VIA_LEGAL))
     const ok = commitEdgeVia({ host: mountHost(), edge: useLineageStore.getState().edges[0]!, via: null })
     expect(ok).toBe(true)
+    await settle()
     expect(useLineageStore.getState().edges[0]!.via).toBeUndefined()
-    // 空数组与 null 同义归一（N-1：清除回自动路由）
-    seedStore(edge('e1', 'A', 'B', VIA_LEGAL))
+    expect(dbEdge('e1')?.via).toBeUndefined() // 清除落库（回自动路由）
+    // 空数组与 null 同义归一（N-1：清除回自动路由）——重置边 via（papers/节点行已在库）
+    seedEdgeExact('e1', 'A', 'B', '线e1', VIA_LEGAL)
+    await act(async () => { show() })
+    await settle()
     expect(commitEdgeVia({ host: null, edge: useLineageStore.getState().edges[0]!, via: [] })).toBe(true)
+    await settle()
     expect(useLineageStore.getState().edges[0]!.via).toBeUndefined()
+    expect(dbEdge('e1')?.via).toBeUndefined()
   })
 
-  it('host=null（会话已死）：防御拒写——返回 false+零写零单元零 toast', () => {
+  it('host=null（会话已死）：防御拒写——返回 false+零写零单元零 toast', async () => {
     seedStore(edge('e1', 'A', 'B', VIA_LEGAL))
     const before = useLineageStore.getState()
     const ok = commitEdgeVia({ host: null, edge: before.edges[0]!, via: VIA_THROUGH_C })
     expect(ok).toBe(false)
+    await settle()
     const s = useLineageStore.getState()
     expect(s.edges[0]!.via).toEqual(VIA_LEGAL)
-    expect(s.undoStack.length).toBe(before.undoStack.length)
+    expect(snap().past.length).toBe(0)
     expect(s.saveStatus).toBe('clean')
     expect(toastStoreSpy).not.toHaveBeenCalled()
   })

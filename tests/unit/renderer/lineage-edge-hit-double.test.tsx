@@ -16,6 +16,21 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// [W12-E2 02c-tail] 世界迁移：dblclick 物化=用户语境→课题链——迁桥世界
+// （edge-edit-ui 同配方：几何入库+show 投影；观察点=B8 队列→dbEdge/snap().past）
+import {
+  FOLDER,
+  dbEdge,
+  forwardSubmits,
+  seedEdgeExact,
+  removeRepoNode,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
@@ -31,15 +46,25 @@ import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 function node(id: string): LineageNode {
-  return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: null, y: null, month: 9, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't' }
+  return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: null, y: null, month: 9, slot: null, folderId: FOLDER, createdAt: 't', updatedAt: 't' }
 }
 function edge(id: string, from: string, to: string, via: Array<{ x: number; y: number }>): LineageEdge {
   return { id, fromNode: from, toNode: to, label: `线${id}`, dashed: false, color: '#1e3a8a', via, createdAt: 't', updatedAt: 't' }
 }
 
+/** store 投影渲染（[02c-tail] 物化回执→新柄重渲染面） */
+function StoreProjectedTimeline(): JSX.Element {
+  const nodes = useLineageStore((s2) => s2.nodes)
+  const edges = useLineageStore((s2) => s2.edges)
+  return <LineageTimeline nodes={nodes} edges={edges} />
+}
+
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 const rafs: FrameRequestCallback[] = []
+const drain = async (turns = 24): Promise<void> => {
+  await act(async () => { for (let i = 0; i < turns; i++) await Promise.resolve() })
+}
 const stubRaf = (): void => {
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => {
     rafs.push(cb)
@@ -57,16 +82,26 @@ function stubRect(el: Element, x: number, y: number, w = 128, h = 72): void {
 /** 布局（A(12,30)/B(412,30) 同行；C 可选同行居中压走廊）+store 直置图态 */
 function layoutEx(nodes: LineageNode[], edges: LineageEdge[]): void {
   stubRaf()
-  useLineageStore.setState({ nodes, edges, saveStatus: 'clean', queue: [], undoStack: [], redoStack: [] })
+  removeRepoNode('n-a') // 清夹具预置节点——锚位防漂移（同 edge-edit-ui）
+  removeRepoNode('n-b')
+  for (const n of nodes) {
+    seedFramePaper(`paper-${n.id}`)
+    seedFrameNode(n.id, `paper-${n.id}`, `节点${n.id}`, 0)
+  }
+  for (const e of edges) seedEdgeExact(e.id, e.fromNode, e.toNode, e.label, e.via, { dashed: e.dashed, color: e.color })
+  show()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
-  act(() => { root?.render(<LineageTimeline nodes={nodes} edges={edges} />) })
+  act(() => { root?.render(<StoreProjectedTimeline />) })
   act(() => { useLineageViewStore.setState({ mode: 'edit' }) })
   stubRect(host.querySelector('.month-frame') as HTMLElement, 0, 0, 800, 200)
   stubRect(host.querySelector('.tl-content') as HTMLElement, 0, 0, 800, 400)
+  // [E2 回炉 r1-F3] C 卡移出 e1 的 A→B 走廊（y=30→150）：3c 跨边格曾把 e2 的
+  // 目标卡摆进 e1 首拍物化点正下——带 via 的物化提交被穿障门终局拒绝，凭据
+  // 面根本没建立（该几何为本次迁移新引入，从未绿过——审核 r1 edge 红之一）
   for (const n of nodes) {
-    stubRect(host.querySelector(`.tl-card[data-node-id="${n.id}"]`) as HTMLElement, n.id === 'B' ? 412 : n.id === 'C' ? 206 : 12, 30)
+    stubRect(host.querySelector(`.tl-card[data-node-id="${n.id}"]`) as HTMLElement, n.id === 'B' ? 412 : n.id === 'C' ? 206 : 12, n.id === 'C' ? 150 : 30)
   }
   flushRafs()
 }
@@ -114,9 +149,10 @@ const vertexHandle = (): Element => {
   if (el === null) throw new Error('顶点柄未渲染')
   return el
 }
-beforeEach(() => {
+beforeEach(async () => {
+  vi.clearAllMocks()
+  await setupEdgeScope()
   dblConsumed.length = 0
-  useLineageStore.setState({ saveStatus: 'clean', queue: [], undoStack: [], redoStack: [] })
 })
 afterEach(() => {
   act(() => { root?.unmount() })
@@ -125,76 +161,92 @@ afterEach(() => {
   host = null
   vi.restoreAllMocks()
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
-  useLineageStore.setState({ edges: [], nodes: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
+  teardownEdgeScope()
 })
 
 describe('线身双击事件归属（F-EDGEDBL-01）', () => {
-  it('D1 首拍由线身物化后第二拍落新增柄，双击被消费且只产生原单元', () => {
+  it('D1 首拍由线身物化后第二拍落新增柄，双击被消费且只产生原单元', async () => {
     layout(undefined)
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     beat(hitOf('e1'), 276, 66) // 第一拍零位移物化（既有合同——一单元）
+    await drain()
     const s1 = useLineageStore.getState()
     expect(s1.edges[0]?.via).toEqual([{ x: 278, y: 66 }])
-    expect(s1.undoStack.length).toBe(before + 1)
-    const unitId = s1.undoStack[s1.undoStack.length - 1]!.id
+    expect(snap().past.length).toBe(before + 1)
+    expect(forwardSubmits().filter((c) => c.command === 'edge-via'), '课题 submit 恰一').toHaveLength(1)
+    const unitId = snap().past[snap().past.length - 1]!.unitId
     // 第二拍真实 target=第一拍刚物化的顶点柄（rect.edge-handle.vertex）
     const handle = vertexHandle()
     beat(handle, 278, 66)
     dbl(handle, 278, 66) // 原生 dblclick target=柄——svg 层唯一分派消费
+    await drain()
     const s2 = useLineageStore.getState()
     expect(dblConsumed).toEqual([true]) // 移除 svg 分派即红（漏消费）
-    expect(s2.undoStack.length).toBe(before + 1) // 只产生原单元（不再写）
-    expect(s2.undoStack[s2.undoStack.length - 1]!.id).toBe(unitId) // 原单元 id
+    expect(snap().past.length).toBe(before + 1) // 只产生原单元（不再写）
+    expect(snap().past[snap().past.length - 1]!.unitId).toBe(unitId) // 原单元 id
     expect(s2.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // via 内容=原单元
-    expect(s2.queue.filter((a) => a.kind === 'upsert-edge').length).toBe(1) // 修订不变
+    expect(forwardSubmits(), '采纳=零写零派发（课题 submit 仍恰一）').toHaveLength(1) // [E2 回炉 r1-F3] 联合锁
+    expect(dbEdge('e1')?.via).toEqual([{ x: 278, y: 66 }]) // DB 真值=原单元
   })
 
-  it('D1b 自动线首拍零位移物化→第二拍仍落线身（同串 detail=2）→dblclick 被消费且恰一点', () => {
+  it('D1b 自动线首拍零位移物化→第二拍仍落线身（同串 detail=2）→dblclick 被消费且恰一点', async () => {
     layout(undefined)
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     beatChord(hitOf('e1'), 276, 66, 1) // 第一拍（新串 detail=1）零位移物化（既有合同——一单元）
+    await drain()
     const s1 = useLineageStore.getState()
     expect(s1.edges[0]?.via).toEqual([{ x: 278, y: 66 }])
-    expect(s1.undoStack.length).toBe(before + 1)
-    const unitId = s1.undoStack[s1.undoStack.length - 1]!.id
+    expect(snap().past.length).toBe(before + 1)
+    expect(forwardSubmits().filter((c) => c.command === 'edge-via')).toHaveLength(1)
+    const unitId = snap().past[snap().past.length - 1]!.unitId
     // 第二拍仍落线身（真实线身 target——非换靶柄格；串证人 mousedown detail=2）
     beatChord(hitOf('e1'), 276, 66, 2)
     dbl(hitOf('e1'), 276, 66)
+    await drain()
     const s2 = useLineageStore.getState()
-    expect(dblConsumed).toEqual([true]) // 被消费（现实现第二拍清凭据→add→即红）
+    expect(dblConsumed).toEqual([true]) // 被消费（回执未确认的凭据→add→恰二点即红）
     expect(s2.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 恰首拍物化的那一点（无第二点写入）
-    expect(s2.undoStack.length).toBe(before + 1) // 撤销单元恰一个（采纳已提交结果）
-    expect(s2.undoStack[s2.undoStack.length - 1]!.id).toBe(unitId) // 原单元 id
-    expect(s2.queue.filter((a) => a.kind === 'upsert-edge').length).toBe(1) // 修订不变
+    expect(snap().past.length).toBe(before + 1) // 恰一撤销单元（采纳=零新单元）
+    expect(snap().past[snap().past.length - 1]!.unitId).toBe(unitId) // 原单元 id
+    // [E2 回炉 r1-F3] 联合锁：submit 精确一笔（第二拍零位移在回显落定后已是手动
+    // 线——viaEquals 短路零提交，RR13 同式）+采纳零写+via+DB
+    expect(forwardSubmits().filter((c) => c.command === 'edge-via')).toHaveLength(1)
+    expect(dbEdge('e1')?.via).toEqual([{ x: 278, y: 66 }])
   })
 
-  it('D2 已有 via 的可加点段只由 dblclick 增一点（单拍后数/历史不变）', () => {
+  // [batch6] 双击加点=普通 line-body add（无凭据参与——观察点=课题链提交+落库）。
+  // [E2 回炉 r1-F3] D1/D1b 的 adopt/跨边拒借面已随两态凭据（已接纳待回执→消费时
+  // 权威 store 回执确认）收口：课题边写无同步乐观前进，门后同步 store 读数恒为
+  // 起始经（旧 committed 记账恒败）——记账改为提交门接受时记目标经，回执确认
+  // 在 resolveDbl 消费时判定。
+  it('D2 已有 via 的可加点段只由 dblclick 增一点（单拍后数/历史不变）', async () => {
     layout([{ x: 198, y: 66 }])
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     beat(hitOf('e1'), 280, 66) // 手动线单拍零位移=零提交（既有合同）
     const s1 = useLineageStore.getState()
-    expect(s1.undoStack.length).toBe(before)
+    expect(snap().past.length).toBe(before)
     expect(s1.edges[0]?.via).toEqual([{ x: 198, y: 66 }])
     expect(s1.saveStatus).toBe('clean')
     dbl(hitOf('e1'), 300, 66) // 无凭据提交的线身双击=普通加点一次
+    await drain()
     const s2 = useLineageStore.getState()
     expect(s2.edges[0]?.via).toEqual([{ x: 198, y: 66 }, { x: 302, y: 66 }]) // n→n+1 保旧点
-    expect(s2.undoStack.length).toBe(before + 1) // 入口恰一次（重复分派=+2 即红）
+    expect(snap().past.length).toBe(before + 1) // 入口恰一次（重复分派=+2 即红）
     expect(dblConsumed).toEqual([true])
   })
 
-  it('D3 已存在的柄、端柄、跨边、拖动中断及只读态不借用首拍凭据', () => {
+  it('D3 已存在的柄、端柄、跨边、拖动中断及只读态不借用首拍凭据', async () => {
     // 3a 已存在的顶点柄（无物化凭据）——不接管不消费
     layout([{ x: 198, y: 66 }])
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     dbl(vertexHandle(), 198, 66)
     let s = useLineageStore.getState()
     expect(s.edges[0]?.via).toEqual([{ x: 198, y: 66 }])
-    expect(s.undoStack.length).toBe(before)
+    expect(snap().past.length).toBe(before)
     expect(dblConsumed).toEqual([false])
     // 3b 端柄——非本手势来源=不接管
     const end = host!.querySelector('[data-testid="edge-handle-end"]') as Element
@@ -203,72 +255,78 @@ describe('线身双击事件归属（F-EDGEDBL-01）', () => {
     expect(s.edges[0]?.via).toEqual([{ x: 198, y: 66 }])
     expect(dblConsumed).toEqual([false, false])
     // 3c 跨边串：e1 已物化凭据不被 e2 线身双击借用（忽略 edgeId 变异=此格红）
-    layoutEx([node('A'), node('B')], [
+    // [02c-tail] e2 改 A→C（真库 UNIQUE(from,to) 禁同对双行——跨边凭据面=跨 EDGE，
+    // 同对双行前提在真库不可达）；via 种子保持（e2 via 不变断言面）
+    layoutEx([node('A'), node('B'), node('C')], [
       { ...edge('e1', 'A', 'B', []), via: undefined },
-      edge('e2', 'A', 'B', [{ x: 260, y: 40 }])
+      edge('e2', 'A', 'C', [{ x: 260, y: 40 }])
     ])
     click(hitOf('e1'))
-    beat(hitOf('e1'), 276, 66) // e1 物化（凭据 committed）
-    const before3c = useLineageStore.getState().undoStack.length
+    beat(hitOf('e1'), 276, 66) // e1 物化（凭据已接纳待回执）
+    await drain() // [E2 回炉 r1-F3] 课题边写无同步乐观前进——回显落定后再数账
+    const before3c = snap().past.length
     dbl(hitOf('e2'), 300, 66)
     s = useLineageStore.getState()
     expect(s.edges.find((x) => x.id === 'e1')?.via).toEqual([{ x: 278, y: 66 }]) // 不冒充
-    expect(s.edges.find((x) => x.id === 'e2')?.via).toEqual([{ x: 260, y: 40 }]) // 不接管
-    expect(s.undoStack.length).toBe(before3c) // 零新单元
+    expect(s.edges.find((x) => x.id === 'e2')?.via).toEqual([{ x: 260, y: 40 }]) // 不接管（e2 自身 via 原样）
+    expect(snap().past.length).toBe(before3c) // 零新单元
     expect(dblConsumed).toEqual([false, false, false])
     // 3d 拖动中断（真实 move+pointercancel=abort）——凭据作废不冒充已提交
     layout(undefined)
     click(hitOf('e1'))
-    const before3d = useLineageStore.getState().undoStack.length
+    const before3d = snap().past.length
     segDown(hitOf('e1'), 276, 66)
     docMove(276, 90)
     act(() => { document.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true })) })
     s = useLineageStore.getState()
     expect(s.edges[0]?.via).toBeUndefined() // 中断不写（既有 RR2 合同）
-    expect(s.undoStack.length).toBe(before3d)
+    expect(snap().past.length).toBe(before3d)
     dbl(hitOf('e1'), 300, 66) // 无已提交凭据=普通线身加点一次（非采纳）
+    await drain() // [E2 回炉 r1-F3] 加点提交经课题链——回显落定后再断言
     s = useLineageStore.getState()
     expect(s.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 恰一点（冒记变异=0 即红）
-    expect(s.undoStack.length).toBe(before3d + 1)
+    expect(snap().past.length).toBe(before3d + 1)
     // 3e 只读态零分派零写
     layout(undefined)
     act(() => { useLineageViewStore.setState({ mode: 'browse' }) })
-    const before3e = useLineageStore.getState().undoStack.length
+    const before3e = snap().past.length
     dbl(hitOf('e1'), 276, 66)
     s = useLineageStore.getState()
     expect(s.edges[0]?.via).toBeUndefined()
-    expect(s.undoStack.length).toBe(before3e)
+    expect(snap().past.length).toBe(before3e)
     expect(dblConsumed[dblConsumed.length - 1]).toBe(false)
   })
 
   it('D4a 无效格点（legacy 自由 via）门拒不写、不冒记凭据（两击皆走门）', () => {
     layout([{ x: 200.3, y: 66.7 }])
     click(hitOf('e1'))
-    beat(hitOf('e1'), 300, 66) // 手动线单拍=零提交（committed 未置）
-    const before = useLineageStore.getState().undoStack.length
+    beat(hitOf('e1'), 300, 66) // 手动线单拍=零提交（已接纳未记账）
+    const before = snap().past.length
+    const toastBefore = toastStoreSpy.mock.calls.length // [E2 回炉 r1-F3] 用例内差值计数——异步迟到 toast 跨用例泄漏不污染本格
     dbl(hitOf('e1'), 300, 66)
     dbl(hitOf('e1'), 300, 66)
     const s = useLineageStore.getState()
     expect(s.edges[0]?.via).toEqual([{ x: 200.3, y: 66.7 }]) // 零写
-    expect(s.undoStack.length).toBe(before) // 零单元
+    expect(snap().past.length).toBe(before) // 零单元
     expect(s.saveStatus).toBe('clean')
     expect(toastStoreSpy).toHaveBeenCalledWith('落点未在车道格点上，已回弹', 'error')
-    expect(toastStoreSpy).toHaveBeenCalledTimes(2) // 冒记变异=第二击被吞即 1 红
+    expect(toastStoreSpy.mock.calls.length - toastBefore).toBe(2) // 冒记变异=第二击被吞即 1 红
     expect(dblConsumed).toEqual([true, true])
   })
 
-  it('D4b SVG 空白双击（blocked 线的撤销命中面）不接管零写：已提交凭据不外借', () => {
+  it('D4b SVG 空白双击（blocked 线的撤销命中面）不接管零写：已提交凭据不外借', async () => {
     layout(undefined)
     click(hitOf('e1'))
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     beat(hitOf('e1'), 276, 66) // 首拍零位移物化（凭据 committed 在手）
+    await drain()
     expect(useLineageStore.getState().edges[0]?.via).toEqual([{ x: 278, y: 66 }])
     // 双击落命中层 svg 空白（blocked 线无命中 path=INV-79 撤销面——目标非线身/柄）
     const hitSvg = host!.querySelector('[data-testid="tl-edge-hits"]') as Element
     dbl(hitSvg, 276, 200)
     const s = useLineageStore.getState()
-    expect(s.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 零写（凭据不外借）
-    expect(s.undoStack.length).toBe(before + 1) // 恰原单元
+    expect(s.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 零写（svg 空白=other 源不接管——other 判别不依赖凭据，桥世界同样成立）
+    expect(snap().past.length).toBe(before + 1) // 恰原单元
     expect(dblConsumed).toEqual([false]) // 不接管
   })
 })

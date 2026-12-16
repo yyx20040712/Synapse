@@ -18,44 +18,27 @@
 import {
   prepareTopicHistoryUnitReverse,
   submitPreparedTopicHistoryUnitReverse,
-  topicHistoryIsolationActive,
   type PreparedTopicHistoryUnitReverse
 } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import { showToast } from '../../shared/ui/toast-store'
 import { notifyLineageHistorySettled } from './lineage-history-locate'
-import {
-  freezeTopicEdgeIntent,
-  runTopicEdgeIntent,
-  type FrozenTopicEdgeIntent,
-  type TopicEdgeGesture,
-  type TopicEdgeOwnerGate
-} from './lineage-topic-edge-intent'
-import {
-  freezeTopicLineNamesIntent,
-  runTopicLineNamesIntent,
-  type FrozenTopicLineNamesIntent,
-  type TopicLineNamesOwnerGate
-} from './lineage-topic-line-names-intent'
-import { freezeTopicNoteIntent, type FrozenTopicNoteIntent, type TopicNoteGesture } from './lineage-topic-note-intent'
-import { runTopicNoteIntent, type TopicNoteOwnerGate } from './lineage-topic-note-run'
-import {
-  freezeTopicSlotRerouteIntent,
-  type FrozenTopicSlotRerouteIntent,
-  type SlotRerouteGesture
-} from './lineage-topic-slot-intent'
-import { runTopicSlotRerouteIntent, slotRerouteIntentKey, type TopicSlotRerouteOwnerGate } from './lineage-topic-slot-run'
-import {
-  freezeTopicRemoveNodeIntent,
-  type FrozenTopicRemoveNodeIntent,
-  type TopicRemoveNodeGesture
-} from './lineage-topic-remove-node-intent'
-import { runTopicRemoveNodeIntent, type TopicRemoveNodeOwnerGate } from './lineage-topic-remove-node-run'
+import { freezeTopicEdgeIntent, type TopicEdgeGesture } from './lineage-topic-edge-intent'
+import { freezeTopicLineNamesIntent } from './lineage-topic-line-names-intent'
+import type { TopicNoteGesture } from './lineage-topic-note-intent'
+import { noteCommand } from './lineage-topic-note-run'
+import { freezeTopicSlotRerouteIntent, type FrozenTopicSlotRerouteIntent, type SlotRerouteGesture } from './lineage-topic-slot-intent'
+import { applyOptimisticReroute, slotRerouteIntentKey } from './lineage-topic-slot-run'
+import { freezeTopicRemoveNodeIntent, type TopicRemoveNodeGesture } from './lineage-topic-remove-node-intent'
+import { applyOptimisticRemove, removeNodeIntentKey } from './lineage-topic-remove-node-run'
+import { createTopicForward } from './lineage-topic-forward'
+import type { ForwardWrite } from './lineage-forward-state'
 import { applyTopicReverseEcho } from './lineage-topic-reverse-echo'
 import { admissionFor } from './lineage-topic-node-echo'
 import { lineageTopicDrainGate } from './lineage-topic-drain-gate'
 import type { LineageHistoryDirection } from '@shared/ipc/lineage-history.schemas'
-import { historyWriteErrorSource, writeFailure } from './lineage-write-failure'
+import { historyWriteErrorSource, writeFailure, writeFailureCleared } from './lineage-write-failure'
+import { reconcileAtTail } from './lineage-reconcile-tail'
 import type { DrainOutcome } from './lineage-write-queue'
 import type { ReconcileOutcome } from './lineage-write-conflicts'
 import type { LineageSession, SessionPatch } from './lineage-session-registry'
@@ -72,9 +55,14 @@ export interface LineageTopicIsolationDeps {
    *  遇 conflictTouched/needsReload 时的既有链尾和解（reconcileAtTail 同型） */
   reconcile?(): Promise<ReconcileOutcome>
   settleIoPhase(): void
+  /** [E2 回炉 r1-F2] residual 笔记意图执行终态回执（宿主单槽 deferred——语义与
+   *  归属前提见 noteCommand 的 residual 分支；结构透传给笔记执行体） */
+  setResidualNoteReceipt?(landed: boolean): void
 }
 
 export interface LineageTopicIsolationLane {
+  awaitForwardWrite(): Promise<boolean>
+  resolveForwardWrite(issue: ForwardWrite, discard: boolean): Promise<boolean>
   /** [W9④] 独立边编辑五子型正向入口（冻结→既有链位→owner 同槽；执行体在 intent 件）。 */
   edge(gesture: TopicEdgeGesture): boolean
   /** [W9⑤] 色行名整批正向入口（六行 after=手势值；before 在 freeze 按手势时会话冻结）。 */
@@ -84,15 +72,16 @@ export interface LineageTopicIsolationLane {
    *  内部收口写免 pageVisible）。 */
   note(gesture: TopicNoteGesture): boolean
   /** [W9⑦] 拖放落位冻结（store 在 dragEnd 唤醒等待者之前同步调用——原 entry
-   *  值；null=隔离未装配/冻结形状不符，落回既有 B8 settleEdit 路径）。 */
+   *  值；[W12-E2 02c] null=冻结形状不符（status 非 ready/被拖卡缺席/order≠成员集
+   *  ——均可真实产生），调用方 store 据此终止零写，不落回 B8 settleEdit）。 */
   freezeReroute(gesture: SlotRerouteGesture): FrozenTopicSlotRerouteIntent | null
   /** [W9⑦] 冻结意图入链（内部 settle 写——免用户三闸与 pageVisible；owner/等
    *  前驱/接纳段在执行体）。 */
   reroute(intent: FrozenTopicSlotRerouteIntent): boolean
-    /** [W9⑧] 删节点级联正向入口（真实节点菜单手势——冻结三集合→既有链位→owner
-     *  同槽）。离页/busy=拒绝 false；冻结形状不符=undefined（调用方落回既有 B8
-     *  ——同④ removeEdge 缺行先例）。 */
-    removeNode(gesture: TopicRemoveNodeGesture): boolean | undefined
+  /** [W9⑧] 删节点级联正向入口（真实节点菜单手势——冻结三集合→既有链位→owner
+     *  同槽）。离页/busy/冻结形状不符=拒绝 false（[W12-E2 02c] 接纳/拒绝均结束
+     *  ——不落回旧删除队列）。 */
+  removeNode(gesture: TopicRemoveNodeGesture): boolean
   /** [W8/S2] 键盘形：prepared 已按冻结顶构造（归属门已过）；unknownTopicCommand/flight 仍为原图唯一 owner。 */
   historyFromTop(prepared: PreparedTopicHistoryUnitReverse, epochAtFreeze: number): Promise<boolean>
   /**
@@ -110,11 +99,6 @@ export interface LineageTopicIsolationLane {
 
 type UnknownTopicCommand =
   | { kind: 'reverse'; key: string; prepared: PreparedTopicHistoryUnitReverse; epochAtFreeze?: number }
-  | { kind: 'edge'; key: string; prepared: FrozenTopicEdgeIntent; epochAtFreeze?: number }
-  | { kind: 'names'; key: string; prepared: FrozenTopicLineNamesIntent; epochAtFreeze?: number }
-  | { kind: 'note'; key: string; prepared: FrozenTopicNoteIntent; epochAtFreeze?: number }
-  | { kind: 'reroute'; key: string; prepared: FrozenTopicSlotRerouteIntent; epochAtFreeze?: number }
-  | { kind: 'remove-node'; key: string; prepared: FrozenTopicRemoveNodeIntent; epochAtFreeze?: number }
 
 interface TopicCommandFlight {
   key: string
@@ -130,98 +114,8 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
   const blocked = (key: string): boolean =>
     (unknownTopicCommand !== null && !sameUnknown(key)) ||
     (topicCommandFlight !== null && !sameFlight(key))
-  // [W9④] 边意图 owner 门面：同图单 owner 槽（unknownTopicCommand/flight）与
-  // reverse 共用——本件不另造一套；执行体（链序/提交/回显）在 lineage-topic-edge-intent。
-  const edgeOwner: TopicEdgeOwnerGate = {
-    blocked,
-    sameFlight,
-    retainedPrepared: (key) =>
-      unknownTopicCommand?.kind === 'edge' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
-    beginUnknown: (key, prepared, epochAtFreeze) => {
-      if (unknownTopicCommand === null) {
-        unknownTopicCommand = { kind: 'edge', key, prepared, epochAtFreeze }
-        return true
-      }
-      return unknownTopicCommand.key === key
-    },
-    clearUnknown: () => { unknownTopicCommand = null },
-    setFlight: (key, running) => { topicCommandFlight = { key, running } },
-    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
-  }
-  // [W9⑤] 色行名 owner 门面：同一 per-graph 单槽（unknownTopicCommand/flight）
-  // 的类型视图——不另造一套槽位
-  const namesOwner: TopicLineNamesOwnerGate = {
-    blocked,
-    sameFlight,
-    retainedPrepared: (key) =>
-      unknownTopicCommand?.kind === 'names' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
-    beginUnknown: (key, prepared, epochAtFreeze) => {
-      if (unknownTopicCommand === null) {
-        unknownTopicCommand = { kind: 'names', key, prepared, epochAtFreeze }
-        return true
-      }
-      return unknownTopicCommand.key === key
-    },
-    clearUnknown: () => { unknownTopicCommand = null },
-    setFlight: (key, running) => { topicCommandFlight = { key, running } },
-    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
-  }
-  // [W9⑥] 悬浮笔记 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位
-  const noteOwner: TopicNoteOwnerGate = {
-    blocked,
-    sameFlight,
-    currentFlight: () => topicCommandFlight?.running ?? null,
-    retainedPrepared: (key) =>
-      unknownTopicCommand?.kind === 'note' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
-    beginUnknown: (key, prepared, epochAtFreeze) => {
-      if (unknownTopicCommand === null) {
-        unknownTopicCommand = { kind: 'note', key, prepared, epochAtFreeze }
-        return true
-      }
-      return unknownTopicCommand.key === key
-    },
-    clearUnknown: () => { unknownTopicCommand = null },
-    setFlight: (key, running) => { topicCommandFlight = { key, running } },
-    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
-  }
-  // [W9⑦] 拖放重排 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位；
-  // markSettled=同手势（dragId）终态门闩（lane.reroute 短路——重复 finish 零派发）
-  let settledRerouteKey: string | null = null
-  const rerouteOwner: TopicSlotRerouteOwnerGate = {
-    blocked,
-    sameFlight,
-    currentFlight: () => topicCommandFlight?.running ?? null,
-    retainedPrepared: (key) =>
-      unknownTopicCommand?.kind === 'reroute' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
-    beginUnknown: (key, prepared, epochAtFreeze) => {
-      if (unknownTopicCommand === null) {
-        unknownTopicCommand = { kind: 'reroute', key, prepared, epochAtFreeze }
-        return true
-      }
-      return unknownTopicCommand.key === key
-    },
-    clearUnknown: () => { unknownTopicCommand = null },
-    markSettled: (key) => { settledRerouteKey = key },
-    setFlight: (key, running) => { topicCommandFlight = { key, running } },
-    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
-  }
-  // [W9⑧] 删节点级联 owner 门面：同一 per-graph 单槽的类型视图——不另造一套槽位
-  const removeNodeOwner: TopicRemoveNodeOwnerGate = {
-    blocked,
-    sameFlight,
-    retainedPrepared: (key) =>
-      unknownTopicCommand?.kind === 'remove-node' && unknownTopicCommand.key === key ? unknownTopicCommand.prepared : null,
-    beginUnknown: (key, prepared, epochAtFreeze) => {
-      if (unknownTopicCommand === null) {
-        unknownTopicCommand = { kind: 'remove-node', key, prepared, epochAtFreeze }
-        return true
-      }
-      return unknownTopicCommand.key === key
-    },
-    clearUnknown: () => { unknownTopicCommand = null },
-    setFlight: (key, running) => { topicCommandFlight = { key, running } },
-    clearFlight: (key) => { if (topicCommandFlight?.key === key) topicCommandFlight = null }
-  }
+  // 正向与逆向共用每图准入，不复制五份未知请求与在途门面。逆向仍按方向领取。
+  const forward = createTopicForward(deps, () => unknownTopicCommand !== null, () => topicCommandFlight?.running ?? null)
 
   /**
    * [W8/S2] 逆向共享执行核心（W12-E1② 起 W3 无参受控入口已退役——逆向统一经
@@ -244,7 +138,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
     const intentKey = JSON.stringify([
       currentReaderHistoryWorkspaceId(), folderId, generation, direction
     ])
-    if (blocked(intentKey)) return false
+    if (forward.busy() || blocked(intentKey)) return false
     if (sameFlight(intentKey)) return await topicCommandFlight!.running
     const retained = sameUnknown(intentKey) && unknownTopicCommand?.kind === 'reverse'
       ? unknownTopicCommand.prepared
@@ -264,7 +158,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
                   domain: 'lineage', scopeId: folderId, direction,
                   // W7d：逆向信封 originInstance 为 strict 必填——lineage 携带图会
                   // 话身份过门（registry 计数为 number，身份以字符串过契约）；
-                  // W7c：同身份即恢复替换边界的清除匹配键（来源实例等值）
+                  // W7c：来源实例照旧必填（图恢复替换退役后无边界按它清除）
                   originInstance: String(generation)
                 }))
           : { done: true as const, prepared: retained }
@@ -303,6 +197,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
           write({ saveStatus: 'saving' })
           const outcome = await submitPreparedTopicHistoryUnitReverse(prepared.prepared)
           unknownTopicCommand = null
+          if (get().reverseUnknown) write({ reverseUnknown: false, ...writeFailureCleared() })
           if (!outcome.done || outcome.response.status !== 'committed') {
             if (!outcome.done) {
               const message = outcome.detail ?? outcome.reason
@@ -310,6 +205,14 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
               showToast(message, 'error')
             }
             return false
+          }
+          // 核账可能是原请求首次送达。跨结构代的旧回显不可用，提交前的读也不能
+          // 证明最终图态。历史已结算，之后只重读原图，不再提交这次逆向操作。
+          if (epochAtFreeze !== undefined && epochAtFreeze !== get().invalidationEpoch &&
+              admissionFor(deps, folderId, generation, false)) {
+            write({ needsReload: true })
+            await reconcileAtTail(deps)
+            return true
           }
           // 已派发结果按原图存活和同代准入；活动图变化不丢旧会话回显。
           // [W9⑧ 拆件申报] 回显按已验子型分派单源=lineage-topic-reverse-echo
@@ -324,7 +227,8 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
           deps.settleIoPhase()
           return applied
         }).catch((error: unknown) => {
-          write(writeFailure(String(error), historyWriteErrorSource(direction)))
+          write({ ...writeFailure(String(error), historyWriteErrorSource(direction)),
+            reverseUnknown: unknownTopicCommand?.prepared.request !== undefined })
           showToast(String(error), 'error')
           deps.settleIoPhase()
           return false
@@ -341,60 +245,44 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
   }
 
   return {
-    /** [W9④] 独立边编辑五子型正向（手势原参→冻结→既有链位）。离页=拒绝（busy
-     * 语义——接纳反馈不冒称落库成功，区别于 move 的静默丢弃）。 */
-    edge(gesture: TopicEdgeGesture): boolean {
-      if (!topicHistoryIsolationActive()) return false
+    awaitForwardWrite: forward.wait,
+    resolveForwardWrite: forward.resolve,
+    edge(gesture) {
       if (!deps.pageVisible()) return false
-      return runTopicEdgeIntent({ deps, owner: edgeOwner, intent: freezeTopicEdgeIntent(gesture, get()) })
+      const intent = freezeTopicEdgeIntent(gesture, get())
+      // [W9④] 新 UUID 不参与画边手势去重；未知时只能显式重交原请求。
+      const key = JSON.stringify(intent.payload.kind === 'edge-draw' ? { ...intent.payload, edgeId: null } : intent.payload)
+      return forward.accept({ key, intent, action: 'structure' })
     },
-
-    /** [W9⑤] 色行名整批正向（六行 after→冻结→既有链位）。离页=拒绝（busy 语义
-     *  ——同 edge 薄壳：接纳反馈不冒称落库成功）。 */
-    names(names: string[]): boolean {
-      if (!topicHistoryIsolationActive()) return false
+    names(names) {
       if (!deps.pageVisible()) return false
-      return runTopicLineNamesIntent({ deps, owner: namesOwner, intent: freezeTopicLineNamesIntent(names, get()) })
+      const intent = freezeTopicLineNamesIntent(names, get())
+      return forward.accept({ key: JSON.stringify(intent.payload), intent, action: 'structure' })
     },
-
-    /** [W9⑥] 悬浮笔记三子型正向（手势原参→冻结→既有链位；接纳段在 intent 件
-     *  owner 检查后同步乐观投影+P2 认领）。离页=user 手势=拒绝（busy——草稿由
-     *  再水化保真）；residual 内部收口写免页门（quit/切工作区发生在页外）。 */
-    note(gesture: TopicNoteGesture): boolean {
-      if (!topicHistoryIsolationActive()) return false
-      return runTopicNoteIntent({ deps, owner: noteOwner, gesture, intent: freezeTopicNoteIntent(gesture, get()) })
+    note(gesture) {
+      return forward.accept(noteCommand(deps, gesture))
     },
-
-    /** [W9⑦] 拖放落位冻结：从本会话（原 entry）数据同步冻结——隔离未装配=
-     *  null（落回既有 B8）；形状不符=null（同④ removeEdge 缺行先例）。 */
-    freezeReroute(gesture: SlotRerouteGesture): FrozenTopicSlotRerouteIntent | null {
-      if (!topicHistoryIsolationActive()) return null
-      return freezeTopicSlotRerouteIntent(gesture, get())
+    // [W9⑦] dragEnd 唤醒等待者前从原 entry 冻结，重复 finish 的键只含手势身份。
+    freezeReroute: (gesture) => freezeTopicSlotRerouteIntent(gesture, get()),
+    reroute(intent) {
+      return forward.accept({
+        key: slotRerouteIntentKey(intent, get()), intent, action: 'structure', background: true,
+        accept: () => applyOptimisticReroute(deps, intent)
+      })
     },
-
-    /** [W9⑦] 冻结意图入链（内部 settle 写）。同手势（dragId）终态门闩短路——
-     *  重复 finish 零派发零写；连拖=不同 dragId 各自入链。 */
-    reroute(intent: FrozenTopicSlotRerouteIntent): boolean {
-      if (!topicHistoryIsolationActive()) return false
-      const s = get()
-      if (settledRerouteKey !== null && settledRerouteKey === slotRerouteIntentKey(intent, s)) return true
-      return runTopicSlotRerouteIntent({ deps, owner: rerouteOwner, intent })
-    },
-
-    /** [W9⑧] 删节点级联正向（手势原参→冻结→既有链位）。离页=拒绝（busy 语义
-     *  ——同 edge 薄壳：接纳反馈不冒称落库成功）；冻结形状不符=undefined（调
-     *  用方落回既有 B8——同④ removeEdge 缺行先例）。 */
-    removeNode(gesture: TopicRemoveNodeGesture): boolean | undefined {
-      if (!topicHistoryIsolationActive()) return false
+    removeNode(gesture) {
       if (!deps.pageVisible()) return false
       const intent = freezeTopicRemoveNodeIntent(gesture, get())
-      if (intent === null) return undefined
-      return runTopicRemoveNodeIntent({ deps, owner: removeNodeOwner, intent })
+      if (intent === null) return false
+      return forward.accept({
+        key: removeNodeIntentKey(intent, get()), intent, action: 'structure',
+        accept: () => applyOptimisticRemove(deps, intent)
+      })
     },
 
     async historyFromTop(prepared, epochAtFreeze) {
       const s = get()
-      if (!topicHistoryIsolationActive() || s.status !== 'ready') return false
+      if (s.status !== 'ready') return false
       return runReverse({
         direction: prepared.direction, folderId: s.folderId, generation: s.sessionGeneration,
         epochAtFreeze, fromTop: prepared

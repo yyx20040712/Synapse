@@ -1,23 +1,19 @@
 /**
- * W7c 恢复替换过期测试夹具单源（真实 SQLite＋真实 W3/W2 适配器＋真实协调器
- * 装配；请求构造与建置栈 seedStack）。消费=topic-recovery-eviction.test.ts。
- */
-/**
- * W7c 恢复替换作用域过期测试（真实 SQLite＋真实 W3 两图位移＋真实 W2 reader
- * ＋真实边界服务与协调器直连）。覆盖（计划独立验收清单）：边界只清目标图
- * lineage 域双侧（目标=活动/非活动共用同一主侧匹配面——栈位两侧夹杂）、其他
- * 图两侧顺序原样、同夹 reader 历史/批注全保留（W1 域限定）、其他 scope 水线
- * 与目标水线、课题 generation 不动、版本推进一次、剩余真实顶可继续执行；
- * 等值匹配不误清同图新会话（结算面登记 sourceInstance；旧代迟到正/逆意图
- * 零 SQL）；同 boundaryId 重复幂等返原终态不删后来新单元；未提交/旧代/
- * historyFault 零清；课题重建后 F 新动作可撤。grant 摘除与匹配算法由 G 的
- * topic-history-eviction 测试承载（同算法共用，W3 路径无 remount 资格源）。
+ * [Task 4 T8] 作用域过期测试夹具单源（真实 SQLite＋真实 W3/W2 适配器＋真实协调器
+ * 装配；请求构造、reader 关页边界请求与内部 typed graph evict cause）。
+ * 消费=topic-recovery-eviction.test.ts。
+ *
+ * 图域恢复替换公开边界随磁盘恢复载入退役（R23）：公开作用域边界请求只剩 reader
+ * 关页（H），因此图域匹配由测试直接向协调器内部 `evict` 传入类型化 graph 键
+ * cause 验证；不伪造旧图 RPC，也不在共享请求 schema 外扩第二域。
  */
 import { expect } from 'vitest'
 import { makeLineageDb, seedPaper } from '../../utils/lineage-history-db'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import type { EvictionCause } from '../../../src/main/services/history/topic-history-eviction'
+import { singleKindKey } from '../../../src/shared/history/topic-entity-deps'
 import type { TopicScopeBoundaryRequest } from '../../../src/shared/history/topic-scope-boundary'
 import type { TopicHistoryDomainAdapter, TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
@@ -88,8 +84,34 @@ export function undoReq(requestId: number, expectedUnitId: string, expectedHisto
   return { requestId, direction: 'undo' as const, expectedUnitId, expectedHistoryVersion, originInstance }
 }
 
-export function lineageBoundary(sessionGeneration: string, overrides: Partial<TopicScopeBoundaryRequest> = {}): TopicScopeBoundaryRequest {
-  return { workspaceId: WS, sessionGeneration, domain: 'lineage', scopeId: F, closedInstance: 'gen-old', boundaryId: 'b-replace', ...overrides }
+/** reader 关页真实边界请求（共享 schema 唯一域成员；scopeId=paperId、
+ *  closedInstance=已关闭 tab 实例）。 */
+export function readerBoundary(
+  sessionGeneration: string,
+  paperId: string,
+  closedInstance: string,
+  overrides: Partial<TopicScopeBoundaryRequest> = {}
+): TopicScopeBoundaryRequest {
+  return {
+    workspaceId: WS,
+    sessionGeneration,
+    domain: 'reader',
+    scopeId: paperId,
+    closedInstance,
+    boundaryId: 'b-reader',
+    ...overrides
+  }
+}
+
+/** 内部 typed graph evict cause：公开请求不再承载图域，测试直接喂协调器 evict，
+ *  以类型化 graph 键（graph=folderId）＋来源实例等值验证 lineage 域匹配。 */
+export function graphEvictCause(folderId: string, closedInstance: string): EvictionCause {
+  return {
+    kind: 'expire-scope',
+    domain: 'lineage',
+    keys: [singleKindKey('graph', folderId)],
+    closedInstance
+  }
 }
 
 /** 协调器装配句柄类型（测试文件断言面引用）。 */

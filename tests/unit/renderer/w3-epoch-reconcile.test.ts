@@ -177,7 +177,7 @@ it('F1 逆写 committed 丢回执：真卷推进 epoch 后同号重试核账成�
   })
 })
 
-it('F1 正向建栈 committed 丢回执：epoch 推进后同手势重试同号核账，迟到回显不覆导入值、unknown 不阻塞后续意图', async () => {
+it('F1 正向建栈 committed 丢回执：epoch 推进后显式原号重试，迟到回显不覆导入值、unknown 不阻塞后续意图', async () => {
   const harness = boot()
   const delivered = failDeliveryOnce(1)
   rerouteForward(harness, 'f1m-reroute') // 请求 1：main committed、回执丢失
@@ -189,10 +189,14 @@ it('F1 正向建栈 committed 丢回执：epoch 推进后同手势重试同号�
   await vi.waitFor(() => {
     if (structureEpoch(harness) === 0) throw new Error('图结构代未推进')
   })
-  // 同手势重试（同意图键=同 dragId）：同号 1 核账；导入第三值先落三面（和解读回）
+  // 原手势重复到达不能暗中重交。用户重试原操作才按 1 核账，不能拿新图构造载荷。
   await waitReconcileSettled(harness)
   expectImportedThirdValue(harness)
   rerouteForward(harness, 'f1m-reroute')
+  expect(useLineageStore.getState().forwardWrite?.kind).toBe('unknown')
+  expect(delivered).toEqual([1])
+  useLineageStore.getState().retrySave()
+  await expect(useLineageStore.getState().awaitForwardWrite()).resolves.toBe(true)
   await vi.waitFor(() => {
     if (delivered.filter((id) => id === 1).length !== 2) throw new Error('同号核账未发生')
   })

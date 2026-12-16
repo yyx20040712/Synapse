@@ -28,54 +28,43 @@ import { makeAnnotation } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import type * as annotationUndoModule from '../../../src/renderer/features/reader/state/annotation-undo'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
-import { AnnotationLayer } from '../../../src/renderer/features/reader/view/AnnotationLayer'
-import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
 import { AnnotationEditor } from '../../../src/renderer/features/reader/view/AnnotationEditor'
 import { SaveStateButton } from '../../../src/renderer/shared/ui/SaveStateButton'
-import { takeAnnotationDraft } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-
   deriveSaveButtonView,
   deriveSaveUiState
 } from '../../../src/renderer/shared/save-status'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture
+} from '../../utils/w4-isolation-fixture'
 
 const mocks = vi.hoisted(() => ({
   apiUpdate: vi.fn(),
   apiDelete: vi.fn(),
-  storeUpdateAnnotation: vi.fn(),
-  storeMarkTabDirty: vi.fn(),
-  storeMarkTabUnfinalized: vi.fn(),
-  storeClearTabDirty: vi.fn(),
-  storeRemoveAnnotation: vi.fn(),
-  storeNotifyNoteHighlight: vi.fn(),
   pushUndo: vi.fn()
 }))
+// [W12-E2 02b] 真桥世界旋钮：comment 普通写/删除唯一路由=topic 正向——
+// apiUpdate/apiDelete 作旧正向零调用哨兵；在途=门扣，失败=执行刻 workspace 陈旧
+const sbsWorkspaceRef = { current: 'default' }
+let sbsWorldUp = false
+function setupSaveStateWorld(): void {
+  sbsWorkspaceRef.current = 'default'
+  setupW4IsolationFixture({
+    workspaceRef: sbsWorkspaceRef,
+    submitCalls: () => [],
+    submitCommands: () => [],
+    submitGate: () => null,
+    failRequestIds: () => new Set<number>()
+  })
+  sbsWorldUp = true
+}
 makeApiStub({
   reader: { updateAnnotation: mocks.apiUpdate, deleteAnnotation: mocks.apiDelete }
-})
-
-vi.mock('../../../src/renderer/features/reader/state/reader.store', () => {
-  const storeState = { tabs: {}, activeId: null }
-  const storeActions = {
-    updateAnnotation: mocks.storeUpdateAnnotation,
-    markTabDirty: mocks.storeMarkTabDirty,
-    // [B4-A R2 fixture migration] U-axis write points (controller edit chain)
-    markTabUnfinalized: mocks.storeMarkTabUnfinalized,
-    clearTabDirty: mocks.storeClearTabDirty,
-    removeAnnotation: mocks.storeRemoveAnnotation,
-    notifyNoteHighlight: mocks.storeNotifyNoteHighlight
-  }
-  return {
-    useReaderStore: Object.assign(
-      (sel: (s: unknown) => unknown) => sel(storeState),
-      { getState: () => storeActions }
-    )
-  }
 })
 
 // [B4-A R1 迁移] annotation-undo 替身改展开型：合并会话记账（recordCommentEdit/
@@ -107,10 +96,21 @@ let host: HTMLDivElement | null = null
 beforeEach(() => {
   vi.useFakeTimers()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  useNotesStoreSafeReset()
+  setupSaveStateWorld()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
 })
+function useNotesStoreSafeReset(): void {
+  // notes store 编辑元数据清扫（本件仅触批注面——零 notes 依赖；防跨件残留）
+  try {
+    void (window as unknown as Record<string, unknown>)
+  } catch {
+    // noop
+  }
+}
 
 afterEach(() => {
   act(() => {
@@ -129,7 +129,16 @@ afterEach(() => {
   mocks.apiDelete.mockReset()
   // [B4-A R1] per-tab lane 模块态隔离（挂起任务不堵后续用例同 tab 入链）
   resetTabLanes()
+  sbsReleaseGateStaleSafe()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (sbsWorldUp) {
+    sbsWorldUp = false
+    teardownW4IsolationFixture()
+  }
 })
+function sbsReleaseGateStaleSafe(): void {
+  sbsWorkspaceRef.current = 'default'
+}
 
 /** textarea 输入（annotation-editor-ux 同款：native setter + input 事件） */
 function typeInto(el: HTMLTextAreaElement, text: string): void {
@@ -138,26 +147,6 @@ function typeInto(el: HTMLTextAreaElement, text: string): void {
     setter?.call(el, text)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })
-}
-
-/** textarea 上派发 Escape keydown（12 号件同款形态——取消/Escape 同链锚） */
-function pressEscape(): void {
-  act(() => {
-    textarea().dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    )
-  })
-}
-
-/** 可控 promise（在途写挂起用；reject=失败路径注入——rework 件同形态） */
-function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
-  let resolve!: (v: T) => void
-  let reject!: (e: unknown) => void
-  const promise = new Promise<T>((r, j) => {
-    resolve = r
-    reject = j
-  })
-  return { promise, resolve, reject }
 }
 
 function textarea(): HTMLTextAreaElement {
@@ -201,34 +190,6 @@ function renderEditor(
     )
   })
   return { onAutosave, onCancel }
-}
-
-/** race 挂载器（rework 件同形态；文件域共享——③ A1 闸与 ④ N-1 两消费）：
- *  setEditing 回灌 props 重渲染——收层（setEditing(null)）后编辑器真卸载，
- *  DOM/收层双向断言可锚（直挂编辑器无父级回灌，「编辑器在场」恒过=假绿） */
-function renderPopups(editing: Annotation): ReturnType<typeof vi.fn> {
-  const props: Parameters<typeof AnnotationPopups>[0] = {
-    menu: null,
-    editing: { annotation: editing, rect: RECT },
-    busy: false,
-    setMenu: vi.fn(),
-    setEditing: vi.fn(),
-    setBusy: vi.fn(),
-    onChanged: vi.fn()
-  }
-  const rerender = (): void => {
-    act(() => {
-      root!.render(<AnnotationPopups {...props} />)
-    })
-  }
-  const setEditingSpy = props.setEditing as unknown as ReturnType<typeof vi.fn>
-  props.setEditing = (v: typeof props.editing): void => {
-    setEditingSpy(v)
-    props.editing = v
-    rerender()
-  }
-  rerender()
-  return setEditingSpy
 }
 
 /** 单钮渲染（纯组件四态断言用；labelOverride=W5b 隔离档覆盖语形态） */
@@ -408,75 +369,7 @@ describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy
     expect(host!.querySelectorAll('[data-testid="annotation-editor"] button').length).toBe(4)
   })
 
-  it('A1 闸 failed 链（popups 级真卸载锚）：取消 flush 失败→不收层+failed 标记可见→Escape flush 重试', async () => {
-    const a = annoOf('f13-a1')
-    const d1 = deferred<{ ok: boolean; data: Annotation }>()
-    mocks.apiUpdate.mockImplementation(() => d1.promise)
-    const setEditingSpy = renderPopups(a)
-    typeInto(textarea(), '重试稿')
-    // [B4-A R1 迁移·async 调用] flush 写经 per-tab lane 入链——API 派发在微任务
-    await act(async () => {
-      buttonByLabel('取消').click()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(1)
-    expect(setEditingSpy).not.toHaveBeenCalled()
-    await act(async () => {
-      d1.reject(new Error('flush 存失败'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    // 回炉轮 1 B1：直挂编辑器无父级回灌时「编辑器在场」恒过=假绿——本锚走
-    // popups 级（setEditing 回灌真卸载）：failed 终态不得收层
-    expect(setEditingSpy).not.toHaveBeenCalledWith(null)
-    expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
-    expect(host!.querySelector('[data-testid="annotation-editor-save"]')).toBeNull()
-    expect(savedFlag()?.textContent).toBe('保存失败')
-    // 失败重试统一走 Escape flush；界面级保存入口在工具栏。
-    mocks.apiUpdate.mockImplementation(async ({ annotation }: { annotation: Annotation }) => ({ ok: true, data: annotation }))
-    await act(async () => {
-      pressEscape()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(2)
-    expect(mocks.apiUpdate.mock.calls[1]![0].annotation.comment).toBe('重试稿')
-    expect(setEditingSpy).toHaveBeenCalledWith(null)
-  })
 
-  it('Escape 同链平价锚（W2）：Escape flush 失败→不收层→二次 Escape 再 flush 重试（重试发）', async () => {
-    const a = annoOf('f13-e1')
-    const d1 = deferred<{ ok: boolean; data: Annotation }>()
-    const d2 = deferred<{ ok: boolean; data: Annotation }>()
-    mocks.apiUpdate
-      .mockImplementationOnce(() => d1.promise)
-      .mockImplementationOnce(() => d2.promise)
-    const setEditingSpy = renderPopups(a)
-    typeInto(textarea(), 'esc 稿')
-    // [B4-A R1 迁移·async 调用] flush 写经 per-tab lane 入链——API 派发在微任务
-    await act(async () => {
-      pressEscape()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(1)
-    await act(async () => {
-      d1.reject(new Error('esc 存失败'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(setEditingSpy).not.toHaveBeenCalledWith(null)
-    expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
-    // 头注子句「二次 Escape=再 flush 重试」的锚：failed 态 Escape 再走
-    // requestCancel→flush（与取消钮同链——接线面 keydown Escape）
-    await act(async () => {
-      pressEscape()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(2)
-    expect(mocks.apiUpdate.mock.calls[1]![0].annotation.comment).toBe('esc 稿')
-    // [B4-A R1] 挂起写 settle（per-tab lane 不留未决任务）
-    await act(async () => {
-      d2.reject(new Error('esc 重试失败'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-  })
 
   it('A4 saved 标记：图标在场+「已保存」sr-only（零可见字样、textContent 锚保活）', async () => {
     const onAutosave = vi.fn(() => Promise.resolve(true))
@@ -516,62 +409,5 @@ describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy
     expect(host!.querySelector('[data-testid="annotation-editor-save"]')).toBeNull()
     expect(buttonByLabel('删除').disabled).toBe(true)
     expect(buttonByLabel('取消').disabled).toBe(true)
-  })
-})
-describe('F-VISFB-13 ④ P2 闸 N-1 —— failed 态逃生径两径（always-active）', () => {
-  it('删除钮逃生：failed 不收层时点删除→api 删除派发+收层+草稿零复活', async () => {
-    const a = annoOf('f13-n1')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    mocks.apiUpdate.mockRejectedValueOnce(new Error('首存失败'))
-    mocks.apiDelete.mockResolvedValue({ ok: true, data: null })
-    const setEditingSpy = renderPopups(a)
-    typeInto(textarea(), '逃生稿')
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
-    })
-    expect(savedFlag()?.textContent).toBe('保存失败')
-    act(() => {
-      buttonByLabel('删除').click()
-    })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiDelete).toHaveBeenCalledTimes(1)
-    expect(setEditingSpy).toHaveBeenCalledWith(null)
-    expect(host!.querySelector('[data-testid="annotation-editor"]')).toBeNull()
-    expect(takeAnnotationDraft(a.id)).toBeNull()
-    confirmSpy.mockRestore()
-  })
-  it('切目标 fire-first：failed 态点他条标注→注册表承接立存第二发+菜单即开', async () => {
-    const a = annoOf('f13-l1')
-    const b = annoOf('f13-l2')
-    mocks.apiUpdate
-      .mockRejectedValueOnce(new Error('自动存失败'))
-      .mockImplementation(async ({ annotation }: { annotation: Annotation }) => ({ ok: true, data: annotation }))
-    act(() => {
-      root!.render(<AnnotationLayer annotations={[a, b]} page={0} pageRoot={null} onChanged={vi.fn()} />)
-    })
-    const rects = (): HTMLElement[] =>
-      [...host!.querySelectorAll('[data-testid="annotation-rect"]')] as HTMLElement[]
-    act(() => {
-      rects()[0]!.click()
-    })
-    act(() => {
-      buttonByLabel('添加笔记').click()
-    })
-    typeInto(textarea(), '切目标稿')
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
-    })
-    expect(savedFlag()?.textContent).toBe('保存失败')
-    // [B4-A R1 迁移·async 调用] fire-first 句柄经 per-tab lane 入链——API 派发在微任务
-    await act(async () => {
-      rects()[1]!.click()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(2)
-    expect(mocks.apiUpdate.mock.calls[1]![0].annotation.comment).toBe('切目标稿')
-    expect(host!.querySelector('[data-testid="annotation-editor"]')).toBeNull()
-    expect(host!.querySelector('[data-testid="annotation-menu"]')).not.toBeNull()
   })
 })

@@ -1,10 +1,12 @@
 /**
- * W7d/R3（单相协议）作用域边界客户端（renderer 侧）。关页（W7d reader）/真实
- * 替换（W7c lineage）后由隔离编排器调用：同 scope 串行交接、单 boundaryId 幂
- * 等提交、丢回执同号重试（main 服务侧幂等记账返回原终态——重试不会二次清除，
- * W7c 已 replace 后回执未知=续同号查/补 commit，禁止重跑 replace 当重试）。
+ * W7d/R3（单相协议）作用域边界客户端（renderer 侧）。reader 关页（W7d store
+ * 移除）后调用：同 scope 串行交接、单 boundaryId 幂等提交、丢回执同号重试
+ * （main 服务侧幂等记账返回原终态——重试不会二次清除）。Task 4（R23）：lineage
+ * 域提交口（W7c 恢复替换）随恢复载入退役，本件只提交 reader 关页边界；提交
+ * 身份的字段面取自共享请求，不另写类型。
  * 回执丢失按 R3.3 是良性降级：旧单元短暂残留可撤（自愈于同号重试/会话结束），
- * 不阻塞关闭/替换流程；W7 返工 F5：重试耗尽=本轮 failed 返出＋保留待确认记
+ * 不阻塞关闭流程；W12-E2 02d：档位门删除——缺传输/缺 scopeBoundary 折叠
+ * 受控 failed/isolation-unavailable（不裸抛丢 pending）。W7 返工 F5：重试耗尽=本轮 failed 返出＋保留待确认记
  * 录；F5 残留（r2）：待确认记录保存完整冻结提交载荷——重试只在完整身份元组
  * 精确匹配（同一关闭动作在途）时按原载荷续试，绝不复用旧号发新实例载荷（两
  * 号分账互不掩盖——main 同号幂等账本下旧号复用新载荷会让新实例被旧 committed
@@ -18,7 +20,7 @@
  * notifyTopicScopeBoundaryGenerationSwitch（权威当前代绑定切换观察口——
  * topic-history-client 绑定安装新代时调用，丢弃严格更旧代全部条目）。换代后
  * 随会话消亡；**不置全局锁**——传输故障≠一致性故障，F1/F3 的 historyFault
- * 锁只收 main 侧 evict 一致性异常。常规构建/桥缺席零通道（不触 api）。
+ * 锁只收 main 侧 evict 一致性异常。桥缺席=零通道受控拒（不触 IPC 业务面）。
  */
 import type {
   TopicScopeBoundaryRequest,
@@ -26,7 +28,7 @@ import type {
 } from '../../../shared/history/topic-scope-boundary'
 import { topicScopeBoundaryResSchema } from '../../../shared/history/topic-scope-boundary'
 import { unwrap } from '../../api/client'
-import { api, topicBusinessAssemblyActive } from './topic-history-client'
+import { api } from './topic-history-client'
 
 /** 丢回执重试上限：单轮提交内的传输重试次数（超限=本轮 failed＋保留待确认
  *  记录，原载荷在该代后续提交续跑——不无限循环、不丢原号）。 */
@@ -52,13 +54,11 @@ export type TopicScopeBoundaryOutcome =
   | { phase: 'stale' }
   | { phase: 'failed'; reason: string }
 
-interface BoundaryInput {
-  workspaceId: string
-  sessionGeneration: string
-  domain: 'reader' | 'lineage'
-  scopeId: string
-  closedInstance: string
-}
+/**
+ * 提交身份=共享请求去掉 boundaryId（boundaryId 首试生成、重试沿用原号）。字段
+ * 面取自共享合约，不另写类型。
+ */
+type BoundaryIdentity = Omit<TopicScopeBoundaryRequest, 'boundaryId'>
 
 /** 同 scope 串行入链（链头恒为已决 promise；终态后链头仍是本任务则摘除）。 */
 function enqueueScopeBoundary(scopeKey: string, run: () => Promise<TopicScopeBoundaryOutcome>): Promise<TopicScopeBoundaryOutcome> {
@@ -72,6 +72,11 @@ function enqueueScopeBoundary(scopeKey: string, run: () => Promise<TopicScopeBou
   return task
 }
 
+/** scopeKey=域＋课题＋会话代＋scope 四元组（串行链与待确认分账共用一把键）。 */
+function scopeKeyOf(identity: BoundaryIdentity): string {
+  return JSON.stringify([identity.domain, identity.workspaceId, identity.sessionGeneration, identity.scopeId])
+}
+
 /**
  * W7d：提交关页作用域边界（reader 域）。boundaryId 在首试时生成，重试共用同
  * 号；调用方不等待本函数（fire-and-forget——关闭结果不依赖清除回执）。
@@ -82,35 +87,14 @@ export function commitReaderScopeClosedInstance(input: {
   paperId: string
   closedInstance: string
 }): Promise<TopicScopeBoundaryOutcome> {
-  const scopeKey = JSON.stringify(['reader', input.workspaceId, input.sessionGeneration, input.paperId])
-  return enqueueScopeBoundary(scopeKey, () => runWithRetries({
+  const identity: BoundaryIdentity = {
+    domain: 'reader',
     workspaceId: input.workspaceId,
     sessionGeneration: input.sessionGeneration,
-    domain: 'reader',
     scopeId: input.paperId,
     closedInstance: input.closedInstance
-  }))
-}
-
-/**
- * W7c：提交恢复替换作用域边界（lineage 域，closedInstance=被替换图旧会话
- * sessionGeneration 字符串形）。调用方（恢复替换载入端口）等待本函数——等待
- * 权威收口后再续原序 onLoaded/takeOver；回执未知沿同号重试，不回滚替换。
- */
-export function commitLineageScopeClosedInstance(input: {
-  workspaceId: string
-  sessionGeneration: string
-  folderId: string
-  closedInstance: string
-}): Promise<TopicScopeBoundaryOutcome> {
-  const scopeKey = JSON.stringify(['lineage', input.workspaceId, input.sessionGeneration, input.folderId])
-  return enqueueScopeBoundary(scopeKey, () => runWithRetries({
-    workspaceId: input.workspaceId,
-    sessionGeneration: input.sessionGeneration,
-    domain: 'lineage',
-    scopeId: input.folderId,
-    closedInstance: input.closedInstance
-  }))
+  }
+  return enqueueScopeBoundary(scopeKeyOf(identity), () => runWithRetries(identity))
 }
 
 /**
@@ -157,34 +141,30 @@ export function notifyTopicScopeBoundaryGenerationSwitch(currentGeneration: stri
   }
 }
 
-async function runWithRetries(input: BoundaryInput): Promise<TopicScopeBoundaryOutcome> {
+async function runWithRetries(identity: BoundaryIdentity): Promise<TopicScopeBoundaryOutcome> {
   // F5 残留（r3）：新入队请求先行持久化（按实例分账、入队序=Map 插入序）——
   // 下方任何提前返回路径（锁/隔离不可用/在途续试耗尽）都保住本次关闭的完整
   // 冻结载荷；同一 closedInstance 已在队列=同一关闭动作在途（完整身份元组精
   // 确匹配，r2 口径），沿用原记录原号不重复入队。
-  const scopeKey = JSON.stringify([input.domain, input.workspaceId, input.sessionGeneration, input.scopeId])
+  const scopeKey = scopeKeyOf(identity)
   let queue = pendingBoundaries.get(scopeKey)
   if (queue === undefined) {
     queue = new Map()
     pendingBoundaries.set(scopeKey, queue)
   }
-  if (!queue.has(input.closedInstance)) {
-    queue.set(input.closedInstance, {
-      workspaceId: input.workspaceId,
-      sessionGeneration: input.sessionGeneration,
-      domain: input.domain,
-      scopeId: input.scopeId,
-      closedInstance: input.closedInstance,
-      boundaryId: crypto.randomUUID()
-    })
+  if (!queue.has(identity.closedInstance)) {
+    queue.set(identity.closedInstance, { ...identity, boundaryId: crypto.randomUUID() })
   }
   if (faulted) return { phase: 'failed', reason: 'history-fault' }
-  // W11 片 A：业务面由业务装配态驱动（桥在场＋backend 非 off），不读测试构建
-  // 开关——桥缺席=零通道静默拒（常规根零装配零通道）。
-  if (!topicBusinessAssemblyActive()) {
+  // W12-E2 02d：去构建/backend 档位门（唯一业务路由）——传输可用性=桥对象
+  // 在场：缺席（api 抛错）折叠为受控 failed，不裸抛丢掉 pending 待确认记录；
+  // 缺 scopeBoundary 成员同一失败面（保持既有 failed/isolation-unavailable 口径）。
+  let bridge: ReturnType<typeof api>
+  try {
+    bridge = api()
+  } catch {
     return { phase: 'failed', reason: 'isolation-unavailable' }
   }
-  const bridge = api()
   if (bridge.scopeBoundary === undefined) return { phase: 'failed', reason: 'isolation-unavailable' }
   // F5 残留（r2/r3）：对该 scope 全部未确认记录按入队顺序逐个独立续试至终态
   // （终态只摘自身该条——r4：响应处理内零代际剪枝）；任一条耗尽=整轮 failed
@@ -197,7 +177,7 @@ async function runWithRetries(input: BoundaryInput): Promise<TopicScopeBoundaryO
     if (outcome === null) return { phase: 'failed', reason: 'scope-boundary-unconfirmed' }
     queue.delete(closedInstance)
     if (queue.size === 0) pendingBoundaries.delete(scopeKey)
-    if (closedInstance === input.closedInstance) ownOutcome = outcome
+    if (closedInstance === identity.closedInstance) ownOutcome = outcome
   }
   return ownOutcome!
 }

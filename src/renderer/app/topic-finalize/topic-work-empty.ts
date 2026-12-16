@@ -32,6 +32,7 @@ import { lineageRegistry } from '../../features/lineage/lineage-session-registry
 import { noteDraftPending } from '../../features/lineage/lineage-note-draft'
 import { hasUnsettledTopicFinalizeIntents } from '../../shared/history/topic-finalize-intent-registry'
 import { peekTopicHistorySession } from '../../shared/history/topic-history-client'
+import { hasOutstandingForward } from '../../features/lineage/lineage-forward-state'
 
 export function hasNoFinalizableWork(): boolean {
   // ① reader 打开 tab（捕获面=order 全集——不含空 tab 判别，与冻结面同径）
@@ -45,6 +46,7 @@ export function hasNoFinalizableWork(): boolean {
     (entry) =>
       entry.data.queue.length > 0 ||
       entry.data.inflight !== null ||
+      hasOutstandingForward(entry.data) ||
       entry.data.unfinalized === true ||
       entry.data.nodes.length > 0 ||
       entry.data.edges.length > 0 ||

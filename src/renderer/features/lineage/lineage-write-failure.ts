@@ -19,7 +19,7 @@
  *   前置和解与有界续拉；不得依赖失败收尾时可能已清的 inflight 反推，也不得在 lane 持一个可被
  *   后续命令覆盖的可变 currentSource。
  * - writeErrorAlert(view)：一条告警、按源分流（§2.4 表）——非 error 相位=不显示；
- *   · save：`保存失败：{message}`＋保存重试（retrySave→finalize）；
+ *   · save：`保存失败：{message}`＋重试本人操作（原请求核对、重读或普通队列保存，不代做定稿）；
  *   · history-undo：`撤销失败：{message}。历史栈未变化，重按撤销即可重试。`、history-redo
  *     对称——**无保存重试**（重试入口=重按原方向命令：重新走 drain／needsReload 和解，成功后
  *     才发 history-unit；不能经 finalize 绕过原命令）；
@@ -28,7 +28,7 @@
  *   过期历史丢弃出口（CONFLICT 四种拒因）与来源无关：较早的 stale 标记仍合法时，save 与
  *   history 告警都可带丢弃出口（两者含义不同，不由一个按钮兼任）——出口本体由
  *   LineageStaleHistoryDrop 按 staleHistoryAtTop 自判。
- * - canRetrySave(source)：retrySave 的守卫判据（store 层第二道防线——只有 save 才 finalize）。
+ * - canRetrySave(source)：retrySave 的守卫判据（store 层第二道防线——只有 save 才能进入正向处置）。
  *
  * ── 接口层 ── 类型 LineageWriteErrorSource／WriteFailureFields／WriteErrorAlertView／
  * WriteErrorAlert；export function writeFailure／writeFailureCleared／historyWriteErrorSource／
@@ -65,13 +65,14 @@ export function historyWriteErrorSource(direction: LineageHistoryDirection): 'hi
   return direction === 'undo' ? 'history-undo' : 'history-redo'
 }
 
-/** retrySave 守卫判据：只有 save 来源才可经 finalize 重试（history／缺源=no-op） */
+/** retrySave 守卫判据：只有 save 来源才可处理失败写（history／缺源=no-op） */
 export function canRetrySave(source: LineageWriteErrorSource): boolean {
   return source === 'save'
 }
 
 /** 告警投影的输入（活动会话 IO 失败面的结构子集） */
 export interface WriteErrorAlertView {
+  reverseUnknown?: boolean
   saveStatus: LineageSaveStatus
   lastWriteError: string | null
   lastWriteErrorSource: LineageWriteErrorSource
@@ -86,6 +87,13 @@ export type WriteErrorAlert =
 export function writeErrorAlert(view: WriteErrorAlertView): WriteErrorAlert {
   if (view.saveStatus !== 'error') return { kind: 'none' }
   const message = view.lastWriteError ?? ''
+  if (view.reverseUnknown && (view.lastWriteErrorSource === 'history-undo' || view.lastWriteErrorSource === 'history-redo')) {
+    const action = view.lastWriteErrorSource === 'history-undo' ? '撤销' : '重做'
+    return {
+      kind: 'alert', text: `${action}结果尚未确认。请再次按${action}核对；如果上次未送达，这次会执行原操作。`,
+      retrySave: false, dropStale: false
+    }
+  }
   switch (view.lastWriteErrorSource) {
     case 'save':
       return { kind: 'alert', text: `保存失败：${message}`, retrySave: true, dropStale: true }

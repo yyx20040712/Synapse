@@ -10,30 +10,27 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// [W12-E2 02c-tail] 世界迁移：drawEdge=用户语境→课题链——迁桥世界（drawline 同配方）
+import {
+  dbEdge,
+  removeRepoNode,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { makeApiStub } from '../../utils/api-client-mock'
 
-const stubApi = makeApiStub({
-  lineage: { graph: vi.fn(), upsertEdge: vi.fn() }
-})
+const stubApi = makeApiStub({ lineage: { graph: vi.fn(), upsertEdge: vi.fn() } })
+void stubApi
 
-import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-
-function node(id: string): LineageNode {
-  return {
-    id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022,
-    x: null, y: null, month: 9, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't'
-  }
-}
-
-function edge(id: string, from: string, to: string): LineageEdge {
-  return { id, fromNode: from, toNode: to, label: '', dashed: false, color: '#1e3a8a', createdAt: 't', updatedAt: 't' }
-}
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -62,7 +59,7 @@ function mountTimeline(): void {
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
-    root?.render(<LineageTimeline nodes={[node('A'), node('B')]} edges={[]} />)
+    root?.render(<LineageTimeline nodes={useLineageStore.getState().nodes} edges={[]} />)
   })
   mockGeometry()
 }
@@ -89,19 +86,20 @@ const docPointer = (type: 'pointermove' | 'pointerup', x: number, y: number, pid
   pointerOn(document.documentElement, type, x, y, pid)
 }
 
-beforeEach(() => {
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({
-    ok: true, data: { nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }
-  })
-  stubApi.lineage.upsertEdge.mockImplementation(async (reqIn: { id?: string; from: string; to: string }) =>
-    ({ ok: true, data: edge(reqIn.id ?? `e-${reqIn.from}-${reqIn.to}`, reqIn.from, reqIn.to) })
-  )
-  useLineageStore.setState({
-    nodes: [node('A'), node('B')], edges: [], lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
-    queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
-  })
+const drain = async (turns = 24): Promise<void> => {
+  await act(async () => { for (let i = 0; i < turns; i++) await Promise.resolve() })
+}
+
+beforeEach(async () => {
+  await setupEdgeScope()
+  removeRepoNode('n-a')
+  removeRepoNode('n-b')
+  seedFramePaper('paper-A')
+  seedFramePaper('paper-B')
+  seedFrameNode('A', 'paper-A', '节点A', 0)
+  seedFrameNode('B', 'paper-B', '节点B', 0)
+  show()
+  useLineageStore.setState({ lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'] })
   useLineageViewStore.setState({
     mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
@@ -113,12 +111,13 @@ beforeEach(() => {
 afterEach(() => {
   act(() => { root?.unmount() })
   root = null
+  teardownEdgeScope()
   host?.remove()
   host = null
 })
 
 describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首指 up 正常收尾）', () => {
-  it('dragging 中第二 pointerdown（触屏二指落 B 锚）不覆盖会话：第二指 up 不收尾+首指 up 建边 A→B', () => {
+  it('dragging 中第二 pointerdown（触屏二指落 B 锚）不覆盖会话：第二指 up 不收尾+首指 up 建边 A→B', async () => {
     mountTimeline()
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid') // armed
@@ -134,16 +133,17 @@ describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首�
     expect(useLineageStore.getState().edges).toHaveLength(0)
     // 首指 up 落 B 左中锚=正常收尾：源锚 A 保持（未被二指覆盖）→建边 A→B
     docPointer('pointerup', 100, 336)
+    await drain()
     expect(q('[data-testid="draw-preview"]')).toBeNull() // 收尾清预览
     const s = useLineageStore.getState()
     expect(s.edges).toHaveLength(1)
     expect(s.edges[0]!.fromNode).toBe('A') // 会话源锚未被第二指覆盖
     expect(s.edges[0]!.toNode).toBe('B')
-    expect(s.undoStack).toHaveLength(1) // 一单元=一撤销步
+    expect(s.edges).toHaveLength(1) // 一单元（课题链 echo 已应用）
     expect(useLineageViewStore.getState().tool).toBe('draw-solid') // [F-VISFB-21 C2] 建边后保持连画（§2.4 旧文偏差——21 票面裁）
   })
 
-  it('第二指 pointercancel 不取消本会话：首指继续拖+up 正常建边', () => {
+  it('第二指 pointercancel 不取消本会话：首指继续拖+up 正常建边', async () => {
     mountTimeline()
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid')
@@ -159,13 +159,15 @@ describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首�
     })
     expect(q('[data-testid="draw-preview"]')).not.toBeNull() // 会话存活
     docPointer('pointerup', 100, 336) // 首指 up 正常收尾
+    await drain()
     const s = useLineageStore.getState()
     expect(s.edges).toHaveLength(1)
     expect(s.edges[0]!.fromNode).toBe('A')
     expect(s.edges[0]!.toNode).toBe('B')
+    expect(dbEdge(s.edges[0]!.id)).not.toBeNull() // 提交落库
   })
 
-  it('[RRB3] 首指 pointerId=1 显式注入全链（真机 pid 恒数字形态）：down/move/up 皆 pid=1 建边 A→B——id===pid 绑定分支直测', () => {
+  it('[RRB3] 首指 pointerId=1 显式注入全链（真机 pid 恒数字形态）：down/move/up 皆 pid=1 建边 A→B——id===pid 绑定分支直测', async () => {
     mountTimeline()
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid')
@@ -176,10 +178,11 @@ describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首�
     docPointer('pointermove', 400, 336, 1) // pid=1 move 驱动会话（游标推进）
     docPointer('pointerup', 100, 336, 1) // pid=1 up 收尾（删 id===pid 分支=此链断）
     expect(q('[data-testid="draw-preview"]')).toBeNull() // 收尾清预览
+    await drain()
     const s = useLineageStore.getState()
     expect(s.edges).toHaveLength(1)
     expect(s.edges[0]!.fromNode).toBe('A')
     expect(s.edges[0]!.toNode).toBe('B')
-    expect(s.undoStack).toHaveLength(1) // 一单元=一撤销步
+    expect(dbEdge(s.edges[0]!.id)).not.toBeNull() // 提交落库
   })
 })

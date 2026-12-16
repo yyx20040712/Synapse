@@ -2,19 +2,13 @@
  * W2 隔离课题历史客户端。复用 W1 只读投影管理代际、版本与连续确认；
  * 请求号在分配意图时立即消费，拒绝也可用同号同载荷重试。
  */
-import { HISTORY_ISOLATION_BUILD } from '../../../shared/history/isolation-build'
-import {
-  readerAnnotationCreateChangeSchema,
-  readerAnnotationDeleteChangeSchema
-} from '../../../shared/history/reader-topic-contract'
 import type { Annotation } from '../../../shared/models/annotation'
 import {
   topicHistorySnapshotSchema,
   topicHistoryStartResSchema
 } from '../../../shared/history/topic-isolation-surface'
-import type { TopicHistoryRequest, TopicHistorySnapshot, TopicHistoryUnit } from '../../../shared/history/topic-contract'
+import type { TopicHistoryRequest, TopicHistorySnapshot } from '../../../shared/history/topic-contract'
 import { unwrap } from '../../api/client'
-import { currentReaderHistoryBackend } from './reader-history-backend'
 import { TopicHistoryProjection } from './topic-history-projection'
 // F5 残留（r4）：绑定安装新代时剪旧代作用域边界待确认条目（单点观察口；
 // topic-scope-boundary 反向经本件取桥——函数级引用，运行期无初始化环）。
@@ -84,34 +78,26 @@ export type { ClientState as TopicHistoryClientState }
 let state: ClientState | null = null
 let startFlight: Promise<ClientState> | null = null
 
-/**
- * 课题业务装配态（W11 片 A）：preload 业务桥在场（=main 已成功装配并经窗口
- * argv 暴露）且已解析 backend 非 off。总评 tab 实例桥、evicted 单向事件订阅、
- * scopeBoundary 提交等**业务面**的驱动源——不读测试构建开关（与下方测试驱动
- * 门相区分；真实构建中桥在场⟹同束构建宏为真，两者在可达格同真值）。
- */
-export function topicBusinessAssemblyActive(): boolean {
-  return window.apiHistoryIsolation !== undefined && currentReaderHistoryBackend() !== 'off'
-}
-
-export function topicHistoryIsolationActive(): boolean {
-  return HISTORY_ISOLATION_BUILD && topicBusinessAssemblyActive()
-}
+// W12-E2 01 批中性拆件＋02a 翻转：传输门迁 topic-history-transport、纯回显件
+// 迁 topic-history-echo——此处原地再导出，既有 import 面零改动（行为与注释随
+// 迁，见两新件头注）。本件内部仍经同一单源取 api 与回显取锚（不复制实现）。
+// 02a：topicBusinessAssemblyActive 谓词删除（组合根改完整验桥，见 transport）。
+import { api } from './topic-history-transport'
+import { annotationIdOfCreateUnit, createFromUnit } from './topic-history-echo'
+export { api, topicHistoryIsolationActive } from './topic-history-transport'
+export {
+  annotationIdOfCreateUnit,
+  createFromUnit,
+  readAuthorityRow,
+  removeIdFromUnit
+} from './topic-history-echo'
 
 export function resetTopicHistoryClientForTests(): void {
   state = null
   startFlight = null
 }
 
-/** W4 客户端共用：隔离桥可用性门（不可用抛错，行为面单源=本件）。 */
-export function api() {
-  if (!topicHistoryIsolationActive() || window.apiHistoryIsolation === undefined) {
-    throw new Error('课题历史隔离传输不可用')
-  }
-  return window.apiHistoryIsolation
-}
-
-function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot): ClientState {
+function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot, acknowledgedRequestId: number): ClientState {
   if (state !== null) {
     if (state.generation !== snapshot.generation || state.workspaceId !== workspaceId) {
       throw new Error('课题历史会话已绑定，禁止重绑')
@@ -123,7 +109,8 @@ function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot): Clie
   }
   if (snapshot.status !== 'active') throw new Error('课题历史会话不可用')
   const projection = new TopicHistoryProjection()
-  projection.rebind(snapshot)
+  // 同代重载只恢复已确认前缀，尚未确认的请求不能从版本或栈深推算。
+  projection.rebind(snapshot, acknowledgedRequestId)
   // W11 片 E：绑定即权威快照刷新——本地清理订阅同同步段派发（旧代死镜像随
   // 新代空栈/权威缺席一并摘除）。
   runTopicProjectionSweeps(snapshot)
@@ -133,7 +120,7 @@ function bindSnapshot(workspaceId: string, snapshot: TopicHistorySnapshot): Clie
   // 域边界待确认条目（代际剪枝单点；边界响应处理内不做代际剪枝，迟到终态只
   // 摘自身条目）。
   notifyTopicScopeBoundaryGenerationSwitch(snapshot.generation)
-  state = { generation: snapshot.generation, workspaceId, nextRequestId: 1, projection }
+  state = { generation: snapshot.generation, workspaceId, nextRequestId: acknowledgedRequestId + 1, projection }
   return state
 }
 
@@ -162,7 +149,7 @@ export async function ensureTopicHistorySession(): Promise<ClientState> {
   if (startFlight === null) {
     startFlight = (async () => {
       const started = topicHistoryStartResSchema.parse(await unwrap(api().start()))
-      return bindSnapshot(started.workspaceId, started.snapshot)
+      return bindSnapshot(started.workspaceId, started.snapshot, started.acknowledgedRequestId)
     })()
   }
   try {
@@ -239,44 +226,6 @@ export async function acknowledgeReady(session: ClientState): Promise<boolean> {
   const ack = await unwrap(api().acknowledge({ generation: session.generation, requestId }))
   if (!ack.ok) return false
   return session.projection.acknowledgeThrough(requestId)
-}
-
-/**
- * W5r4（审核）：回显时点的当前权威业务行读取（main 权威行通道）——返回行=null
- * 行不存在或读取失败（消费面判空/none 不复活；需要区分读失败的判读面用
- * topic-echo-row-verify 的三态核实口）。旧回执仅用于定位 annotationId 与触发
- * 回显；回显内容必须取验证后的当前权威行（正文、锚等全部字段均为当前值）。
- */
-export async function readAuthorityRow(
-  paperId: string,
-  annotationId: string | null
-): Promise<Annotation | null> {
-  if (annotationId === null) return null
-  const verification = await verifyEchoRow(paperId, annotationId)
-  return verification.kind === 'found' ? verification.row : null
-}
-
-/** create 单元的批注 id（回显行核对键；comment-save 单元无此语义返回 null）。 */
-export function annotationIdOfCreateUnit(unit: TopicHistoryUnit | undefined): string | null {
-  if (unit === undefined) return null
-  const change = readerAnnotationCreateChangeSchema.safeParse(unit.forward)
-  if (change.success && change.data.annotation !== null) return change.data.annotation.id
-  const undo = readerAnnotationDeleteChangeSchema.safeParse(unit.inverse.undo)
-  return undo.success ? undo.data.annotationId : null
-}
-
-export function createFromUnit(unit: TopicHistoryUnit | undefined): Annotation | null {
-  if (unit === undefined) return null
-  const parsed = readerAnnotationCreateChangeSchema.safeParse(unit.forward)
-  return parsed.success && parsed.data.annotation !== null ? parsed.data.annotation : null
-}
-
-/** undo 删除改动的批注 id（W2 撤销 remove 判读取锚面；本件保留导出供判读件
- *  topic-reader-reverse-result 函数级引用）。 */
-export function removeIdFromUnit(unit: TopicHistoryUnit | undefined): string | null {
-  if (unit === undefined) return null
-  const parsed = readerAnnotationDeleteChangeSchema.safeParse(unit.inverse.undo)
-  return parsed.success ? parsed.data.annotationId : null
 }
 
 /**

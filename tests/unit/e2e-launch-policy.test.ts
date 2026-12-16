@@ -46,7 +46,7 @@ import {
 } from './e2e-launch-policy-harness'
 
 describe('启动策略：正常路径与事件先序', () => {
-  it('常规档：attempt 事件先于受控 launch；env/参数/60s context/show 口径保持；无 DCL 等待；launch 不带 timeout（平台 180s 后备在位——r3 阻断 2 回退）', async () => {
+  it('常规档：attempt 事件先于受控 launch；env/参数/60s context/show 口径保持；缺省不注入 rollout（W12-E3 §6.1）；无 DCL 等待；launch 不带 timeout（平台 180s 后备在位——r3 阻断 2 回退）', async () => {
     const h = makeHarness()
     const pending = launchSynapse({ userData: '/u/d1', groupPhase: 'regular', contextDefaultTimeoutMs: 60_000 }, h.deps)
     await h.flush()
@@ -56,6 +56,8 @@ describe('启动策略：正常路径与事件先序', () => {
     expect(h.calls[0]!.opts.args).toEqual(['out/main/index.js'])
     expect(h.calls[0]!.opts.env.SYNAPSE_USER_DATA).toBe('/u/d1')
     expect(h.calls[0]!.opts.env.SYNAPSE_E2E_QUIT_AUTOCONFIRM).toBe('1')
+    // 缺省（不传 rollout）不向子环境注入 SYNAPSE_UNDO_ROLLOUT——不向应用漏旧参数
+    expect(h.calls[0]!.opts.env.SYNAPSE_UNDO_ROLLOUT).toBeUndefined()
     // r3 阻断 2（审核岗否决裁决回退）：不得传 timeout:0——否则平台 180s 握手
     // 有界后备被取消（TimeoutSettings._launchTimeout 对数字 timeout 原样采用）
     expect('timeout' in h.calls[0]!.opts).toBe(false)
@@ -78,14 +80,14 @@ describe('启动策略：正常路径与事件先序', () => {
     expect((ok.stageMs as Record<string, unknown>).domContentLoaded).toBeNull()
   })
 
-  it('私有产物档：cwd+args["."]＋rollout＋AUTOCONFIRM 默认；extraEnv 后置覆盖 AUTOCONFIRM（lineage T3 先例）', async () => {
+  it('私有产物档：cwd+args["."]＋显式 rollout=lineage＋AUTOCONFIRM 默认；extraEnv 后置覆盖 AUTOCONFIRM（lineage T3 先例）', async () => {
     const h = makeHarness()
     const p = launchSynapse(
       {
         userData: '/u/d2',
         groupPhase: 'w5-regular',
         buildDir: '/builds/w5-regular',
-        rollout: 'off',
+        rollout: 'lineage',
         waitDomContentLoaded: true,
         extraEnv: { SYNAPSE_E2E_QUIT_AUTOCONFIRM: '0', EXTRA_ONE: '1' }
       },
@@ -94,7 +96,7 @@ describe('启动策略：正常路径与事件先序', () => {
     await h.flush()
     expect(h.calls[0]!.opts.cwd).toBe('/builds/w5-regular')
     expect(h.calls[0]!.opts.args).toEqual(['.'])
-    expect(h.calls[0]!.opts.env.SYNAPSE_UNDO_ROLLOUT).toBe('off')
+    expect(h.calls[0]!.opts.env.SYNAPSE_UNDO_ROLLOUT).toBe('lineage')
     expect(h.calls[0]!.opts.env.SYNAPSE_E2E_QUIT_AUTOCONFIRM).toBe('0')
     expect(h.calls[0]!.opts.env.EXTRA_ONE).toBe('1')
     const err = await captureRejection((async () => {
@@ -238,60 +240,6 @@ describe('r3 阻断 1 回归：退出即失效句柄（杀后只用缓存，真�
     expect(lateFail).toBeDefined()
     expect(lateFail).toMatchObject({ attempt: 1, launchId: (h.events[0] as Record<string, unknown>).launchId, pid: null })
     expect(String(lateFail?.detail)).toContain('平台')
-  })
-})
-
-describe('r4 阻断 1 回归：迟到兑现整链收口（句柄已失效→终态入账，无未处理拒绝）', () => {
-  it('无句柄超时直抛后迟到兑现（进程已死、句柄失效）——late-kill-unconfirmed 终态行、不再未处理拒绝', async () => {
-    const h = makeHarness()
-    const p = launchSynapse({ userData: '/u/lf2', groupPhase: 'regular' }, h.deps)
-    await h.flush()
-    const err = await captureRejection((async () => {
-      await h.clock.advance(LAUNCH_BOUND_MS + 1)
-      return p
-    })())
-    expect(err).toBeInstanceOf(LaunchHangError)
-    // 迟到兑现发生在进程退出之后（受控模型：exit 已派发→process() 抛 TypeError
-    // ——探针 A/t2-r4-probe6-teardown.log 实测销毁后 process() 抛 TypeError）
-    h.calls[0]!.proc.emitExit(null, 'SIGKILL')
-    h.calls[0]!.resolveLaunch(h.calls[0]!.app)
-    await h.flush()
-    const lateTerminal = h.events.find((e) => e.outcome === 'late-kill-unconfirmed') as Record<string, unknown> | undefined
-    expect(lateTerminal).toBeDefined()
-    expect(lateTerminal).toMatchObject({ attempt: 1, pid: null, launchId: (h.events[0] as Record<string, unknown>).launchId })
-    expect(String(lateTerminal?.detail)).toContain('无法确认')
-    // 唯一迟到终态（r5 加严：句柄失效例不得混入 kill-true 的 late-kill 行）
-    expect(h.events.filter((e) => String(e.outcome).startsWith('late-'))).toHaveLength(1)
-    expect(h.events.some((e) => e.outcome === 'late-kill')).toBe(false)
-  })
-})
-
-describe('r5 阻断 1 回归：迟到兑现按 kill 返回值记账', () => {
-  it('迟到句柄 kill 返回 false：保留 PID，只记 late-kill-unconfirmed，不重试', async () => {
-    const h = makeHarness()
-    const p = launchSynapse({ userData: '/u/lf3', groupPhase: 'regular' }, h.deps)
-    await h.flush()
-    const err = await captureRejection((async () => {
-      await h.clock.advance(LAUNCH_BOUND_MS + 1)
-      return p
-    })())
-    expect(err).toBeInstanceOf(LaunchHangError)
-    // 不 emitExit：迟到兑现时 process() 仍返回活句柄（pid=4001）；仅本次 kill
-    // 返回 false（信号未发出——P1a 实测真实 ChildProcess kill 返回值语义）
-    const killSpy = vi.spyOn(h.calls[0]!.proc, 'kill').mockReturnValueOnce(false)
-    h.calls[0]!.resolveLaunch(h.calls[0]!.app)
-    await h.flush()
-    expect(killSpy).toHaveBeenCalledTimes(1)
-    expect(killSpy).toHaveBeenCalledWith('SIGKILL')
-    expect(h.calls[0]!.proc.killed).toBe(false)
-    expect(h.eventKinds()).toEqual(['attempt:', 'outcome:launch-timeout-no-handle', 'outcome:late-kill-unconfirmed'])
-    const unconfirmed = h.events.find((e) => e.outcome === 'late-kill-unconfirmed') as Record<string, unknown>
-    expect(unconfirmed).toMatchObject({ attempt: 1, pid: 4001, runId: h.events[0]!.runId, launchId: h.events[0]!.launchId })
-    expect(String(unconfirmed.detail)).toContain('返回 false')
-    expect(h.events.some((e) => e.outcome === 'late-kill')).toBe(false)
-    expect(h.events.some((e) => e.outcome === 'app-exit')).toBe(false)
-    expect(h.calls).toHaveLength(1)
-    expect(h.notes).toHaveLength(0)
   })
 })
 

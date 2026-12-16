@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * [F-STRUCTGATE-01] paper-move-gate —— 文献移动前置保存门·常规档（真实
- * movePaperToFolder 业务入口直驱；文件级装配=无隔离 mock——HISTORY_ISOLATION_BUILD
- * 实值 false、topicSwitchGateVerdict 单点短路 'pass'，隔离档矩阵在
+ * [F-STRUCTGATE-01] paper-move-gate —— 文献移动前置保存门（真实
+ * movePaperToFolder 业务入口直驱；文件级装配=无隔离 mock；隔离档矩阵在
  * paper-move-gate-isolation.test.tsx）。
  *
  * 锁面（移动门判定矩阵）：B8=quitDirty（reader IO 两源 ∪ lineage 实际 IO ∪
@@ -10,7 +9,9 @@
  * laneDepth>0 → 拦：零 moveFolder IPC、零列表重载、零改选、一次「请先定稿保存，
  * 再移动文献」info 提示；不自动 flush/保存/定稿，解除条件不自动续办，用户重发
  * 才派发一次。B8 全空 → 放行走现有即时移动。即时读=getState 同 tick 现态
- * （非上一次 render/拖拽开始时的布尔）。off 档短路只豁免凭证，不豁免 B8。
+ * （非上一次 render/拖拽开始时的布尔）。[W12-E2 02d] W6 verdict 无档位短路：
+ * 课题面非空（lineage 会话图内容）缺凭证→同门拦截（提示仍恰一次、W6 文案不
+ * 穿透）；backend off 不再短路（全空豁免照常放行、B8 拦不豁免）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastSpy, toastStoreSpy } from '../../utils/api-client-mock'
@@ -30,8 +31,8 @@ import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.
 import { setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { enqueueTabTask, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-import { HISTORY_ISOLATION_BUILD } from '../../../src/shared/history/isolation-build'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { makeTab } from '../../utils/factories'
 
 const MSG = '请先定稿保存，再移动文献'
@@ -47,7 +48,6 @@ function seedReaderTab(paperId: string, unfinalized = false): void {
 }
 
 beforeEach(() => {
-  expect(HISTORY_ISOLATION_BUILD).toBe(false)
   vi.clearAllMocks()
   stubApi.library.list.mockResolvedValue(LIST_ROW)
   stubApi.folders.list.mockResolvedValue({ ok: true, data: [] })
@@ -130,7 +130,7 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     expect(toastSpy).toHaveBeenCalledWith(MSG, 'info')
   })
 
-  it('同 tick 改 store 再点：门读 getState 现态——置 U 立即拦、清 U 立即放', async () => {
+  it('同 tick 改 store 再点：门读 getState 现态——置 U 立即拦；清 U 后仍拦（打开篇=参与者非空、无凭证）；关篇立即放', async () => {
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).toHaveBeenCalledTimes(1)
     seedReaderTab('p1', true) // 同 tick 置 U（不等 React 下一轮）
@@ -139,11 +139,16 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     expect(toastSpy).toHaveBeenCalledTimes(1)
     useReaderStore.setState({ tabs: { p1: makeTab('p1', { unfinalized: false }) } })
     await movePaperToFolder('p1', 'f-1')
-    expect(stubApi.papers.moveFolder, '现态清 U→放行').toHaveBeenCalledTimes(2)
-    expect(toastSpy).toHaveBeenCalledTimes(1)
+    // [W12-E2 02d] W6 verdict 无短路：打开篇仍在=可定稿参与者非空、无凭证→不直通
+    expect(stubApi.papers.moveFolder, '清 U 后打开篇在场→仍拦').toHaveBeenCalledTimes(1)
+    expect(toastSpy).toHaveBeenCalledTimes(2)
+    useReaderStore.setState({ tabs: {}, order: [], activeId: null }) // 同 tick 关篇（课题面回空——第零级豁免）
+    await movePaperToFolder('p1', 'f-1')
+    expect(stubApi.papers.moveFolder, '现态关篇→放行').toHaveBeenCalledTimes(2)
+    expect(toastSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('解除条件不自动续办：拦后清 U 零 IPC 零新提示；用户重发才恰一次', async () => {
+  it('解除条件不自动续办：拦后清 U 零 IPC 零新提示（打开篇在场仍拦）；关篇后用户重发才恰一次', async () => {
     seedReaderTab('p1', true)
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
@@ -151,12 +156,24 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     for (let i = 0; i < 4; i += 1) await Promise.resolve()
     expect(stubApi.papers.moveFolder, '无自动移动').not.toHaveBeenCalled()
     expect(toastSpy, '无自动补发提示').toHaveBeenCalledTimes(1)
+    useReaderStore.setState({ tabs: {}, order: [], activeId: null }) // 关篇=课题面回空（第零级豁免）
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, '重发恰一次').toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('显式 off 档：verdict 短路 pass——B8 全空放行；B8 在仍拦（off 只豁免凭证）', async () => {
+  it('课题面非空缺凭证（W6 verdict 无档位短路）：零 IPC、提示恰一次、W6 文案不穿透', async () => {
+    const entry = lineageRegistry.ensure('f-move-gate')
+    entry.data.nodes = [{ id: 'n-g', paperId: 'pg', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'f-move-gate', x: 0, y: 0, createdAt: '', updatedAt: '' }]
+    await movePaperToFolder('p1', 'f-1')
+    expect(stubApi.papers.moveFolder, '课题面未定稿不直通').not.toHaveBeenCalled()
+    expect(stubApi.library.list).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledTimes(1)
+    expect(toastSpy).toHaveBeenCalledWith(MSG, 'info')
+    expect(toastStoreSpy, 'W6 切换文案不穿透').not.toHaveBeenCalled()
+  })
+
+  it('backend off 不再短路：全空豁免照常放行；B8 在仍拦（off 不豁免 B8）', async () => {
     configureReaderHistoryBackend('off')
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, 'off 档全空照常放行').toHaveBeenCalledTimes(1)

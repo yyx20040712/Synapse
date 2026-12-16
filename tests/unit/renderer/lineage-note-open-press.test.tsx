@@ -2,14 +2,18 @@
 /**
  * [F-NOTECLICK-01] 既有笔记正文首按手势单测（P2 提交① NOTECLICK——计划 §4 C 组）。
  * 真实组件送两拍：pointerdown 落正文开编辑→紧随壳体 mousedown。jsdom 不执行
- * 浏览器默认聚焦——判别=对可取消 mousedown 的 defaultPrevented 与真实 store
- * 队列/原文，不伪称 jsdom 执行了默认移焦。红判据：C1 对未修组件
- * defaultPrevented=false 红；放大 mousedown 拦截（去 target/按钮/笔记判据）
- * 或吞 blur（closeEdit 跳过提交）的定点变异须分别杀死 C2/C3（cp 备份法）。
- * 世界件=tests/utils/lineage-p2-note-world.tsx（本票先建部分）。
+ * 浏览器默认聚焦——判别=对可取消 mousedown 的 defaultPrevented 与真实提交面，
+ * 不伪称 jsdom 执行了默认移焦。红判据：C1 对未修组件 defaultPrevented=false 红；
+ * 放大 mousedown 拦截（去 target/按钮/笔记判据）或吞 blur（closeEdit 跳过提交）
+ * 的定点变异须分别杀死 C2/C3（cp 备份法）。
+ * 世界件=tests/utils/lineage-p2-note-world.tsx（C1/C2 纯手势格——零写面，保留）。
+ * [W12-E2 02c-tail] C3 blur 收口格：blur 提交=用户语境→课题链（02c 翻转后唯一
+ * 路由，B8 队列零入项）——迁 w9-edge-scope-fixture 桥世界，观察点改桥 submit
+ * 记录/真实 DB 行（语义不变：恰一次提交/空稿回收/会话收口）。
  */
 import { act } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   blurTa,
   makeNote,
@@ -18,12 +22,21 @@ import {
   noteElOf,
   pdown,
   pup,
-  storeState,
   taOf,
   textElOf,
   typeInto,
   type MountedNotes
 } from '../../utils/lineage-p2-note-world'
+import {
+  dbNote,
+  forwardSubmits,
+  seedNote,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
+import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 
 let mounted: MountedNotes | null = null
 
@@ -113,41 +126,79 @@ describe('既有笔记的正文首按', () => {
     expect(cancelled).toBe(false) // 分格保留默认动作（拦截范围放大即红）
   })
 
-  it.each([
-    ['真 blur 对改稿只提交一次', 'update'],
-    ['空稿照常回收', 'remove']
-  ] as const)('C3 %s', async (_grid, kind) => {
-    const id = kind === 'update' ? 'fn-1' : 'fn-2'
-    mounted = await mountFloatingNotes([makeNote({ id, content: kind === 'update' ? '原稿' : '待回收' })])
-    await act(async () => {
-      pdown(textElOf(noteElOf(id)!)) // 首按开编辑
-    })
-    const ta = taOf(id)!
-    await act(async () => {
-      typeInto(ta, kind === 'update' ? '原稿改' : '') // 改稿 / 清空
-    })
-    await act(async () => {
-      blurTa(ta) // 真实 blur 收口
-    })
-    const queue = storeState().queue
-    if (kind === 'update') {
-      expect(queue).toHaveLength(1) // 恰一次提交（吞 blur 或重复提交即红）
-      expect(queue[0]).toMatchObject({ kind: 'upsert-floating-note', input: { id, content: '原稿改' } })
-    } else {
-      expect(queue).toHaveLength(1) // 空稿回收仍走原 blur 路径
-      expect(queue[0]).toMatchObject({ kind: 'remove-floating-note', id })
-    }
-    expect(taOf(id)).toBeNull() // 会话收口：编辑器卸载（不保留待 blur 态）
-    if (kind === 'update') {
-      // 主键松手清残留：对壳体的后续 mousedown 保留默认（回收格笔记已删、无壳可派发）
-      let cancelled = true
+  // [W12-E2 02c-tail] C3 桥世界（blur 收口=用户语境入课题链——观察点迁桥 submit
+  // 记录/真实 DB 行；两拍手势路径与 C1/C2 同源）
+  describe('C3 blur 收口（课题链世界）', () => {
+    let root: Root
+    let host: HTMLDivElement
+
+    beforeEach(async () => {
+      await setupEdgeScope()
+      show()
+      host = document.createElement('div')
+      host.className = 'tl-content'
+      document.body.appendChild(host)
+      const contentRef = { current: host }
+      root = createRoot(host)
       await act(async () => {
-        pup(noteElOf(id)!)
-        cancelled = !mdown(noteElOf(id)!)
+        root.render(<LineageFloatingNotes contentRef={contentRef} />)
+        useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
       })
-      expect(cancelled).toBe(false)
-    } else {
-      expect(noteElOf(id)).toBeNull() // 空稿回收：笔记离图（原文不再渲染）
+    })
+
+    afterEach(async () => {
+      await act(async () => { root.unmount() })
+      host.remove()
+      teardownEdgeScope()
+    })
+
+    /** 桥世界首按开编辑（seedNote→读图投影重植→两拍第一拍） */
+    async function openViaPress(id: string): Promise<HTMLTextAreaElement> {
+      seedNote(id, '原稿')
+      await act(async () => { show() })
+      const note = host.querySelector<HTMLElement>(`.tl-note[data-note-id="${id}"]`)!
+      await act(async () => {
+        pdown(note.querySelector('.tl-note-text')!) // 首按开编辑
+      })
+      const ta = host.querySelector<HTMLTextAreaElement>(`.tl-note[data-note-id="${id}"] textarea`)!
+      expect(ta).not.toBeNull()
+      return ta
     }
+
+    it.each([
+      ['真 blur 对改稿只提交一次', 'update'],
+      ['空稿照常回收', 'remove']
+    ] as const)('C3 %s', async (_grid, kind) => {
+      const id = kind === 'update' ? 'fn-1' : 'fn-2'
+      const ta = await openViaPress(id)
+      await act(async () => {
+        typeInto(ta, kind === 'update' ? '原稿改' : '') // 改稿 / 清空
+      })
+      await act(async () => {
+        blurTa(ta) // 真实 blur 收口（用户语境→课题链）
+      })
+      await vi.waitFor(() => expect(forwardSubmits()).toHaveLength(1)) // 恰一次提交（吞 blur 或重复提交即红）
+      if (kind === 'update') {
+        expect(forwardSubmits()[0]).toMatchObject({ command: 'floating-note-edit' })
+        await vi.waitFor(() => expect(dbNote(id)).toMatchObject({ content: '原稿改' })) // 真实落库
+        expect(host.querySelector<HTMLElement>(`.tl-note[data-note-id="${id}"]`)!.querySelector('.tl-note-text')!.textContent).toBe('原稿改') // 渲染真实文本
+      } else {
+        expect(forwardSubmits()[0]).toMatchObject({ command: 'floating-note-remove' })
+        await vi.waitFor(() => expect(dbNote(id)).toBeNull()) // 空稿回收：真库行删
+      }
+      expect(taOf(id)).toBeNull() // 会话收口：编辑器卸载（不保留待 blur 态）
+      if (kind === 'update') {
+        // 主键松手清残留：对壳体的后续 mousedown 保留默认
+        let cancelled = true
+        const note = host.querySelector<HTMLElement>(`.tl-note[data-note-id="${id}"]`)!
+        await act(async () => {
+          pup(note)
+          cancelled = !mdown(note)
+        })
+        expect(cancelled).toBe(false)
+      } else {
+        expect(host.querySelector(`.tl-note[data-note-id="${id}"]`)).toBeNull() // 空稿回收：笔记离图（原文不再渲染）
+      }
+    })
   })
 })

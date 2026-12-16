@@ -20,10 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeAnnotation } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
-import type * as annotationUndoModule from '../../../src/renderer/features/reader/state/annotation-undo'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
-import { AnnotationLayer } from '../../../src/renderer/features/reader/view/AnnotationLayer'
-import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
 import { AnnotationEditor } from '../../../src/renderer/features/reader/view/AnnotationEditor'
 import {
   annotationDraftSaved,
@@ -37,64 +34,16 @@ import {
   takeAnnotationDraft,
   unregisterDraftFlush
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
-import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
-
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { setupW4IsolationFixture, teardownW4IsolationFixture, type W4SubmitGate } from '../../utils/w4-isolation-fixture'
 
 const mocks = vi.hoisted(() => ({
+  // [W12-E2 02b] 旧普通正向写零调用哨兵（topic 路径不触 update/delete IPC）
   apiUpdate: vi.fn(),
-  apiDelete: vi.fn(),
-  storeUpdateAnnotation: vi.fn(),
-  storeMarkTabDirty: vi.fn(),
-  storeMarkTabUnfinalized: vi.fn(),
-  storeClearTabDirty: vi.fn(),
-  storeRemoveAnnotation: vi.fn(),
-  storeNotifyNoteHighlight: vi.fn(),
-  pushUndo: vi.fn()
+  apiDelete: vi.fn()
 }))
 makeApiStub({
   reader: { updateAnnotation: mocks.apiUpdate, deleteAnnotation: mocks.apiDelete }
-})
-
-vi.mock('../../../src/renderer/features/reader/state/reader.store', () => {
-  const storeState = { tabs: {}, activeId: null }
-  const storeActions = {
-    updateAnnotation: mocks.storeUpdateAnnotation,
-    markTabDirty: mocks.storeMarkTabDirty,
-    // [B4-A R2 fixture migration] U-axis write point (controller edit chain)
-    markTabUnfinalized: mocks.storeMarkTabUnfinalized,
-    clearTabDirty: mocks.storeClearTabDirty,
-    removeAnnotation: mocks.storeRemoveAnnotation,
-    notifyNoteHighlight: mocks.storeNotifyNoteHighlight
-  }
-  return {
-    useReaderStore: Object.assign(
-      (sel: (s: unknown) => unknown) => sel(storeState),
-      { getState: () => storeActions }
-    )
-  }
-})
-
-// [B4-A R1 迁移] annotation-undo 替身改展开型：合并会话记账（recordCommentEdit/
-// endCommentEditSession/touchCommentEditAfter）用真实现，pushUndo 保留调用 spy（透传）
-vi.mock('../../../src/renderer/features/reader/state/annotation-undo', async (importOriginal) => {
-  const real = await importOriginal<typeof annotationUndoModule>()
-  return {
-    ...real,
-    clearStack: vi.fn(),
-    pushUndo: (...args: Parameters<typeof real.pushUndo>) => {
-      mocks.pushUndo(...args)
-      return real.pushUndo(...args)
-    },
-    // 合并会话：会话内新条目入栈（栈深前进）才计入 pushUndo spy——同会话续写不新建条目
-    recordCommentEdit: (...args: Parameters<typeof real.recordCommentEdit>) => {
-      const depthBefore = real.stackDepth(args[0])
-      const entry = real.recordCommentEdit(...args)
-      if (real.stackDepth(args[0]) > depthBefore) mocks.pushUndo(args[0], entry)
-      return entry
-    }
-  }
 })
 
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
@@ -102,15 +51,48 @@ const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 
+// [W12-E2 02b] 统一真桥世界旋钮＋桥 submit 观测（③真实链面用；②stub 通道用例零触）
+const workspaceRef = { current: 'default' }
+let submitIds: number[] = []
+let submitCommands: string[] = []
+let contentLog: string[] = [] // ③迁出——本件 ② 桩通道格保留世界布线（载荷观测面随迁）
+let failIds = new Set<number>()
+let holdGate: W4SubmitGate | null = null
+let gateArmed = false
+
 beforeEach(() => {
   vi.useFakeTimers()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  submitIds = []; submitCommands = []; contentLog = []
+  failIds = new Set(); holdGate = null; gateArmed = false
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => [],
+    submitCommands: () => [],
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (gateArmed && submitIds.length > 0) holdGate = { requestId: submitIds[submitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      return holdGate
+    },
+    failRequestIds: () => failIds
+  })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    submitIds.push(req.request.requestId)
+    const unit = (req.request as { unit?: { command?: string; forward?: { after?: { comment?: string } } } }).unit
+    submitCommands.push(unit?.command ?? '')
+    if (unit?.command === 'annotation-comment-save') contentLog.push(unit.forward?.after?.comment ?? '')
+    try { return await real(req) } finally { /* 结算计数随 ③ 迁出——本件 ② 格零到达依赖 */ }
+  }
 })
 
 afterEach(() => {
+  workspaceRef.current = 'default'
   act(() => {
     root?.unmount()
   })
@@ -118,10 +100,10 @@ afterEach(() => {
   host?.remove()
   host = null
   document.body.innerHTML = ''
+  vi.clearAllTimers()
   vi.useRealTimers()
   vi.clearAllMocks()
-  // [B4-A R1] per-tab lane 模块态隔离（挂起任务不堵后续用例同 tab 入链）
-  resetTabLanes()
+  teardownW4IsolationFixture()
 })
 
 /** textarea 输入（annotation-editor-ux 同款：native setter + input 事件） */
@@ -158,11 +140,12 @@ function buttonByLabel(label: string): HTMLButtonElement {
   return btn as HTMLButtonElement
 }
 
-/** 覆写 id 的标注（本件模块态隔离：用例间互异 id） */
+/** 覆写 id 的标注（stub 通道用例——②零触真实链，零 DB 依赖） */
 function annoOf(id: string, comment = ''): Annotation {
   return { ...makeAnnotation(comment), id }
 }
 
+/** 真实行 → tab 实例（dispatchCommentSave fail-closed 需 instanceId） */
 function renderEditor(
   annotation: Annotation,
   props: Partial<Parameters<typeof AnnotationEditor>[0]> = {}
@@ -235,7 +218,7 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
   it('验收主链：失败草稿卸载入注册表 → 重挂载恢复最新值+failed 态 → 再输入重试成功', async () => {
     const a = annoOf('f12-e1')
     const outcomes = [false, true]
-    const onAutosave = vi.fn(() => Promise.resolve(outcomes.shift() ?? true))
+    const onAutosave = vi.fn((_comment: string) => Promise.resolve(outcomes.shift() ?? true))
     renderEditor(a, { onAutosave })
     typeInto(textarea(), '奶龙草稿')
     await act(async () => {
@@ -252,20 +235,20 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(onAutosave).toHaveBeenLastCalledWith('奶龙草稿重试')
+    expect(onAutosave.mock.lastCall?.[0]).toBe('奶龙草稿重试') // 02b：恒携 (comment,key,context)——值断言取首参
     expect(savedFlag()?.textContent).toBe('已保存')
   })
 
   it('取消先 flush：dirty 点取消 → 立即派发写（不等 800ms）→ 写挂起期间不收层 → resolve 后收层', async () => {
     const d1 = deferred<boolean>()
-    const onAutosave = vi.fn(() => d1.promise)
+    const onAutosave = vi.fn((_comment: string) => d1.promise)
     const { onCancel } = renderEditor(annoOf('f12-e2'), { onAutosave })
     typeInto(textarea(), 'a')
     act(() => {
       buttonByLabel('取消').click()
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onAutosave).toHaveBeenCalledWith('a')
+    expect(onAutosave.mock.calls[0]?.[0]).toBe('a') // 02b：值断言取首参
     expect(onCancel).not.toHaveBeenCalled()
     await act(async () => {
       d1.resolve(true)
@@ -277,7 +260,7 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
   it('Escape 同路径：flush 在途不收层；resolve false 不收层（B-1 实质查态）→ 真卸载后草稿入注册表可重试', async () => {
     const a = annoOf('f12-e3')
     const d1 = deferred<boolean>()
-    const onAutosave = vi.fn(() => d1.promise)
+    const onAutosave = vi.fn((_comment: string) => d1.promise)
     const { onCancel } = renderEditor(a, { onAutosave })
     typeInto(textarea(), 'b')
     act(() => {
@@ -327,7 +310,7 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
   it('saving 卸载注册（failed=false）→ 重挂载恢复 dirty+timer 自动重试', async () => {
     const a = annoOf('f12-e6')
     const d1 = deferred<boolean>()
-    const onAutosave = vi.fn(() => d1.promise)
+    const onAutosave = vi.fn((_comment: string) => d1.promise)
     renderEditor(a, { onAutosave })
     typeInto(textarea(), 'v')
     await act(async () => {
@@ -348,7 +331,7 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave).toHaveBeenCalledTimes(2)
-    expect(onAutosave).toHaveBeenLastCalledWith('v')
+    expect(onAutosave.mock.lastCall?.[0]).toBe('v') // 02b：值断言取首参
   })
 
   it('等值自愈：条目值==服务器值时恢复为 clean（零标记零 timer 零写）', async () => {
@@ -378,115 +361,5 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
       await vi.advanceTimersByTimeAsync(1600)
     })
     expect(onAutosave).not.toHaveBeenCalled()
-  })
-})
-
-describe('F-VISFB-12 ③ 删除链与切目标 —— AnnotationPopups/AnnotationLayer', () => {
-  /** 直渲染 AnnotationPopups（setBusy/setEditing 不回灌=模拟无 busy 串行的收口面写） */
-  function renderPopups(editing: Annotation): ReturnType<typeof vi.fn> {
-    const setEditingSpy = vi.fn()
-    act(() => {
-      root!.render(
-        <AnnotationPopups
-          menu={null}
-          editing={{ annotation: editing, rect: RECT }}
-          busy={false}
-          setMenu={vi.fn()}
-          setEditing={setEditingSpy}
-          setBusy={vi.fn()}
-          onChanged={vi.fn()}
-        />
-      )
-    })
-    return setEditingSpy
-  }
-
-  it('删除跳过 flush：dirty 草稿零派发写、条目出注册表、重挂载不复活', async () => {
-    const a = annoOf('f12-d1')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    mocks.apiDelete.mockResolvedValue({ ok: true, data: null })
-    const setEditingSpy = renderPopups(a)
-    typeInto(textarea(), '待删草稿')
-    act(() => {
-      buttonByLabel('删除').click()
-    })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiDelete).toHaveBeenCalledTimes(1)
-    expect(mocks.apiUpdate).not.toHaveBeenCalled()
-    expect(mocks.storeRemoveAnnotation).toHaveBeenCalledWith(a.id)
-    expect(setEditingSpy).toHaveBeenCalledWith(null)
-    act(() => {
-      root?.render(<div />)
-    })
-    renderEditor(a)
-    expect(textarea().value).toBe('')
-    confirmSpy.mockRestore()
-  })
-
-  it('迟到写判废（代际守卫）：删除发起后在途写 resolve → 零 store 同步零复活', async () => {
-    const a = annoOf('f12-d2')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const d1 = deferred<{ ok: boolean; data: Annotation }>()
-    const delD = deferred<{ ok: boolean; data: null }>()
-    mocks.apiUpdate.mockImplementation(() => d1.promise)
-    mocks.apiDelete.mockImplementation(() => delD.promise)
-    renderPopups(a)
-    typeInto(textarea(), 'w')
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(1)
-    act(() => {
-      buttonByLabel('删除').click()
-    })
-    await act(async () => {
-      d1.resolve({ ok: true, data: { ...a, comment: 'w' } })
-      delD.resolve({ ok: true, data: null })
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.storeUpdateAnnotation).not.toHaveBeenCalled()
-    expect(mocks.storeRemoveAnnotation).toHaveBeenCalledWith(a.id)
-    expect(takeAnnotationDraft(a.id)).toBeNull()
-    confirmSpy.mockRestore()
-  })
-
-  it('切目标先 flush（AnnotationLayer）：编辑 A 中点击他条 B → 立即立存 A 草稿且菜单即开', async () => {
-    const a = annoOf('f12-l1')
-    const b = annoOf('f12-l2')
-    mocks.apiUpdate.mockImplementation(async ({ annotation }: { annotation: Annotation }) => ({
-      ok: true,
-      data: annotation
-    }))
-    act(() => {
-      root!.render(
-        <AnnotationLayer annotations={[a, b]} page={0} pageRoot={null} onChanged={vi.fn()} />
-      )
-    })
-    const rects = (): HTMLElement[] =>
-      [...host!.querySelectorAll('[data-testid="annotation-rect"]')] as HTMLElement[]
-    act(() => {
-      rects()[0]!.click()
-    })
-    act(() => {
-      buttonByLabel('添加笔记').click()
-    })
-    expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
-    typeInto(textarea(), '切目标草稿')
-    // [B4-A R1 迁移·async 调用] fire-first 句柄经 per-tab lane 入链——API 派发在
-    // 微任务（不阻点击：菜单即开同步成立）
-    await act(async () => {
-      rects()[1]!.click()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.apiUpdate.mock.calls[0]![0].annotation.comment).toBe('切目标草稿')
-    expect(host!.querySelector('[data-testid="annotation-editor"]')).toBeNull()
-    expect(host!.querySelector('[data-testid="annotation-menu"]')).not.toBeNull()
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.storeUpdateAnnotation).toHaveBeenCalledTimes(1)
   })
 })

@@ -25,6 +25,7 @@ import type { ViewId } from './Rail'
 import { fireAllDraftFlushes } from '../features/reader/interact/annotation-draft-registry'
 import { fireLineageNoteCommit } from '../features/lineage/lineage-note-draft'
 import { lineageRegistry } from '../features/lineage/lineage-session-registry'
+import { awaitLineageForwardWrites } from '../features/lineage/lineage-forward-exit'
 
 /** 视图切换包装：离场 'reader'/'lineage' 先立存再落 view 状态（App 组合根单点消费） */
 export function switchViewWithFlush(from: ViewId, to: ViewId, setView: (v: ViewId) => void): void {
@@ -43,6 +44,7 @@ export function switchViewWithFlush(from: ViewId, to: ViewId, setView: (v: ViewI
           .filter((entry) => entry.data.queue.length > 0 || entry.data.inflight !== null)
           .map((entry) => entry.lane.save())
       )
+      await awaitLineageForwardWrites()
     })()
   }
   setView(to)

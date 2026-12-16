@@ -1,9 +1,11 @@
 /**
  * G 按键清除与拒绝复活（R1 分型裁决）。delete-entities：冻结键只收 main 删除
- * 事务实读 keys，登记会话内永久拒绝键；expire-scope：只收旧实例边界（reader=
- * 已关 TabState.instanceId、lineage=被替换图旧会话身份），按来源实例身份等值
- * 匹配，不登记任何永久实体键。两类共用同一匹配算法与双侧稳定过滤；请求号
- * 账本、已提交终态与确认水位不清；lastFinalizedVersion 不动；finalize 不解禁；
+ * 事务实读 keys，登记会话内永久拒绝键；expire-scope：按来源实例身份等值匹配，
+ * 不登记任何永久实体键。生产提交口只有 reader 关页边界（closedInstance=已关
+ * TabState.instanceId，经 topic-scope-boundary 服务）；本件的 expire-scope 算法
+ * 按 domain 与类型化实体键处理 reader、lineage 两域，不随提交口收窄。两类共用
+ * 同一匹配算法与双侧稳定过滤；请求号账本、已提交终态与确认水位不清；
+ * lastFinalizedVersion 不动；finalize 不解禁；
  * 换代（newSession）随会话废弃拒绝表与截止集。完全在会话态上先纯读计算命中、
  * 实际变化才一次性安装（异常路径零半改）；实际变化才 version+1 并在同一同步
  * 段发布权威投影；仅首次登记拒绝键（无栈/资格变化）不推进投影版本。

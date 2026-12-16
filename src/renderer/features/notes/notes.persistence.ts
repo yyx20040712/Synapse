@@ -49,7 +49,7 @@ import { api, unwrap } from '../../api/client'
 import { enqueueTabTask } from '../../shared/tab-write-lane'
 import type { Note } from '@shared/models/note'
 import { noteAuthorityWriteBlocked, noteWriteExpectation, recordNoteAuthorityEcho } from './notes-authority'
-import { beginNoteTopicIntent, noteTopicWriteActive, writeNoteViaTopic } from './notes-topic-write'
+import { beginNoteTopicIntent, writeNoteViaTopic } from './notes-topic-write'
 import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import type { HistoryScope } from '../../shared/history/history-types'
 import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
@@ -142,11 +142,11 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       return { ok: false, content, row: null, echoUnits: [] }
     }
     try {
-      // W9①：隔离档普通落库经 W1 paper-note-save（同值/缺行空文 noop 折叠为 no_change；
-      // null=缺行空文零业务写确认——保后来 P、不调真写回调、不捏造 Note/时戳，见 notes-topic-write）
-      const saved = noteTopicWriteActive() && expected !== undefined
-        ? await writeNoteViaTopic({ workspaceId: expected.workspaceId, paperId, content, expectedRow: expected.row })
-        : await unwrap(api.notes.save({ paperId, contentMd: content, expected }))
+      // W9①：普通落库经 W1 paper-note-save（W12-E2 02b 裁决⑤——选档器删除，
+      // 普通/预写只走 writeNoteViaTopic；同值/缺行空文 noop 折叠为 no_change；
+      // null=缺行空文零业务写确认——保后来 P、不调真写回调、不捏造 Note/时戳，
+      // 见 notes-topic-write）。expected 常构造（无 undefined 逃逸）。
+      const saved = await writeNoteViaTopic({ workspaceId: expected.workspaceId, paperId, content, expectedRow: expected.row })
       if (saved === null) { ports.onStaleSettled?.(paperId, ctx); return { ok: true, content, row: null, echoUnits: [] } }
       if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch) {
         // [回炉 B2] 过期回执：错误/P/savedAt/视图不动（in-flight 复位在本笔落定钩子）
@@ -195,10 +195,9 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     // （本笔排队在某命令回显之后），expected 取该已因果确认的回显行——普通写基线
     // 随 lane 序因果推进，不重读服务器、不把权威读当回显
     const echoAtDispatch = lastEchoRow.get(paperId)
-    // W9①：隔离档派发段登记篇级收口句柄（同步段）——verdict 随链任务终态落权威记录
-    const intent = noteTopicWriteActive()
-      ? beginNoteTopicIntent({ workspaceId: currentReaderHistoryWorkspaceId(), paperId, content: draft.contentMd })
-      : null
+    // W9①：派发段登记篇级收口句柄（同步段）——verdict 随链任务终态落权威记录
+    // W12-E2 02b（裁决⑤）：意图登记恒在（与 settle 成对，零选档）
+    const intent = beginNoteTopicIntent({ workspaceId: currentReaderHistoryWorkspaceId(), paperId, content: draft.contentMd })
     const flight = enqueueTabTask(paperId, () => {
       const confirmed = lastEchoRow.get(paperId)
       const effective = expected === undefined || confirmed === undefined || confirmed === echoAtDispatch
@@ -241,6 +240,8 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       ...commandContext
     }
     ports.onDispatch(paperId)
+    // W12-E2 02b：expected 常构造（命令上下文携带因果基线行；无命令上下文取
+    // 派发时点基线——无 undefined 逃逸，write 只走 writeNoteViaTopic）
     const expected = commandContext === undefined
       ? noteWriteExpectation(paperId)
       : {

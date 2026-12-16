@@ -34,7 +34,6 @@ import { resetNoteAuthorityForTests } from '../../../src/renderer/features/notes
 import { resetNoteTopicWriteForTests } from '../../../src/renderer/features/notes/notes-topic-write'
 import { resetNoteAssociationsForTests } from '../../../src/renderer/features/notes/notes-topic-reconcile'
 import { resetPaperNoteInvalidationForTests } from '../../../src/renderer/shared/paper-note-invalidation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
 import { LineageSideManualNote } from '../../../src/renderer/features/lineage/LineageSideManualNote'
 import { makeTab } from '../../utils/factories'
 
@@ -246,19 +245,20 @@ describe('W10-N 侧板全文笔记目标重读', () => {
     expect(store().noteByPaper[paperId]).toMatchObject({ contentMd: 'D 草稿', pending: true })
   })
 
-  it('off 档原路径有效：api.notes.save 提交回显后 DOM 更新', async () => {
-    configureReaderHistoryBackend('off')
+  it('真实总评提交一次：旧普通写零降级、past 恰 paper-note-save、DOM 从原总评更新到已存实字', async () => {
+    // [W12-E2 02b] off 档退役——persistNow 唯一路由=topic 正向（裁决⑤）：
+    // 本格改锁同一业务链的真桥形态（提交恰一、旧口零降级、DOM 尾随已存值）
     repos.notes.upsert({ paperId, contentMd: '原总评' })
     await store().load(paperId)
     await mountAt(paperId)
     expect(body()).toBe('原总评')
     await act(async () => {
-      store().edit(paperId, { contentMd: 'off 新字' })
+      store().edit(paperId, { contentMd: '已存实字' })
       expect(await store().persistNow(paperId)).toBe(true)
     })
     await settle()
-    expect(body()).toBe('off 新字')
-    expect(notesSave).toHaveBeenCalledTimes(1)
-    expect(pastCommands()).toEqual([])
+    expect(body()).toBe('已存实字')
+    expect(notesSave).not.toHaveBeenCalled()
+    expect(pastCommands()).toEqual(['paper-note-save'])
   })
 })

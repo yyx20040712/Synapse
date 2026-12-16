@@ -28,8 +28,9 @@ import type { LineagePaneControls } from '../../../../src/renderer/features/line
 import { resetInflightRead } from '../../../../src/renderer/features/lineage/lineage-write-conflicts'
 import { resolveGhostFolderDecision } from '../../../../src/renderer/features/lineage/conflictResolution'
 import { resetLineageSessionsForTests } from '../lineage-test-session-reset'
+import { rebuildLineageEntry } from '../lineage-entry-rebuild'
 import { echoHistoryUnit } from '../../../utils/lineage-history-stub'
-import type { LineageEdge, LineageNode } from '../../../../src/shared/models/lineage'
+import { defaultLineTypeNames, type LineageEdge, type LineageNode } from '../../../../src/shared/models/lineage'
 import type { LineageGraphRes } from '../../../../src/shared/ipc/schemas'
 import type { LineageStore } from '../../../../src/renderer/features/lineage/lineage-session-model'
 import type { LineageSession, SessionEntry } from '../../../../src/renderer/features/lineage/lineage-session-registry'
@@ -258,7 +259,7 @@ describe('§6.1 写点映射：save / history-undo / history-redo 与消息同�
   })
 })
 
-describe('§6.1 写点映射：finalize 尾、成功同清、丢弃/替换/复位、rekey/remap 携带', () => {
+describe('§6.1 写点映射：finalize 尾、成功同清、丢弃/重建/复位、rekey/remap 携带', () => {
   it('finalize CONFLICT 尾：source=save＋原始 message（不是 history 拒绝）；redo/U 保留', async () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')] })
     state().moveNode('A', 10, 10)
@@ -309,16 +310,19 @@ describe('§6.1 写点映射：finalize 尾、成功同清、丢弃/替换/复�
     expect(sourceOf(), '丢弃出口清该次失败=同清').toBeNull()
   })
 
-  it('恢复替换 / discard：新会话与清账后 source=fresh null', async () => {
+  it('[Task 4 T6] 新会话不继承错误：同名新代重建后 message/source 初值 null，原会话仍持其失败对', () => {
     implantError('落库失败', 'save')
-    state().discardSession()
-    expect(state().lastWriteError, '前提').toBeNull()
-    expect(sourceOf(), 'discard 清账').toBeNull()
-    implantError('落库失败', 'save')
-    state().applyRecoverySession({ folderId: MAIN, graph: graphOf([node('R')]), queue: [], draft: null })
-    expect(state().lastWriteError, '前提').toBeNull()
-    expect(sourceOf(), '恢复替换=fresh null').toBeNull()
-    expect(sourceIn(registry.entry(MAIN)!), '新会话初值 null').toBeNull()
+    const old = registry.entry(MAIN)!
+    expect([old.data.lastWriteError, sourceIn(old)], '前提：原会话持 message+source').toEqual(['落库失败', 'save'])
+    // [Task 4 T6] 原「discard / 恢复替换」输入随磁盘恢复退役：新会话=真实移除＋同名新代（lineage-entry-rebuild）
+    const { previous, entry } = rebuildLineageEntry(registry, MAIN, {
+      nodes: [node('R')], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready'
+    })
+    expect(previous === old, '旧 entry 句柄').toBe(true)
+    expect(state().lastWriteError, '新会话不继承 message').toBeNull()
+    expect(sourceOf(), '新会话不继承 source').toBeNull()
+    expect(sourceIn(entry), '新会话初值 null').toBeNull()
+    expect([previous!.data.lastWriteError, sourceIn(previous!)], '原会话错误对留在其物理账本，不被冒清').toEqual(['落库失败', 'save'])
   })
 
   it('rekey：message 与 source 成对、不落到别的 folder（新身份不带孤立来源；原会话保留其一对）', () => {
@@ -333,7 +337,7 @@ describe('§6.1 写点映射：finalize 尾、成功同清、丢弃/替换/复�
   })
 })
 
-describe('retrySave 的 source guard（§6.1：只有 save 才 finalize，其他来源 no-op）', () => {
+describe('retrySave 的 source guard（§6.1：只有 save 才执行保存重试，其他来源 no-op）', () => {
   const settleAfterRetry = async (): Promise<void> => {
     state().retrySave()
     await settle(20)
@@ -399,14 +403,27 @@ describe('retrySave 的 source guard（§6.1：只有 save 才 finalize，其他
     expect(state().saveStatus, '缺源不清告警').toBe('error')
   })
 
-  it('save 来源（普通写失败、队首保留）：retrySave=finalize——重试成功即定稿（既有行为守卫）', async () => {
-    useLineageStore.setState({ nodes: [node('A')] })
-    stubApi.lineage.patchNode.mockResolvedValueOnce({ ok: false, error: { code: 'DB_ERROR', message: '写入失败' } })
+  it('save 来源（普通写失败、队首保留）：retrySave=save——成功不定稿，redo/U/历史保留', async () => {
+    useLineageStore.setState({ nodes: [node('A'), node('B')] })
     state().moveNode('A', 10, 10)
+    state().moveNode('A', 20, 20)
+    await state().save()
+    await state().undo() // redo=1、U 真；普通 Q 重试不得把这次历史分支定稿掉
+    const undoIds = state().undoStack.map((u) => u.id)
+    const redoIds = state().redoStack.map((u) => u.id)
+    useLineageStore.setState({
+      saveStatus: 'dirty',
+      queue: [{ kind: 'upsert-edge', input: { id: 'e-x', fromNode: 'A', toNode: 'B', label: '', via: null }, isNew: true }]
+    })
+    stubApi.lineage.upsertEdge.mockResolvedValueOnce({ ok: false, error: { code: 'DB_ERROR', message: '写入失败' } })
     await state().save()
     expect([state().saveStatus, state().queue.length], '前提').toEqual(['error', 1])
+    expect(sourceOf(), '普通 Q 失败仍归 save').toBe('save')
     await settleAfterRetry()
-    expect([state().saveStatus, state().queue.length, state().unfinalized]).toEqual(['clean', 0, false])
+    expect([state().saveStatus, state().queue.length, state().unfinalized]).toEqual(['clean', 0, true])
+    expect(state().undoStack.map((u) => u.id)).toEqual(undoIds)
+    expect(state().redoStack.map((u) => u.id)).toEqual(redoIds)
+    expect(sourceOf(), '普通写成功仍按既有契约清来源').toBeNull()
   })
 })
 

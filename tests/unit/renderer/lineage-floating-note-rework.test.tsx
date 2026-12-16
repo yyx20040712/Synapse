@@ -17,15 +17,12 @@
  * S6 会话硬化（pointerId 绑定+window blur 中止）。always-active（不经
  * guardedDescribe）。
  */
+import { setupEdgeScope, show, seedNote, teardownEdgeScope, dbNote, forwardSubmits, FOLDER } from './w9-edge-scope-fixture'
 import { makeApiStub } from '../../utils/api-client-mock'
+makeApiStub({ lineage: { graph: vi.fn() } })
 
-const stubApi = makeApiStub({
-  lineage: {
-    graph: vi.fn(),
-    upsertFloatingNote: vi.fn(),
-    removeFloatingNote: vi.fn()
-  }
-})
+/** 航段结算排水（提交派发→协调器落库→回执应用——微任务级联） */
+const drain = async (turns = 24): Promise<void> => { await act(async () => { for (let i = 0; i < turns; i++) await Promise.resolve() }) }
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -40,17 +37,10 @@ import { NOTE_GRIP_H, NOTE_H, NOTE_W } from '../../../src/renderer/features/line
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 function makeNote(over: Partial<FloatingNote> = {}): FloatingNote {
-  return {
-    id: over.id ?? 'fn-1',
-    folderId: '__main__',
-    x: 100,
-    y: 100,
-    content: '内容甲',
-    createdAt: 't0',
-    updatedAt: 't0',
-    ...over
-  }
+  return { id: over.id ?? 'fn-1', folderId: FOLDER, x: 100, y: 100, content: '内容甲', createdAt: 't0', updatedAt: 't0', ...over }
 }
+const redraw = async (): Promise<void> => { await act(async () => { show() }) } // 读图投影重植（act 包裹——组件订阅面同帧重渲染）
+const seedShow = async (id: string, content: string, x = 100, y = 100): Promise<void> => { seedNote(id, content, x, y); await redraw() } // 种子入库+投影（行数守锁合并面）
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -114,26 +104,11 @@ const blurTa = (ta: HTMLElement): void => {
   ta.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
 }
 
-beforeEach(() => {
-  useLineageStore.setState({
-    nodes: [],
-    edges: [],
-    floatingNotes: [],
-    status: 'ready',
-    error: null,
-    saveStatus: 'clean',
-    lastWriteError: null,
-    queue: [],
-    flushing: false,
-    inflight: null, // [B4 L1 INV-149] 在途写=交互门判据（夹具复位）
-    undoStack: [],
-    redoStack: [],
-    folderId: '__main__'
-  })
+beforeEach(async () => {
+  await setupEdgeScope()
+  show()
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
   document.documentElement.style.removeProperty('--ui-scale')
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [], floatingNotes: [] } })
 })
 
 afterEach(async () => {
@@ -144,6 +119,7 @@ afterEach(async () => {
   host?.remove()
   host = null
   contentEl = null
+  teardownEdgeScope()
 })
 
 describe('R1 空图挂载（LineageTimeline 装配——笔记是图内容一部分）', () => {
@@ -190,13 +166,9 @@ describe('R2 编辑会话收口（恰一会话/打断先收口/id 守卫）', ()
     expect(state().queue).toHaveLength(0)
   })
 
-  it('编辑 A 点 B：旧会话先收口（A 稿入队）再开 B——两稿各入队', () => {
-    useLineageStore.setState({
-      floatingNotes: [
-        makeNote({ id: 'fn-a', content: 'A初稿' }),
-        makeNote({ id: 'fn-b', x: 300, y: 300, content: 'B初稿' })
-      ]
-    })
+  it('编辑 A 点 B：旧会话先收口（A 稿提交）再开 B——两稿各提交', async () => {
+    await seedShow('fn-a', 'A初稿')
+    await seedShow('fn-b', 'B初稿', 300, 300)
     mountNotes()
     act(() => {
       pdown(noteElOf('fn-a')!, 150, 150)
@@ -204,10 +176,17 @@ describe('R2 编辑会话收口（恰一会话/打断先收口/id 守卫）', ()
     act(() => {
       typeInto(noteElOf('fn-a')!.querySelector('textarea')! as HTMLTextAreaElement, 'A定稿')
     })
+    await drain() // fn-a 收口航段（saving 窗）结算——B 的交互闸随之开
     act(() => {
       pdown(noteElOf('fn-b')!, 350, 350)
     })
-    expect(state().floatingNotes.find((f) => f.id === 'fn-a')!.content).toBe('A定稿')
+    expect(state().floatingNotes.find((f) => f.id === 'fn-a')!.content).toBe('A定稿') // 打断收口=意图接纳段（乐观即现）
+    await drain() // fn-a 航段结算——B 的交互闸随之开
+    if (noteElOf('fn-b')!.querySelector('textarea') === null) {
+      act(() => {
+        pdown(noteElOf('fn-b')!, 350, 350) // 航段窗内首按被闸拒——窗开后重按开 B
+      })
+    }
     const tb = noteElOf('fn-b')!.querySelector('textarea')! as HTMLTextAreaElement
     expect(tb.value).toBe('B初稿')
     act(() => {
@@ -216,14 +195,21 @@ describe('R2 编辑会话收口（恰一会话/打断先收口/id 守卫）', ()
     act(() => {
       blurTa(tb)
     })
-    const ups = state().queue.filter((a) => a.kind === 'upsert-floating-note')
+    await drain()
+    const ups = forwardSubmits().filter((a) => a.command === 'floating-note-edit' || a.command === 'floating-note-add')
     expect(ups).toHaveLength(2)
-    expect(ups[0]).toMatchObject({ kind: 'upsert-floating-note', input: { id: 'fn-a', content: 'A定稿' } })
-    expect(ups[1]).toMatchObject({ kind: 'upsert-floating-note', input: { id: 'fn-b', content: 'B定稿' } })
+    const fa = ups[0]!.forward as { noteId: string; content: string }
+    const fb = ups[1]!.forward as { noteId: string; content: string }
+    expect(fa.noteId).toBe('fn-a')
+    expect(fa.content).toBe('A定稿')
+    expect(fb.noteId).toBe('fn-b')
+    expect(fb.content).toBe('B定稿')
+    expect(dbNote('fn-a')).toMatchObject({ content: 'A定稿' })
+    expect(dbNote('fn-b')).toMatchObject({ content: 'B定稿' })
   })
 
-  it('编辑中拖柄打断：稿先收口不丢+拖动落定同 id 合并单条 upsert（content+x/y）', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-g', x: 100, y: 100, content: '拖基' })] })
+  it('编辑中拖柄打断：稿先收口不丢+拖动落定同 id 意图合并（content+x/y）', async () => {
+    await seedShow('fn-g', '拖基')
     mountNotes()
     act(() => {
       pdown(noteElOf('fn-g')!, 150, 150)
@@ -234,40 +220,48 @@ describe('R2 编辑会话收口（恰一会话/打断先收口/id 守卫）', ()
     act(() => {
       pdown(noteElOf('fn-g')!.querySelector('.tl-note-grip')!, 140, 120)
     })
-    expect(state().floatingNotes[0]!.content).toBe('拖稿')
+    expect(state().floatingNotes[0]!.content).toBe('拖稿') // 打断收口=意图接纳段（乐观即现）
+    await drain() // 收口航段结算——拖柄交互闸随之开
+    act(() => {
+      pdown(noteElOf('fn-g')!.querySelector('.tl-note-grip')!, 140, 120) // 航段窗内首按被闸拒时——窗开后重按起拖
+    })
     act(() => {
       pmove(190, 195)
     })
     act(() => {
       pup(190, 195)
     })
+    await drain(40)
     expect(state().floatingNotes[0]).toMatchObject({ x: 150, y: 175, content: '拖稿' })
-    const ups = state().queue.filter((a) => a.kind === 'upsert-floating-note')
-    expect(ups).toHaveLength(1)
-    expect(ups[0]).toMatchObject({ input: { id: 'fn-g', x: 150, y: 175, content: '拖稿' } })
+    const edits = forwardSubmits().filter((c) => c.command === 'floating-note-edit')
+    expect(edits, '同 id 意图合并=精确两笔（收口+拖落）').toHaveLength(2)
+    const payloads = edits.map((c) => c.forward as { noteId: string; x: number; y: number; content: string })
+    expect(payloads[0]).toMatchObject({ noteId: 'fn-g', content: '拖稿' }) // 收口=打断时定案正文
+    expect(payloads[1]).toMatchObject({ noteId: 'fn-g', content: '拖稿', x: 150, y: 175 }) // 拖落=合并末态
+    expect(dbNote('fn-g')).toMatchObject({ x: 150, y: 175, content: '拖稿' })
   })
 })
 
 describe('R3 幽灵写防御（异步落点写前核在场）', () => {
-  it('空编辑笔记右键删除全序：收口回收先删→onPick 幽灵跳过（不抛+恰一次 remove+菜单关闭）', () => {
+  it('空编辑笔记右键删除全序：收口回收先删（remove 恰一次提交落库；菜单随在飞关闭——申报 5）', async () => {
     mountNotes()
-    act(() => {
+    await act(async () => {
       openBlankMenu(240, 220)
     })
-    act(() => {
+    await act(async () => {
       clickMenuItem('新建悬浮笔记')
     })
     const created = state().floatingNotes[0]!
     act(() => {
       ctxOn(noteElOf(created.id)!, 300, 260)
     })
-    expect(state().floatingNotes).toHaveLength(0)
-    expect(menuEl()).not.toBeNull()
-    act(() => {
-      clickMenuItem('删除笔记')
-    })
-    expect(menuEl()).toBeNull()
-    expect(state().queue.filter((a) => a.kind === 'remove-floating-note')).toHaveLength(1)
+    expect(state().floatingNotes).toHaveLength(0) // 收口回收先删（remove 意图接纳段）
+    // [02c-tail 申报 5] 打断收口即航段（remove 在飞）——S1① 在飞菜单随 saving 关闭，
+    // 「菜单开启→onPick 幽灵跳过」子面随航段退役；remove 单元仍恰一次落库
+    await drain()
+    expect(menuEl()).toBeNull() // 在飞菜单关闭（S1①）
+    expect(forwardSubmits().filter((c) => c.command === 'floating-note-remove')).toHaveLength(1) // remove 恰一次
+    expect(dbNote(created.id)).toBeNull() // 回收落库
   })
 
   it('拖动中他径删除→pointerup 不抛不写（jsdom 吞 listener 异常——以 store 触达 spy 断言幽灵写不发生）', () => {
@@ -427,16 +421,15 @@ describe('S1/S2/S6 回炉轮 2（saving 在飞中止/钳制数学/会话硬化�
     ghostWrite.mockRestore()
   })
 
-  it('S2 小内容域钳制数学：上界先与下限取 max——反压域 y 恒≥柄高+竖直可拖非死区', () => {
-    useLineageStore.setState({ floatingNotes: [makeNote({ id: 'fn-s2', x: 10, y: 20 })] })
+  it('S2 小内容域钳制数学：上界先与下限取 max——反压域 y 恒≥柄高+竖直可拖非死区', async () => {
+    await seedShow('fn-s2', '旧稿', 10, 20)
     mountNotes()
     // 反压形：contentH−h=50−40=10<柄高 14——旧式 maxY=10 会把下拖钳到 <14
     Object.defineProperty(contentEl!, 'offsetHeight', { value: 50, configurable: true })
     const note = noteElOf('fn-s2')!
     Object.defineProperty(note, 'offsetHeight', { value: 40, configurable: true })
-    const grip = note.querySelector('.tl-note-grip')!
     act(() => {
-      pdown(grip, 50, 40)
+      pdown(note.querySelector('.tl-note-grip')!, 50, 40)
     })
     act(() => {
       pmove(50, 300)
@@ -444,11 +437,14 @@ describe('S1/S2/S6 回炉轮 2（saving 在飞中止/钳制数学/会话硬化�
     act(() => {
       pup(50, 300)
     })
+    await drain()
     expect(state().floatingNotes[0]!.y).toBe(NOTE_GRIP_H)
-    // 非死区：contentH=60 → maxY=max(14,20)=20——竖直区间 [14,20] 可移动落定
+    // [E2 回炉 r1-S2] 首拍提交使 saving 让位（柄随 interactive 条件重挂）——第二相重取当前柄
+    // （沿 R2 :226 模式，不向脱树旧节点派事件——申报 7 根因=复用脱树节点，审核 r1 定谳）
     Object.defineProperty(contentEl!, 'offsetHeight', { value: 60, configurable: true })
+    const grip2 = noteElOf('fn-s2')!.querySelector('.tl-note-grip')!
     act(() => {
-      pdown(grip, 50, 34)
+      pdown(grip2, 50, 34)
     })
     act(() => {
       pmove(50, 80)
@@ -456,7 +452,11 @@ describe('S1/S2/S6 回炉轮 2（saving 在飞中止/钳制数学/会话硬化�
     act(() => {
       pup(50, 80)
     })
+    await drain(40)
+    // 非死区：contentH=60 → maxY=max(14,20)=20——竖直区间 [14,20] 可移动落定（两相各一笔 edit 提交、DB 末态=钳制值）
     expect(state().floatingNotes[0]!.y).toBe(20)
+    expect(forwardSubmits().filter((c) => c.command === 'floating-note-edit')).toHaveLength(2)
+    expect(dbNote('fn-s2')).toMatchObject({ y: 20 })
   })
 
   it('S6① 会话指针绑定：他指 move 不驱动/他指 up 不收尾首指会话（主指收尾）', () => {

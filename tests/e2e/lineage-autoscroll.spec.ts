@@ -15,6 +15,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { DEFAULT_LEGACY_CHANNELS, installTopicGate, topicGateTrace } from './helpers/topic-submit-gate'
 
 async function seedPapers(userData: string, ids: string[], titles: string[]): Promise<void> {
   for (let i = 0; i < ids.length; i++) {
@@ -207,6 +209,7 @@ test.describe('F-VISFB-66 拖拽自动滚动（裁定 4——容器 20% 触发�
       edges: [{ from: 'as-d', to: 'as-e', label: '' }]
     })
     const app = await launch(userData)
+    await installTopicGate(app) // [#4 §3.1 J] 写观测门（有效落点/零写面）
     const win = await app.firstWindow()
     await openLineage(win, '冒烟甲')
     await injectScrollDomain(win)
@@ -265,12 +268,30 @@ test.describe('F-VISFB-66 拖拽自动滚动（裁定 4——容器 20% 触发�
       .poll(async () => await scrollTopOf(win), { timeout: 8_000 })
       .toBeLessThan(topBefore)
     await win.mouse.up()
-    // 收尾保存（会话 dirty——防 quit 拦截）
-    const saveBtn = win.getByTestId('lineage-save-btn')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(saveBtn).toBeDisabled({ timeout: 10_000 })
-    }
+    // [#4 §4.1] 按实际有效落点 J：笔记柄拖=有效位移（floating-note-edit 恰一笔
+    // 且 committed）；换端拖至上带空域=无效落点（拒绝零写——T12b 同合同：边族
+    // 提交零到达）
+    await expect
+      .poll(async () => (await topicGateTrace(app)).filter((e) => e.op === 'floating-note-edit' && e.where === 'result').length, { timeout: 10_000 })
+      .toBe(1)
+    const trace = await topicGateTrace(app)
+    const editResult = trace.find((e) => e.op === 'floating-note-edit' && e.where === 'result')!
+    expect(editResult.status, '笔记位移真实终态 committed').toBe('committed')
+    expect(
+      trace.filter((e) => e.where === 'receive' && e.op.startsWith('edge-')),
+      '换端空域落点无效=边族零写（T12b 落空拒绝同合同）'
+    ).toHaveLength(0)
+    const legacyNames = DEFAULT_LEGACY_CHANNELS as readonly string[]
+    expect(
+      trace.filter((e) => e.where === 'receive' && legacyNames.includes(e.ch)),
+      '旧 IPC 通道零到达'
+    ).toHaveLength(0)
+    // 末次确有保存则 S（位移写=dirty——显式定稿收尾；课题已定稿结果行）
+    await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
+    await finalizeTopicS(win)
+    // 实字：两卡真实标题仍在（滚动前置与实字保留）
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: '冒烟甲' })).toBeVisible()
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: '冒烟乙' })).toBeVisible()
     await app.close()
   })
 })

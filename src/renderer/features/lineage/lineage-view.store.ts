@@ -41,7 +41,7 @@
  * - 清空聚焦=唯一用户显式清空当前图的入口（LineageFocusClearButton——点击后停留 focus，
  *   空聚焦合法）；clearFocus 动作本身不带模式语义。
  * - focus 中切图=显示目标图自身的聚焦集（模式保持 focus——图域隔离，空集
- *   合法）；clearFocus=显式清空，只清当前图（恢复载入/ghost 降级消费面）。集合成员
+ *   合法）；clearFocus=显式清空，只清当前图（ghost 降级消费面）。集合成员
  *   有效性（只含该图现存 id）由 registry 的图态写点剪枝保证（[B5 §5]）——本件不扫 nodes。
  * - 课题切换成功=resetForWorkspace：mode 归 browse、集合清空、工具态归位（[B5 §2.2 #26、
  *   §14 决策 3]；navWidth/线色/zoom 驻留不变——INV-177）；切换失败保留旧态（#25）。

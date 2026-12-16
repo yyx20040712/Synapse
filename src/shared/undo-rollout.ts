@@ -52,8 +52,6 @@ export function parseUndoRollout(
   }
   return { rollout: requested, diagnostic: null }
 }
-
-/** renderer 单次读取 query；字段名与 main 侧 MainWindowLoad 装配一致（E2 删消费）。 */
-export function resolveStartupUndoRollout(search: string): UndoRolloutResolution {
-  return parseUndoRollout(new URLSearchParams(search).get('undoRollout') ?? undefined)
-}
+// W12-E2 02a：renderer query 取档 helper 已删（main.tsx 直配唯一交付档；URL
+// 不授权由真实入口格锁零 URL 取档——tests/unit/renderer/topic-business-surface-
+// regular.test.tsx 与 reader-history-snapshot.test.ts 入口格）。

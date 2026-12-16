@@ -104,7 +104,8 @@ focusSet(folder) ⊆ ids(session(folder).nodes)
 | 18 | B 活动，A 有挂起集合 | 返回 A | 恢复 P(F_A,nodes_A)；mode=M | 不清 A、不双取 ready 会话 |
 | 19 | 任一 mode，活动会话 nodes 将变为 `nextNodes` | 普通删卡、graph load、权威和解、history 成功回写 | nodes 与 `P(F,nextNodes)` 在同一写提交生效 | 计数、清空钮与卡类同帧收敛 |
 | 20 | 挂起会话 B，活动为 A | B 的迟到合法 history/graph 回写删节点 | 只剪 B.data.focusSet；A 集合不变 | 孤儿/换代响应仍由 B4 身份准入拒绝 |
-| 21 | 某节点曾被聚焦，删除时已剪出集合 | undo 恢复该节点 | 节点恢复；不自动重新加入 F | 删除前的聚焦成员关系不复活 |
+| 21 | 某节点曾被聚焦，删除时已剪出集合 | 普通 apply/replace 或权威重读恢复该节点 | 节点恢复；不自动重新加入 F | 删除前的聚焦成员关系不复活；用户主动 undo/redo 成功触发的 W8/W9 逆向定位除外（幂等加入恢复目标——申报 10 裁决例外，见 #21b） |
+| 21b | 任意（含删除前未聚焦） | 用户主动 undo/redo 成功触发的 W8/W9 逆向定位 | 恢复目标节点幂等加入 F（R13 双置位：focusSet add＋selectedNodeId） | 加入来自当前定位效果，不是旧成员关系复活 |
 | 22 | undo 恢复卡后，用户重新聚焦该卡 | redo 再删除该卡 | 卡删除且 id 同帧从 F 移除 | 若 F 因此为空，停留 focus、计数不显示、其余卡全亮 |
 | 23 | 任一 mode/F | graph loading 或 load error | mode/F 保留；数据控件禁用；palette 收起 | 不用状态切换清空内存会话 |
 | 24 | 恢复替换某 folder，图代际更新 | `applyRecoverySession`/ghost remap | 目标图按新图态得到合法集合；恢复载入的默认集合为空；mode 不变 | 其他 folder 不动；这是内部图身份替换，不是用户显式清空入口 |
@@ -261,7 +262,7 @@ ROADMAP 备注①由两处结构直接闭环：无错误时不再有 drag-hint �
 理由：
 
 1. 投影过滤只能让计数和视觉暂时好看，registry/view.store 中仍留死 id，违背「集合只含图成员」的状态合同。
-2. 若只在 UI 投影过滤，undo 恢复同 id 时会把旧成员关系意外复活；写点剪枝明确删除旧成员关系，恢复卡不自动恢复聚焦。
+2. 若只在 UI 投影过滤，undo 恢复同 id 时会把旧成员关系意外复活；写点剪枝明确删除旧成员关系，恢复卡不自动恢复聚焦。用户主动 undo/redo 成功触发的 W8/W9 逆向定位是显式例外（幂等加入恢复目标——定位效果而非成员复活；2026-12-13 申报 10 裁决）。
 3. per-folder 后台回写也需要剪枝。只在 LineageModeBar/Timeline 过滤无法处理非活动会话。
 4. 统一写点可让 nodes、focusSet、计数、清空按钮和 accent 在同一提交收敛，避免一帧虚高。
 
@@ -283,7 +284,7 @@ ROADMAP 备注①由两处结构直接闭环：无错误时不再有 drag-hint �
 1. A/B 各有聚焦，A 的后台回写在 B 活动时到达：只剪 A。
 2. 普通删除、graph reload、权威和解、undo、redo 五类 nodes 写点都经过同一剪枝。
 3. 聚焦态「删除→undo 恢复→点卡重新聚焦→redo 删除」后：`focusSet=[]`、无「聚焦 N」、清空钮禁用、停留 focus、其他真实卡标题可见且基态 opacity=1。
-4. undo 恢复已删除卡时，不自动恢复删除前的聚焦关系。
+4. 普通图态写恢复已删除卡时，不自动恢复删除前的聚焦关系；用户主动 undo/redo 成功触发的 W8/W9 逆向定位幂等加入恢复目标（含删除前未聚焦的卡——证明加入是定位效果，申报 10 裁决）。
 5. 无死 id 的 patch 保留 focusSet 引用，避免无意义重渲染。
 6. **rekey 同时改键并缩减 nodes：** 活动 A 的 nodes=[N1,N2]、view/store focusSet=[N1,N2]，植入 `{folderId:'B',nodes:[N1]}`；完成后 B.entry.data.focusSet 与活动 view.store.focusSet 都必须为 [N1]，「聚焦 1」而非 2，N2 不得在任一集合残留。前置须证明旧实现会出现 registry 已剪而 view.store 仍 [N1,N2] 的判别红。
 7. **remap 对照：** 经 `core.activate` 的 remap 终态走统一 activate/projectActiveSession，不新增 rekey 专用时序；既有 remap owner/归属断言保留，并补同一成员收敛断言。

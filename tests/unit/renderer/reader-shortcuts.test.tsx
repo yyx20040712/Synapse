@@ -101,25 +101,25 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     unmount()
   })
 
-  it('[B4-A R1 迁移] ctrl+z：非 editable 焦点触发操作层撤销（editable 避让由 keymap 层保障——批注/总评 textarea 内为文本值层局部接管）', () => {
+  it('[W12-E2 02d] ctrl+z：本表零注册（App keymap topic-history-global 唯一拥有者）——真实键零派发零拦截（无第二拥有者反证）', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     const z = key(document, { key: 'z', ctrlKey: true })
-    expect(a.undo).toHaveBeenCalledTimes(1)
+    expect(a.undo).toHaveBeenCalledTimes(0)
     expect(a.redo).not.toHaveBeenCalled()
-    expect(z.defaultPrevented).toBe(true)
+    expect(z.defaultPrevented).toBe(false)
     unmount()
   })
 
-  it('[B4-A R1] ctrl+y 与 ctrl+shift+z：操作层重做（同一命令）；ctrl+shift+z 不误触撤销', () => {
+  it('[W12-E2 02d] ctrl+y 与 ctrl+shift+z：本表零注册——真实键零派发零拦截', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     const y = key(document, { key: 'y', ctrlKey: true })
-    expect(a.redo).toHaveBeenCalledTimes(1)
-    expect(y.defaultPrevented).toBe(true)
+    expect(a.redo).toHaveBeenCalledTimes(0)
+    expect(y.defaultPrevented).toBe(false)
     const shiftZ = key(document, { key: 'Z', ctrlKey: true, shiftKey: true })
-    expect(a.redo).toHaveBeenCalledTimes(2)
-    expect(shiftZ.defaultPrevented).toBe(true)
+    expect(a.redo).toHaveBeenCalledTimes(0)
+    expect(shiftZ.defaultPrevented).toBe(false)
     expect(a.undo).not.toHaveBeenCalled()
     unmount()
   })
@@ -133,7 +133,7 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     unmount()
   })
 
-  it('[B4-A R1] editable 避让：textarea 内 ctrl+z/y/s 不经页面级操作层（textarea 自身局部接管文本层与定稿）', () => {
+  it('[B4-A R1/W12-E2 02d] editable 避让：textarea 内 ctrl+z/y/s 不经页面级操作层（z/y 零注册、s 避让保留）', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     const ta = document.createElement('textarea')
@@ -153,7 +153,7 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     unmount()
   })
 
-  it('[B4-A R1] 卸载成对清理：unmount 后 redo/save 键位不再触发（INV-14）', () => {
+  it('[B4-A R1] 卸载成对清理：unmount 后 save 键位不再触发（INV-14）；z/y 零注册零派发', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     unmount()
@@ -162,6 +162,7 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     key(document, { key: 's', ctrlKey: true })
     expect(a.redo).not.toHaveBeenCalled()
     expect(a.save).not.toHaveBeenCalled()
+    expect(a.undo).not.toHaveBeenCalled()
   })
 
   it('ctrl+c：非 editable 选区写入剪贴板', () => {

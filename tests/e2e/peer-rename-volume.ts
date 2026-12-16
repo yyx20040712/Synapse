@@ -2,8 +2,8 @@
  * [F-XIMPE2E-01 P3 提交C] 对端改名卷建造 helper——自 w7-snapshot-regular.spec
  * makeRegularVolume 机械迁出（注释随迁）：源实例迁移→种子→真实 UI 导出
  * .synsnap→读 owner_id/sync_key。入参=源实例 launcher、论文 ID、可选导出前
- * 额外种子；原 W7 调用仍传 dir => launchRegular(dir,'reader')——默认种子、断言、
- * 档位均不变；常规 app project spec 传 e2e-env launch，不依赖 W7 私有包。
+ * 额外种子；W12-E3 §6.1 起调用传缺省 launchRegular（不传旧参数——缺省 launch
+ * 不注入 rollout）；常规 app project spec 传 e2e-env launch，不依赖 W7 私有包。
  * 不直接 import .spec.ts。
  */
 import { expect, type ElectronApplication } from '@playwright/test'

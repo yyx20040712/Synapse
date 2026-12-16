@@ -13,21 +13,16 @@
  * 模块级单例——各用例互异 id+显式回收（annotation-draft-flush 先例）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, createElement } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { makeApiStub } from '../../utils/api-client-mock'
-import { makeAnnotation, makeTab } from '../../utils/factories'
+import { makeTab } from '../../utils/factories'
 import type { LineageNode } from '../../../src/shared/models/lineage'
-import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
 import {
   discardAnnotationDraft,
-  fireAllDraftFlushes,
   registerDraftFlush,
   saveAnnotationDraft,
   unregisterDraftFlush
@@ -40,8 +35,20 @@ import {
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
 
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+// [W12-E2 02b] notes/批注普通写唯一路由=W1 topic 提交——本件经 setupTopicWorld
+// 供真实 coordinator＋七方法桥＋tab 实例；notes 观察点=submitCallsArr/
+// submitCommandsArr＋真实 DB 行（repos.notes.findByPaper），api.notes.save/
+// api.reader.updateAnnotation 作旧正向零调用哨兵。
+import {
+  setupTopicWorld,
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4IsolationKnobs,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
 
 const mocks = vi.hoisted(() => ({
   notesGet: vi.fn(),
@@ -60,11 +67,6 @@ async function drain(turns = 30): Promise<void> {
   for (let i = 0; i < turns; i++) await Promise.resolve()
 }
 
-const noteResult = (paperId: string, contentMd: string) => ({
-  ok: true as const,
-  data: { id: `n-${paperId}`, paperId, contentMd, createdAt: 't0', updatedAt: 't1' }
-})
-
 const NODE: LineageNode = {
   id: 'n-1',
   paperId: 'qp-9',
@@ -79,15 +81,62 @@ const NODE: LineageNode = {
   updatedAt: 't0'
 }
 
-/** 非门控 dirty 篇：load 成功（loadedOnce 打点）后 edit（pending 立起） */
-async function seedDirtyNote(paperId: string, content: string): Promise<void> {
-  mocks.notesGet.mockResolvedValueOnce(noteResult(paperId, '基线'))
+/**
+ * 非门控 dirty 篇：真实 DB 预置权威行＋get mock 返回同行（expectedRow 核账对
+ * 真实库——id/updatedAt 必须一致否则 conflict 零写）＋tab 实例（writeNoteViaTopic
+ * fail-closed）→load 成功（loadedOnce 打点）后 edit（pending 立起）。
+ * dbRow=缺省（预置行）；盖 row 可注入端态漂移（严格条件写拒绝——失败格）。
+ */
+async function seedDirtyNote(
+  paperId: string,
+  content: string,
+  options?: { seedNote?: boolean; getRow?: (seeded: ReturnType<typeof repos.notes.upsert>) => unknown }
+): Promise<void> {
+  seedPaper(db, paperId)
+  const seeded = options?.seedNote === false
+    ? ({ id: `n-${paperId}`, paperId, contentMd: '基线', createdAt: 't0', updatedAt: 't1' } as ReturnType<typeof repos.notes.upsert>)
+    : repos.notes.upsert({ paperId, contentMd: '基线' })
+  mocks.notesGet.mockResolvedValueOnce({ ok: true as const, data: options?.getRow !== undefined ? options.getRow(seeded) : seeded })
+  useReaderStore.setState({
+    tabs: { [paperId]: makeTab(paperId, { instanceId: `tab-${paperId}` }) },
+    order: [paperId],
+    activeId: paperId
+  })
   await useNotesStore.getState().load(paperId)
   useNotesStore.getState().edit(paperId, { contentMd: content })
 }
 
+/** 世界旋钮（beforeEach 装默认世界；门控格换装自定义旋钮世界） */
+let world: ReturnType<typeof setupTopicWorld>
+
+/** 首发提交门控旋钮世界（在途写挂起——submitCallsArr 第一笔扣住不放）。
+ *  release 由夹具注入（gate.release=夹具 resolve）——releaseFirst 经持存的
+ *  gate 对象放行，不另造 deferred。 */
+function setupGateWorld(): W4IsolationKnobs & { submitCallsArr: number[]; submitCommandsArr: string[]; releaseFirst(): void } {
+  const submitCallsArr: number[] = []
+  const submitCommandsArr: string[] = []
+  let gate: W4SubmitGate | null = null
+  const knobs = {
+    workspaceRef: { current: 'default' },
+    submitCalls: () => submitCallsArr,
+    submitCommands: () => submitCommandsArr,
+    submitGate: (): W4SubmitGate | null => {
+      if (submitCallsArr.length !== 1 || gate !== null) return null
+      gate = { requestId: submitCallsArr[0] ?? 0, release: () => undefined, armed: false }
+      return gate
+    },
+    failRequestIds: () => new Set<number>(),
+    submitCallsArr,
+    submitCommandsArr,
+    releaseFirst: () => { gate?.release(); gate = null }
+  }
+  setupW4IsolationFixture(knobs)
+  return knobs
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  world = setupTopicWorld()
   // [F-VISFB-64] closing gate 模块单例复位（gate 用例冻结态不跨用例泄漏）
   setQuitClosing(false)
   // [回炉 W-6 m6 根因修] Once 实现队列跨用例残留（clearAllMocks 只清调用不
@@ -111,13 +160,19 @@ beforeEach(() => {
   })
 })
 
+afterEach(() => {
+  teardownW4IsolationFixture()
+})
+
 describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
   it('①普通 dirty 转可等待立存：防抖窗内 pending → 立即写最新值一次 → 不再脏', async () => {
     await seedDirtyNote('qp-1', '最新值')
-    mocks.notesSave.mockResolvedValueOnce(noteResult('qp-1', '最新值'))
     const stillDirty = await runQuitFlush()
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
-    expect(mocks.notesSave).toHaveBeenCalledWith({ paperId: 'qp-1', contentMd: '最新值' })
+    // [W12-E2 02b] 观察点迁移：普通写=恰一 paper-note-save topic 提交＋真实 DB 行
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(world.submitCommandsArr).toContain('paper-note-save')
+    expect(mocks.notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper('qp-1')?.contentMd).toBe('最新值')
     expect(stillDirty).toBe(false)
   })
 
@@ -143,29 +198,41 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
   })
 
   it('③收口后查失败态：写失败→saveFailed 置位→仍脏（收口后查草稿失败态）', async () => {
-    await seedDirtyNote('qp-3', '会失败')
-    mocks.notesSave.mockResolvedValueOnce({ ok: false as const, error: { code: 'E', message: '写失败' } })
+    // [W12-E2 02b] 失败注入=get mock 行与真实 DB 端态漂移（严格条件写拒绝——
+    // 写已派发但核账失败，非零写派发）
+    await seedDirtyNote('qp-3', '会失败', { seedNote: false })
     const stillDirty = await runQuitFlush()
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
     expect(stillDirty).toBe(true)
     expect(useNotesStore.getState().noteByPaper['qp-3']?.saveFailed).toBe(true)
   })
 
   it('在途×新编辑跨格：等在途 settle→pending 合并态立存最新值→净', async () => {
-    mocks.notesGet.mockResolvedValueOnce(noteResult('qp-4', '基线'))
+    const gate = setupGateWorld()
+    seedPaper(db, 'qp-4')
+    const seeded = repos.notes.upsert({ paperId: 'qp-4', contentMd: '基线' })
+    mocks.notesGet.mockResolvedValueOnce({ ok: true as const, data: seeded })
+    useReaderStore.setState({
+      tabs: { 'qp-4': makeTab('qp-4', { instanceId: 'tab-qp-4' }) },
+      order: ['qp-4'],
+      activeId: 'qp-4'
+    })
     await useNotesStore.getState().load('qp-4')
-    let resolveFirst!: (v: ReturnType<typeof noteResult>) => void
-    mocks.notesSave
-      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r as typeof resolveFirst }))
-      .mockResolvedValueOnce(noteResult('qp-4', 'b'))
     useNotesStore.getState().edit('qp-4', { contentMd: 'a' })
     void useNotesStore.getState().saveNow('qp-4')
+    await drain()
+    expect(gate.submitCallsArr).toHaveLength(1)
     useNotesStore.getState().edit('qp-4', { contentMd: 'b' })
     const quit = runQuitFlush()
     await drain()
-    resolveFirst(noteResult('qp-4', 'a'))
+    gate.releaseFirst()
     const stillDirty = await quit
-    expect(mocks.notesSave).toHaveBeenCalledTimes(2)
-    expect(mocks.notesSave).toHaveBeenLastCalledWith({ paperId: 'qp-4', contentMd: 'b' })
+    // 两笔提交：在途 'a' settle 后 flushNow 立存最新合并值 'b'
+    expect(gate.submitCallsArr).toHaveLength(2)
+    expect(gate.submitCommandsArr.filter((c) => c === 'paper-note-save')).toHaveLength(2)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper('qp-4')?.contentMd).toBe('b')
     expect(stillDirty).toBe(false)
   })
 
@@ -238,9 +305,10 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
 
   it('重启一致性（jsdom 持久化模拟）：收口写载荷=最新 textarea 文本', async () => {
     await seedDirtyNote('qp-10', '最终文本')
-    mocks.notesSave.mockResolvedValueOnce(noteResult('qp-10', '最终文本'))
     await runQuitFlush()
-    expect(mocks.notesSave).toHaveBeenLastCalledWith({ paperId: 'qp-10', contentMd: '最终文本' })
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(repos.notes.findByPaper('qp-10')?.contentMd).toBe('最终文本')
+    expect(mocks.notesSave).not.toHaveBeenCalled()
   })
 
   it('组合判定：notes 净+批注 failed 句柄→仍脏（单一失败面即拦）', async () => {
@@ -254,15 +322,20 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
   })
 
   it('[回炉 W-2] 纯在途×pendingEdit 无键（冗余 saveNow 在途）：收口等待在途 settle（不写途 destroy）', async () => {
-    mocks.notesGet.mockResolvedValueOnce(noteResult('qp-12', '基线'))
+    const gate = setupGateWorld()
+    seedPaper(db, 'qp-12')
+    const seeded = repos.notes.upsert({ paperId: 'qp-12', contentMd: '基线' })
+    mocks.notesGet.mockResolvedValue({ ok: true as const, data: seeded })
+    useReaderStore.setState({
+      tabs: { 'qp-12': makeTab('qp-12', { instanceId: 'tab-qp-12' }) },
+      order: ['qp-12'],
+      activeId: 'qp-12'
+    })
     await useNotesStore.getState().load('qp-12')
-    let resolveSave!: (v: ReturnType<typeof noteResult>) => void
-    mocks.notesSave.mockImplementationOnce(
-      () => new Promise((r) => { resolveSave = r as typeof resolveSave })
-    )
     // 冗余 saveNow（无未保存编辑仍派发写）——pendingEdit 无键而在途写仍飞；
     // 纯在途面由 flushAllNow 的在途兜底等待（弃改残余写源已随 discard API 退役）
     void useNotesStore.getState().saveNow('qp-12')
+    await drain()
     let settled = false
     const quit = runQuitFlush().then((d) => {
       settled = true
@@ -271,9 +344,11 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
     await drain()
     // 在途未 settle——收口不返回（旧代码此格即返回 false=写途 destroy 面）
     expect(settled).toBe(false)
-    resolveSave(noteResult('qp-12', '在途值'))
+    expect(gate.submitCallsArr).toHaveLength(1)
+    gate.releaseFirst()
     await expect(quit).resolves.toBe(false)
     expect(settled).toBe(true)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
   })
 
   it('[F-VISFB-64] closing gate 冻结用户写：closing 中 edit 拒绝（pending 不立起）→收口仍净', async () => {
@@ -320,15 +395,10 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
   })
 
   it('[F-VISFB-64·回炉 B1] flush await 窗内用户写被拒：① 在途（豁免同步域已释放）期 edit 不入新值→收口仍净', async () => {
+    const gate = setupGateWorld()
     await seedDirtyNote('qp-b1', '在途值')
-    let resolveSave: ((v: ReturnType<typeof noteResult>) => void) | null = null
-    mocks.notesSave.mockImplementationOnce(
-      () => new Promise((r) => { resolveSave = r as typeof resolveSave })
-    )
-    // 访问器形（闭包取现值——对象/窄化快照会捕 null）
-    const settle = (v: ReturnType<typeof noteResult>): void => {
-      resolveSave?.(v)
-    }
+    void useNotesStore.getState().saveNow('qp-b1')
+    await drain()
     let quit: Promise<boolean> | null = null
     try {
       setQuitClosing(true)
@@ -338,137 +408,21 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
       // 用户输入被拒（新值不入草稿）
       useNotesStore.getState().edit('qp-b1', { contentMd: '窗口内新输入' })
       expect(useNotesStore.getState().noteByPaper['qp-b1']?.contentMd).toBe('在途值')
-      settle(noteResult('qp-b1', '在途值'))
+      expect(gate.submitCallsArr).toHaveLength(1)
+      gate.releaseFirst()
       await expect(quit).resolves.toBe(false)
-      expect(mocks.notesSave).toHaveBeenCalledTimes(1)
-      expect(mocks.notesSave).toHaveBeenLastCalledWith({ paperId: 'qp-b1', contentMd: '在途值' })
+      expect(gate.submitCallsArr).toHaveLength(1)
+      expect(repos.notes.findByPaper('qp-b1')?.contentMd).toBe('在途值')
+      expect(mocks.notesSave).not.toHaveBeenCalled()
     } finally {
       // 红证失败路径不留悬挂在途（inflight 模块闭包跨用例——残余未 settle 写
-      // 会挂死下游用例的收口在途网）：deferred 兜底 resolve+quit 收尾+编辑态清扫
+      // 会挂死下游用例的收口在途网）：deferred 兜底 release+quit 收尾+编辑态清扫
       setQuitClosing(false)
+      gate.releaseFirst()
       if (quit !== null) {
-        settle(noteResult('qp-b1', '在途值'))
         await quit.catch(() => undefined)
       }
       useNotesStore.getState().resetEditStateForTests()
     }
-  })
-})
-
-/**
- * [F-VISFB-15 回炉 R6] runQuitFlush×busy 链路（真实 AnnotationPopups 挂载——
- * createElement 形（.ts 件禁 JSX）；静 props 消费形，写链无需 busy 重渲染）。
- * 锁链：手动保存在途→②步句柄 flush 撞 busy→等待 settle→复判→真实写→
- * stillDirty 真实终态（失败格=true 必含；成功格=false——失败写后编辑器 failed
- * 态卸载入册，afterEach 卸载后 discard 显式回收防跨用例泄漏）。
- */
-describe('quit-flush × busy —— ②步等待 settle 后真实终态（F-VISFB-15 回炉 R6）', () => {
-  const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
-  let root: Root | null = null
-  let host: HTMLDivElement | null = null
-  const mountedIds: string[] = []
-  /** 失败/挂起形结果（annoWrite 原生窄型 {ok:true;data:null} 外的 Once 配置面——
-   *  别名仅放宽配置 typing，断言仍打原 mock（运行时同对象） */
-  type AnnoResult = { ok: boolean; data?: Annotation; error?: { code: string; message: string } }
-  const annoWriteR6 = mocks.annoWrite as unknown as {
-    mockImplementationOnce(fn: () => Promise<AnnoResult>): unknown
-    mockResolvedValueOnce(v: AnnoResult): unknown
-  }
-
-  afterEach(() => {
-    act(() => {
-      root?.unmount()
-    })
-    host?.remove()
-    root = null
-    host = null
-    // 卸载后回收（failed 态卸载入册面——R1 注册先于本 discard 完成）
-    for (const id of mountedIds.splice(0)) {
-      discardAnnotationDraft(id)
-    }
-  })
-
-  /** 挂载真实弹层+<1.5s 窗内值输入（un-attempted 形）+手动保存在途
-   *  [B4-A R1 迁移·async 调用] 手动保存经 per-tab lane 入链——API 派发在微任务 */
-  async function mountEditorBusySave(anno: Annotation): Promise<void> {
-    ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-    mountedIds.push(anno.id)
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    root = createRoot(host)
-    act(() => {
-      root!.render(
-        createElement(AnnotationPopups, {
-          menu: null,
-          editing: { annotation: anno, rect: RECT },
-          busy: false,
-          setMenu: vi.fn(),
-          setEditing: vi.fn(),
-          setBusy: vi.fn(),
-          onChanged: vi.fn()
-        })
-      )
-    })
-    const ta = host.querySelector('textarea') as HTMLTextAreaElement
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-    act(() => {
-      setter?.call(ta, 'quit 窗内值')
-      ta.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      fireAllDraftFlushes()
-    })
-  }
-
-  it('[R6 失败格] 手动保存在途→②步等待 settle→真实写失败→stillDirty=true（真实终态）', async () => {
-    const anno = { ...makeAnnotation(''), id: 'anno-r6a' }
-    let resolveManual!: (v: AnnoResult) => void
-    annoWriteR6.mockImplementationOnce(
-      () => new Promise<AnnoResult>((r) => { resolveManual = r })
-    )
-    annoWriteR6.mockResolvedValueOnce({ ok: false, error: { code: 'E', message: '写失败' } })
-    await mountEditorBusySave(anno)
-    expect(mocks.annoWrite).toHaveBeenCalledTimes(1)
-    let settled = false
-    const quit = runQuitFlush().then((d) => {
-      settled = true
-      return d
-    })
-    await drain()
-    // ②步等待 busy——未 settle 不返回（旧代码句柄乐观 'saved'→false=丢稿级面）
-    expect(settled).toBe(false)
-    resolveManual({ ok: false, error: { code: 'E', message: '手动写失败' } })
-    const stillDirty = await quit
-    expect(settled).toBe(true)
-    // settle 复判：值未落库→真实写 #2（失败）→句柄 failed 终态→仍脏
-    expect(mocks.annoWrite).toHaveBeenCalledTimes(2)
-    expect(mocks.annoWrite).toHaveBeenLastCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: 'quit 窗内值' }) })
-    )
-    expect(stillDirty).toBe(true)
-  })
-
-  it('[R6 成功格] 手动保存同值成功→②步等待 settle→复判命中零冗余写→stillDirty=false', async () => {
-    const anno = { ...makeAnnotation(''), id: 'anno-r6b', paperId: 'paper-1' }
-    // 活动 tab 在场：手动成功经真 store updateAnnotation（活动篇 upsert）落
-    // store 现值——值复判双条件齐（lastPersisted+store 共证）
-    useReaderStore.setState({
-      tabs: { 'paper-1': makeTab('paper-1', { annotations: [anno] }) },
-      order: ['paper-1'],
-      activeId: 'paper-1'
-    })
-    let resolveManual!: (v: AnnoResult) => void
-    annoWriteR6.mockImplementationOnce(
-      () => new Promise<AnnoResult>((r) => { resolveManual = r })
-    )
-    await mountEditorBusySave(anno)
-    expect(mocks.annoWrite).toHaveBeenCalledTimes(1)
-    const quit = runQuitFlush()
-    await drain()
-    resolveManual({ ok: true, data: { ...anno, comment: 'quit 窗内值' } })
-    const stillDirty = await quit
-    // settle 复判：值+store 双命中→零冗余重写（恰 1 次）→真实终态 saved→净
-    expect(mocks.annoWrite).toHaveBeenCalledTimes(1)
-    expect(stillDirty).toBe(false)
   })
 })

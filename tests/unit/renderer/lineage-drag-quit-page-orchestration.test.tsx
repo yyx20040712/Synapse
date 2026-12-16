@@ -9,6 +9,9 @@
  * - 页面切换：`<App />` 的 Rail 点击（App.changeView→switchViewWithFlush→LineagePage 卸载→返回再挂载）。
  * always-active 裸 describe（K3）。（jsdom 零布局：飞行由 transitionend 事件或卸载清场收口。）
  */
+// [W12-E2 02c] isolation-build 宏 mock（vi.mock 由 vitest 提升至全部 import 之前）。
+// 导序契约：api 桩工厂先于世界件/产品模块（api-client 于装载刻捕获 window.api）。
+vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,7 +33,6 @@ const stubApi = makeApiStub({
     historyUnit: vi.fn()
   },
   notes: { get: vi.fn(), save: vi.fn() },
-  recovery: { peek: vi.fn(), save: vi.fn(), release: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn(), reportQuitFlush: vi.fn() },
   library: { list: vi.fn() },
   settings: { get: vi.fn(), set: vi.fn() },
@@ -55,6 +57,9 @@ stubApiEvents({
   }
 })
 
+import {
+  dbNode, forwardSubmits, seedDragNode, setupDragTopicWorld, teardownDragTopicWorld
+} from './lineage-drag-topic-world'
 import { installQuitFlushBridge } from '../../../src/renderer/app/quit-flush-bridge'
 import { quitWriteBlocked, setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 import { App } from '../../../src/renderer/app/App'
@@ -62,7 +67,6 @@ import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageT
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { resetRecoveryScheduler } from '../../../src/renderer/features/lineage/recoveryScheduler'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -81,12 +85,6 @@ const NODES = (): LineageNode[] => [node('A', 0), node('B', 1), node('C', 2)]
 const state = () => useLineageStore.getState()
 const entry = () => lineageRegistry.entry(MAIN)!
 const undoIds = (): string[] => state().undoStack.map((e) => e.id)
-/** 写 IPC 的载荷投影面（id＋槽＋坐标——落位写改变的正是月内槽位；其余字段不入本投影） */
-const patchWrites = (): Array<{ id: string; slot: number; x: number; y: number }> =>
-  stubApi.lineage.patchNode.mock.calls.map((c) => {
-    const w = c[0] as { id: string; slot: number; x: number; y: number }
-    return { id: w.id, slot: w.slot, x: w.x, y: w.y }
-  })
 
 let root: Root | null = null
 let hostEl: HTMLDivElement | null = null
@@ -149,7 +147,7 @@ const abort = (requestId: string): void => {
   abortCb({ requestId })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.lineage.graph.mockReset()
@@ -174,20 +172,23 @@ beforeEach(() => {
   stubApi.system.windowControl.mockResolvedValue({ ok: true, data: { ok: true, maximized: false } })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
   stubApi.folders.list.mockResolvedValue({ ok: true, data: [{ id: MAIN, name: '主图', position: 0, paperCount: 0 }] })
-  stubApi.recovery.peek.mockResolvedValue({ ok: true, data: { slots: { 'lineage-session': { status: 'empty', epoch: 0 } } } })
-  stubApi.recovery.release.mockResolvedValue({ ok: true, data: { status: 'released', epoch: 1 } })
   useWorkspaceStore.setState({ items: [{ id: 'w1', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 3 }], currentId: 'w1', loading: false, error: null })
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   setQuitClosing(false)
-  resetRecoveryScheduler()
+  // [W12-E2 02c] 真桥世界（落位=课题链 slot-reroute）——先于投影植入（其会话复
+  // 位不破坏下方 projection；真 DB 行=冻结 expectedSlots 核对面）
+  await setupDragTopicWorld({ folder: MAIN })
+  seedDragNode('A', 0, 1, 1)
+  seedDragNode('B', 1, 1, 1)
+  seedDragNode('C', 2, 1, 1)
   resetLineageSessionsForTests()
   // 投影与会话身份对齐（LineageTimeline 读活动投影捕获拖拽身份——须与 registry 会话一致）
   const generation = lineageRegistry.ensure(MAIN).data.sessionGeneration
   useLineageStore.setState({
     nodes: NODES(), edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {}, status: 'ready', error: null, saveStatus: 'clean',
     lastWriteError: null, queue: [], flushing: false, inflight: null, needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0,
-    folderId: MAIN, sessionGeneration: generation, invalidationEpoch: 0, restoredAwaitingCommand: false, staleHistory: null
+    folderId: MAIN, sessionGeneration: generation, invalidationEpoch: 0, staleHistory: null
   })
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
 })
@@ -199,14 +200,14 @@ afterEach(() => {
   hostEl?.remove()
   hostEl = null
   lineageRegistry.cancelAllIdle()
-  resetRecoveryScheduler()
   resetLineageSessionsForTests() // 未落定的落位写先 flush（不随会话清出丢弃）
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  teardownDragTopicWorld()
 })
 
 describe('quit 真实编排：退出握手桥×拖拽两态（[回炉 W-D1] §2.5 #37、§9.3）', () => {
-  it('Q1 态一中收到退出帧：桥同步置 closing→握手请求有界 settle（态一→态二）→飞行完成落位写入原会话并由握手落库→回执 stillDirty=false；clean 回执后保持冻结', async () => {
+  it('Q1 态一中收到退出帧：桥同步置 closing→握手请求有界 settle（态一→态二）→飞行完成落位经课题链入链并由握手等链落定→回执 stillDirty=false；clean 回执后保持冻结', async () => {
     mountTimeline()
     dragIntoStateOne()
     const dragId = entry().drag.dragId
@@ -227,19 +228,20 @@ describe('quit 真实编排：退出握手桥×拖拽两态（[回炉 W-D1] §2.
       await turns()
       expect(stubApi.system.reportQuitFlush, '落位落库后回执恰一次').toHaveBeenCalledTimes(1)
       expect(stubApi.system.reportQuitFlush).toHaveBeenCalledWith({ requestId: 'quit-flush-1', stillDirty: false })
-      // 落位写=月组全部节点的槽位透写（落位序 B、A、C→槽 0/1/2），由握手落库；收尾记录=激活时捕获的身份
-      expect(patchWrites()).toEqual([
-        { id: 'B', slot: 0, x: 1, y: 1 },
-        { id: 'A', slot: 1, x: 1, y: 1 },
-        { id: 'C', slot: 2, x: 1, y: 1 }
-      ])
+      // [W12-E2 02c] 落位=课题链 slot-reroute 恰一提交（握手等链落定）；SQLite slot 落库（B、A、C→0/1/2）；收尾记录=激活时捕获的身份
+      expect(forwardSubmits()).toHaveLength(1)
+      expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute', originInstance: String(generation) })
+      expect(dbNode('B')!.slot).toBe(0)
+      expect(dbNode('A')!.slot).toBe(1)
+      expect(dbNode('C')!.slot).toBe(2)
+      expect(stubApi.lineage.patchNode).not.toHaveBeenCalled() // 落位不另写 patch（旧 patch 串退役）
       expect(entry().drag.settled).toEqual({ dragId, generation })
-      expect({ undo: undoIds().length, queue: entry().data.queue, phase: entry().data.saveStatus, inflight: entry().data.inflight }).toEqual({ undo: 1, queue: [], phase: 'clean', inflight: null })
+      expect({ undo: undoIds().length, queue: entry().data.queue, phase: entry().data.saveStatus, inflight: entry().data.inflight }).toEqual({ undo: 0, queue: [], phase: 'clean', inflight: null })
       expect(lineageRegistry.dragPending(MAIN)).toBe(false)
       // clean 回执：保持冻结至 abort——同期用户写仍被拒
       expect(quitWriteBlocked(), 'clean 回执不解冻').toBe(true)
       act(() => { state().moveNode('A', 9, 9) })
-      expect(undoIds()).toHaveLength(1)
+      expect(undoIds()).toHaveLength(0) // 冻结期写被拒（零 B8 单元——落位已迁课题链）
       expect(entry().data.queue).toEqual([])
     } finally {
       abort('quit-flush-1')
@@ -248,7 +250,7 @@ describe('quit 真实编排：退出握手桥×拖拽两态（[回炉 W-D1] §2.
     expect(quitWriteBlocked(), 'abort 解冻').toBe(false)
   })
 
-  it('Q2 态一中收到退出帧且会话已有一条写在途：落位排在在途写之后——握手等两写都落库才回执；在途写与落位写各恰一次 IPC', async () => {
+  it('Q2 态一中收到退出帧且会话已有一条写在途：落位（课题链）排在在途写之后——握手等两写都落库才回执；在途写与落位提交各恰一次', async () => {
     mountTimeline()
     let release: ((v: { ok: true; data: LineageNode }) => void) | null = null
     const landW = (): void => {
@@ -269,24 +271,24 @@ describe('quit 真实编排：退出握手桥×拖拽两态（[回炉 W-D1] §2.
       fireEnd(cardOf('A'))
       await turns()
       expect(stubApi.system.reportQuitFlush, '在途写未落定：不回执').not.toHaveBeenCalled()
-      expect(stubApi.lineage.patchNode, '落位写排在在途写之后（尚未发出）').toHaveBeenCalledTimes(1)
-      expect(undoIds(), '落位尚未成单元').toHaveLength(1)
+      expect(stubApi.lineage.patchNode, '在途写 W 恰一在途（落位排它之后尚未发出）').toHaveBeenCalledTimes(1)
+      expect(forwardSubmits(), '落位尚未提交（课题链排在在途写后）').toHaveLength(0)
+      expect(undoIds(), 'B8 单元仅 W').toHaveLength(1)
       await act(async () => {
         landW()
         await turns()
       })
-      // 在途写放行后握手收束（落位排在它之后、再由握手落库——链深于 Q1；等回执到达再断言）
+      // 在途写放行后握手收束（落位=课题链排在它之后；等回执到达再断言）
       await act(async () => { await vi.waitFor(() => expect(stubApi.system.reportQuitFlush).toHaveBeenCalledTimes(1)) })
       expect(stubApi.system.reportQuitFlush).toHaveBeenCalledWith({ requestId: 'quit-flush-1', stillDirty: false })
-      const writes = patchWrites()
-      // 落位=月组全部节点的槽位透写（B、A、C→槽 0/1/2，按落位序）——排在在途写 W 之后：W 恰一次、落位三写各恰一次
-      expect(writes).toEqual([
-        { id: 'A', slot: 0, x: 5, y: 5 }, // W（发起时 A 的槽=0；坐标=移动后的值）
-        { id: 'B', slot: 0, x: 1, y: 1 },
-        { id: 'A', slot: 1, x: 5, y: 5 }, // 落位写载荷=落位意图（槽 1），坐标=先前写已落的值
-        { id: 'C', slot: 2, x: 1, y: 1 }
-      ])
-      expect({ undo: undoIds().length, queue: entry().data.queue, phase: entry().data.saveStatus }).toEqual({ undo: 2, queue: [], phase: 'clean' })
+      // [W12-E2 02c] 握手等两写完成：W（B8 恰一次）＋落位（slot-reroute 恰一提交）；SQLite slot=落位端态
+      expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
+      expect(forwardSubmits()).toHaveLength(1)
+      expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
+      expect(dbNode('B')!.slot).toBe(0)
+      expect(dbNode('A')!.slot).toBe(1)
+      expect(dbNode('C')!.slot).toBe(2)
+      expect({ undo: undoIds().length, queue: entry().data.queue, phase: entry().data.saveStatus }).toEqual({ undo: 1, queue: [], phase: 'clean' })
     } finally {
       // 断言先红时不留悬挂在途：在途写放行、握手链收束（重复放行无副作用）
       landW()
@@ -298,7 +300,7 @@ describe('quit 真实编排：退出握手桥×拖拽两态（[回炉 W-D1] §2.
 })
 
 describe('页面真实编排：App 根 Rail 切离脉络与返回（[回炉 W-D1] §2.5 #30、§8.3、§9.3）', () => {
-  it('P1+P2 态一中切到文献库：不阻路由；LineagePage 卸载时落位写落原会话并由离场 flush 落库；返回脉络＝既有会话零 graph IPC、落位后的槽序真实渲染、历史/U 原样', async () => {
+  it('P1+P2 态一中切到文献库：不阻路由；LineagePage 卸载时落位写经课题链落原会话；返回脉络＝既有会话零 graph IPC、落位后的槽序真实渲染、历史/U 原样', async () => {
     mount(<App />)
     await turns(12)
     act(() => { railButton('脉络').click() })
@@ -316,15 +318,15 @@ describe('页面真实编排：App 根 Rail 切离脉络与返回（[回炉 W-D1
     expect(cardOrder()).toEqual([])
     expect(document.querySelector('main.app-main')).not.toBeNull()
     await turns()
-    // 卸载清场：未起飞的 FlightJob 直接 finish——落位携身份落原会话；离场 flush 把它落库
+    // 卸载清场：未起飞的 FlightJob 直接 finish——落位携身份经课题链提交落库（[W12-E2 02c]）
     expect(lineageRegistry.dragPending(MAIN)).toBe(false)
     expect(entry().drag.settled).toEqual({ dragId, generation })
-    expect(patchWrites()).toEqual([
-      { id: 'B', slot: 0, x: 1, y: 1 },
-      { id: 'A', slot: 1, x: 1, y: 1 },
-      { id: 'C', slot: 2, x: 1, y: 1 }
-    ])
-    expect({ undo: undoIds().length, queue: entry().data.queue, phase: entry().data.saveStatus, unfinalized: state().unfinalized }).toEqual({ undo: 1, queue: [], phase: 'clean', unfinalized: true })
+    expect(forwardSubmits()).toHaveLength(1)
+    expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute', originInstance: String(generation) })
+    expect(dbNode('B')!.slot).toBe(0)
+    expect(dbNode('A')!.slot).toBe(1)
+    expect(dbNode('C')!.slot).toBe(2)
+    expect({ undo: undoIds().length, queue: entry().data.queue, phase: entry().data.saveStatus, unfinalized: state().unfinalized }).toEqual({ undo: 0, queue: [], phase: 'clean', unfinalized: true })
     expect(stubApi.lineage.historyUnit).not.toHaveBeenCalled()
 
     act(() => { railButton('脉络').click() })
@@ -333,6 +335,6 @@ describe('页面真实编排：App 根 Rail 切离脉络与返回（[回炉 W-D1
     expect(stubApi.lineage.graph.mock.calls.length, '返回不双取').toBe(graphBefore)
     expect(cardOf('A').textContent).toContain('节点A')
     expect(state().nodes.map((n) => n.id)).toEqual(['B', 'A', 'C'])
-    expect({ undo: undoIds().length, unfinalized: state().unfinalized, phase: state().saveStatus, folder: state().folderId }).toEqual({ undo: 1, unfinalized: true, phase: 'clean', folder: MAIN })
+    expect({ undo: undoIds().length, unfinalized: state().unfinalized, phase: state().saveStatus, folder: state().folderId }).toEqual({ undo: 0, unfinalized: true, phase: 'clean', folder: MAIN })
   })
 })

@@ -29,6 +29,7 @@ import { resetCommentIsolationForTests } from '../../src/renderer/features/reade
 // 组合根同形，显式经业务装配单件安装
 import { installNoteTopicBridgeFromAssembly } from '../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 import type { TopicHistoryRequest } from '../../src/shared/history/topic-contract'
+import type { TopicHistoryEvictedEvent } from '../../src/shared/history/topic-isolation-surface'
 import type { Annotation } from '../../src/shared/models/annotation'
 
 export interface W4SubmitGate {
@@ -82,6 +83,14 @@ export function dbRow(annotationId: string): Annotation {
   return row
 }
 
+/** [W12-E2 02a] 夹具 evicted 订阅注册表（onEvicted 配对退订；G 收口测试经
+ *  fireW4Evicted 自行发帧——事件源在测试世界静默）。teardown 清空。 */
+const evictedListeners: Array<(event: TopicHistoryEvictedEvent) => void> = []
+
+export function fireW4Evicted(event: TopicHistoryEvictedEvent): void {
+  for (const listener of [...evictedListeners]) listener(event)
+}
+
 export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
   const made = makeLineageDb()
   db = made.db
@@ -101,7 +110,7 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
   window.apiHistoryIsolation = {
     start: async () => ({
       ok: true as const,
-      data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) }
+      data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) }
     }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
       knobs.submitCalls().push(req.request.requestId)
@@ -133,6 +142,20 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
       ok: true as const,
       data: topicHistoryCancelResSchema.parse(coordinator.cancelRequest(req.generation, req.request))
     }),
+    // [W12-E2 02a] 组合根完整验桥要求七方法在场（requireTopicHistoryBridge）——
+    // 补 scopeBoundary/onEvicted 两成员使夹具桥=完整真桥：scopeBoundary 本夹具
+    // 消费面不触（触达即抛暴露误用）；onEvicted 提供可观察订阅注册（配对退订，
+    // 事件源缺省静默——G 投影缺口收口测试自行 fire）。
+    scopeBoundary: async () => {
+      throw new Error('w4 夹具不触 scopeBoundary')
+    },
+    onEvicted: (listener: (event: TopicHistoryEvictedEvent) => void) => {
+      evictedListeners.push(listener)
+      return () => {
+        const index = evictedListeners.indexOf(listener)
+        if (index >= 0) evictedListeners.splice(index, 1)
+      }
+    }
   }
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
@@ -145,7 +168,32 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
   installNoteTopicBridgeFromAssembly()
 }
 
+/**
+ * [W12-E2 02b] 便捷真桥世界：默认旋钮＋setup 一口——02b 去档位后的 reader/notes
+ * 测试经本口获得真实 coordinator＋reader adapter＋七方法桥＋tab 实例（组合端口）。
+ * 返回默认旋钮（数组+取值函数两用——各文件 beforeEach 自行清数组）。
+ * teardown 用 teardownW4IsolationFixture。
+ */
+export function setupTopicWorld(): W4IsolationKnobs & { workspaceRef: { current: string }; submitCallsArr: number[]; submitCommandsArr: string[] } {
+  const submitCallsArr: number[] = []
+  const submitCommandsArr: string[] = []
+  const knobs = {
+    workspaceRef: { current: 'default' },
+    submitCalls: () => submitCallsArr,
+    submitCommands: () => submitCommandsArr,
+    submitGate: () => null as W4SubmitGate | null,
+    failRequestIds: () => new Set<number>(),
+    submitCallsArr,
+    submitCommandsArr
+  }
+  setupW4IsolationFixture(knobs)
+  configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('default')
+  return knobs
+}
+
 export function teardownW4IsolationFixture(): void {
+  evictedListeners.length = 0
   resetCommentIsolationForTests()
   db.close()
   delete window.apiHistoryIsolation

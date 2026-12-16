@@ -2,12 +2,14 @@
 /**
  * [F-UNDOHIST-02 W6c] workspace.store switchTo 的 gate/afterSwitch 注入与调用
  * 序（复审条件 C3/N2——既有 workspace.store.test.ts 零改；新用例独立文件）。
+ * [Task 4 L2/R23] release（onConfirmed）位随磁盘恢复副本退役撤出本件；其余门位、
+ * 零调用与次序原样不松。
  *
  * 锁面（计划 §4 验收 #1/#5/#8 + 裁决书已决 10/N8 防御）：
  * - 门位=幂等后、confirm 前；被拦→false，confirm/prepare/switch/reload 全零、
  *   currentId 不变（F7 强断言）。
- * - 放行调用序（形态 A 口径）=gate→confirm→prepare→release→switch→
- *   afterSwitch→reload；afterSwitch 在 switch 成功后、reload 前同步调用。
+ * - 放行调用序（形态 A 口径）=gate→confirm→prepare→switch→afterSwitch→reload；
+ *   afterSwitch 在 switch 成功后、reload 前同步调用。
  * - 半程窗：switch 抛错→afterSwitch 未调用、reload 未触发（历史未被清机器证词）。
  * - N8 防御：afterSwitch 抛错→reload 必达（main 已切库后 renderer 不得滞留旧课题）。
  */
@@ -35,18 +37,16 @@ beforeEach(() => {
 })
 
 describe('W6c switchTo gate 注入（门位=幂等后、confirm 前）', () => {
-  it('gate 拦：confirm 零调用、prepare/release/switch/reload 全零、currentId 不变（F7 强断言）', async () => {
+  it('gate 拦：confirm 零调用、prepare/switch/reload 全零、currentId 不变（F7 强断言）', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm')
     const prepare = vi.fn(async () => true)
-    const onConfirmed = vi.fn()
     const gate = vi.fn(() => true)
     await expect(
-      useWorkspaceStore.getState().switchTo('b', { dirty: true, prepare, onConfirmed, gate })
+      useWorkspaceStore.getState().switchTo('b', { dirty: true, prepare, gate })
     ).resolves.toBe(false)
     expect(gate).toHaveBeenCalledTimes(1)
     expect(confirmSpy, '门拦=confirm 弹窗不出现').not.toHaveBeenCalled()
     expect(prepare).not.toHaveBeenCalled()
-    expect(onConfirmed).not.toHaveBeenCalled()
     expect(stubApi.workspaces.switch).not.toHaveBeenCalled()
     expect(reloadSpy).not.toHaveBeenCalled()
     expect(useWorkspaceStore.getState().currentId, '留旧课题').toBe('a')
@@ -65,7 +65,7 @@ describe('W6c switchTo gate 注入（门位=幂等后、confirm 前）', () => {
 })
 
 describe('W6c switchTo 调用序（验收 #5——形态 A 口径）', () => {
-  it('gate(false)→confirm→prepare→release(onConfirmed)→switch→afterSwitch→reload', async () => {
+  it('gate(false)→confirm→prepare→switch→afterSwitch→reload', async () => {
     const calls: string[] = []
     const gate = vi.fn(() => {
       calls.push('gate')
@@ -79,9 +79,6 @@ describe('W6c switchTo 调用序（验收 #5——形态 A 口径）', () => {
       calls.push('prepare')
       return true
     })
-    const onConfirmed = vi.fn(async () => {
-      calls.push('release')
-    })
     stubApi.workspaces.switch.mockImplementation(async () => {
       calls.push('switch')
       return { ok: true as const, data: { ok: true } }
@@ -90,9 +87,9 @@ describe('W6c switchTo 调用序（验收 #5——形态 A 口径）', () => {
       calls.push('afterSwitch')
     })
     await expect(
-      useWorkspaceStore.getState().switchTo('b', { dirty: true, prepare, onConfirmed, gate, afterSwitch })
+      useWorkspaceStore.getState().switchTo('b', { dirty: true, prepare, gate, afterSwitch })
     ).resolves.toBe(true)
-    expect(calls).toEqual(['gate', 'confirm', 'prepare', 'release', 'switch', 'afterSwitch'])
+    expect(calls).toEqual(['gate', 'confirm', 'prepare', 'switch', 'afterSwitch'])
     expect(reloadSpy, 'reload 在 afterSwitch 之后必达').toHaveBeenCalledTimes(1)
   })
 

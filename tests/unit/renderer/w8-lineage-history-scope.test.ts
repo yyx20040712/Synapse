@@ -7,6 +7,8 @@
  * 写，已派发后切图仅原会话合法回显；④ dispatch 后栈顶偏移、main 适配器归属/状态拒绝、
  * historyFault 各零有效写。装配与桩=w8-lineage-scope-fixture 单源（拆件申报见其头注，
  * 断言全部在本文件，无弱化）。禁止用只测按钮禁用代替状态断言。
+ * [Task 4 T5] ③「同名新代」的造态由 discardSession 改为会话失活重建（lineage-entry-rebuild 助手——
+ * 弃会话入口随磁盘恢复域退役）；并先重显 A，使该步的拒绝只能来自同名新代（不与错图拒绝混同）。
  * [W12-E1②] 正向建栈由 node-move 位移换保留成员 line-type-names（forwardNames；
  * 写入代理由节点坐标换各夹色行名整组——scoping 断言等强：行名按 folder 键隔离，
  * 错域写零命中的证据面不变）。
@@ -21,6 +23,7 @@ import {
 } from './w8-lineage-scope-fixture'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { prepareTopicHistoryUnitReverse } from '../../../src/renderer/shared/history/topic-history-client'
@@ -133,11 +136,24 @@ it('③ 读顶中切图/离页/同名新代：均无新的逆写', async () => {
   expect(submitDelta(submitBefore)).toBe(0)
   expect(noteCommitCount()).toBe(0)
   lineagePageMounted()
-  setSnapshotHook(() => { useLineageStore.getState().discardSession(FOLDER_A) })
+  // [Task 4 T5] 前两步后可见图=B（顶仍属 A）——重显 A，使本步拒绝只能来自「读顶途中 A 被移除并同键重建」
+  show(FOLDER_A)
+  let rebuilt: ReturnType<typeof rebuildLineageEntry> | undefined
+  setSnapshotHook(() => {
+    const shown = lineageRegistry.entry(FOLDER_A)!.data
+    // 同名新代（真实移除＋同键新建代）；图态同形带入保持 ready——零逆写不来自「未就绪」
+    rebuilt = rebuildLineageEntry(lineageRegistry, FOLDER_A, { nodes: shown.nodes, edges: shown.edges, lineTypeNames: shown.lineTypeNames, floatingNotes: shown.floatingNotes, status: 'ready' })
+  })
   expect(await runKeyboard('undo')).toBe(false)
   expect(submitDelta(submitBefore)).toBe(0)
   expect(noteCommitCount()).toBe(0)
   expect(dbNames(FOLDER_A)).toEqual(namesSeeded('一'))
+  // 前提核对：确为同名新代（新 entry、代际递增、旧 entry 出表、仍 ready）
+  expect(rebuilt, '读顶途中确发生失活重建').toBeDefined()
+  expect(rebuilt!.entry, '同名新代=新 entry（非同 entry 原位换代）').not.toBe(rebuilt!.previous)
+  expect(rebuilt!.entry.data.sessionGeneration).toBeGreaterThan(rebuilt!.previous!.data.sessionGeneration)
+  expect(lineageRegistry.isAlive(rebuilt!.previous!), '旧 entry 出表成孤儿').toBe(false)
+  expect(rebuilt!.entry.data.status, '图态同形带入').toBe('ready')
 })
 
 it('③ 链等候时切图：真实提交前拒绝且零逆写', async () => {

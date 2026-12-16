@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 /**
- * W7a renderer 接线测试（F-UNDOHIST-02）：真实组件（LibraryPage+删除弹窗）
- * 确认/取消两分支、删后回退（列表重载+选中清空）、常规无桥不调用
- * （HISTORY_ISOLATION_BUILD=false 的默认测试构建——apiHistoryIsolation 恒
- * 缺席、删除流零依赖隔离桥、lifecycle 安装静默零订阅）。隔离档的清除事件
- * 收口在 topic-lifecycle-projection.test.ts（G 批）；本件只锁 W7a 删除入口
- * 的 renderer 面零行为变化。always-active。
+ * W7a renderer 接线测试（F-UNDOHIST-02；W12-E2 02a 翻转——§5.1 row 5）：
+ * 真实组件（LibraryPage+删除弹窗）确认/取消两分支、删后回退（列表重载+选中
+ * 清空）。无桥安装静默→缺桥独立失败（明确抛）；正常装配（完整桥）后删除流
+ * 原语义保留（确认恰一、清选、重载），事件面订退配对，坏帧/无绑定不额外写。
+ * 隔离档清除事件的投影收口在 topic-lifecycle-projection.test.ts（G 批）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -27,8 +26,48 @@ stubApiEvents({
 import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { installTopicLifecycleEvictions, unbindTopicLifecycleEvictions } from '../../../src/renderer/shared/history/topic-lifecycle-client'
+import type { TopicHistoryIsolationApi } from '../../../src/shared/history/topic-isolation-surface'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+/** 完整桥夹具（七方法；snapshot/onEvicted 可观察——订退配对与零拉取断言面）。 */
+function installFullBridge(): {
+  snapshotCalls: () => number
+  subscribeCount: () => number
+  unsubscribeCount: () => number
+  fireEvicted: (raw: unknown) => void
+} {
+  let snapshotCalls = 0
+  let subscribeCount = 0
+  let unsubscribeCount = 0
+  let forward: ((e: unknown, raw: unknown) => void) | null = null
+  const bridge: TopicHistoryIsolationApi = {
+    start: async () => { throw new Error('本件不触 start') },
+    submit: async () => { throw new Error('本件不触 submit') },
+    snapshot: async () => {
+      snapshotCalls += 1
+      throw new Error('本件不触 snapshot 读')
+    },
+    acknowledge: async () => { throw new Error('本件不触 acknowledge') },
+    cancel: async () => { throw new Error('本件不触 cancel') },
+    scopeBoundary: async () => { throw new Error('本件不触 scopeBoundary') },
+    onEvicted: (listener) => {
+      subscribeCount += 1
+      forward = (_e: unknown, raw: unknown) => listener(raw as never)
+      return () => {
+        unsubscribeCount += 1
+        forward = null
+      }
+    }
+  }
+  window.apiHistoryIsolation = bridge
+  return {
+    snapshotCalls: () => snapshotCalls,
+    subscribeCount: () => subscribeCount,
+    unsubscribeCount: () => unsubscribeCount,
+    fireEvicted: (raw: unknown) => forward?.(undefined, raw)
+  }
+}
 
 function summary(id: string, folderId: string): PaperSummary {
   return {
@@ -127,11 +166,17 @@ afterEach(async () => {
   host = null
 })
 
-describe('W7a 删除入口 renderer 面零行为变化', () => {
-  it('确认→delete 调用+删后回退（列表重载+被删选中清空）；常规无桥（apiHistoryIsolation 缺席）零依赖', async () => {
+describe('W7a 删除入口 renderer 面（缺桥独立失败＋正常装配删除流）', () => {
+  it('缺桥：lifecycle 安装明确抛（静默零订阅退役）、零订阅', () => {
     expect(window.apiHistoryIsolation).toBeUndefined()
-    // 常规构建 lifecycle 安装=静默零通道（不抛错、不订阅）
-    expect(() => installTopicLifecycleEvictions()).not.toThrow()
+    expect(() => installTopicLifecycleEvictions()).toThrow('课题历史隔离传输不可用')
+    expect(window.apiHistoryIsolation).toBeUndefined()
+  })
+
+  it('正常装配后：确认→delete 恰一+删后回退（列表重载+被删选中清空）；事件面订退配对', async () => {
+    const bridge = installFullBridge()
+    installTopicLifecycleEvictions()
+    expect(bridge.subscribeCount()).toBe(1)
     await render()
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p1' })
@@ -147,10 +192,27 @@ describe('W7a 删除入口 renderer 面零行为变化', () => {
     expect(stubApi.papers.delete).toHaveBeenCalledWith({ paperId: 'p1' })
     expect(useLibraryStore.getState().selectedId).toBeNull()
     expect(stubApi.library.list.mock.calls.length).toBeGreaterThan(0)
-    expect(window.apiHistoryIsolation).toBeUndefined()
+    // 订退成对：退订恰一次释放同一条订阅
+    unbindTopicLifecycleEvictions()
+    expect(bridge.unsubscribeCount()).toBe(1)
+  })
+
+  it('坏帧/未绑定：事件到达零拉取零写（库面/删除面零额外动作）', async () => {
+    const bridge = installFullBridge()
+    installTopicLifecycleEvictions()
+    await render()
+    const listCallsBefore = stubApi.library.list.mock.calls.length
+    bridge.fireEvicted({ broken: true })
+    bridge.fireEvicted({ generation: 'gen-x:1', version: 9 }) // 未绑定会话（无 start）
+    await settle()
+    expect(bridge.snapshotCalls()).toBe(0)
+    expect(stubApi.library.list.mock.calls.length).toBe(listCallsBefore)
+    expect(stubApi.papers.delete).not.toHaveBeenCalled()
   })
 
   it('取消→零 delete 调用+弹窗关闭（删除确认窗不驱动任何失效动作）', async () => {
+    installFullBridge()
+    installTopicLifecycleEvictions()
     await render()
     await clickDeleteMenu('p1')
     expect(host?.querySelector('[role="dialog"]')).not.toBeNull()
@@ -162,6 +224,5 @@ describe('W7a 删除入口 renderer 面零行为变化', () => {
     expect(stubApi.papers.delete).not.toHaveBeenCalled()
     expect(host?.querySelector('[role="dialog"]')).toBeNull()
     expect(stubApi.library.list.mock.calls.length).toBe(listCallsBefore)
-    expect(window.apiHistoryIsolation).toBeUndefined()
   })
 })

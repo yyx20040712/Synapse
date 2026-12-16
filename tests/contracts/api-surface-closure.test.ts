@@ -15,7 +15,8 @@ import * as S from '../../src/shared/ipc/schemas'
  * 执法对象，pin 即变更审计锚。新测试 always-active。
  */
 
-/** 23 域方法集 pin（it.each 展开 + 与运行时对账双消费；[F-DBCAMP-01 DB-2 U2]
+/** 22 域方法集 pin（it.each 展开 + 与运行时对账双消费；[Task 4 I] recovery 域四通道退役（停止磁盘
+ *  恢复读写——23→22 域）；[F-DBCAMP-01 DB-2 U2]
  *  +AI 六域 13 通道（ai_sessions/ai_messages/ai_memory/ai_tasks/ai_audit/ai_cascade
  *  ——audit 通道 ai-tasks/list-audit 域归属 ai_audit）；[F-FOLDER-01] +folders/+papers
  *  两域五通道；[F-BAKRET-01] lineage 域 importDraft 退役——lineage 7→6 方法；
@@ -54,7 +55,6 @@ const DOMAIN_PINS: readonly [string, readonly string[]][] = [
   ]],
   ['notes', ['get', 'remove', 'save']],
   ['papers', ['delete', 'moveFolder', 'setStarred']],
-  ['recovery', ['peek', 'read', 'release', 'save']],
   ['reader', ['deleteAnnotation', 'listAnnotations', 'open', 'saveAnnotation', 'saveProgress', 'updateAnnotation']],
   ['settings', ['diagNetwork', 'get', 'set']],
   ['snapshot', ['exportToFile', 'getSyncKey', 'importFromFile', 'importPeerKey', 'listPeerKeys', 'removePeerKey']],
@@ -64,19 +64,19 @@ const DOMAIN_PINS: readonly [string, readonly string[]][] = [
 ]
 
 // 组名数字=活锚同步（陈旧计数随通道扩展更新）；
-// 沿革：[F-DBCAMP-01 DB-3 U3] 80→81：+snapshot/import-from-file（域 21 不变）；
+// 沿革：[Task 4 I] 95→91：recovery 域四通道退役（域 23→22）；[F-DBCAMP-01 DB-3 U3] 80→81：+snapshot/import-from-file（域 21 不变）；
 // [F-DBCAMP-01 DB-3 U2] 75→80：+snapshot 域五通道；[F-DBCAMP-01 DB-2 U2]
 // 62→75 +AI 六域 13 通道；[F-FOLDER-01]
 // 56→61：+folders 四通道+papers/move-folder；[F-UIRES-01 批 B] 60→61：+papers/delete；
 // [F-BAKRET-01] 61→60：lineage/import 退役——用户裁决 2026-09-30）
-describe('contracts/api-surface-closure —— 接线表闭合性（95 通道 pin）', () => {
-  it('通道总数=95（接线表闭合性：增删通道须意识化更新本 pin（提交说明申报）——[B4 L1 2026-11-23] 94→95：+lineage/history-unit（undo/redo 反向实体变化集 main 单事务——lineage 既有域第九通道，域数 23 不变）；[B3 批 2026-11-20] 93→94：+export_/citation（引用预览三格式单篇——export_ 既有域第八通道，域数 23 不变）；[F-VISFB-65] 89→93：+recovery 域四通道（恢复副本 peek/save/read/release，域 23）；[F-VISFB-61] 87→89：+lineage/upsert-floating-note+lineage/remove-floating-note（悬浮笔记数据与会话面，域 22 不变）；[F-VISFB-14] 86→87：+system/report-quit-flush（退出握手回执）；[F-VISFB-43] 81→86：+figures 域五通道（图表提取管线）；[F-DBCAMP-01 DB-3 U3] 80→81：+snapshot/import-from-file（导入合并面）；[F-DBCAMP-01 DB-3 U2] 75→80：+snapshot 域五通道；[F-DBCAMP-01 DB-2 U2] 62→75 +AI 六域 13 通道；[F-DBCAMP-01 DB-1 U2] 61→62：+papers/set-starred；[F-UIRES-01 批 B] 60→61：+papers/delete）', () => {
-    expect(allChannels().length).toBe(95)
+describe('contracts/api-surface-closure —— 接线表闭合性（91 通道 pin）', () => {
+  it('通道总数=91（接线表闭合性：增删通道须意识化更新本 pin（提交说明申报）——[Task 4 I 2026-12-15] 95→91：recovery 域四通道退役（[F-VISFB-65] 恢复副本 peek/save/read/release 随磁盘恢复读写停止而撤出——域 23→22）；[B4 L1 2026-11-23] 94→95：+lineage/history-unit（undo/redo 反向实体变化集 main 单事务——lineage 既有域第九通道，域数 23 不变）；[B3 批 2026-11-20] 93→94：+export_/citation（引用预览三格式单篇——export_ 既有域第八通道，域数 23 不变）；[F-VISFB-65] 89→93：+recovery 域四通道（恢复副本 peek/save/read/release，域 23）；[F-VISFB-61] 87→89：+lineage/upsert-floating-note+lineage/remove-floating-note（悬浮笔记数据与会话面，域 22 不变）；[F-VISFB-14] 86→87：+system/report-quit-flush（退出握手回执）；[F-VISFB-43] 81→86：+figures 域五通道（图表提取管线）；[F-DBCAMP-01 DB-3 U3] 80→81：+snapshot/import-from-file（导入合并面）；[F-DBCAMP-01 DB-3 U2] 75→80：+snapshot 域五通道；[F-DBCAMP-01 DB-2 U2] 62→75 +AI 六域 13 通道；[F-DBCAMP-01 DB-1 U2] 61→62：+papers/set-starred；[F-UIRES-01 批 B] 60→61：+papers/delete）', () => {
+    expect(allChannels().length).toBe(91)
   })
 
-  it('域枚举 pin：恰 23 域（[F-VISFB-65] 22→23：+recovery；[F-VISFB-43] 21→22：+figures；[F-DBCAMP-01 DB-3 U2] 20→21：+snapshot；[F-DBCAMP-01 DB-2 U2] 14→20：+AI 六域；[F-FOLDER-01] 12→14：+folders+papers）', () => {
+  it('域枚举 pin：恰 22 域（[Task 4 I 2026-12-15] 23→22：recovery 域退役；[F-VISFB-65] 22→23：+recovery；[F-VISFB-43] 21→22：+figures；[F-DBCAMP-01 DB-3 U2] 20→21：+snapshot；[F-DBCAMP-01 DB-2 U2] 14→20：+AI 六域；[F-FOLDER-01] 12→14：+folders+papers）', () => {
     expect(Object.keys(API_SURFACE).sort()).toEqual(DOMAIN_PINS.map(([d]) => d).sort())
-    expect(DOMAIN_PINS).toHaveLength(23)
+    expect(DOMAIN_PINS).toHaveLength(22)
   })
 
   it.each(DOMAIN_PINS)('域 %s 方法集 pin', (domain, methods) => {
@@ -103,7 +103,6 @@ describe('contracts/api-surface-closure —— 接线表闭合性（95 通道 pi
       'notes',
       'papers',
       'reader',
-      'recovery',
       'settings',
       'snapshot',
       'system',

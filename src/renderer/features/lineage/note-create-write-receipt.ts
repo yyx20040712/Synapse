@@ -15,7 +15,7 @@
  * ── 架构层 ── 模块级单例集合（订阅方=活动挂载的复焦许可——退订后闭包即刻释放）；
  * 事实载荷只有动作引用/链实例标识/回显行 id，不携带图态或意图态。
  */
-import type { WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 
 export type NoteCreateFactType =
   | 'superseded' // 未派发动作被同 id 融合整替——原引用永不派发

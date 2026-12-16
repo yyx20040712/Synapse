@@ -30,13 +30,52 @@ import {
   resetReaderHistoryBackendForTests,
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
-import { finalizeTab, undoActiveTab } from '../../../src/renderer/features/reader/state/reader-save-coordinator'
+import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
+import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
+import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import {
+  topicHistoryCancelResSchema,
+  topicHistoryResponseSchema,
+  topicHistorySnapshotSchema
+} from '../../../src/shared/history/topic-isolation-surface'
+import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
+import { installNoteTopicBridgeFromAssembly, resetNoteTopicBridgeForTests } from '../../../src/renderer/features/reader/state/note-topic-bridge-assembly'
+
+// [W12-E2 02b] comment 普通写唯一路由=topic 正向：world 库直连真桥（w4 夹具同构
+// ——真实 W1 协调器＋reader adapter 挂 world.repos；七方法桥）；undo/redo 反向写
+// 仍=strict update（world.updateAnnotation 运输层承载，写序由 committed 记录）
+let worldBridgeUp = false
+function installWorldTopicBridge(workspaceId: string): number[] {
+  const adapter = createReaderTopicAdapter({ repos: world.repos, currentWorkspaceId: () => workspaceId })
+  const coord = createTopicHistoryCoordinator({
+    processEpoch: 'u2-closure-epoch',
+    domainAdapters: new Map([['reader', adapter]]),
+    withTransaction: <T,>(fn: () => T): T => world.repos.withTransaction(fn),
+    reconcileJudge: createReaderTextReconcileJudge()
+  })
+  const gen = coord.newSession(workspaceId).sessionGeneration
+  const submitIds: number[] = []
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId, acknowledgedRequestId: coord.getAcknowledgedRequestId(gen)!, snapshot: topicHistorySnapshotSchema.parse(coord.getSnapshot(gen)) } }),
+    submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
+      submitIds.push(req.request.requestId)
+      const data = topicHistoryResponseSchema.parse(await coord.submit(req.generation, req.request))
+      return { ok: true as const, data }
+    },
+    snapshot: async (req: { generation: string }) => ({ ok: true as const, data: topicHistorySnapshotSchema.parse(coord.getSnapshot(req.generation)) }),
+    acknowledge: async (req: { generation: string; requestId: number }) => ({ ok: true as const, data: { ok: coord.acknowledgeThrough(req.generation, req.requestId) } }),
+    cancel: async (req: { generation: string; request: TopicHistoryRequest }) => ({ ok: true as const, data: topicHistoryCancelResSchema.parse(coord.cancelRequest(req.generation, req.request)) }),
+    scopeBoundary: async () => { throw new Error('u2-closure 桥不触 scopeBoundary') },
+    onEvicted: () => () => undefined
+  }
+  installNoteTopicBridgeFromAssembly()
+  worldBridgeUp = true
+  return submitIds
+}
+import { finalizeTab } from '../../../src/renderer/features/reader/state/reader-save-coordinator'
 import {
   clearReaderOpHistory,
-  openReaderOpHistory,
-  peekUndo,
-  redoDepth,
-  stackDepth
+  openReaderOpHistory
 } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { canRedoText, canUndoText, clearAllTextHistory } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { resetReaderTextSharedHistoryForTests } from '../../../src/renderer/features/reader/state/reader-text-shared-history'
@@ -53,6 +92,7 @@ const TARGET: { paperId: string; kind: 'annotation-comment'; annotationId: strin
 
 let world: ReaderUndoWorld
 let A: Annotation // 实库预置行（服务端 id/时间戳；store/弹层/操作项同源 spread）
+let forwardSubmits: number[] = [] // topic 正向写到达表（普通写唯一路由观察点）
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -75,9 +115,10 @@ beforeEach(() => {
   TARGET.annotationId = A.id
   ;(apiStub.reader as { updateAnnotation: unknown }).updateAnnotation = (req: Parameters<ReaderUndoWorld['updateAnnotation']>[0]) =>
     world.updateAnnotation(req)
+  forwardSubmits = installWorldTopicBridge('ws-u2')
   openReaderOpHistory(P)
   useReaderStore.setState({
-    tabs: { [P]: makeTab(P, { annotations: [A] }) },
+    tabs: { [P]: makeTab(P, { annotations: [A], instanceId: 'tab-u2-closure' }) },
     order: [P],
     activeId: P
   })
@@ -111,6 +152,11 @@ afterEach(() => {
   host = null
   document.body.innerHTML = ''
   world.close()
+  if (worldBridgeUp) {
+    worldBridgeUp = false
+    resetNoteTopicBridgeForTests()
+    delete window.apiHistoryIsolation
+  }
   clearReaderOpHistory(P)
   clearAllTextHistory()
   resetReaderTextSharedHistoryForTests()
@@ -142,58 +188,66 @@ async function idle(): Promise<void> {
 
 const revision = (): number => useReaderStore.getState().tabs[P]?.editRevision ?? 0
 
-// ── U2 主例（操作层 redo 方向）：undo 后二次定稿清 U+操作 redo，u1 身份/可撤仍在 ──
-it('保存→undo→再次定稿：U 清、操作 redo 清而 u1 可撤仍在、实库写序 B,C,B 零重复写', async () => {
-  // 两项 u1=A→B、u2=B→C：写 B（空闲落库）→显式保存结算 u1（§4.2 显式保存结束合并
-  // 会话）→输入 C 由首次 finalizeTab 真正提交（开启新操作项 u2）
+// ── U2 主例（W12-E2 02b：U4 操作栈退役——批注编辑不入操作栈，可撤面=文本层；
+// 深链撤重与二次定稿收口经文本层等强迁移）──
+it('保存→undo→再次定稿：U 清、文本 redo 清而可撤仍在、实库写序 B→C→B→A 零重复写', async () => {
+  // 写 B（空闲落库=topic 正向）→显式保存干净收口→输入 C 落库→undo C→B（strict
+  // update 反向写）→二次定稿清 redo→三次 undo 走通 B→A（深链身份不串）
   typeInto(textarea(), 'B')
   await idle()
-  expect(world.committed).toEqual(['B'])
+  // [W12-E2 02b] 正向写=topic（真实库行落值）；committed 只记 strict update 面
+  // （undo/redo 反向写）——写序断言=DB 实值＋到达计数，旧普通写零调用
+  expect(forwardSubmits).toHaveLength(1)
+  expect(world.rowComment(A.id)).toBe('B')
+  expect(world.committed).toEqual([])
   await act(async () => {
     await expect(finalizeTab(P)).resolves.toBe(true)
   })
-  expect(world.committed).toEqual(['B'])
-  const u1 = peekUndo(P)!
+  expect(world.committed).toEqual([])
   typeInto(textarea(), 'C')
   expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
   await act(async () => {
     await expect(finalizeTab(P)).resolves.toBe(true)
   })
-  expect(world.committed).toEqual(['B', 'C'])
+  expect(forwardSubmits).toHaveLength(2)
+  expect(world.rowComment(A.id)).toBe('C')
+  expect(world.committed).toEqual([])
   expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)
-  expect(stackDepth(P)).toBe(2)
-  expect(redoDepth(P)).toBe(0)
-  const u2 = peekUndo(P)!
-  expect(u2.id).not.toBe(u1.id)
-  // 成功 undo C→B：U=1、修订增加、R 有对应 u2、H 顶仍 u1
+  expect(canRedoText(TARGET)).toBe(false)
+  // 成功 undo C→B（编辑器撤销钮=textarea Ctrl+Z 同一控制器入口）：U=1、修订增加、
+  // 文本 redo 出现（二次定稿清的对象确实非空）
   const revAfterFinalize = revision()
+  const undoBtn = host!.querySelector<HTMLButtonElement>('[data-testid="annotation-editor-undo"]')!
   await act(async () => {
-    await expect(undoActiveTab()).resolves.toBe(true)
+    undoBtn.click()
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 20; i++) await Promise.resolve()
   })
-  expect(world.committed).toEqual(['B', 'C', 'B'])
+  expect(world.committed).toEqual(['B']) // 反向写序（undo C→B 经 strict update）
   expect(world.rowComment(A.id)).toBe('B') // 实库终值（真实条件写守卫裁决）
   expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
   expect(revision()).toBe(revAfterFinalize + 1)
-  expect(redoDepth(P)).toBe(1)
-  expect(stackDepth(P)).toBe(1)
-  expect(peekUndo(P)?.id).toBe(u1.id)
-  // 二次 finalizeTab：U=0、R 清、u1 身份仍在；真实 DB=B、UI=B、零重复写
+  expect(canRedoText(TARGET)).toBe(true)
+  expect(canUndoText(TARGET)).toBe(true)
+  // 二次 finalizeTab：U=0、文本 redo 清、可撤仍在；真实 DB=B、UI=B、零重复写
   await act(async () => {
     await expect(finalizeTab(P)).resolves.toBe(true)
   })
-  expect(world.committed).toEqual(['B', 'C', 'B'])
+  expect(world.committed).toEqual(['B'])
   expect(world.rowComment(A.id)).toBe('B')
   expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)
-  expect(redoDepth(P)).toBe(0)
-  expect(peekUndo(P)?.id).toBe(u1.id)
+  expect(canRedoText(TARGET)).toBe(false)
+  expect(canUndoText(TARGET)).toBe(true)
   expect(textarea().value).toBe('B')
-  // 可撤仍在：第三次 undo 走通 u1（B→A）
+  // 可撤仍在：第三次 undo 走通（B→A）
   await act(async () => {
-    await expect(undoActiveTab()).resolves.toBe(true)
+    undoBtn.click()
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 20; i++) await Promise.resolve()
   })
-  expect(world.committed).toEqual(['B', 'C', 'B', 'A'])
+  expect(world.committed).toEqual(['B', 'A']) // 反向写序 B（undo C）→A（undo B）
   expect(world.rowComment(A.id)).toBe('A')
-  expect(stackDepth(P)).toBe(0)
+  expect(canUndoText(TARGET)).toBe(false)
 })
 
 // ── U2 文本层分格：undo 后文本 redo 非空，二次定稿清文本 redo、保留文本 undo ──
@@ -205,15 +259,19 @@ it('文本层分格：undo 后文本 redo 非空，再次定稿清文本 redo、
   })
   typeInto(textarea(), 'C')
   await idle()
-  expect(world.committed).toEqual(['B', 'C'])
+  expect(forwardSubmits).toHaveLength(2)
+  expect(world.rowComment(A.id)).toBe('C')
+  expect(world.committed).toEqual([])
   expect(canRedoText(TARGET)).toBe(false)
   // 文本 undo（编辑器撤销钮=textarea Ctrl+Z 同一控制器入口）
   const undoBtn = host!.querySelector<HTMLButtonElement>('[data-testid="annotation-editor-undo"]')!
   await act(async () => {
     undoBtn.click()
     await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 20; i++) await Promise.resolve()
   })
-  expect(world.committed).toEqual(['B', 'C', 'B'])
+  expect(world.committed).toEqual(['B']) // 反向写序（undo C→B 经 strict update）
+  expect(world.rowComment(A.id)).toBe('B')
   expect(canRedoText(TARGET)).toBe(true) // 二次定稿前文本 redo 确实非空
   expect(canUndoText(TARGET)).toBe(true)
   expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
@@ -223,7 +281,7 @@ it('文本层分格：undo 后文本 redo 非空，再次定稿清文本 redo、
   })
   expect(canRedoText(TARGET)).toBe(false)
   expect(canUndoText(TARGET)).toBe(true)
-  expect(world.committed).toEqual(['B', 'C', 'B'])
+  expect(world.committed).toEqual(['B'])
   expect(world.rowComment(A.id)).toBe('B')
   expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)
   expect(textarea().value).toBe('B')

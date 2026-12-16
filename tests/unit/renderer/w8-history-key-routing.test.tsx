@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 /**
- * W8/S1 键盘路由（计划 S1「先红后绿」(1)—(4)）：隔离档 App 唯一 keymap id
- * topic-history-global 独占三键——挂载次序/切页卸载再挂/三键分别统计（隔离
- * topic=1、两 B8=0）；常规/off/缺桥同常规；editable/Alt/已消费/组词期零派发
- * 零拦截、结束后一次真实按键恢复=1；B8 直点与 Ctrl+S 两档不变；库页顶读与
- * 零写口径、无原 tab 不开篇不回落。验收门=每个真实事件至多一个可写入口——
- * 真实 keydown 经真实监听计数，桩只到隔离桥与 store/actions 边界（不 mock 键
- * 面本身）；设置页与库页共用 App 单点注册零域监听，路由面无页差（R12）。*/
+ * W8/S1 键盘路由（计划 S1「先红后绿」(1)—(4)）：App 唯一 keymap id
+ * topic-history-global 独占三键——挂载次序/切页卸载再挂/三键分别统计（topic
+ * 派发=唯一可写入口、两 B8 域=0）。[W12-E2 02d] 档位分界退役：显式 off、缺桥、
+ * 构建档不再产生 B8 本域分派——off 不让位（仍唯一课题路径）、缺桥=零写不可用
+ * （键面仍消费、不拦截回落）、库页正常消费（空顶只查顶零写）；editable/Alt/
+ * 已消费/组词期零派发零拦截、结束后一次真实按键恢复=1；B8 直点与 Ctrl+S 定稿
+ * 单飞不变。验收门=每个真实事件至多一个可写入口——真实 keydown 经真实监听计
+ * 数，桩只到隔离桥与 store/actions 边界（不 mock 键面本身）；设置页与库页共
+ * 用 App 单点注册零域监听，路由面无页差（R12）。*/
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { counters, editableTargets, press } from './w8-key-routing-steps'
 import {
-  FOLDER_A, dropBridge, finalizeCount, forwardEdgeLabel, isolationOn, leaveLineagePage,
+  FOLDER_A, dropBridge, finalizeCount, forwardEdgeLabel, leaveLineagePage,
   mountHooks, noteCommitCount, publishedReaderTop, readerActions,
   setupW8Keys, spyLineageHistory, teardownW8Keys
 } from './w8-key-routing-fixture'
@@ -122,51 +124,62 @@ it('(4) 隔离档库页图顶：无可见图零 submit、图与焦点不动', as
   } finally { unmount() }
 })
 
-it('(1) 显式 off：reader 页两方向 B8 本域一次、课题层零接触', async () => {
+it('(1) 显式 off：不让位——三键仍唯一课题路径，两 B8 域零派发', async () => {
   configureReaderHistoryBackend('off')
+  await publishedReaderTop()
   const unmount = mountHooks(['app', 'reader'])
   try {
     const c = counters()
     const ev = await press(document.body, { key: 'z', ctrlKey: true })
     expect(ev.defaultPrevented).toBe(true)
-    expect(readerActions.undo).toHaveBeenCalledTimes(1)
+    expect(c.submitDelta()).toBe(1)
+    expect(c.reverse()).toMatchObject({ direction: 'undo' })
     await press(document.body, { key: 'y', ctrlKey: true })
-    expect(readerActions.redo).toHaveBeenCalledTimes(1)
+    expect(c.submitDelta()).toBe(2)
+    expect(c.reverse()).toMatchObject({ direction: 'redo' })
+    expect(readerActions.undo).not.toHaveBeenCalled()
+    expect(readerActions.redo).not.toHaveBeenCalled()
+  } finally { unmount() }
+})
+
+it('(1) 缺桥：零写且不可用——键面仍消费（不拦截回落 B8）', async () => {
+  dropBridge()
+  const unmount = mountHooks(['app', 'reader'])
+  try {
+    const c = counters()
+    const ev = await press(document.body, { key: 'z', ctrlKey: true })
+    expect(ev.defaultPrevented).toBe(true) // App 唯一槽消费（无第二拥有者回落）
+    expect(readerActions.undo).toHaveBeenCalledTimes(0) // 零旧写
     expect(c.snapshotDelta()).toBe(0)
     expect(c.submitDelta()).toBe(0)
     expect(c.startDelta()).toBe(0)
   } finally { unmount() }
 })
 
-it('(1) 缺桥同常规：B8 本域一次、课题层零接触', async () => {
-  dropBridge()
-  const unmount = mountHooks(['app', 'reader'])
-  try {
-    const c = counters()
-    await press(document.body, { key: 'z', ctrlKey: true })
-    expect(readerActions.undo).toHaveBeenCalledTimes(1)
-    expect(c.snapshotDelta()).toBe(0)
-  } finally { unmount() }
-})
-
-it('(1) 常规构建：图页两方向本域一次、课题零接触；库页零派发零拦截', async () => {
-  isolationOn(false)
+it('(1) 构建档不分派键面：图页两方向唯一课题头各一次；库页正常消费空顶零写', async () => {
+  await forwardEdgeLabel(FOLDER_A, '键面改名') // 正向课题顶（edge-label 开放命令）
   const spies = spyLineageHistory()
   let unmount = mountHooks(['app', 'lineage'])
   try {
     const c = counters()
     const ev = await press(document.body, { key: 'z', ctrlKey: true })
     expect(ev.defaultPrevented).toBe(true)
-    expect(spies.undo).toHaveBeenCalledTimes(1)
+    expect(spies.undo).toHaveBeenCalledTimes(0) // 图 Z 不落 B8 本域
+    expect(c.submitDelta()).toBe(1)
+    expect(c.reverse()).toMatchObject({ direction: 'undo' })
     await press(document.body, { key: 'y', ctrlKey: true })
-    expect(spies.redo).toHaveBeenCalledTimes(1)
-    expect(c.snapshotDelta()).toBe(0)
-    expect(c.startDelta()).toBe(0)
+    expect(spies.redo).toHaveBeenCalledTimes(0)
+    expect(c.submitDelta()).toBe(2)
+    expect(c.reverse()).toMatchObject({ direction: 'redo' })
   } finally { unmount(); spies.restore() }
+  leaveLineagePage() // R12：无可见本图的界面对图顶零写拒绝——键面照常消费
   unmount = mountHooks(['app'])
   try {
+    const c = counters()
     const ev = await press(document.body, { key: 'z', ctrlKey: true })
-    expect(ev.defaultPrevented).toBe(false) // 库页：零派发零拦截
+    expect(ev.defaultPrevented).toBe(true) // 库页正常消费（不再零拦截）
+    expect(c.snapshotDelta()).toBeGreaterThanOrEqual(1) // 读顶照常（空顶恰一次的口径由「隔离档库页空课题」格锁定）
+    expect(c.submitDelta()).toBe(0) // 无可见图零写
   } finally { unmount() }
 })
 
@@ -237,16 +250,15 @@ it('(3) 隔离档 Ctrl+S 框内外均为课题定稿；B8 动作直点可用', a
   } finally { unmount(); spies.restore() }
 })
 
-it('(3) 常规档 lineage Ctrl+S 原语义：预提交草稿+保存本图，不定稿课题', async () => {
-  isolationOn(false)
+it('(3) lineage Ctrl+S 唯一语义（无档位分派）：课题定稿单飞、零预提交零本图保存', async () => {
   const spies = spyLineageHistory()
   const unmount = mountHooks(['lineage'])
   try {
     const ev = await press(document.body, { key: 's', ctrlKey: true })
     expect(ev.defaultPrevented).toBe(true)
-    expect(noteCommitCount()).toBe(1)
-    expect(spies.save).toHaveBeenCalledTimes(1)
-    expect(finalizeCount()).toBe(0)
+    expect(noteCommitCount()).toBe(0) // 零旧预提交
+    expect(spies.save).toHaveBeenCalledTimes(0) // 零本图保存
+    expect(finalizeCount()).toBe(1) // 唯一定稿单飞
   } finally { unmount(); spies.restore() }
 })
 

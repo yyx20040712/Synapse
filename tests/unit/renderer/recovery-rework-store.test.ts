@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
 /**
- * [F-VISFB-65 回炉] R1/R4/W7/W8 —— store·queue·note-draft 恢复面补强锁。
- * - R1 草稿内容变更=调度器触发面（setNoteDraftSnapshot 变更沿 notify——
- *   等值零触发）；
- * - R4 undo 回基线 release 后 redo→副本重建；undo 部分回退→副本收敛；
- * - W7 conflictTouched 持久化（needsReload——CONFLICT 丢弃后系统失败→重试
- *   成功→load 仍被调）；
- * - W8 remap 分支当前图矫正主图（收尾重拉不拉死图空面）。
+ * [F-VISFB-65 回炉] R1/R4/W7/W8 —— store·queue·note-draft 行为补强锁。
+ * [Task 4／R23] 磁盘恢复副本读写退役：本件不装配恢复调度器，也不带 recovery 域桩。
+ * 原 R1 两格（草稿快照 300ms trailing 写副本——副本计时）、R4 两格中的副本 save／
+ * release 计数、W1 的恢复后派生合并入口（applyDerivedFields）、F-RECOV-04 的 defer／
+ * discardSession／release／chip 格随功能退役。下列行为保留，并改以运行期观察面断言：
+ * - R4 undo/redo（flush-then-unit）：撤销／重做后 IO clean、无普通队列待写、
+ *   history-unit 恰一次（[B4 L1 翻转] 历史是对 DB 的 history-unit，不重新入队）；
+ * - W7 conflictTouched 持久化（needsReload——CONFLICT 丢弃后系统失败→重试成功→
+ *   和解读仍被调）；
+ * - W1 派生面随权威图读到达：活动会话有乐观待写时整包不落地（乐观图三面引用原样），
+ *   排空后同一份读回落地、派生三面进入 store（正控）；
+ * - W8 remap 分支当前图矫正主图（收尾重拉不拉死图空面）；
+ * - Z4 缺节点的 patch 按冲突丢弃后 remove 续走（不死循环）。
  * always-active。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
-  recovery: { peek: vi.fn(), save: vi.fn(), read: vi.fn(), release: vi.fn() },
   lineage: {
     graph: vi.fn(),
     patchNode: vi.fn(),
@@ -31,12 +36,9 @@ import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { noteDraftSnapshot, setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
-import {
-  enterWorkspaceRecovery,
-  initRecoveryScheduler,
-  resetRecoveryScheduler
-} from '../../../src/renderer/features/lineage/recoveryScheduler'
+import { setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { lineageFolderReconcile } from '../../../src/renderer/features/lineage/lineage-folder-reconcile'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import type { LineageNode } from '@shared/models/lineage'
 
 function node(id: string): LineageNode {
@@ -57,13 +59,10 @@ function node(id: string): LineageNode {
 
 const state = () => useLineageStore.getState()
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
-  resetRecoveryScheduler()
   setNoteDraftSnapshot(null)
-  stubApi.recovery.save.mockResolvedValue({ ok: true, data: { status: 'saved', token: 't1', epoch: 0 } })
-  stubApi.recovery.release.mockResolvedValue({ ok: true, data: { status: 'released', epoch: 1 } })
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) =>
     ({ ok: true, data: { ...node(String(req.id ?? 'X')), ...req } as LineageNode })
   )
@@ -74,22 +73,6 @@ beforeEach(async () => {
   // [B4 L1] undo/redo=async history-unit（回显桩）；flush 尾和解=链尾 keyed graph 读
   stubApi.lineage.historyUnit.mockImplementation(echoHistoryUnit)
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [node('A'), node('B')], edges: [] } })
-  stubApi.recovery.peek.mockResolvedValue({
-    ok: true,
-    data: { slots: { 'lineage-session': { status: 'empty', epoch: 0 } } }
-  })
-  initRecoveryScheduler({
-    workspaceId: () => 'ws-1',
-    snapshot: () => {
-      const s = useLineageStore.getState()
-      return s.saveStatus === 'clean' ? null : { folderId: s.folderId, graph: { nodes: s.nodes, edges: s.edges, lineTypeNames: s.lineTypeNames, floatingNotes: s.floatingNotes }, queue: s.queue, draft: noteDraftSnapshot() }
-    },
-    loadPayload: () => undefined,
-    onRestored: () => undefined,
-    openLineageView: () => undefined,
-    discardLoadedSession: () => useLineageStore.getState().discardSession()
-  })
-  await enterWorkspaceRecovery() // [回炉 W9] init 即冻结——开闸
   useLineageStore.setState({
     nodes: [node('A'), node('B')],
     edges: [],
@@ -111,73 +94,31 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.useRealTimers()
-  resetRecoveryScheduler()
   setNoteDraftSnapshot(null)
 })
 
-describe('R1 草稿内容变更=调度器触发面', () => {
-  it('纯打字（快照变更沿）→300ms 后副本含 draft；等值置位零触发', async () => {
-    state().moveNode('A', 1, 2) // 先有会话
-    setNoteDraftSnapshot({ noteId: 'f1', text: '第一段' })
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.save).toHaveBeenCalledTimes(1)
-    expect(stubApi.recovery.save.mock.calls[0]![0].payload.draft).toEqual({ noteId: 'f1', text: '第一段' })
-    // 等值置位：零新触发
-    setNoteDraftSnapshot({ noteId: 'f1', text: '第一段' })
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(stubApi.recovery.save).toHaveBeenCalledTimes(1)
-    // 再打字：新触发
-    setNoteDraftSnapshot({ noteId: 'f1', text: '第一段续写' })
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.save).toHaveBeenCalledTimes(2)
-    expect(stubApi.recovery.save.mock.calls[1]![0].payload.draft).toEqual({ noteId: 'f1', text: '第一段续写' })
-  })
-
-  it('清快照（blur 收口后）也触发——副本收敛为无草稿', async () => {
+describe('R4 undo/redo 不产生普通队列待写（flush-then-unit）', () => {
+  it('①编辑 A→undo 回基线→IO clean；redo=history-unit 恰一次、IO clean、无普通待写', async () => {
     state().moveNode('A', 1, 2)
-    setNoteDraftSnapshot({ noteId: 'f1', text: 'x' })
-    await vi.advanceTimersByTimeAsync(300)
-    setNoteDraftSnapshot(null)
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.save).toHaveBeenCalledTimes(2)
-    expect(stubApi.recovery.save.mock.calls[1]![0].payload.draft).toBeNull()
-  })
-})
-
-describe('R4 undo/redo 通知调度器（丢稿序列）', () => {
-  it('①编辑 A→undo 回基线（release 删副本）→redo（[B4 L1 翻转] history-unit 已落库——不重建副本）', async () => {
-    state().moveNode('A', 1, 2)
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.save).toHaveBeenCalledTimes(1)
-    await state().undo() // flush-then-unit：drain→history-unit 回基线→IO clean→release
-    await vi.advanceTimersByTimeAsync(0)
-    expect(stubApi.recovery.release).toHaveBeenCalledWith(expect.objectContaining({ reason: 'clean' }))
+    await state().undo() // flush-then-unit：drain→history-unit 回基线→IO clean
     expect(state().saveStatus).toBe('clean')
-    // [B4 L1 翻转] redo=对 DB 的 history-unit（已落库写——非 RecoveryPayload.queue 的
-    // 待写动作，§6.2「已落库动作不会仅因历史项存在重新入队」）：IO clean、无未落定写
-    // →不重建副本（原「dirty 复来→副本重建」随快照 undo 退役）
-    stubApi.recovery.save.mockClear()
     stubApi.lineage.historyUnit.mockClear()
+    // [B4 L1 翻转] redo=对 DB 的 history-unit（已落库写）——§6.2「已落库动作不会仅因历史项
+    // 存在重新入队」：IO clean、无普通待写
     await state().redo()
     expect(stubApi.lineage.historyUnit).toHaveBeenCalledTimes(1)
     expect(state().saveStatus).toBe('clean')
     expect(state().queue).toEqual([])
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.save).not.toHaveBeenCalled()
   })
 
-  it('②编辑 A,B→undo B（[B4 L1 翻转] 预 drain 全部落库→反向写 B→IO clean→副本 release；原「收敛为 [A]」退役）', async () => {
+  it('②编辑 A,B→undo B（预 drain 全部落库→反向写 B→IO clean；节点回编辑前）', async () => {
     state().moveNode('A', 1, 2)
     state().moveNode('B', 3, 4)
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.save.mock.calls[0]![0].payload.queue).toHaveLength(2)
-    stubApi.recovery.release.mockClear()
+    expect(state().queue, '前提：两条普通待写').toHaveLength(2)
     await state().undo() // 撤销 B：drain（A、B 落库）→history-unit 反向写 B
     expect(state().saveStatus).toBe('clean')
     expect(state().queue).toEqual([])
     expect(state().nodes.find((n) => n.id === 'B')).toMatchObject({ x: null }) // B 回编辑前
-    await vi.advanceTimersByTimeAsync(300)
-    expect(stubApi.recovery.release).toHaveBeenCalledWith(expect.objectContaining({ reason: 'clean' })) // 无未落定写
   })
 })
 
@@ -206,20 +147,33 @@ describe('W7 conflictTouched 持久化（needsReload）', () => {
   })
 })
 
-describe('W1 恢复后派生面（applyDerivedFields）', () => {
-  it('三派生面合并入 store——乐观图三面（nodes/edges/floatingNotes）不被覆盖', () => {
-    useLineageStore.setState({ paperMetrics: {}, pubNos: {}, tagNames: {} })
+describe('W1 派生面随权威图读到达（有乐观待写时不覆盖乐观图三面）', () => {
+  it('活动会话有乐观待写时和解读整包不落地——乐观图三面引用原样、派生三面不变、位保留；排空后同一份读回落地、派生三面进入 store', async () => {
+    state().moveNode('A', 1, 2) // 乐观待写：Q=1
     const before = useLineageStore.getState()
-    const nodesBefore = before.nodes
-    useLineageStore.getState().applyDerivedFields({
-      paperMetrics: { p1: { citedBy: 3 } } as never,
-      pubNos: { p1: 7 },
-      tagNames: { p1: ['恢复标签'] }
+    expect(before.queue).toHaveLength(1)
+    lineageFolderReconcile.onStructureChanged() // 结构事件：位置位、epoch 推进；有 Q→不立即和解
+    expect([state().needsReload, state().queue, stubApi.lineage.graph.mock.calls.length]).toEqual([true, before.queue, 0])
+    stubApi.lineage.graph.mockResolvedValue({
+      ok: true,
+      data: {
+        nodes: [node('A'), node('B')], edges: [],
+        paperMetrics: { p1: { citedByCount: 3, venueTier: null } }, pubNos: { p1: 7 }, tagNames: { p1: ['权威标签'] }
+      }
     })
-    const after = useLineageStore.getState()
-    expect(after.pubNos).toEqual({ p1: 7 })
-    expect(after.tagNames).toEqual({ p1: ['恢复标签'] })
-    expect(after.nodes).toBe(nodesBefore) // 乐观面引用不变（未覆盖）
+    // 和解读到达：应用判据失败（Q>0）——图与派生面同一包，整包不落地
+    expect(await lineageRegistry.loader.reconcile(lineageRegistry.entry('__main__')!)).toBe('dropped')
+    const held = useLineageStore.getState()
+    for (const key of ['nodes', 'edges', 'floatingNotes', 'paperMetrics', 'pubNos', 'tagNames'] as const) {
+      expect(held[key], key).toBe(before[key])
+    }
+    expect([held.needsReload, held.queue]).toEqual([true, before.queue])
+    // 正控：排空后链尾续拉，同一份权威读落地——派生三面进入 store、位清
+    await state().save()
+    const landed = useLineageStore.getState()
+    expect([landed.paperMetrics, landed.pubNos, landed.tagNames])
+      .toEqual([{ p1: { citedByCount: 3, venueTier: null } }, { p1: 7 }, { p1: ['权威标签'] }])
+    expect([landed.needsReload, landed.queue, landed.saveStatus, stubApi.lineage.graph.mock.calls.length]).toEqual([false, [], 'clean', 2])
   })
 })
 
@@ -244,32 +198,9 @@ describe('W8 remap 分支当前图矫正主图', () => {
   })
 })
 
-describe('F-RECOV-04 defer 后 discardSession 不 release（clean-gate——B5 store 形）', () => {
-  it('defer→编辑→discardSession→release 零调用+chip 保持（新图弃置不动旧槽决策）', async () => {
-    const { deferRecoverySlot, getRecoveryState } = await import(
-      '../../../src/renderer/features/lineage/recoveryScheduler'
-    )
-    stubApi.recovery.peek.mockResolvedValue({
-      ok: true,
-      data: { slots: { 'lineage-session': { status: 'available', epoch: 0, file: { token: 'tok-r1', writtenAt: '', lastWriterSession: 'old', actionCount: 1, draftPresent: false } } } }
-    })
-    await enterWorkspaceRecovery()
-    deferRecoverySlot()
-    expect(getRecoveryState().pendingChip).toBe(true)
-    state().moveNode('A', 1, 2)
-    await vi.advanceTimersByTimeAsync(300)
-    stubApi.recovery.release.mockClear()
-    useLineageStore.getState().discardSession()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(useLineageStore.getState().saveStatus).toBe('clean')
-    expect(stubApi.recovery.release).not.toHaveBeenCalled() // gate 拦截（B5）
-    expect(getRecoveryState().pendingChip).toBe(true)
-  })
-})
-
-describe('Z4 重放幽灵 patch：节点缺席按 CONFLICT 丢弃收口（不死循环）', () => {
-  it('恢复载荷 [patch A, remove A]（A 不在图）重放→patch 丢弃+remove 正常→clean+链尾和解', async () => {
-    // 手工构造恢复态队列（applyRecoverySession 等价面——A 缺席图）
+describe('Z4 缺节点的 patch 按冲突丢弃后收口（不死循环）', () => {
+  it('队列 [patch A, remove A]（A 不在图）→patch 丢弃+remove 正常→clean+链尾和解', async () => {
+    // 手工植入普通队列（夹具直构——A 缺席图；节点缺席的 patch 在执行点按冲突丢弃）
     useLineageStore.setState({
       nodes: [],
       queue: [
@@ -280,7 +211,7 @@ describe('Z4 重放幽灵 patch：节点缺席按 CONFLICT 丢弃收口（不死
     })
     stubApi.lineage.removeNode.mockResolvedValue({ ok: true, data: { ok: true } })
     await state().save()
-    // patch 被丢弃（CONFLICT 语义——节点缺席=幽灵重放）；remove 正常派发
+    // patch 被丢弃（CONFLICT 语义——节点缺席）；remove 正常派发
     expect(stubApi.lineage.removeNode).toHaveBeenCalledWith({ id: 'A' })
     expect(state().queue).toEqual([])
     expect(state().saveStatus).toBe('clean')

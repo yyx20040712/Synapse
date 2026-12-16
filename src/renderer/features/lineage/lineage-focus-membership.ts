@@ -16,8 +16,8 @@
  * - normalizeFocusInPatch(current, patch)：会话 patch 归一化助手——patch 写 nodes 时以 **patch
  *   后的 nodes** 为准剪枝 focusSet；集合读源=patch 显式携带的 focusSet，否则取该会话现集合
  *   current（活动会话=lineage-view.store 现集合；挂起会话=entry.data.focusSet）。patch 不写
- *   nodes=原样返回（无图态写点不剪）。所有 entry 写（lineage-session-projection 的 apply 与
- *   replace 入口）经本助手——普通删卡、graph load、权威和解、history 回写只是触发源，剪枝
+ *   nodes=原样返回（无图态写点不剪）。所有 entry 写（lineage-session-projection 的 apply
+ *   入口）经本助手——普通删卡、graph load、权威和解、history 回写只是触发源，剪枝
  *   不散加到这些表面调用点。
  * - 剪枝只在图态写点发生，不在每次 render 扫描 nodes（§4.3）。
  *

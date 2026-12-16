@@ -154,7 +154,7 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
   })
   const generation = coordinator.newSession(WS).sessionGeneration
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: WS, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: WS, acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
       submitCalls.push(req.request.requestId)
       submitCommands.push('unit' in req.request ? req.request.unit.command : 'direction' in req.request ? req.request.direction : 'reconcile')

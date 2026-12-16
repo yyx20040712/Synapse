@@ -90,7 +90,7 @@ beforeEach(() => {
   generation = coordinator.newSession('default').sessionGeneration
   resetTopicHistoryClientForTests(); requests.length = 0
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async req => {
       requests.push(req.request.requestId)
       const response = await coordinator.submit(req.generation, req.request)

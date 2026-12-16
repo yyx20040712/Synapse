@@ -194,7 +194,7 @@ describe('③ 图态显示落库后的主图：立即单飞和解、切回主图
     state().setFolder(DOOM)
     await settle()
     state().addFloatingNote(0, 0, '甲')
-    state().saveLineTypeNames(names)
+    registry.ensure(DOOM).lane.enqueue({ kind: 'upsert-line-type-names', input: names }) // [W12-E2 02c] 低层铺队（色行名命令已路由课题链——remap 队列面不变）
     const p = state().save()
     await settle()
     resolveGhostFolderDecision('remap-main-graph')

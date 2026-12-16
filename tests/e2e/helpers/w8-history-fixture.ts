@@ -20,15 +20,14 @@ import type { LineageEdgeState } from '../../../src/shared/history/lineage-edge-
 
 export async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd＋args:['.']、rollout=reader、退出确认 seam 默认开、首
-  // 窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选择协议固定布局派
-  // 生（historyActiveRuntime——守卫通过后才到达）。
+  // 缺省启动不注入 rollout（W12-E3 §6.1：撤销历史恒交付）；cwd＋args:['.']、
+  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目
+  // 录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才到达）。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout: 'reader',
     waitDomContentLoaded: true
   })
 }

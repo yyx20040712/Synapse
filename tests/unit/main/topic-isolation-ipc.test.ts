@@ -10,6 +10,7 @@ vi.mock('electron', () => ({
 }))
 
 import { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-isolation'
+import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { ok } from '../../../src/shared/app-error'
 import { topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
 
@@ -39,6 +40,7 @@ const coordinator = {
     currentGeneration: generation,
     currentVersion: 0
   })),
+  getAcknowledgedRequestId: vi.fn((_generation: string) => 0),
   acknowledgeThrough: vi.fn(() => true),
   cancelRequest: vi.fn((generation: string) => ({
     generation,
@@ -69,8 +71,10 @@ describe('W2 隔离 IPC binding', () => {
     const started = await start(undefined, {})
     expect(started).toEqual(ok({
       workspaceId: 'next',
+      acknowledgedRequestId: 0,
       snapshot: expect.objectContaining({ generation: 'random-next:2' })
     }))
+    expect(coordinator.getAcknowledgedRequestId).toHaveBeenCalledWith('random-next:2')
     expect(newSession).not.toHaveBeenCalled()
 
     const submit = handlers.get('topic-history/submit') as (_e: unknown, raw: unknown) => Promise<unknown>
@@ -90,6 +94,30 @@ describe('W2 隔离 IPC binding', () => {
       status: 'committed'
     })))
     expect(coordinator.submit).toHaveBeenCalledWith('random-next:2', request.request)
+  })
+
+  it('start 同步读取同一代的真实确认末号，未确认的已提交请求不被回收或覆盖', async () => {
+    const real = createTopicHistoryCoordinator({ domainAdapters: new Map(), withTransaction: (fn) => fn() })
+    const gen = real.newSession('next').sessionGeneration
+    const generation = vi.fn(() => gen)
+    registerTopicHistoryIsolationIpc({ coordinator: real, workspaceId: () => 'next', generation, scopeBoundary })
+    const start = handlers.get('topic-history/start') as (_e: unknown, raw: unknown) => Promise<unknown>
+    const seal = (requestId: number, expectedHistoryVersion: number) => ({
+      requestId, finalize: { kind: 'finalize-topic' as const, expectedHistoryVersion }
+    })
+    expect((await real.submit(gen, seal(1, 0))).status).toBe('committed')
+    expect(real.acknowledgeThrough(gen, 1)).toBe(true)
+    expect((await real.submit(gen, seal(2, 1))).status).toBe('committed')
+    const expected = ok({ workspaceId: 'next', acknowledgedRequestId: 1, snapshot: real.getSnapshot(gen) })
+    expect(await start(undefined, {})).toEqual(expected)
+    expect(await start(undefined, {})).toEqual(expected)
+    expect(generation).toHaveBeenCalledTimes(2)
+    expect(await real.submit(gen, seal(2, 2))).toMatchObject({ status: 'rejected', reason: 'request-payload-conflict', unrecorded: true })
+    expect(real.queryRequest(gen, 2).status).toBe('committed')
+    expect((await real.submit(gen, seal(3, 2))).reason).toBe('finalize-ack-gap')
+    const next = real.newSession('other').sessionGeneration
+    expect(real.getAcknowledgedRequestId(gen)).toBeUndefined()
+    expect(real.getAcknowledgedRequestId(next)).toBe(0)
   })
 
   it('cancel 返回登记后的实际终态响应（renderer 据此观察推进确认水位，未知不伪记）', async () => {

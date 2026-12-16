@@ -52,7 +52,6 @@ import {
   settleSharedUndo,
   endSharedCommentEditSession
 } from './reader-op-history-registry'
-import { currentReaderHistoryBackend } from './reader-history-backend'
 
 /** reader 档 registry 直查与生命周期接缝（测试和装配消费；off 档不可见）。 */
 export { clearReaderOpHistory, lookupReaderOpHistory, openReaderOpHistory } from './reader-op-history-registry'
@@ -76,56 +75,28 @@ export type OpApply =
   | { type: 'remove'; id: string }
   | { type: 'upsert'; annotation: Annotation }
 
-interface OpStacks {
-  past: ReaderOperationEntry[]
-  future: ReaderOperationEntry[]
-  /** 打开中的批注编辑合并会话条目（同会话后续文本写只推进其 after） */
-  session: ReaderOperationEntry | null
-}
-
-/** per-tab 双栈（模块级自持——不进 TabState） */
-const stacks: Record<string, OpStacks> = {}
-
 /** 条目 id 序号（会话内唯一——调试归属与条目身份） */
 let opSeq = 0
 
-function stacksOf(paperId: string): OpStacks {
-  return stacks[paperId] ?? (stacks[paperId] = { past: [], future: [], session: null })
-}
-
-function sharedMode(): boolean {
-  return currentReaderHistoryBackend() !== 'off'
-}
+// W12-E2 02b：唯一路由——sharedMode 分流删除，全部记账/结算/清理直用 shared
+// registry（低层直测沿现行 shared registry；局部文本非全局旧栈）。
 
 /** undo 深度（测试与调试锚） */
 export function stackDepth(paperId: string): number {
-  if (sharedMode()) return depthShared(paperId, 'undo')
-  return stacks[paperId]?.past.length ?? 0
+  return depthShared(paperId, 'undo')
 }
 
 /** redo 深度（测试与调试锚） */
 export function redoDepth(paperId: string): number {
-  if (sharedMode()) return depthShared(paperId, 'redo')
-  return stacks[paperId]?.future.length ?? 0
+  return depthShared(paperId, 'redo')
 }
 
 /** 新操作提交：盖章+push past+清 redo（§2.5 #2）+FIFO 截断；返回入栈条目 */
 export function pushUndo(paperId: string, input: ReaderOperationInput): ReaderOperationEntry {
-  if (sharedMode()) {
-    const entry: ReaderOperationEntry = { id: `op-${++opSeq}`, ...input }
-    const stored = pushSharedOp(paperId, entry)
-    notifyReaderCommandState(paperId)
-    return stored
-  }
-  const s = stacksOf(paperId)
   const entry: ReaderOperationEntry = { id: `op-${++opSeq}`, ...input }
-  s.past.push(entry)
-  s.future = []
-  if (s.past.length > OP_DEPTH_MAX) {
-    s.past.splice(0, s.past.length - OP_DEPTH_MAX)
-  }
+  const stored = pushSharedOp(paperId, entry)
   notifyReaderCommandState(paperId)
-  return entry
+  return stored
 }
 
 /**
@@ -139,16 +110,7 @@ export function recordCommentEdit(
   after: Annotation,
   operationUnitId?: string
 ): ReaderOperationEntry {
-  if (sharedMode()) return recordSharedCommentEdit(paperId, before, after, operationUnitId)
-  const s = stacksOf(paperId)
-  const open = s.session
-  if (open !== null && open.kind === 'comment-edit' && open.before.id === before.id) {
-    open.after = after
-    return open
-  }
-  const entry = pushUndo(paperId, { kind: 'comment-edit', before, after })
-  s.session = entry
-  return entry
+  return recordSharedCommentEdit(paperId, before, after, operationUnitId)
 }
 
 /** 文本反向写（undo/redo）成功后：推进该标注最近一条 comment-edit 的 after
@@ -159,102 +121,44 @@ export function touchCommentEditAfter(
   after: Annotation,
   operationUnitId?: string
 ): void {
-  if (sharedMode()) return touchSharedCommentEditAfter(paperId, annotationId, after, operationUnitId)
-  const s = stacks[paperId]
-  if (s === undefined) return
-  for (let i = s.past.length - 1; i >= 0; i--) {
-    const e = s.past[i]!
-    if (e.kind === 'comment-edit' && e.after.id === annotationId) {
-      e.after = after
-      return
-    }
-  }
+  return touchSharedCommentEditAfter(paperId, annotationId, after, operationUnitId)
 }
 
 /** 终止批注编辑合并会话（blur/切目标/显式保存/操作层历史命令后新输入开新条目） */
 export function endCommentEditSession(paperId: string): void {
-  if (sharedMode()) return endSharedCommentEditSession(paperId)
-  const s = stacks[paperId]
-  if (s !== undefined) s.session = null
+  return endSharedCommentEditSession(paperId)
 }
 
 /** undo 顶（不弹——失败不弹栈语义；空栈 null） */
 export function peekUndo(paperId: string): ReaderOperationEntry | null {
-  if (sharedMode()) return peekSharedUndo(paperId)
-  const s = stacks[paperId]
-  if (s === undefined || s.past.length === 0) return null
-  return s.past[s.past.length - 1]!
+  return peekSharedUndo(paperId)
 }
 
 /** undo 成功结算：past 按身份移除 + future 头插（截断≤10） */
 export function settleUndo(paperId: string, entry: ReaderOperationEntry): void {
-  if (sharedMode()) {
-    settleSharedUndo(paperId, entry)
-    notifyReaderCommandState(paperId)
-    return
-  }
-  const s = stacks[paperId]
-  if (s === undefined) return
-  const idx = s.past.indexOf(entry)
-  if (idx !== -1) {
-    s.past.splice(idx, 1)
-  }
-  s.future.unshift(entry)
-  if (s.future.length > OP_DEPTH_MAX) {
-    s.future.length = OP_DEPTH_MAX
-  }
+  settleSharedUndo(paperId, entry)
   notifyReaderCommandState(paperId)
 }
 
 /** redo 顶（不弹；空栈 null） */
 export function peekRedo(paperId: string): ReaderOperationEntry | null {
-  if (sharedMode()) return peekSharedRedo(paperId)
-  const s = stacks[paperId]
-  if (s === undefined || s.future.length === 0) return null
-  return s.future[0]!
+  return peekSharedRedo(paperId)
 }
 
 /** redo 成功结算：future 按身份移除 + past 尾插（截断≤10） */
 export function settleRedo(paperId: string, entry: ReaderOperationEntry): void {
-  if (sharedMode()) {
-    settleSharedRedo(paperId, entry)
-    notifyReaderCommandState(paperId)
-    return
-  }
-  const s = stacks[paperId]
-  if (s === undefined) return
-  const idx = s.future.indexOf(entry)
-  if (idx !== -1) {
-    s.future.splice(idx, 1)
-  }
-  s.past.push(entry)
-  if (s.past.length > OP_DEPTH_MAX) {
-    s.past.splice(0, s.past.length - OP_DEPTH_MAX)
-  }
+  settleSharedRedo(paperId, entry)
   notifyReaderCommandState(paperId)
 }
 
 /** closeTab 清理接缝（双栈与合并会话随 tab 关闭丢弃） */
 export function clearStack(paperId: string): void {
-  if (sharedMode()) {
-    clearReaderOpHistory(paperId)
-    return
-  }
-  delete stacks[paperId]
-  notifyReaderCommandState(paperId)
+  clearReaderOpHistory(paperId)
 }
 
 /** 显式保存 finalize：只清 redo、undo 保留（§3 显式保存行） */
 export function clearRedo(paperId: string): void {
-  if (sharedMode()) {
-    clearSharedRedo(paperId)
-    return
-  }
-  const s = stacks[paperId]
-  if (s !== undefined) {
-    s.future = []
-    notifyReaderCommandState(paperId)
-  }
+  clearSharedRedo(paperId)
 }
 
 /** re-create 载荷：剥离 id/paperId/时间戳（repo 生成）——input 口径与
@@ -278,24 +182,5 @@ export function toOperationInput(a: Annotation): AnnotationInput {
  *  条目对象身份不变——在途命令 settle 按身份命中，被重建条目自身亦改指新 id）。
  *  目标换 id=旧编辑目标消亡，合并会话终止。 */
 export function remapAnnotationIds(paperId: string, oldId: string, newId: string): void {
-  if (sharedMode()) {
-    remapSharedAnnotationIds(paperId, oldId, newId)
-    return
-  }
-  const s = stacks[paperId]
-  if (s === undefined) return
-  const remap = (e: ReaderOperationEntry): void => {
-    if (e.kind === 'comment-edit') {
-      if (e.before.id === oldId) {
-        e.before = { ...e.before, id: newId }
-        e.after = { ...e.after, id: newId }
-      }
-      return
-    }
-    if (e.annotation.id === oldId) {
-      e.annotation = { ...e.annotation, id: newId }
-    }
-  }
-  for (const e of s.past) remap(e)
-  for (const e of s.future) remap(e)
+  remapSharedAnnotationIds(paperId, oldId, newId)
 }

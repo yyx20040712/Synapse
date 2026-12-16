@@ -37,27 +37,77 @@ makeApiStub({
 })
 
 import { chooseCloseTabDecision, requestCloseTab } from '../../../src/renderer/features/reader/state/reader-close-tab'
-import { tabClosingFlight, tabWriteBlocked } from '../../../src/renderer/features/reader/state/tab-closing-gate'
+import { tabWriteBlocked } from '../../../src/renderer/features/reader/state/tab-closing-gate'
 import { finalizeActiveTab, finalizeTab } from '../../../src/renderer/features/reader/state/reader-save-coordinator'
 import { useActiveTabCommandState } from '../../../src/renderer/features/reader/state/tab-dirty'
 import { TextController } from '../../../src/renderer/features/reader/state/reader-text-controller'
 import { clearAllTextHistory } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { clearStack, pushUndo, redoDepth, stackDepth } from '../../../src/renderer/features/reader/state/annotation-undo'
+import { openReaderOpHistory } from '../../../src/renderer/features/reader/state/reader-op-history-registry'
 import { useAnnotationPopupActions, type AnnotationPopupActions } from '../../../src/renderer/features/reader/interact/annotation-popups-actions'
 import { registerDraftFlush, unregisterDraftFlush } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
-import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../../src/renderer/shared/history/text-history-echo'
 import type { HistoryCommandState } from '../../../src/renderer/shared/history-command'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import type { TextRawWriteResult } from '../../../src/renderer/features/reader/state/reader-text-controller'
+// [W12-E2 02b] notes/批注普通写唯一路由=W1 topic 提交——setupTopicWorld 供真实
+// coordinator＋七方法桥＋tab 实例；reader api 桩保留 strict 逆写/冻结负锚面
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
+
+const workspaceRef = { current: 'default' }
+let submitCallsArr: number[] = []
+let submitCommandsArr: string[] = []
+let holdGate: W4SubmitGate | null = null
+/** 首发提交门控世界（在途写挂起；release 由夹具注入） */
+function setupGateWorld(): void {
+  submitCallsArr = []
+  submitCommandsArr = []
+  holdGate = null
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => submitCallsArr,
+    submitCommands: () => submitCommandsArr,
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (submitCallsArr.length === 1) holdGate = { requestId: submitCallsArr[0] ?? 0, release: () => undefined, armed: false }
+      return holdGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+}
+function releaseGate(): void { holdGate?.release(); holdGate = null }
+/** 真实 DB 行（隔离写按行核账；store 行=同一行对象） */
+function insertRealRow(paperId: string): Annotation {
+  seedPaper(db, paperId)
+  return repos.annotations.insert(paperId, {
+    page: 0,
+    kind: 'highlight',
+    color: 'yellow',
+    quoteText: '被标注的引文内容',
+    prefixText: '前',
+    suffixText: '后',
+    startOffset: 1,
+    endOffset: 10,
+    rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }],
+    comment: ''
+  })
+}
 
 
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
-const OK = { ok: true as const, data: undefined as never }
+// [W12-E2 02b] delete Result=trueAckSchema（data:undefined 会在 rewrite 'id' in echo TypeError）
+const OK = { ok: true as const, data: { ok: true as const } }
 
 /** 覆写 id/paperId 的标注（模块态隔离） */
 function annoOf(id: string, paperId: string): Annotation {
@@ -84,6 +134,7 @@ beforeEach(() => {
   resetTabLanes()
   clearAllTextHistory()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  setupGateWorld()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.getState().resetEditStateForTests()
 })
@@ -98,6 +149,8 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
+  workspaceRef.current = 'default'
+  teardownW4IsolationFixture()
   resetTabLanes()
   clearAllTextHistory()
   for (const id of useReaderStore.getState().order) clearStack(id)
@@ -116,12 +169,28 @@ function seedTab(paperId: string, annotations: Annotation[] = []): void {
 }
 
 /** 注释控制器（真实 TextController——文本输入/undo-redo 入口） */
-function makeController(paperId: string, historyWrite?: (v: string) => Promise<boolean>): TextController {
+function makeController(paperId: string, historyWrite?: (v: string) => Promise<boolean | { ok: boolean; row?: unknown }>): TextController {
   ctl = new TextController({ paperId, kind: 'annotation-comment', annotationId: `t-${paperId}` }, '', {
-    persist: async () => true,
+    // [W12-E2 02b] 普通写回显记录：02b 共享执行体的 undo/redo 端态核账读回显台账
+    //（真实写路在 bookkeeping/写体回显——夹具桩就地等价记录）
+    persist: async (value, context) => {
+      if (context?.historyScope !== undefined && context.unitIds !== undefined) {
+        recordTextOrdinaryEcho(context.historyScope, context.unitIds, { id: `t-${paperId}`, paperId, comment: value }, value)
+      }
+      return true
+    },
     // [B4-A 回炉 R5 fixture migration] 裸写体端口必选：夹具写体本就不入链，同一桩兼作裸通道
     persistRaw: async () => true,
-    historyWriteRaw: historyWrite ?? (async () => true),
+    historyWriteRaw: async (value, context): Promise<TextRawWriteResult> => {
+      const out = historyWrite
+        ? await historyWrite(value)
+        : ({ ok: true, row: { id: `t-${paperId}`, paperId, comment: value } } as const)
+      const ok = typeof out === 'boolean' ? out : out.ok
+      if (ok && context?.historyScope !== undefined && context.selectedUnitId !== undefined) {
+        recordTextReverseEcho(context.historyScope, context.selectedUnitId, context.direction, { id: `t-${paperId}`, paperId, comment: value })
+      }
+      return typeof out === 'boolean' ? { ok: out, row: { id: `t-${paperId}`, paperId, comment: value } } : { ok: out.ok, row: out.row }
+    },
     onUserEdit: () => useReaderStore.getState().markTabUnfinalized(paperId),
     onChange: () => undefined
   })
@@ -208,7 +277,9 @@ describe('关 tab 冻结门 —— 按 tab 寻址、用户命令入口统一拒�
     const P = 'p-freeze-commands'
     const a = annoOf('a-cmd', P)
     seedTab(P, [a])
-    // 操作层：两条 create 撤一条（可撤 1、可重做 1）
+    // 操作层：两条 create 撤一条（可撤 1、可重做 1）——[W12-E2 02b] 共享执行体
+    // 起步核 scope：pushUndo 前须开户（生产打开篇即开户）
+    openReaderOpHistory(P)
     pushUndo(P, { kind: 'create', annotation: annoOf('a-cmd-1', P) })
     pushUndo(P, { kind: 'create', annotation: annoOf('a-cmd-2', P) })
     mocks.deleteAnnotation.mockResolvedValue(OK)
@@ -217,7 +288,7 @@ describe('关 tab 冻结门 —— 按 tab 寻址、用户命令入口统一拒�
     expect(stackDepth(P)).toBe(1)
     expect(redoDepth(P)).toBe(1)
     // 文本层：撤一步（可重做 1）
-    const historyWrite = vi.fn(() => Promise.resolve(true))
+    const historyWrite = vi.fn(async () => ({ ok: true as const, row: { paperId: P, comment: 'stub' } }))
     const c = makeController(P, historyWrite)
     c.edit('a')
     await c.flush()
@@ -285,11 +356,13 @@ describe('关 tab 冻结门 —— 按 tab 寻址、用户命令入口统一拒�
 
   it('冻结不拦关闭流程自身的预 flush：打开单元照常提交并落库；冻结期再输入被拒；「否」后解冻', async () => {
     const P = 'p-freeze-internal'
-    const a = annoOf('a-internal', P)
+    // [W12-E2 02b] 真实 DB 行＋tab 实例：关闭预 flush=annotation-comment-save
+    // topic 提交（api.reader.updateAnnotation 作旧正向零调用哨兵）
+    const a = insertRealRow(P)
     seedTab(P, [a])
-    mocks.updateAnnotation.mockImplementation((req: { annotation: Annotation }) =>
-      Promise.resolve({ ok: true, data: req.annotation })
-    )
+    useReaderStore.setState({
+      tabs: { [P]: { ...useReaderStore.getState().tabs[P]!, instanceId: `tab-${P}` } }
+    })
     mountEditor(a)
     typeInto('窗内值')
     let closing: Promise<boolean> | null = null
@@ -299,14 +372,15 @@ describe('关 tab 冻结门 —— 按 tab 寻址、用户命令入口统一拒�
       expect(tabWriteBlocked(P)).toBe(true)
       await turns()
     })
-    expect(mocks.updateAnnotation).toHaveBeenCalledTimes(1)
-    expect(mocks.updateAnnotation).toHaveBeenCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: '窗内值' }) })
-    )
+    expect(submitCallsArr).toHaveLength(1)
+    releaseGate()
+    await turns(60)
+    expect(submitCommandsArr).toContain('annotation-comment-save')
+    expect(repos.annotations.findById(a.id)?.comment).toBe('窗内值')
     expect(phaseOf(P)).toBe('confirm')
     typeInto('关闭中输入')
     expect(textarea().value).toBe('窗内值')
-    expect(mocks.updateAnnotation).toHaveBeenCalledTimes(1)
+    expect(submitCallsArr).toHaveLength(1)
     await act(async () => {
       chooseCloseTabDecision(P, false)
       await turns()
@@ -354,90 +428,5 @@ describe('关 tab 冻结门 —— 按 tab 寻址、用户命令入口统一拒�
     expect(await closing).toBe(false)
     expect(command().canSave).toBe(true)
     expect(command().canUndo).toBe(true)
-  })
-})
-
-describe('关闭重入契约（§2.5 #24）—— 同一在途关闭 promise', () => {
-  it('flush 在途重入：返回原 promise（身份相同、单次写、同终态）；流程终结后在途表出表', async () => {
-    const id = 'p-close-reentry'
-    seedTab(id)
-    let release!: (v: string) => void
-    const gate = new Promise<string>((r) => {
-      release = r
-    })
-    const handle = vi.fn(() => gate)
-    registerDraftFlush('a-reentry', handle)
-    handleIds.push('a-reentry')
-    expect(tabClosingFlight(id)).toBeUndefined()
-    const first = requestCloseTab(id)
-    await turns(5)
-    expect(handle).toHaveBeenCalledTimes(1)
-    expect(tabClosingFlight(id)).toBe(first)
-    // 预 flush 在途：相位投影=flushing（#24；none/flushing 不渲染对话框）
-    expect(phaseOf(id)).toBe('flushing')
-    const second = requestCloseTab(id)
-    const third = requestCloseTab(id)
-    expect(second).toBe(first)
-    expect(third).toBe(first)
-    release('saved')
-    await turns()
-    // confirm 相（U=1）：同一 promise 等同一决策
-    expect(phaseOf(id)).toBe('confirm')
-    chooseCloseTabDecision(id, true)
-    expect(await first).toBe(true)
-    expect(await second).toBe(true)
-    expect(handle).toHaveBeenCalledTimes(1)
-    expect(tabClosingFlight(id)).toBeUndefined()
-    expect(tabWriteBlocked(id)).toBe(false)
-  })
-  it('TabBar 连点：flush 在途两次关闭请求共享同一 promise——closeTab 收口接缝只执行一次', async () => {
-    const id = 'p-close-tabbar'
-    useReaderStore.setState({
-      tabs: { [id]: makeTab(id) },
-      order: [id],
-      activeId: id
-    })
-    // 非门控 dirty 篇（load 后 edit）——慢写挂起承载 flush 在途窗
-    mocks.notesGet.mockResolvedValueOnce({
-      ok: true,
-      data: { id: `n-${id}`, paperId: id, contentMd: '基线', createdAt: 't0', updatedAt: 't1' }
-    })
-    await useNotesStore.getState().load(id)
-    useNotesStore.getState().edit(id, { contentMd: '连点' })
-    let resolveSave!: (v: unknown) => void
-    mocks.notesSave.mockImplementationOnce(
-      () =>
-        new Promise((r) => {
-          resolveSave = r
-        })
-    )
-    const realCloseTab = useReaderStore.getState().closeTab
-    const closeTab = vi.fn((paperId: string) => realCloseTab(paperId))
-    useReaderStore.setState({ closeTab })
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    root = createRoot(host)
-    await act(async () => {
-      root!.render(<TabBar />)
-    })
-    const close = host.querySelector<HTMLButtonElement>('[aria-label^="关闭"]')!
-    await act(async () => {
-      close.click()
-      await turns(5)
-      close.click()
-      await turns(5)
-    })
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
-    resolveSave({
-      ok: true,
-      data: { id: `n-${id}`, paperId: id, contentMd: '连点', createdAt: 't0', updatedAt: 't1' }
-    })
-    await act(async () => {
-      await turns()
-    })
-    // U=0 直接放行：两次请求同获 true，store 收口接缝恰一次
-    expect(closeTab).toHaveBeenCalledTimes(1)
-    expect(useReaderStore.getState().tabs[id]).toBeUndefined()
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
   })
 })

@@ -9,270 +9,57 @@
  * 拦（独立用例——已决②恢复异图同按门拦）；failed 终态仍拦；flight 在途 busy
  * 文案；同目标豁免（picker 同图/同图挂载短路零 toast）；定稿后放行（setFolder
  * 原语义+离场 flushFirst 夹具——F6，registry 注入不递增 editRevision，非真实
- * 用户编辑路径）；内部收口零拦（reconcile fallbackToMain/applyRecoverySession）；
+ * 用户编辑路径）；内部收口零拦（reconcile fallbackToMain）；
  * LineagePage「去文献库」挂载夹具被拦（W6a 第四点——N6/C2，沿 mount-flush-first
  * 模式）。open-lineage/open-library 总线消费零门=组合结构面（挂点全集 grep 复核）。
+ * [W12-E2 01 批中性拆件] 共享夹具（桥桩/图桩/finalize/挂载与 picker 助手/钩子体）
+ * 迁驻 lineage-switch-gate-world；本件七个 describe 断言逐字未改。
+ * [Task 4 T4] 恢复待令会话×库异图与恢复载入两格（原 L209/L231 的恢复特例）随磁盘
+ * 恢复域退役删除；其余格与断言未动。
  */
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
-import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
-import { makeTab } from '../../utils/factories'
-
-const stubApi = makeApiStub({
-  lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn() },
-  folders: { list: vi.fn() },
-  notes: { get: vi.fn() },
-  reader: { listAnnotations: vi.fn() },
-  ai_sensor: { listByPaper: vi.fn() },
-  library: { detail: vi.fn(() => Promise.reject(new Error('library.detail: 侧栏接缝面未桩接'))) }
-})
-stubApiEvents({
-  onFoldersChanged: vi.fn(() => () => undefined)
-})
+import { toastStoreSpy } from '../../utils/api-client-mock'
 
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { resetLineageSessionsForTests } from './lineage-test-session-reset'
-import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
-import {
-  configureReaderHistoryBackend,
-  setReaderHistoryWorkspaceId
-} from '../../../src/renderer/shared/history/reader-history-backend'
-import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
-import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
-import { resetTopicFinalizeCoordinatorForTests, runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
-import { closeFinalizeIoWorlds, installCommentWriteGate, setupFinalizeIoWorld, startRealCommentWrite,
-  waitForCommentWriteHeld } from '../../utils/w11-t-finalize-io'
-import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
+import { setupFinalizeIoWorld, installCommentWriteGate, startRealCommentWrite, waitForCommentWriteHeld } from '../../utils/w11-t-finalize-io'
+import { runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import {
   TOPIC_SWITCH_FINALIZE_BUSY,
   TOPIC_SWITCH_FINALIZE_REQUIRED,
   TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH
 } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { OPEN_LIBRARY_EVENT } from '../../../src/renderer/shared/open-library-bus'
-import { topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
-import type { LineageNode } from '../../../src/shared/models/lineage'
-import type { LineageRecoveryPayload } from '../../../src/shared/recovery/schemas'
-
-;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-
-const generation = 'w6-lineage-gate:1'
-let bridgeVersion = 0
-
-function installBridge(): void {
-  bridgeVersion = 0
-  const snapshotOf = (version: number) =>
-    topicHistorySnapshotSchema.parse({
-      status: 'active', generation, version, past: [], future: [],
-      currentGeneration: generation, currentVersion: version
-    })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
-    submit: async () => {
-      bridgeVersion += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: bridgeVersion, currentGeneration: generation, currentVersion: bridgeVersion } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapshotOf(bridgeVersion) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
-
-function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
-  return {
-    id,
-    paperId: `paper-${id}`,
-    title: `节点${id}`,
-    year: 2021,
-    x: null,
-    y: null,
-    month: 9,
-    slot: 0,
-    folderId: '__main__',
-    createdAt: 't',
-    updatedAt: 't',
-    ...patch
-  }
-}
-
-/** 三节点链（主图内容——投影仍显示的文本锚=「扩散模型起点」） */
-function chainGraph() {
-  return {
-    ok: true as const,
-    data: {
-      nodes: [node('A', { title: '扩散模型起点' }), node('B', { paperId: null, title: '主题分组' })],
-      edges: []
-    }
-  }
-}
-
-async function finalizeSuccessfully(): Promise<void> {
-  useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, 'p-lineage-gate': makeTab('p-lineage-gate', { instanceId: 'i1', editRevision: 0, unfinalized: true } as never) },
-    order: [...s.order, 'p-lineage-gate'],
-    activeId: 'p-lineage-gate'
-  }))
-  const outcome = await runTopicGlobalFinalize()
-  expect(outcome.outcome).toBe('success')
-}
-
-async function finalizeFailed(): Promise<void> {
-  // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：目标行真库触发器拒一次——真实
-  // 写事务中止→协调器真实终态失败回执（失败凭据→dirty/收口凭据）
-  const world = setupFinalizeIoWorld()
-  const target = world.seedCommentTarget('p-lineage-gate', { instanceId: 'i1', editRevision: 0 })
-  const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-lineage-gate', annotationId: target.id } })
-  const write = startRealCommentWrite('p-lineage-gate', 'W6b 失败批注正文')
-  const result = (await write) as { ok: boolean }
-  expect(result.ok, '前提：真实写一次被拒（真实终态失败）').toBe(false)
-  expect(gate.requests()).toHaveLength(1)
-  // 真实协调器终态（合成回执替代=delegateRaw 缺席即红）
-  expect(gate.delegateRaw()?.data).toMatchObject({ status: 'failed' })
-  const outcome = await runTopicGlobalFinalize()
-  expect(outcome.outcome).toBe('failed')
-}
-
-let root: Root | null = null
-let host: HTMLDivElement | null = null
-
-async function mount(element: JSX.Element): Promise<void> {
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  root = createRoot(host)
-  await act(async () => {
-    root?.render(element)
-  })
-}
-
-async function unmount(): Promise<void> {
-  await act(async () => {
-    root?.unmount()
-  })
-  root = null
-  host?.remove()
-  host = null
-}
-
-const flush = async (turns = 8): Promise<void> => {
-  for (let i = 0; i < turns; i += 1) {
-    await act(async () => {
-      await Promise.resolve()
-    })
-  }
-}
-
-const graphCalls = (): Array<{ folderId: string }> =>
-  stubApi.lineage.graph.mock.calls.map((c) => c[0] as { folderId: string })
-
-/** picker 独立挂载（nav-graph-picker 既有测试同型） */
-async function renderPicker(): Promise<void> {
-  await mount(<NavGraphPicker />)
-  await flush(4)
-}
-
-function pickerButton(): HTMLButtonElement {
-  const el = host?.querySelector('[data-testid="lineage-nav-graph"]')
-  if (el === null || el === undefined) throw new Error('picker 按钮未渲染')
-  return el as HTMLButtonElement
-}
-
-async function openMenu(): Promise<void> {
-  await act(async () => {
-    pickerButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  await flush(2)
-}
-
-async function pickFolder(id: string): Promise<void> {
-  const el = host?.querySelector(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)
-  if (el === null || el === undefined) throw new Error(`picker 选项未渲染：${id}`)
-  await act(async () => {
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  await flush(4)
-}
-
-function scopeTo(folderId: string | undefined): void {
-  useLibraryStore.setState({
-    query: { sort: 'added_desc', offset: 0, limit: 50, ...(folderId !== undefined ? { folderScope: { kind: 'folder' as const, folderId } } : {}) }
-  })
-}
+import {
+  chainGraph,
+  finalizeFailed,
+  finalizeSuccessfully,
+  flush,
+  graphCalls,
+  host,
+  mount,
+  node,
+  openMenu,
+  pickFolder,
+  renderPicker,
+  scopeTo,
+  setupWorld,
+  stubApi,
+  teardownWorld,
+  unmount
+} from './lineage-switch-gate-world'
 
 beforeEach(() => {
-  vi.clearAllMocks()
-  stubApi.folders.list.mockReset()
-  stubApi.lineage.graph.mockReset()
-  stubApi.notes.get.mockReset()
-  stubApi.reader.listAnnotations.mockReset()
-  stubApi.ai_sensor.listByPaper.mockReset()
-  stubApi.folders.list.mockImplementation(async () => ({
-    ok: true as const,
-    data: [
-      { id: '__main__', name: '主图', position: 0, paperCount: 0 },
-      { id: 'f-x', name: '测试图乙', position: 1, paperCount: 0 },
-      { id: 'f-y', name: '测试图丙', position: 2, paperCount: 0 }
-    ]
-  }))
-  stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [], paperMetrics: {}, lineTypes: [], pubNos: {} } })
-  stubApi.lineage.removeEdge.mockResolvedValue({ ok: true, data: { ok: true } })
-  stubApi.notes.get.mockResolvedValue({ ok: true, data: null })
-  stubApi.reader.listAnnotations.mockResolvedValue({ ok: true, data: [] })
-  stubApi.ai_sensor.listByPaper.mockResolvedValue({ ok: true, data: [] })
-  resetTabLanes()
-  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
-  resetLineageSessionsForTests()
-  // [W11-T] 真实失败回执的失败凭据按篇键持久（R3 语义）——用例间清真实写链状态
-  resetCommentIsolationForTests()
-  resetTopicHistoryClientForTests()
-  resetTopicFinalizeIntentsForTests()
-  resetTopicFinalizeCoordinatorForTests()
-  configureReaderHistoryBackend('reader')
-  setReaderHistoryWorkspaceId('default')
-  installBridge()
-  // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab
-  useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, 'p-lin-base': makeTab('p-lin-base', { instanceId: 'i1', editRevision: 0 } as never) },
-    order: [...s.order, 'p-lin-base'],
-    activeId: 'p-lin-base'
-  }))
-  useLineageStore.setState({
-    nodes: [],
-    edges: [],
-    floatingNotes: [],
-    status: 'loading',
-    error: null,
-    folderId: '__main__',
-    saveStatus: 'clean',
-    lastWriteError: null,
-    needsReload: false,
-    queue: [],
-    flushing: false,
-    inflight: null,
-    undoStack: [],
-    redoStack: []
-  })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
-  useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
-  toastStoreSpy.mockClear()
+  setupWorld()
 })
 
 afterEach(async () => {
-  if (root !== null) await unmount()
-  closeFinalizeIoWorlds()
-  resetLineageSessionsForTests()
-  resetTopicHistoryClientForTests()
-  resetTopicFinalizeIntentsForTests()
-  resetTopicFinalizeCoordinatorForTests()
-  configureReaderHistoryBackend('off')
-  delete window.apiHistoryIsolation
+  await teardownWorld()
 })
 
 describe('W6b picker 选异图被拦（验收 #1——无凭证）', () => {
@@ -418,43 +205,6 @@ describe('W6b 内部收口不误拦（验收 #7——F3 隔离档零 toast）', 
     await flush()
     expect(useLineageStore.getState().folderId, 'fallbackToMain 照常').toBe('__main__')
     expect(toastStoreSpy, '内部收口不消费门').not.toHaveBeenCalled()
-  })
-
-  it('裁决 5/F4：恢复待令会话×库异图——首次挂载被拦（恢复图正文保留+定稿入口可达）', async () => {
-    // 恢复载入（同图恢复待令会话——正文真实渲染前提）
-    act(() => {
-      useLineageStore.getState().applyRecoverySession({
-        folderId: '__main__',
-        graph: { nodes: [node('A', { title: '恢复正文锚节点' })], edges: [], lineTypeNames: ['一', '二', '三', '四', '五', '六'], floatingNotes: [] },
-        queue: [],
-        draft: null
-      } as LineageRecoveryPayload)
-    })
-    expect(useLineageStore.getState().restoredAwaitingCommand, '前提：恢复待令在场').toBe(true)
-    // 库 scope=异图（f-x）→ 脉络页首次挂载 target≠current——裁决 5：按门拦不豁免
-    scopeTo('f-x')
-    await mount(<LineagePage />)
-    await flush()
-    expect(useLineageStore.getState().folderId, 'setFolder 零调用——留恢复图').toBe('__main__')
-    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    expect(host?.textContent, '恢复图内容保留（正文锚节点仍渲染）').toContain('恢复正文锚节点')
-    expect(host?.querySelector('[data-testid="lineage-save-btn"]'), '定稿入口同页可达（W11 片 F 隔离档主保存钮承载，不困于已删对象）').not.toBeNull()
-  })
-
-  it('applyRecoverySession 恢复载入（无凭证）：零 toast 零拦截、恢复待令会话落地', () => {
-    const payload: LineageRecoveryPayload = {
-      folderId: '__main__',
-      graph: { nodes: [node('A', { title: '恢复图节点' })], edges: [], lineTypeNames: ['一', '二', '三', '四', '五', '六'], floatingNotes: [] },
-      queue: [],
-      draft: null
-    }
-    act(() => {
-      useLineageStore.getState().applyRecoverySession(payload)
-    })
-    expect(useLineageStore.getState().folderId).toBe('__main__')
-    expect(useLineageStore.getState().restoredAwaitingCommand).toBe(true)
-    expect(toastStoreSpy, '恢复载入绕过 setFolder 零门').not.toHaveBeenCalled()
   })
 })
 

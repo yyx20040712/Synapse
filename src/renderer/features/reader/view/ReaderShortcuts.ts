@@ -14,14 +14,11 @@
  * - 空格=下滚一屏（F-03 新增，满屏步长 spaceScroll；editable 避让=既有 keymap 层
  *   保障——textarea 内原生输入透传）；preventDefault 保留（语义=统一滚动步长，
  *   阻断原生滚动/翻页默认行为防双移动）
- * - ctrl+z：操作层撤销（actions.undo——reader.store.undo 协调链）；editable
- *   焦点由 keymap 避让（批注/总评 textarea 内为文本值层接管——B4-A R1 §10.3
- *   焦点分层：本表只服务非 editable 目标）。[W8/S1] 隔离档（课题历史键面启用）
- *   ctrl+z/ctrl+shift+z/ctrl+y 三键唯一拥有者=App keymap topic-history-global，
- *   本表不注册（B8 操作层由工具栏按钮直达，不回落）——复制/保存/滚动原样；
- *   常规档三键照旧。三处（本件/lineage/App）同进同退
- * - [B4-A R1] ctrl+y / ctrl+shift+z：操作层重做（actions.redo；隔离档同上让位）；
- *   ctrl+s：显式保存=tab 级 finalize（actions.save——非 editable 面；textarea
+ * - ctrl+z/ctrl+shift+z/ctrl+y：本表不注册（W12-E2 02d——B8 逐篇操作层键面退
+ *   役）三键唯一拥有者=App keymap topic-history-global（editable 避让与组词期
+ *   守卫在彼处统一承载）；本表对三键零注册零拦截（无第二拥有者）——复制/保存/
+ *   滚动原样
+ * - ctrl+s：显式保存=tab 级 finalize（actions.save——非 editable 面；textarea
  *   内由编辑器/笔记面板局部接管同一定稿命令）
  * - ctrl+滚轮缩放：document wheel 监听（本模块统一持有，成对注销，passive:false
  *   以允许 preventDefault 阻止 Chromium 页面缩放）；ctrlKey 时 preventDefault 并调
@@ -52,7 +49,6 @@
 import { useEffect } from 'react'
 import { registerKeymap, unregisterKeymap } from '../../../shared/keymap'
 import { showToast } from '../../../shared/ui/Toast'
-import { topicHistoryIsolationActive } from '../../../shared/history/topic-history-client'
 import type { KeyBinding } from '../../../shared/keymap'
 
 /** 本 hook 在 keymap 的注册 id（唯一来源，卸载成对注销） */
@@ -91,29 +87,17 @@ export interface ReaderShortcutActions {
   /** 空格：下滚一屏（满屏步长——F-03 新增） */
   spaceScroll(): void
   zoomStep(dir: 1 | -1): void
-  /** 操作层撤销（非 editable——keymap 避让 editable） */
-  undo(): void
-  /** 操作层重做（ctrl+y 与 ctrl+shift+z 同命令） */
-  redo(): void
   /** 显式保存=当前 tab finalize（ctrl+s） */
   save(): void
 }
 
 export function useReaderShortcuts(actions: ReaderShortcutActions): void {
-  const { prevPage, nextPage, spaceScroll, zoomStep, undo, redo, save } = actions
+  const { prevPage, nextPage, spaceScroll, zoomStep, save } = actions
   useEffect(() => {
-    // [W8/S1] 隔离档三键让位 App 唯一 keymap（global-history-shortcuts 头注）；
-    // 档位会话内恒定——effect 内一次判档与 App 同口径。
-    const topicHistoryKeys: readonly KeyBinding[] = topicHistoryIsolationActive()
-      ? []
-      : [
-          { key: 'z', ctrl: true, preventDefault: true, handler: undo },
-          { key: 'z', ctrl: true, shift: true, preventDefault: true, handler: redo },
-          { key: 'y', ctrl: true, preventDefault: true, handler: redo }
-        ]
+    // [W12-E2 02d] 三键唯一拥有者=App keymap topic-history-global——本表零注册
+    // （无档位分支；撤销/重做按钮命令走 useTopicToolbarHistory 课题头）。
     const bindings: readonly KeyBinding[] = [
       { key: 'c', ctrl: true, preventDefault: true, handler: copySelection },
-      ...topicHistoryKeys,
       { key: 's', ctrl: true, preventDefault: true, handler: save },
       // 滚动步键 preventDefault：阻断原生滚动/空格翻页默认行为——统一滚动步长
       // 由动作面执行（F-03 语义迁移：步长常量 SCROLL_STEP_RATIO 单源）
@@ -142,5 +126,5 @@ export function useReaderShortcuts(actions: ReaderShortcutActions): void {
       unregisterKeymap(KEYMAP_ID)
       document.removeEventListener('wheel', onWheel)
     }
-  }, [prevPage, nextPage, spaceScroll, zoomStep, undo, redo, save])
+  }, [prevPage, nextPage, spaceScroll, zoomStep, save])
 }

@@ -36,7 +36,7 @@ export function lineageIoPhase(saveStatus: LineageSaveStatus): LineageIoPhase {
 export interface LineageCommandStateInput {
   /** 图读面状态（loading/error 下保存/undo/redo 禁用——不清 U，§10.1） */
   graphReady: boolean
-  /** quit/closing/recovery/conflict 冻结（#12 no-op 判据） */
+  /** quit/closing/conflict 冻结（#12 no-op 判据） */
   frozen: boolean
   inflight: LineageInflight | null
   /** error 相位=无在途时的可重试 IO 错误 */

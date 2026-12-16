@@ -64,11 +64,7 @@ export function LineagePage(): JSX.Element {
     // 会话驻留数据（P-2），不论图是否为空（[回炉 W-B2·R-W2] 「ready 空图挂载重取」例外退役：
     // 只有悬浮笔记的图也是 ready 会话；后台失效由 #41 置 needsReload 承接）。其余（loading/
     // error/needsReload）=经 setFolder（registry 裁决：复用在途读/单飞和解/重载）。
-    // [回炉 W-B2c] 恢复待令会话（restoredAwaitingCommand——恢复载入后本会话写链尚无任务起步）虽
-    // needsReload=1 同样零 graph IPC：恢复图的和解时点=首次命令入链（§2.5 #10a/#39），页面挂载/返回
-    // 不做自动和解。R-W2 删除「非 clean 早退」后，挂载效应对它调 setFolder→单飞和解，库态覆盖恢复图
-    // （e2e recovery.spec E7 非确定失败的根因）。显式同图重选（setFolder 同值）不经本效应，仍和解。
-    if (current.folderId === target && current.status === 'ready' && (!current.needsReload || current.restoredAwaitingCommand)) {
+    if (current.folderId === target && current.status === 'ready' && !current.needsReload) {
       // [B5 设计稿 §2.2/§5.2] 同图 ready 重挂：零 graph IPC，但仍经 registry 的活动投影同步口对活动集合做
       // 恒等防御剪枝（合法集合同值同引用、既有死 id 才移除——不重置 mode、不重取、不双取）
       useLineageStore.getState().syncActiveSession()
@@ -76,10 +72,10 @@ export function LineagePage(): JSX.Element {
     }
     // 目标≠当前：[F-LGRAPH-01②U1] 原按「会话 dirty 跳过同步=暂存图保留」处理——[回炉 W-B2·R-W2]
     // 按 flush-first 语义迁移（§2.5 #32、§8.1、§8.3「离场 flush-first」）：离场会话的未落定写由
-    // setFolder 取消 timer→快照请求→flush-first 承接，跨页返回的暂存图不丢，不以 IO 状态阻切。
-    // [F-UNDOHIST-02 W6] 定稿门（W6b 用户挂点——同图短路保持在其前=天然豁免；恢复载入
-    // 后异图首次挂载同按门拦——已决②）：被拒 early return+toast，页面呈现当前活动会话
-    // 投影；重新发起=离开脉络页再进入（挂载效应 mount-only 重跑）或经 picker 显式选图。
+    // setFolder 取消 timer→flush-first 承接，跨页返回的暂存图不丢，不以 IO 状态阻切。
+    // [F-UNDOHIST-02 W6] 定稿门（W6b 用户挂点——同图短路保持在其前=天然豁免）：被拒 early
+    // return+toast，页面呈现当前活动会话投影；重新发起=离开脉络页再进入（挂载效应 mount-only
+    // 重跑）或经 picker 显式选图。
     if (blockGraphSwitchUnlessFinalized(target, current.folderId)) return
     useLineageStore.getState().setFolder(target)
   }, [])

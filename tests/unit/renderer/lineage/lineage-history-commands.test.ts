@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 /**
- * [B4 L1 / 设计稿 §5.1/§5.2/§12.2] 13 编辑命令的 changes 构造矩阵——lineage-
- * history-commands（纯函数）+store 接线（recorder→changes）逐行锁定。
- * 覆盖：13 命令各 entry.changes 的 before/after；复合删节点顺序（存留边 via→
- * 相关边→节点；undo 恢复序=节点→相关边→存留边 via）；no-op 不入栈不清 redo；
- * 星标不入历史；深度 10；写回显再锚（会话内新建实体的 createdAt 以服务器为准）。
+ * [B4 L1 / 设计稿 §5.1/§5.2/§12.2] B8 编辑命令的 changes 构造矩阵（保留面）——
+ * lineage-history-commands（纯函数）+store 接线（recorder→changes）逐行锁定。
+ * [batch7] 八命令矩阵格（drawEdge/label/style/via/reconnect/names/removeNode/
+ * removeEdge——#3-#10）与 store 接线再锚格拆件迁桥世界：lineage/lineage-topic-
+ * write-payload.test.ts（课题链唯一路由——B8 recorder 零历史项，前提退役；载荷
+ * 直证配方）。本件保留：moveNode/applyObstacleReroute（B8 图事务保留面）、悬浮
+ * 笔记三命令（null 语境=B8 低层直测面）、纯函数（buildChanges/entityDelta/
+ * pushHistory/reanchorHistory——恢复重放与保留命令仍消费）。
+ * 覆盖：保留命令各 entry.changes 的 before/after；复合删节点顺序（B8 纯函数面
+ * removeNodeWatches）；no-op 不入栈不清 redo；星标不入历史；深度 10；写回显
+ * 再锚纯函数面（reanchorHistory 直测）。
  * always-active 裸 describe。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -38,7 +44,7 @@ import {
 } from '../../../../src/renderer/features/lineage/lineage-history-commands'
 import { useLineageStore } from '../../../../src/renderer/features/lineage/lineage.store'
 import { LINE_TYPE_COLORS, type FloatingNote, type LineageEdge, type LineageNode } from '../../../../src/shared/models/lineage'
-import type { LineageEntityDelta, LineageHistoryUnitReq } from '../../../../src/shared/ipc/lineage-history.schemas'
+import type { LineageEntityDelta } from '../../../../src/shared/ipc/lineage-history.schemas'
 
 function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
   return {
@@ -63,7 +69,6 @@ const note = (id: string, patch: Partial<FloatingNote> = {}): FloatingNote => ({
   id, folderId: '__main__', x: 1, y: 2, content: 'c', createdAt: 't0', updatedAt: 't0', ...patch
 })
 const VIA = [{ x: 76, y: 120 }, { x: 90, y: 130 }]
-const ANCHOR = { side: 'bottom' as const, slot: 1 as const }
 
 const state = () => useLineageStore.getState()
 const lastEntry = () => state().undoStack[state().undoStack.length - 1]!
@@ -78,10 +83,6 @@ const changeAt = (entry: { changes: LineageEntityDelta[] }, i: number): LineageE
   if (d === undefined) throw new Error(`changes[${String(i)}] 缺席`)
   return d
 }
-const settle = async (turns = 10): Promise<void> => {
-  for (let i = 0; i < turns; i++) await Promise.resolve()
-}
-
 /** 语义比较：排除 updatedAt 与派生 isStarred（§5.1 指纹口径） */
 function semantic(e: unknown): unknown {
   if (e === null || typeof e !== 'object') return e
@@ -171,119 +172,8 @@ describe('§5.2 矩阵——13 命令的 changes（redo 顺序；undo 逆序写 
     expect(viaDelta.kind === 'edge' && viaDelta.after !== null && viaDelta.after.via).toBeUndefined()
   })
 
-  it('#3 drawEdge：新边 null→E′（id 在 renderer 创建时确定——redo 恢复原 id/端点/视觉/双锚）', () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    const r = state().drawEdge('A', 'B', { dashed: true, color: LINE_TYPE_COLORS[2]!, label: '主线', fromAnchor: ANCHOR, toAnchor: { side: 'top', slot: 0 } })
-    expect(r.ok).toBe(true)
-    const d = firstChange()
-    expect(lastEntry().command).toBe('drawEdge')
-    expect(d.kind).toBe('edge')
-    expect(d.kind === 'edge' && d.id).toBe(r.ok ? r.id : '')
-    expect(d.kind === 'edge' && d.before).toBeNull()
-    expect(d.kind === 'edge' && d.after).toMatchObject({
-      id: r.ok ? r.id : 'x', fromNode: 'A', toNode: 'B', dashed: true, color: LINE_TYPE_COLORS[2], label: '主线',
-      fromAnchor: ANCHOR, toAnchor: { side: 'top', slot: 0 }, createdAt: expect.any(String), updatedAt: expect.any(String)
-    })
-  })
-
-  it('#4 editManualEdgeLabel：该边 E→E′（仅 label）', () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [edge('e1', 'A', 'B', { label: '旧', via: VIA, fromAnchor: ANCHOR, dashed: true })] })
-    state().editManualEdgeLabel('e1', '新')
-    const d = firstChange()
-    expect(lastEntry().command).toBe('editManualEdgeLabel')
-    expect(d.kind === 'edge' && semantic(d.before)).toEqual(semantic(edge('e1', 'A', 'B', { label: '旧', via: VIA, fromAnchor: ANCHOR, dashed: true })))
-    expect(d.kind === 'edge' && semantic(d.after)).toEqual(semantic(edge('e1', 'A', 'B', { label: '新', via: VIA, fromAnchor: ANCHOR, dashed: true })))
-  })
-
-  it('#5 applyEdgeLineStyle：该边 E→E′（dashed/color；via/锚/label 保持）', () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [edge('e1', 'A', 'B', { label: 'L', via: VIA })] })
-    state().applyEdgeLineStyle('e1', true, LINE_TYPE_COLORS[1]!)
-    const d = firstChange()
-    expect(lastEntry().command).toBe('applyEdgeLineStyle')
-    expect(d.kind === 'edge' && d.after).toMatchObject({ dashed: true, color: LINE_TYPE_COLORS[1], label: 'L', via: VIA })
-    expect(d.kind === 'edge' && d.before).toMatchObject({ dashed: false, color: LINE_TYPE_COLORS[0] })
-  })
-
-  it('#6 setEdgeVia：该边 E→E′（含 via=null 显式清除）', () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [edge('e1', 'A', 'B', { via: VIA })] })
-    state().setEdgeVia('e1', null)
-    const d = firstChange()
-    expect(lastEntry().command).toBe('setEdgeVia')
-    expect(d.kind === 'edge' && d.before !== null && d.before.via).toEqual(VIA)
-    expect(d.kind === 'edge' && d.after !== null && d.after.via).toBeUndefined()
-  })
-
-  it('#7 reconnectEdge：该边 E→E′（新端点+被抓锚+via=null；固定端锚保持）', () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B'), node('C')],
-      edges: [edge('e1', 'A', 'B', { via: VIA, fromAnchor: ANCHOR, toAnchor: { side: 'left', slot: 2 } })]
-    })
-    const r = state().reconnectEdge('e1', { end: 'to', from: 'A', to: 'C', anchor: { side: 'top', slot: 1 } })
-    expect(r.ok).toBe(true)
-    const d = firstChange()
-    expect(lastEntry().command).toBe('reconnectEdge')
-    expect(d.kind === 'edge' && semantic(d.after)).toEqual(semantic(edge('e1', 'A', 'C', { fromAnchor: ANCHOR, toAnchor: { side: 'top', slot: 1 } })))
-    expect(d.kind === 'edge' && d.before !== null && d.before.fromNode).toBe('A')
-    expect(d.kind === 'edge' && d.before !== null && d.before.toNode).toBe('B')
-  })
-
-  it('#8 saveLineTypeNames：当前 folder 六行名 names→names′（entry.folderId=会话 folderId）', () => {
-    useLineageStore.setState({ folderId: 'f-a' })
-    const names = ['主线', '副线', '对比', '支撑', '衍生', '否证']
-    state().saveLineTypeNames(names)
-    const e = lastEntry()
-    expect(e.command).toBe('saveLineTypeNames')
-    expect(e.folderId).toBe('f-a') // 历史项绑定该 folderId（§5.4 签名链第 1 段）
-    expect(e.changes).toEqual([{ kind: 'line-type-names', before: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'], after: names }])
-  })
-
-  it('#9 removeNode（复合）：同帧存留边 via 清→相关边 E→null（数组序）→N→null；undo 恢复原 id 与相关边与存留边 via', async () => {
-    const nodes = [node('A', { slot: 0 }), node('B', { slot: 1 }), node('C', { slot: 2 }), node('D', { month: 9, slot: 0 })]
-    const edges = [
-      edge('eBC', 'B', 'C', { via: VIA }), // 同帧存留边（端点落帧、不触达 A）——via 清
-      edge('eAB', 'A', 'B', { via: VIA }), // 相关边+端点落帧（触达 A——只按相关边登记一次）
-      edge('eDA', 'D', 'A', { label: '跨帧入边' }), // 相关边（异帧端点）
-      edge('eDB', 'D', 'B', { via: VIA }) // 异帧端点落帧的直连 manual 边——既有清除域内（via 清）
-    ]
-    useLineageStore.setState({ nodes, edges })
-    state().removeNode('A')
-    const e = lastEntry()
-    expect(e.changes.map((d) => (d.kind === 'edge' || d.kind === 'node' ? `${d.kind}:${d.id}` : d.kind))).toEqual(['edge:eBC', 'edge:eDB', 'edge:eAB', 'edge:eDA', 'node:A'])
-    const kinds = e.changes.map((d) => (d.kind === 'line-type-names' ? 'names' : d.before === null ? 'null→x' : d.after === null ? 'x→null' : 'x→x'))
-    expect(kinds).toEqual(['x→x', 'x→x', 'x→null', 'x→null', 'x→null']) // 先存留边→相关边→节点；无重复实体
-    expect(new Set(e.changes.map((d) => (d.kind === 'line-type-names' ? 'names' : d.id))).size).toBe(e.changes.length)
-    // 乐观态：A 与相关边消失、存留边 via 已清
-    expect(state().nodes.map((n) => n.id)).toEqual(['B', 'C', 'D'])
-    expect(state().edges.map((x) => x.id)).toEqual(['eBC', 'eDB'])
-    expect(state().edges.every((x) => x.via === undefined)).toBe(true)
-    // undo：请求携该历史项当前对象（[F-UNDOHIST-03] 同 ID 重读——drain 回显再锚后）的
-    // changes（redo 序）+direction=undo（main 逆序写——节点先恢复）；成功移栈后该项=
-    // redoStack 顶（派发所用同一对象）。drain 前旧对象引用含乐观时戳，正是本票修掉的派发行为
-    await state().undo()
-    expect(stubApi.lineage.historyUnit).toHaveBeenCalledTimes(1)
-    const req = stubApi.lineage.historyUnit.mock.calls[0]![0] as LineageHistoryUnitReq
-    expect(req.direction).toBe('undo')
-    expect(req.folderId).toBe('__main__')
-    expect(req.changes).toEqual(state().redoStack[state().redoStack.length - 1]!.changes)
-    expect(state().nodes.map((n) => n.id).sort()).toEqual(['A', 'B', 'C', 'D']) // 原节点恢复
-    expect(state().nodes.find((n) => n.id === 'A')).toMatchObject({ id: 'A', paperId: 'paper-A', slot: 0, createdAt: 't0' }) // 原 id+完整字段
-    // 相关边恢复（原 id）：store 数组=未触及边原位+响应行按序追加（增量合并——与写回显
-    // `[...edges, saved]` 同序；渲染序不依赖 edges 数组序，DB 恢复序由 main 逆序写保证）
-    expect(state().edges.map((x) => x.id)).toEqual(['eBC', 'eDB', 'eAB', 'eDA'])
-    expect(state().edges.find((x) => x.id === 'eBC')?.via).toEqual(VIA) // 存留边原 via 恢复
-    expect(state().edges.find((x) => x.id === 'eDA')?.label).toBe('跨帧入边')
-    expect(state().edges.find((x) => x.id === 'eDB')?.via).toEqual(VIA) // 存留边原 via 恢复
-  })
-
-  it('#10 removeEdge：该边 E→null', () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [edge('e1', 'A', 'B', { via: VIA })] })
-    state().removeEdge('e1')
-    const d = firstChange()
-    expect(lastEntry().command).toBe('removeEdge')
-    expect(d.kind === 'edge' && semantic(d.before)).toEqual(semantic(edge('e1', 'A', 'B', { via: VIA })))
-    expect(d.kind === 'edge' && d.after).toBeNull()
-  })
-
+  // [batch7] 矩阵 #3-#10（八课题链命令格）拆件迁桥世界：lineage/lineage-topic-
+  // write-payload.test.ts（载荷直证配方——本件 B8 recorder 观察点前提退役）
   it('#11 addFloatingNote：新笔记 null→F′（本地 id 即持久 id）', () => {
     state().addFloatingNote(5, 6, '新笔记')
     const d = firstChange()
@@ -424,18 +314,5 @@ describe('深度与纯函数', () => {
     expect(same.undoStack[0]).toBe(entry) // 不匹配=引用不变
   })
 
-  it('store 接线：落库回显把会话内新建实体的 createdAt 再锚到服务器值（保存后 undo 请求指纹与库行一致）', async () => {
-    useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    const r = state().drawEdge('A', 'B', { dashed: false, color: LINE_TYPE_COLORS[0]!, label: '', fromAnchor: ANCHOR, toAnchor: ANCHOR })
-    const id = r.ok ? r.id : ''
-    expect(state().undoStack[0]!.changes[0]).toMatchObject({ after: { createdAt: expect.any(String) } })
-    await state().save()
-    await settle()
-    const after = changeAt(state().undoStack[0]!, 0)
-    expect(after.kind === 'edge' && after.after).toMatchObject({ id, createdAt: 'server-created' })
-    await state().undo()
-    const req = stubApi.lineage.historyUnit.mock.calls[0]![0] as LineageHistoryUnitReq
-    const sent = changeAt({ changes: req.changes }, 0)
-    expect(sent.kind === 'edge' && sent.after !== null && sent.after.createdAt).toBe('server-created')
-  })
+  // [batch7] store 接线再锚格拆件迁桥世界（lineage-topic-write-payload.test.ts 落库回显端态格）
 })

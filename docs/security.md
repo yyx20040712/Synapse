@@ -5,7 +5,7 @@
 ## 1. 进程隔离（机检：tests/security/web-preferences.test.ts）
 
 - `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`webSecurity: true`、`webviewTag: false`、`navigateOnDragDrop: false`、`nodeIntegrationInWorker: false`、`allowRunningInsecureContent: false`、`experimentalFeatures: false`（九旗——main-window.ts 单源）
-- preload 仅经 contextBridge 暴露白名单方法（按 API_SURFACE 生成）；不泄漏 ipcRenderer；不支持任意通道 invoke
+- preload 仅经 contextBridge 暴露白名单方法：常规 `api` 由 `API_SURFACE` 生成，拖拽文件和课题历史分别经专用桥 `apiDrag`、`apiHistoryIsolation`。桥名中的 Isolation 不代表测试开关。页面拿不到 `ipcRenderer`，也不能指定任意通道。
 - devTools 仅开发模式
 
 ## 2. 内容边界（机检：CSP 断言）
@@ -17,7 +17,8 @@
 ## 3. IPC 与注入防护（机检：契约/单测）
 
 - 通道全显式注册；请求 zod `.strict()` 校验（未知字段拒绝）；类型保护不得删除
-- 校验方向单向：invoke 面（renderer→main）在 main 侧入侧校验（register.ts 单点）；事件推送面（main→renderer 七事件——清单单源=api-surface.ts events 段）反向在 preload 接收侧 safeParse 兜底（`events.schemas.ts` 单口，schema 本体单源 schemas.ts，与 PreloadEvents 类型邻近防漂移）；main 受信生产者不重复校验（防线不增殖）；畸形帧 console.warn 并丢弃该帧、订阅存活（INV-82；通知/进度类丢帧=陈旧一拍自愈，quitFlush/quitFlushAbort 两帧丢帧由 main 超时降级与 bridge 复位承接——INV-22）
+- 主进程经 `register.ts` 的调用处理器校验请求。常规推送按 `api-surface.ts` 的事件清单在 preload 接收侧 `safeParse`，畸形帧告警并丢弃，订阅保持。退出握手丢帧的超时及复位见 INV-22、82。
+- 课题历史只开放 `src/preload/topic-isolation.ts` 的具名方法与可退订的淘汰通知。主进程通过 `src/main/ipc/topic-isolation.ts` 和共享严格契约核验请求及结算数据；`start` 返回该活动代的快照和已连续确认的末号，不暴露请求账本，也不接受调用端指定的确认起点。通知在主进程发出前和 preload 交付前校验。原号重试不免除身份、载荷及业务条件检查，详见 [ADR-0034](adr/0034-unified-undo-history.md)。
 - SQL 全预编译参数化；FTS 输入经 `escapeFtsQuery`（注入向量集在 tests/unit/db/fts.test.ts）
 - renderer 永不接触文件路径；`app-file://` 只接受 paperId（字符白名单）→ 查库 → `path.resolve` + 受管根前缀校验（攻击向量集在 tests/unit/protocol）；响应 ACAO 头仅对 Origin='null' 或 localhost/127.0.0.1 回显（未命中静默不加头）
 - 例外（登记）：`export` 响应里的 `filePath` 是用户刚在系统保存对话框里选的路径，main→renderer 方向回显用于 UI 反馈，不构成注入向量（schemas.ts `exportResSchema`；受信边界清单见 INV-07）

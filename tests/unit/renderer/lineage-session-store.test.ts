@@ -8,7 +8,9 @@
  * - 保存（save()=IO 收口）后 undo 有效且栈不重置（原「保存→undo 无效」翻转——
  *   idle-flush≠定稿；显式保存只清 redo 见 lineage-history-unit 测试）；
  * - 栈深 50→10（HISTORY_DEPTH_MAX 单源）；
- * - saving 期编辑仍锁（INV-94）；undo/redo 在 saving 期排队不并发（§2.5 #13/#13d）。
+ * - saving 期编辑仍锁（INV-94）；undo/redo 在 saving 期排队不并发（§2.5 #13/#13d）；
+ * - [Task 4 T5] §2.6-3 的弃会话入口（discardSession）随磁盘恢复域退役：该格拆为「失败 Q 不
+ *   静默清」（真实切图离场/返回＋重试）与「同名新代=新会话初值」（lineage-entry-rebuild 助手）。
  * always-active 裸 describe（K3）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +33,11 @@ const stubApi = makeApiStub({
 import { showToast } from '../../../src/renderer/shared/ui/toast-store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { materializeEdgeInput } from '../../../src/renderer/features/lineage/lineage-write-actions'
+// [Task 4 T5] WriteAction 单源=编辑模型（src/shared/recovery/schemas 随磁盘恢复域删除——原转导不再可达）
+import type { WriteAction } from '@shared/models/lineage-edit'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { LINE_TYPE_COLORS, type LineageEdge, type LineageNode } from '../../../src/shared/models/lineage'
 
 function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
@@ -60,6 +67,12 @@ const settle = async (turns = 8): Promise<void> => {
 
 const state = () => useLineageStore.getState()
 
+/** [W12-E2 02c] 低层铺队（计划行 324）：画线/删卡/色行名用户命令已迁课题链——
+ *  队列与乐观面测试用既有低层 enqueue 铺真实待写。 */
+const enqueueRaw = (action: WriteAction): void => {
+  lineageRegistry.ensure('__main__').lane.enqueue(action)
+}
+
 beforeEach(() => {
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
@@ -73,6 +86,7 @@ beforeEach(() => {
   stubApi.lineage.removeEdge.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.lineage.upsertLineTypes.mockImplementation(async (req: { folderId: string; names: string[] }) => ({ ok: true, data: [...req.names] }))
   stubApi.lineage.historyUnit.mockImplementation(echoHistoryUnit)
+  vi.mocked(showToast).mockClear() // toast 桩跨格残留清零（非正断言格需净基线）
   useLineageStore.setState({
     nodes: [],
     edges: [],
@@ -109,27 +123,27 @@ describe('F-LGRAPH-01②U1 暂存（enqueue 不 flush——A7 单一写路径）
     expect(state().unfinalized).toBe(true) // [B4 L1] 新编辑置 U（§2.5 #3）
   })
 
-  it('[F-ALIGN-01 改写] 新建类动作乐观生成 id（画线）：drawEdge 乐观边即时在场（uuid=落库 id——无临时 id 漂移；[F-VISFB-66] 单径必携双锚；原 addPaperNode 面随节点新建路径退役删——节点唯一来源=入库/移动两路）', () => {
+  it('[F-ALIGN-01 改写] 新建类动作乐观生成 id（画线）：动作乐观边即时在场（uuid=落库 id——无临时 id 漂移；[W12-E2 02c] 低层铺队——原 addPaperNode 面随节点新建路径退役删，节点唯一来源=入库/移动两路）', () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    state().drawEdge('A', 'B', { dashed: false, color: LINE_TYPE_COLORS[0], label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
+    enqueueRaw({ kind: 'upsert-edge', input: { id: 'e-ab', fromNode: 'A', toNode: 'B', label: '', dashed: false, color: LINE_TYPE_COLORS[0], via: null, fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }, silentSave: true, isNew: true })
     expect(state().edges).toHaveLength(1)
     expect(state().edges[0]!.fromNode).toBe('A')
     expect(state().saveStatus).toBe('dirty')
   })
 
-  it('删节点乐观级联：本地边随亡（DDL CASCADE 的会话镜像）', () => {
+  it('删节点乐观级联：本地边随亡（DDL CASCADE 的会话镜像——[W12-E2 02c] 低层铺队）', () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [edge('e1', 'A', 'B')] })
-    state().removeNode('A')
+    enqueueRaw({ kind: 'remove-node', id: 'A' })
     expect(state().nodes.map((n) => n.id)).toEqual(['B'])
     expect(state().edges).toEqual([])
     expect(state().saveStatus).toBe('dirty')
   })
 
-  it('色行名改名=一编辑单元：saveLineTypeNames 乐观应用+入撤销栈（mockup §3.3 行内改名）', () => {
-    state().saveLineTypeNames(['主线', '待命名', '待命名', '待命名', '待命名', '待命名'])
+  it('色行名整批动作：乐观应用+入暂存（mockup §3.3 行内改名——[W12-E2 02c] 低层铺队；历史面归课题链，B8 栈不再接纳该命令）', () => {
+    enqueueRaw({ kind: 'upsert-line-type-names', input: ['主线', '待命名', '待命名', '待命名', '待命名', '待命名'] })
     expect(state().lineTypeNames[0]).toBe('主线')
     expect(state().saveStatus).toBe('dirty')
-    expect(state().undoStack).toHaveLength(1)
+    expect(state().queue).toHaveLength(1)
   })
 })
 
@@ -225,7 +239,7 @@ describe('F-LGRAPH-01②U1 save() 批量落库（IO 收口——§2.5 #8/#9）',
     await settle()
     expect(state().saveStatus).toBe('clean')
     expect(state().undoStack).toHaveLength(1)
-    expect(state().unfinalized).toBe(false) // retrySave=显式保存：成功即定稿
+    expect(state().unfinalized).toBe(true) // retrySave=普通 drain：成功落库但不清 U
   })
 
   it('连续多次编辑一次 save：同实体合并（lazy 载荷读最新行——最后写胜出）', async () => {
@@ -251,7 +265,7 @@ describe('F-LGRAPH-01②U1 save() 批量落库（IO 收口——§2.5 #8/#9）',
       ok: true,
       data: { nodes: [node('A'), node('B'), node('C')], edges: [] }
     })
-    state().drawEdge('C', 'B', { dashed: false, color: LINE_TYPE_COLORS[0], label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
+    enqueueRaw({ kind: 'upsert-edge', input: { id: 'e-cb', fromNode: 'C', toNode: 'B', label: '', dashed: false, color: LINE_TYPE_COLORS[0], via: null, fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }, silentSave: true, isNew: true })
     expect(state().edges).toHaveLength(1) // 乐观边在场
     await state().save() // [B4 L1] 和解=链任务（await 落定——非 fire-and-forget）
     expect(showToast).toHaveBeenCalledWith('成环拒绝：该边将使脉络图出现环路（连线不得成环）', 'error')
@@ -284,19 +298,66 @@ describe('F-LGRAPH-01②U1 跨格序列（§2.6 拷问面）', () => {
     expect(state().saveStatus).toBe('dirty')
   })
 
-  it('§2.6-3 dirty 切图确认分支：discardSession 清队列+清栈+回 clean+U 清（库态随后重取覆盖）', () => {
+  // [Task 4 T5] 原格=「dirty 切图确认分支：discardSession 清队列+清栈+回 clean+U 清」——弃会话入口随
+  // 磁盘恢复域退役，原断言的对象（弃会话后的清账结果）不复存在。等强去向：①「清」不得发生=失败 Q
+  // 不静默清（真实切图/重试，本格）；②「同名新代=新会话初值」的身份事实（下一格，真实失活重建）。
+  // 两格都不借测试工具清掉失败 Q 后再断言已清。
+  it('§2.6-3 [输入更新：弃会话入口已退役] 有写会话无确认弃改分支——失败 Q 不静默清：停队头+可见原因；真实切图离场/返回=同 entry 同代际原样保留，重试成功才落定', async ({ onTestFinished }) => {
+    // [Task 4 T5] 本格自带独立文件夹键并真清场：不与旧「flushing 中 setFolder」的 f-1 共用挂起
+    // 会话（否则旧格 graph 取数被缓存命中）；只撤本格键，不整体 reset——reset 会移除活动主图
+    // 会话却留下其投影，下格 beforeEach 的局部植入会与未重建的主图字段错位。
+    const auxFolder = 'f-t5-fail-q'
+    onTestFinished(() => {
+      if (lineageRegistry.activeFolder() === auxFolder) lineageRegistry.activate('__main__')
+      lineageRegistry.remove(auxFolder)
+    })
     useLineageStore.setState({ nodes: [node('A')] })
     state().moveNode('A', 10, 10)
-    state().drawEdge('A', 'Z', { dashed: false, color: LINE_TYPE_COLORS[0], label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
+    enqueueRaw({ kind: 'upsert-edge', input: { id: 'e-az', fromNode: 'A', toNode: 'Z', label: '', dashed: false, color: LINE_TYPE_COLORS[0], via: null, fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }, silentSave: true, isNew: true })
     expect(state().queue).toHaveLength(2)
     expect(state().unfinalized).toBe(true)
-    state().discardSession()
-    expect(state().queue).toHaveLength(0)
-    expect(state().undoStack).toHaveLength(0)
-    expect(state().redoStack).toHaveLength(0)
-    expect(state().saveStatus).toBe('clean')
-    expect(state().lastWriteError).toBeNull()
-    expect(state().unfinalized).toBe(false)
+    stubApi.lineage.patchNode.mockResolvedValue({ ok: false, error: { code: 'DB_ERROR', message: '写入失败' } })
+    await state().save()
+    expect([state().saveStatus, state().queue.length, state().lastWriteError], '系统失败=停队头+可见原因（不清账）').toEqual(['error', 2, '写入失败'])
+    const before = lineageRegistry.entry('__main__')!
+    const generation = before.data.sessionGeneration
+    state().setFolder(auxFolder) // 真实离场：flush-first 重试失败写——失败仍留原会话（[B4 L2] 切图=挂起，非弃会话）
+    await settle(16)
+    expect(state().folderId).toBe(auxFolder)
+    expect(lineageRegistry.entry('__main__') === before, '同 entry（非失活重建）').toBe(true)
+    expect(lineageRegistry.isAlive(before)).toBe(true)
+    expect(before.data.sessionGeneration, '同代际').toBe(generation)
+    expect([before.data.queue.length, before.data.saveStatus, before.data.lastWriteError, before.data.undoStack.length, before.data.unfinalized]).toEqual([2, 'error', '写入失败', 1, true])
+    state().setFolder('__main__') // 返回：挂起会话原样回到活动投影
+    await settle(16)
+    expect([state().queue.length, state().saveStatus, state().lastWriteError, state().undoStack.length, state().redoStack.length, state().unfinalized]).toEqual([2, 'error', '写入失败', 1, 0, true])
+    stubApi.lineage.patchNode.mockResolvedValue({ ok: true, data: { ...node('A', { x: 10, y: 10 }), updatedAt: 'server' } })
+    state().retrySave() // 重试成功才落定（普通 retry≠定稿）
+    await settle(16) // 两笔动作依次落库（patchNode→upsertEdge）——轮数取宽
+    expect([state().saveStatus, state().queue.length, state().lastWriteError, state().undoStack.length, state().unfinalized]).toEqual(['clean', 0, null, 1, true])
+    expect(stubApi.lineage.upsertEdge, '失败 Q 的第二笔随重试一并落库（未丢）').toHaveBeenCalledTimes(1)
+  })
+
+  it('§2.6-3 [输入更新：discardSession→失活重建] 同名新代=新会话初值：Q/栈/U/错误/和解位不迁入（库态随后重取覆盖）；旧 entry 账本原样、重建零写 IPC', async () => {
+    useLineageStore.setState({ nodes: [node('A', { x: 0, y: 0 })] })
+    state().moveNode('A', 10, 10)
+    await state().undo() // undo 栈 1→0、redo 栈 1、U=1（两栈有内容才有「不迁入」可证——原格 redo 断言恒真）
+    expect([state().queue.length, state().saveStatus], '前提：IO 干净——有写的会话产品不移除（见上格）').toEqual([0, 'clean'])
+    expect([state().undoStack.length, state().redoStack.length, state().unfinalized]).toEqual([0, 1, true])
+    const previous = lineageRegistry.entry('__main__')!
+    lineageRegistry.update('__main__', { needsReload: true }) // 结构事件位（§2.6 #41）——同属会话内标记
+    const { previous: old, entry } = rebuildLineageEntry(lineageRegistry, '__main__', {})
+    expect(old === previous).toBe(true)
+    expect(lineageRegistry.isAlive(previous), '旧 entry 出表成孤儿').toBe(false)
+    expect(entry.data.sessionGeneration, '同名新代').toBeGreaterThan(previous.data.sessionGeneration)
+    expect(state().sessionGeneration, '活动投影=新会话（无旧会话残留字段）').toBe(entry.data.sessionGeneration)
+    expect([state().queue.length, state().undoStack.length, state().redoStack.length, state().saveStatus, state().lastWriteError, state().unfinalized, state().needsReload]).toEqual([0, 0, 0, 'clean', null, false, false])
+    expect(state().status).toBe('loading') // 读面回初值：库态随后重取覆盖
+    expect([previous.data.undoStack.length, previous.data.redoStack.length, previous.data.unfinalized, previous.data.needsReload], '清=不迁入新会话，不是抹旧账本').toEqual([0, 1, true, true])
+    await state().load()
+    expect(state().status).toBe('ready')
+    expect(state().nodes, '库态（夹具空图）覆盖旧会话内存图态').toEqual([])
+    expect(stubApi.lineage.patchNode, '重建不落库（零额外写 IPC）').toHaveBeenCalledTimes(1)
   })
 
   it('saving 态编辑锁定（INV-94）；undo 在 saving 期排队不并发（§2.5 #13/#13d——drain 后才执行反向写）', async () => {
@@ -373,9 +434,14 @@ describe('F-LGRAPH-01②U1 跨格序列（§2.6 拷问面）', () => {
     expect(state().nodes[0]?.x).toBe(45)
   })
 
-  it('[回炉 R17] §2.6-5 via 随 undo 恢复：setEdgeVia→undo→via 回前值；redo 重放', async () => {
+  it('[回炉 R17] §2.6-5 via 随 undo 恢复：设 via→undo→via 回前值；redo 重放（[W12-E2 02c] 低层单元铺态）', async () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [edge('e1', 'A', 'B')] })
-    state().setEdgeVia('e1', [{ x: 10, y: 10 }])
+    const lane = lineageRegistry.ensure('__main__').lane
+    const opened = lane.editUnit('setEdgeVia', (u) => {
+      u.watchEdge('e1')
+      lane.enqueue({ kind: 'upsert-edge', input: materializeEdgeInput(useLineageStore.getState().edges[0]!, { via: [{ x: 10, y: 10 }] }) })
+    })
+    expect(opened).toBe(true)
     expect(state().edges[0]?.via).toEqual([{ x: 10, y: 10 }])
     await state().undo()
     expect(state().edges[0]?.via).toBeUndefined() // via 回前值（自动路由态）
@@ -383,16 +449,15 @@ describe('F-LGRAPH-01②U1 跨格序列（§2.6 拷问面）', () => {
     expect(state().edges[0]?.via).toEqual([{ x: 10, y: 10 }])
   })
 
-  it('[回炉 R9] 画线双 toast 合一：暂存提示在场+flush 成功 toast 抑制（drawEdge 动作面）', async () => {
+  it('[回炉 R9] 画线动作 flush 零 toast（[W12-E2 02c] 即时暂存提示面随课题链路由退役；silentSave 抑制保留）', async () => {
     useLineageStore.setState({ nodes: [node('A'), node('B')] })
-    state().drawEdge('A', 'B', { dashed: false, color: LINE_TYPE_COLORS[0], label: '主线', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    expect(showToast).toHaveBeenCalledWith('已画线，保存后生效', 'success') // 暂存提示保留
-    vi.mocked(showToast).mockClear()
+    enqueueRaw({ kind: 'upsert-edge', input: { id: 'e-ab', fromNode: 'A', toNode: 'B', label: '主线', dashed: false, color: LINE_TYPE_COLORS[0], via: null, fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }, silentSave: true, isNew: true })
+    expect(showToast).not.toHaveBeenCalled() // 接纳反馈不冒称落库成功（暂存提示退役）
     state().save()
     await settle()
     expect(state().saveStatus).toBe('clean')
     expect(showToast).not.toHaveBeenCalledWith('连线已保存', 'success') // flush 成功 toast 抑制
-    // [F-VISFB-66] 对照面随单径收敛：drawEdge 暂存提示即时（silentSave 恒立
-    // ——原 linkNodes「成功 toast 保持」对照随入口退役删除）
+    // [F-VISFB-66] 对照面随单径收敛（silentSave 恒立——原 linkNodes「成功 toast
+    // 保持」对照随入口退役删除）
   })
 })

@@ -16,15 +16,13 @@
  * - storeAnnotationComment/beforeSnapshot：标注现值读面单源（hook 的 writeTask/
  *   commentHistoryContext 经 import 复用）。
  */
-import { api, unwrap, ApiClientError } from '../../../api/client'
+import { ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import { cancelTopicHistoryRequest } from '../../../shared/history/topic-history-client'
-import { pushUndo } from '../state/annotation-undo'
 import { invalidateAnnotationText } from '../state/reader-history-commands'
-import { annotationWriteExpectation } from '../state/annotation-write-expected'
 import { useReaderStore } from '../state/reader.store'
 import {
   discardAnnotationDraft,
@@ -32,10 +30,7 @@ import {
   saveAnnotationDraft,
   takeAnnotationDraft
 } from './annotation-draft-registry'
-import {
-  abandonCommentCloseout,
-  commentIsolationWriteActive
-} from './annotation-comment-isolation'
+import { abandonCommentCloseout } from './annotation-comment-isolation'
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import {
@@ -85,8 +80,9 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
   const deleted = beforeSnapshot(a)
   // 删除发起即收口：草稿出注册表+写代际自增（此后到达的在途写判废）；
   // [W4] 隔离档同步清除修订终态记录（显式放弃释放高亮前置）
+  // W12-E2 02b：选档门删除——删除发起一律收口（abandonCommentCloseout）
   discardAnnotationDraft(a.id)
-  if (commentIsolationWriteActive()) abandonCommentCloseout(a.id)
+  abandonCommentCloseout(a.id)
   // [W9③] 隔离档边界段冻结原篇/实例/整行 expected 并分配请求号（占号即冻结，
   // 同 W2/W4 先例）；常规档零意图。无实例身份 fail-closed 零意图零分配。
   // [W9③-B3 返工] 结果未知的保留意图：同目标删除只重用原请求号核账（同号同
@@ -94,7 +90,9 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
   // 已换代=旧请求随边界失效——释放保留意图走全新冻结（boundary/W7d 面承接）。
   let prepared: PreparedTopicAnnotationDelete | null = null
   let frozenInstanceId: string | undefined
-  if (commentIsolationWriteActive()) {
+  // W12-E2 02b：选档门删除——删除一律冻结原实例并走 strict 正向
+  // reader/annotation-delete（无实例身份 fail-closed 零意图零分配，语义不变）
+  {
     frozenInstanceId = useReaderStore.getState().tabs[a.paperId]?.instanceId
     if (frozenInstanceId === undefined) return
     const retained = peekRetainedTopicAnnotationDelete(a.id)
@@ -154,15 +152,8 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
         // 删除回显写标注归属的原 tab（不读 activeId——§2.5 #19；store 按 id 定位）
         useReaderStore.getState().removeAnnotation(a.id)
         // [W9③] 只停 pushUndo(kind delete)（W1 单元单源）；墓碑/草稿/操作层
-        // 其它入口原样保留
-      } else {
-        await unwrap(api.reader.deleteAnnotation({
-          annotationId: a.id,
-          expected: annotationWriteExpectation(a.paperId, a.id, deleted)
-        }))
-        markAnnotationDeleted(a.id)
-        useReaderStore.getState().removeAnnotation(a.id)
-        pushUndo(a.paperId, { kind: 'delete', annotation: deleted })
+        // 其它入口原样保留。W12-E2 02b：普通 IPC＋B8 push 分支删除（禁止落
+        // 普通 delete+push——取消/拒绝保草稿与墓碑约束不变）
       }
       // [W10-F] 关旧 tab/离场在途删（w10-side-fragments 特殊格红证：删除已提交、
       // tab 已关、回显无处落→store 数组无变化、投影零发布）：同号结算/裸写成功

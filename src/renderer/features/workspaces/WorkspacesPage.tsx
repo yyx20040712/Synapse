@@ -5,18 +5,15 @@
  *
  * ── 行为层 ──
  * - 列表/新建/改名经拆件呈现（纯受控）；点卡/创建即切走 switchTo(id,
- *   {dirty, prepare, onConfirmed})——[B4-A R2 §2.5 #38] prepare=App 注入的全量
- *   flush+清史编排（flush 失败留本页可重试，不 discard）；成功即 reload
+ *   {dirty, prepare, gate, afterSwitch})。[B4-A R2 §2.5 #38] prepare 全量收口，
+ *   失败留本页重试；切换成功才由 afterSwitch 清史，随后 reload。
  * - 改名：行内编辑（确定→rename IPC+store items 即时改名；取消还原）；空名
  *   =既有 toast
  * - 引导态窗口（INV-87 三条件成立）：页首引导提示行；卡片仍显实名
  * - 失败面：store error 非空→错误行+「重试」（load() 重跑）
  *
  * ── 接口层 ──
- * - export function WorkspacesPage(props: { dirty: boolean; prepare?():
- *     Promise<boolean>; onSwitched?: () => void | Promise<void> })
- *   （dirty/prepare 由 App 组合根注入——禁跨域 store 互引；[F-VISFB-65]
- *   onSwitched=确认+全量 flush 通过后的恢复副本 release 回调）
+ * - WorkspacesPage 的 dirty 与切换回调由 App 组合根注入，禁跨域 store 互引。
  *
  * ── 架构层 ──
  * - 本域 store（workspace.store）+ shared/ui；动作型失败 catch 后 toast
@@ -48,14 +45,13 @@ const GUIDE_HINT = '尚未选择课题（待选择）——新建一个课题即
 
 export function WorkspacesPage(props: {
   dirty: boolean
-  /** [B4-A R2 §2.5 #38] 全量 flush+清史编排（App 注入 workspace-switch） */
+  /** [B4-A R2 §2.5 #38] 全量 flush 和落定后复查（App 注入 workspace-switch） */
   prepare?: () => Promise<boolean>
-  onSwitched?: () => void | Promise<void>
   /** [F-UNDOHIST-02 W6] 定稿门（true=拦——App 注入 blockTopicSwitchUnlessFinalized；
    *  可选：既有测试不传零改，缺省零门） */
   gate?: () => boolean
-  /** [F-UNDOHIST-02 W6] switch 成功后回调（隔离档清史——App 条件注入
-   *  clearAllMemoryHistoryForSwitch；缺省 undefined=零操作） */
+  /** [F-UNDOHIST-02 W6] App 注入 clearAllMemoryHistoryForSwitch，
+   *  仅在 switch 成功后、reload 前清史。 */
   afterSwitch?: () => void
 }): JSX.Element {
   const items = useWorkspaceStore((s) => s.items)
@@ -93,14 +89,12 @@ export function WorkspacesPage(props: {
     setBusy(true)
     try {
       // 成功即 reload（store 内触发）；取消/flush 失败留在本页可换选或重试。
-      // [F-VISFB-65 回炉 R3] onConfirmed 前移（confirm+flush 过→api.switch 前
-      // release）；[B4-A R2] prepare=全量 flush 编排（失败 false 留旧课题）；
+      // [B4-A R2] prepare=全量 flush 编排（失败 false 留旧课题）；
       // [F-UNDOHIST-02 W6] gate/afterSwitch 双向透传（C4——pick 与 submitCreate
       // 两处 switchTo 均透传）
       await switchTo(id, {
         dirty: props.dirty,
         prepare: props.prepare,
-        onConfirmed: props.onSwitched,
         gate: props.gate,
         afterSwitch: props.afterSwitch
       })
@@ -127,7 +121,6 @@ export function WorkspacesPage(props: {
       await switchTo(id, {
         dirty: props.dirty,
         prepare: props.prepare,
-        onConfirmed: props.onSwitched,
         gate: props.gate,
         afterSwitch: props.afterSwitch
       })

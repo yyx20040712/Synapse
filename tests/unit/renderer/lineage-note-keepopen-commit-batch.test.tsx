@@ -28,28 +28,34 @@
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE_FLUSH_MS } from '@shared/constants'
-import { makeApiStub } from '../../utils/api-client-mock'
-import type { FloatingNote, LineageNode } from '../../../src/shared/models/lineage'
+import type { LineageNode } from '../../../src/shared/models/lineage'
 
-const stubApi = makeApiStub({
-  lineage: {
-    graph: vi.fn(),
-    patchNode: vi.fn(),
-    upsertFloatingNote: vi.fn(),
-    removeFloatingNote: vi.fn()
-  }
-})
-
+// [W12-E2 02c-tail] 世界迁移：idle 提交=用户语境→课题链——迁 w9-edge-scope-fixture 桥世界
+// （先于被测模块——夹具注册 api-client-mock/lineage-note-draft mock）。观察点换轨（语义不变）：
+// 挂起笔记写 IPC→桥桩 holdMain（saving 窗确证不变）；「写已派发」等待面→forwardSubmits；
+// 落库面→dbNote 实读。真机调度序列（非 act＋真计时器＋window.event 残留对照）全保留。
+import {
+  api,
+  dbNote,
+  FOLDER,
+  forwardSubmits,
+  holdMain,
+  releaseMain,
+  seedFrameNode,
+  seedFramePaper,
+  seedNote,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { noteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
-import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
 /** 本件刻意不经 act 合批（见头注）——关闭 act 环境标记，React 走常规并发调度 */
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false
 
-const MAIN = '__main__'
 const NOTE = 'fn-e'
 
 /** window.event 的原始属性描述（清残留前保存——用例后还原，不改坏 jsdom 环境） */
@@ -72,14 +78,9 @@ function restoreWindowEvent(): void {
   else delete (window as unknown as { event?: unknown }).event
 }
 
-function makeNote(over: Partial<FloatingNote> = {}): FloatingNote {
-  return { id: NOTE, folderId: MAIN, x: 100, y: 100, content: '旧稿', createdAt: 't0', updatedAt: 't0', ...over }
-}
 function node(id: string): LineageNode {
-  return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: 1, y: 1, month: 9, slot: 0, folderId: MAIN, createdAt: 't', updatedAt: 't' }
+  return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: 1, y: 1, month: 9, slot: 0, folderId: FOLDER, createdAt: 't', updatedAt: 't' }
 }
-const saved = (req: { id?: string; folderId?: string; x?: number; y?: number; content: string }): FloatingNote =>
-  ({ id: req.id ?? NOTE, folderId: req.folderId ?? MAIN, x: req.x ?? 0, y: req.y ?? 0, content: req.content, createdAt: 't', updatedAt: 'server' })
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -98,8 +99,7 @@ const waitUntil = async (cond: () => boolean, message: string, timeout = 2_000):
 }
 
 /** 挂载并等到笔记层提交到 DOM（真实调度器——不经 act） */
-async function mountNotes(notes: FloatingNote[]): Promise<void> {
-  useLineageStore.setState({ floatingNotes: notes })
+async function mountNotes(): Promise<void> {
   host = document.createElement('div')
   document.body.appendChild(host)
   contentEl = document.createElement('div')
@@ -136,25 +136,20 @@ function observeTextareaRemoval(): { removed: () => number; stop: () => void } {
   observer.observe(contentEl!, { childList: true, subtree: true })
   return { removed: () => removed, stop: () => observer.disconnect() }
 }
-/** 挂起笔记写 IPC，返回放行句柄 */
+/** 挂起笔记提交回执（桥桩 holdMain——saving 窗确证），返回放行句柄 */
 const holdNoteIpc = (): (() => void) => {
-  let release: (() => void) | null = null
-  stubApi.lineage.upsertFloatingNote.mockImplementation((req: { id?: string; content: string }) => new Promise((r) => { release = () => r({ ok: true as const, data: saved(req) }) }))
-  return () => void release?.()
+  holdMain()
+  return () => void releaseMain()
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [], floatingNotes: [] } })
-  stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
-  stubApi.lineage.upsertFloatingNote.mockImplementation(async (req: { id?: string; content: string }) => ({ ok: true, data: saved(req) }))
-  stubApi.lineage.removeFloatingNote.mockResolvedValue({ ok: true, data: { ok: true } })
-  useLineageStore.setState({
-    nodes: [node('A')], edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
-    needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
-  })
+  await setupEdgeScope()
+  seedFramePaper('pA') // 一文献一节点守卫
+  seedFrameNode('A', 'pA', '节点A', 0)
+  seedNote(NOTE, '旧稿', 100, 100)
+  api.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true as const, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
+  show()
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', focusSet: [], paletteFor: null })
 })
 
@@ -165,23 +160,23 @@ afterEach(() => {
   host = null
   contentEl = null
   restoreWindowEvent()
-  resetLineageSessionsForTests() // 会话清出=lane dispose——取消可能仍挂着的真实 idle 计时器，不跨例
+  teardownEdgeScope() // 会话清出=lane dispose——取消可能仍挂着的真实 idle 计时器，不跨例
 })
 
 describe('自身 idle 提交随之而来的 saving 窗：textarea 同一 DOM 节点、不失焦（非 act＋真机调度序列）', () => {
   it('到期提交→saving 窗：textarea 移除次数=0、同一节点仍在场且保持聚焦；落定后编辑器仍开着、正文已落库', async () => {
-    await mountNotes([makeNote()])
+    await mountNotes()
     const ta = await openEditor()
     expect(document.activeElement, '前提：焦点在编辑器').toBe(ta)
     type(ta, '停顿前的正文')
     await waitUntil(() => noteDraftPending(), '草稿信号尚未置位')
     clearJSDomEventResidue() // 离开事件序列、进入计时器回调语境之前——见头注「还真机调度」②
     const removal = observeTextareaRemoval()
-    const release = holdNoteIpc() // saving 窗由挂起的笔记写 IPC 确证
+    const release = holdNoteIpc() // saving 窗由挂起的提交回执确证（桥桩）
     try {
-      // idle 到期由真实计时器驱动（IDLE_FLUSH_MS）：提交草稿→随之启动 flush——全程在 act 之外
+      // idle 到期由真实计时器驱动（IDLE_FLUSH_MS）：提交草稿→课题链派发——全程在 act 之外
       await waitUntil(
-        () => stubApi.lineage.upsertFloatingNote.mock.calls.length > 0,
+        () => forwardSubmits().length > 0,
         'idle 到期提交尚未派发笔记写——未进入 saving 窗',
         IDLE_FLUSH_MS + 3_000
       )
@@ -194,6 +189,7 @@ describe('自身 idle 提交随之而来的 saving 窗：textarea 同一 DOM 节
       expect(removal.removed(), '落定过程同样未移除').toBe(0)
       expect(taOf(), '落定后仍是同一节点').toBe(ta)
       expect(document.activeElement).toBe(ta)
+      expect(dbNote(NOTE), '真实正文已落库').toMatchObject({ content: '停顿前的正文' })
       expect(useLineageStore.getState().floatingNotes.find((n) => n.id === NOTE)!.content, '真实正文已落库回显').toBe('停顿前的正文')
     } finally {
       release() // 断言先红时同样放行——不留悬挂写链
@@ -204,7 +200,7 @@ describe('自身 idle 提交随之而来的 saving 窗：textarea 同一 DOM 节
 
 describe('对照：window.event 残留离散事件会掩盖缺陷（不还原真机调度=现实现也绿）', () => {
   it('window.event 残留离散事件：现实现下 textarea 不被移除——证明主例的红依赖「还原真机调度」而非夹具误伤', async () => {
-    await mountNotes([makeNote()])
+    await mountNotes()
     const ta = await openEditor()
     type(ta, '停顿前的正文')
     await waitUntil(() => noteDraftPending(), '草稿信号尚未置位')
@@ -215,7 +211,7 @@ describe('对照：window.event 残留离散事件会掩盖缺陷（不还原真
     const release = holdNoteIpc()
     try {
       await waitUntil(
-        () => stubApi.lineage.upsertFloatingNote.mock.calls.length > 0,
+        () => forwardSubmits().length > 0,
         'idle 到期提交尚未派发笔记写',
         IDLE_FLUSH_MS + 3_000
       )
@@ -235,11 +231,11 @@ describe('对照：window.event 残留离散事件会掩盖缺陷（不还原真
 
 describe('R3 窄口径不变：其他写触发的 saving 窗仍让位（同序列对照）', () => {
   it('另一写的 flush 在途：已开编辑会话的 textarea 照旧卸载；落定后回挂、草稿保留', async () => {
-    await mountNotes([makeNote()])
+    await mountNotes()
     const ta = await openEditor()
     type(ta, '跨保存草稿')
     const gate: { release: () => void } = { release: () => undefined }
-    stubApi.lineage.patchNode.mockImplementation(() => new Promise((r) => { gate.release = () => r({ ok: true as const, data: { ...node('A'), x: 10, y: 10, updatedAt: 'server' } }) }))
+    api.lineage.patchNode.mockImplementation(() => new Promise((r) => { gate.release = () => r({ ok: true as const, data: { ...node('A'), x: 10, y: 10, updatedAt: 'server' } }) }))
     useLineageStore.getState().moveNode('A', 10, 10) // 另一写（非自身 idle 提交）
     void useLineageStore.getState().save()
     try {

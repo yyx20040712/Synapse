@@ -6,8 +6,16 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubUnwrap } from '../../utils/api-client-mock'
+import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 
 const stubApi = makeApiStub({ notes: { get: vi.fn(), save: vi.fn() } })
@@ -15,7 +23,6 @@ const notesGet = vi.fn()
 stubApi.notes.get = notesGet
 const notesSave = vi.fn()
 stubApi.notes.save = notesSave
-stubUnwrap(async (call) => await call)
 
 import { ReaderNotesPanel } from '../../../src/renderer/features/reader/panels/ReaderNotesPanel'
 import { ReaderToolbarCommands } from '../../../src/renderer/features/reader/view/ReaderToolbarCommands'
@@ -26,17 +33,55 @@ import { clearAllTextHistory } from '../../../src/renderer/features/reader/state
 import { clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('ws-02b-unpin') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 const P = 'p-toolbar-save-race'
 let root: Root | null = null
 let host: HTMLDivElement | null = null
-let pendingSaveResolver: ((value: ReturnType<typeof savedNote>) => void) | null = null
 
-function savedNote(contentMd: string): { id: string; paperId: string; contentMd: string; createdAt: string; updatedAt: string } {
-  return { id: `note-${P}`, paperId: P, contentMd, createdAt: '2026-11-27T00:00:00Z', updatedAt: '2026-11-27T00:01:00Z' }
+// [W12-E2 02b] 真桥世界旋钮：普通写唯一路由=paper-note-save topic 提交——
+// 在途=夹具门扣（release 后真实执行体落库）；载荷观测=contentLog（扁平 contentMd）；
+// api.notes.save 作旧正向零调用哨兵
+const workspaceRef = { current: 'default' }
+let submitIds: number[] = []
+let contentLog: string[] = []
+let holdGate: W4SubmitGate | null = null
+let gateArmed = false
+const armGate = (): void => { gateArmed = true }
+const releaseGate = (): void => { holdGate?.release(); holdGate = null; gateArmed = false }
+function setupRaceWorld(): void {
+  submitIds = []; contentLog = []; holdGate = null; gateArmed = false
+  workspaceRef.current = 'default'
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => submitIds,
+    submitCommands: () => [],
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (gateArmed && submitIds.length > 0) {
+        holdGate = { requestId: submitIds[submitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      }
+      return holdGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+  seedPaper(db, P)
+  useReaderStore.setState({ tabs: { [P]: makeTab(P, { instanceId: 'tab-save-race' }) }, order: [P], activeId: P })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    // 到达计数由夹具 stub（knobs.submitCalls）承担——本层只记载荷
+    const unit = (req.request as { unit?: { command?: string; forward?: { contentMd?: string } } }).unit
+    if (unit?.command === 'paper-note-save') contentLog.push(unit.forward?.contentMd ?? '')
+    try {
+      return await real(req)
+    } finally {
+      holdGate = null
+    }
+  }
 }
 
 function mount(): void {
@@ -71,12 +116,10 @@ function typeInto(el: HTMLTextAreaElement, text: string): void {
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-async function settleSave(
-  resolveSave: (value: ReturnType<typeof savedNote>) => void,
-  contentMd: string
-): Promise<void> {
+async function settleSave(): Promise<void> {
+  // [W12-E2 02b] 在途=门扣：release 后真实执行体落库（微任务排空＋timer 收尾）
   await act(async () => {
-    resolveSave(savedNote(contentMd))
+    releaseGate()
     for (let i = 0; i < 16; i += 1) await Promise.resolve()
     await vi.runOnlyPendingTimersAsync()
   })
@@ -91,17 +134,17 @@ beforeEach(() => {
   clearAllTextHistory()
   clearStack(P)
   void finalizeInFlight(P)
-  useReaderStore.setState({ tabs: { [P]: makeTab(P) }, order: [P], activeId: P })
   useNotesStore.getState().resetEditStateForTests()
   notesGet.mockResolvedValue({ ok: true, data: null })
+  setupRaceWorld()
 })
 
 afterEach(async () => {
   await act(async () => {
-    pendingSaveResolver?.(savedNote('__afterEach__'))
+    releaseGate() // 释放上一格可能悬置的门扣（否则旧在途承诺永不落定，inflight 跨格泄漏）
     await vi.runOnlyPendingTimersAsync()
+    for (let i = 0; i < 16; i += 1) await Promise.resolve()
   })
-  pendingSaveResolver = null
   act(() => {
     root?.unmount()
   })
@@ -111,6 +154,8 @@ afterEach(async () => {
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   setQuitClosing(false)
+  workspaceRef.current = 'default'
+  teardownW4IsolationFixture()
   host?.remove()
   host = null
   root = null
@@ -124,18 +169,8 @@ describe('B6 工具栏保存命令竞态', () => {
       await vi.runOnlyPendingTimersAsync()
     })
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(false)
-    let resolveSave!: (value: ReturnType<typeof savedNote>) => void
-    notesSave.mockImplementation(() => {
-      if (notesSave.mock.calls.length === 1) {
-        return new Promise((resolve) => {
-          pendingSaveResolver = resolve
-          resolveSave = resolve
-        })
-      }
-      return Promise.resolve(savedNote('点击保存')).then((v) => {
-        return v
-      })
-    })
+    // [W12-E2 02b] 在途=夹具门扣；载荷断言迁 contentLog（forward.contentMd 扁平）
+    armGate()
     act(() => {
       const el = body()
       el.focus()
@@ -145,7 +180,9 @@ describe('B6 工具栏保存命令竞态', () => {
     await act(async () => {
       for (let i = 0; i < 8; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledWith({ paperId: P, contentMd: '点击保存' })
+    expect(submitIds).toHaveLength(1)
+    expect(contentLog).toEqual(['点击保存'])
+    expect(notesSave).not.toHaveBeenCalled()
     expect(useNotesStore.getState().noteByPaper[P]?.saving).toBe(true)
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(true)
     expect(saveButton().disabled).toBe(false)
@@ -160,8 +197,9 @@ describe('B6 工具栏保存命令竞态', () => {
       saveButton().click()
     })
     expect(finalizeInFlight(P)).toBe(true)
-    await settleSave(resolveSave, '点击保存')
+    await settleSave()
     expect(finalizeInFlight(P)).toBe(false)
+    expect(repos.notes.findByPaper(P)?.contentMd).toBe('点击保存')
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)
   })
 
@@ -170,18 +208,8 @@ describe('B6 工具栏保存命令竞态', () => {
     await act(async () => {
       await vi.runOnlyPendingTimersAsync()
     })
-    let resolveSave!: (value: ReturnType<typeof savedNote>) => void
-    notesSave.mockImplementation(() => {
-      if (notesSave.mock.calls.length === 1) {
-        return new Promise((resolve) => {
-          pendingSaveResolver = resolve
-          resolveSave = resolve
-        })
-      }
-      return Promise.resolve(savedNote('Ctrl+S 保存')).then((v) => {
-        return v
-      })
-    })
+    // [W12-E2 02b] 在途=夹具门扣；载荷断言迁 contentLog（forward.contentMd 扁平）
+    armGate()
     const el = body()
     act(() => {
       el.focus()
@@ -191,14 +219,17 @@ describe('B6 工具栏保存命令竞态', () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
       for (let i = 0; i < 8; i += 1) await Promise.resolve()
     })
-    expect(notesSave).toHaveBeenCalledWith({ paperId: P, contentMd: 'Ctrl+S 保存' })
+    expect(submitIds).toHaveLength(1)
+    expect(contentLog).toEqual(['Ctrl+S 保存'])
+    expect(notesSave).not.toHaveBeenCalled()
     expect(useNotesStore.getState().noteByPaper[P]?.saving).toBe(true)
     act(() => {
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
     })
     expect(finalizeInFlight(P)).toBe(true)
-    await settleSave(resolveSave, 'Ctrl+S 保存')
+    await settleSave()
     expect(finalizeInFlight(P)).toBe(false)
+    expect(repos.notes.findByPaper(P)?.contentMd).toBe('Ctrl+S 保存')
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)
   })
 })

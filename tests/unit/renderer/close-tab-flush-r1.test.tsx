@@ -34,8 +34,42 @@ import {
   unregisterDraftFlush
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+// [W12-E2 02b] 批注普通写唯一路由=annotation-comment-save topic 提交——setupTopicWorld
+// 供真实 coordinator＋七方法桥＋tab 实例；api.reader.updateAnnotation 作旧正向零调用哨兵
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
+
+const workspaceRef = { current: 'default' }
+let submitCallsArr: number[] = []
+let submitCommandsArr: string[] = []
+let holdGate: W4SubmitGate | null = null
+let gateArmed = false
+/** 在途扣住按需武装（armGate 后首笔提交扣住；未武装=直通） */
+function armGate(): void { gateArmed = true }
+function setupGateWorld(): void {
+  submitCallsArr = []
+  submitCommandsArr = []
+  holdGate = null
+  gateArmed = false
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => submitCallsArr,
+    submitCommands: () => submitCommandsArr,
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (gateArmed && submitCallsArr.length > 0) holdGate = { requestId: submitCallsArr[submitCallsArr.length - 1] ?? 0, release: () => undefined, armed: false }
+      return holdGate
+    },
+    failRequestIds: () => new Set<number>()
+  })
+}
+function releaseGate(): void { holdGate?.release(); holdGate = null; gateArmed = false }
 
 
 const mocks = vi.hoisted(() => ({
@@ -73,6 +107,7 @@ beforeEach(() => {
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  setupGateWorld()
 })
 
 afterEach(() => {
@@ -82,6 +117,8 @@ afterEach(() => {
   host?.remove()
   root = null
   host = null
+  workspaceRef.current = 'default'
+  teardownW4IsolationFixture()
 })
 
 /** 真实弹层挂载（静 props 消费形——写链无需 busy 重渲染；同 root 重渲=切目标替换形） */
@@ -118,34 +155,41 @@ function typeWindowValue(text: string): void {
 
 describe('F-VISFB-15 回炉 R1/R3/R5/R7 —— 关 tab 复扫收敛/同步 throw/集成/clean 负向', () => {
   it('[R1·回炉2 重述] 关 A 在途窗内切 Y：close 不越权消费新活动篇句柄——X 立存、Y 编辑器存续（timer 承接窗内值）、A 净放行', async () => {
-    const annoX = annoOf('anno-r1x', 'r1-a')
-    const annoY = annoOf('anno-r1y', 'r1-y')
+    // [W12-E2 02b] 真实 DB 行＋tab 实例（隔离写按行核账）；X 写挂起=首发门控扣住
+    seedPaper(db, 'r1-a')
+    seedPaper(db, 'r1-y')
+    const annoX = repos.annotations.insert('r1-a', {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: '被标注的引文内容', prefixText: '前', suffixText: '后',
+      startOffset: 1, endOffset: 10, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }], comment: ''
+    })
+    const annoY = repos.annotations.insert('r1-y', {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: '被标注的引文内容', prefixText: '前', suffixText: '后',
+      startOffset: 1, endOffset: 10, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }], comment: ''
+    })
     useReaderStore.setState({
       tabs: {
-        'r1-a': makeTab('r1-a', { annotations: [annoX] }),
-        'r1-y': makeTab('r1-y', { annotations: [annoY] })
+        'r1-a': makeTab('r1-a', { annotations: [annoX], instanceId: 'tab-r1-a' }),
+        'r1-y': makeTab('r1-y', { annotations: [annoY], instanceId: 'tab-r1-y' })
       },
       order: ['r1-a', 'r1-y'],
       activeId: 'r1-a'
     })
-    let resolveX!: (v: { ok: boolean; data: Annotation }) => void
-    mocks.annoUpdate.mockImplementationOnce(
-      () => new Promise((r) => { resolveX = r as typeof resolveX })
-    )
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     mountPopups(annoX)
     typeWindowValue('X窗内值')
+    armGate()
     const closing = requestCloseTab('r1-a')
     // 让轮 0 快照已取且 X 写挂起（句柄在途）
+    for (let i = 0; i < 5000 && submitCallsArr.length < 1; i++) await Promise.resolve()
     await drain(20)
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
+    expect(submitCallsArr).toHaveLength(1)
     // [R2] 输入已置 A.unfinalized——flush 成功后走 confirm 相（二选）
     // await 窗内真实切换径：面1 挂点在切换刻 fire-first 消费离场篇句柄（X
     // 幂等零二写——hook savingRef 串行）+Y 挂载+输入窗内值
     switchTabFlushFirst('r1-y')
     mountPopups(annoY)
     typeWindowValue('Y窗内值')
-    resolveX({ ok: true, data: { ...annoX, comment: 'X窗内值' } })
+    releaseGate()
     await drain(40)
     // U=1 → confirm 相就位；点「是」放行（#27）
     expect(useReaderStore.getState().tabs['r1-a']?.closing?.phase).toBe('confirm')
@@ -153,10 +197,10 @@ describe('F-VISFB-15 回炉 R1/R3/R5/R7 —— 关 tab 复扫收敛/同步 throw
     await expect(closing).resolves.toBe(true)
     // close 恰消费 X（1 写=X 窗内值落库）；Y 未被 close 越权消费——新活动篇
     // 编辑器存续（窗内值由其自身 1.5s timer 承接=非丢值面）
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.annoUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: 'X窗内值' }) })
-    )
+    expect(submitCallsArr).toHaveLength(1)
+    expect(submitCommandsArr).toContain('annotation-comment-save')
+    expect(repos.annotations.findById(annoX.id)?.comment).toBe('X窗内值')
+    expect(mocks.annoUpdate).not.toHaveBeenCalled()
     const ta = host!.querySelector('textarea') as HTMLTextAreaElement
     expect(ta.value).toBe('Y窗内值')
     expect(confirmSpy).not.toHaveBeenCalled()
@@ -322,38 +366,49 @@ describe('F-VISFB-15 回炉 R1/R3/R5/R7 —— 关 tab 复扫收敛/同步 throw
   })
 
   it('[R5 面1] 真实编辑器 un-attempted 窗内值→switchTabFlushFirst→值经句柄链立存（不阻切换）', async () => {
-    const anno = annoOf('anno-r1f1', 'r1-fa')
+    seedPaper(db, 'r1-fa')
+    seedPaper(db, 'r1-fb')
+    const anno = repos.annotations.insert('r1-fa', {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: '被标注的引文内容', prefixText: '前', suffixText: '后',
+      startOffset: 1, endOffset: 10, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }], comment: ''
+    })
     useReaderStore.setState({
-      tabs: { 'r1-fa': makeTab('r1-fa', { annotations: [anno] }), 'r1-fb': makeTab('r1-fb') },
+      tabs: { 'r1-fa': makeTab('r1-fa', { annotations: [anno], instanceId: 'tab-r1-fa' }), 'r1-fb': makeTab('r1-fb', { instanceId: 'tab-r1-fb' }) },
       order: ['r1-fa', 'r1-fb'],
       activeId: 'r1-fa'
     })
-    mocks.annoUpdate.mockResolvedValue({ ok: true, data: { ...anno, comment: '切走窗内值' } })
     mountPopups(anno)
     typeWindowValue('切走窗内值')
     switchTabFlushFirst('r1-fb')
     // fire-first：切换同步完成不被写阻
     expect(useReaderStore.getState().activeId).toBe('r1-fb')
     await drain()
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.annoUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: '切走窗内值' }) })
-    )
+    // [W12-E2 02b] 值经句柄链=annotation-comment-save topic 提交落库
+    expect(submitCallsArr).toHaveLength(1)
+    expect(repos.annotations.findById(anno.id)?.comment).toBe('切走窗内值')
+    expect(mocks.annoUpdate).not.toHaveBeenCalled()
   })
 
   it('[R5 面3] 真实编辑器 un-attempted 窗内值→switchViewWithFlush→值经句柄链立存+setView 落位', async () => {
-    const anno = annoOf('anno-r1f3', 'r1-f3')
-    mocks.annoUpdate.mockResolvedValue({ ok: true, data: { ...anno, comment: '路由窗内值' } })
+    seedPaper(db, 'r1-f3')
+    const anno = repos.annotations.insert('r1-f3', {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: '被标注的引文内容', prefixText: '前', suffixText: '后',
+      startOffset: 1, endOffset: 10, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }], comment: ''
+    })
+    useReaderStore.setState({
+      tabs: { 'r1-f3': makeTab('r1-f3', { annotations: [anno], instanceId: 'tab-r1-f3' }) },
+      order: ['r1-f3'],
+      activeId: 'r1-f3'
+    })
     mountPopups(anno)
     typeWindowValue('路由窗内值')
     const setView = vi.fn()
     switchViewWithFlush('reader', 'library', setView)
     expect(setView).toHaveBeenCalledWith('library')
     await drain()
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.annoUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: '路由窗内值' }) })
-    )
+    expect(submitCallsArr).toHaveLength(1)
+    expect(repos.annotations.findById(anno.id)?.comment).toBe('路由窗内值')
+    expect(mocks.annoUpdate).not.toHaveBeenCalled()
   })
 
   it('[R7] clean 终态负向：句柄返 clean→放行 true 零 markTabDirty 零 confirm', async () => {

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
 
 /**
  * [F-FOLDER-02·F/S4/G④] lineage-topic-node e2e —— 图绑定三面（历史名沿承）：
@@ -118,8 +119,16 @@ test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 li
 
   // graph() 子图过滤双向：切「跨图夹」视角——GP1 在场+GP2（主图节点）不可见
   // +幽灵边两端点不全在场→读面滤除（INV-77 兜底重心=导出面过滤，下段承载）
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '跨图夹' }).click()
+  const switchGraph = async (): Promise<void> => {
+    await win.getByTestId('lineage-nav-graph').click()
+    await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '跨图夹' }).click()
+  }
+  // 已有主图内容，首次切图须先取得课题定稿凭证。拒绝本身不能证明子图过滤。
+  await switchGraph()
+  await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+  await expect(nodeCard(win, GP2.title)).toBeVisible()
+  await finalizeTopicS(win)
+  await switchGraph()
   await expect(nodeCard(win, GP1.title)).toBeVisible({ timeout: 10_000 })
   await expect(nodeCard(win, GP2.title)).toHaveCount(0)
   await expect(win.locator('svg.tl-edges path.tl-edge')).toHaveCount(0)

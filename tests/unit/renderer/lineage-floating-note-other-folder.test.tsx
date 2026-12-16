@@ -4,42 +4,40 @@
  * 交互」；§2.2「lineage 保留既有同一会话 saving 编辑锁，但不再用该锁阻止切换到另一个 folder」；
  * INV-149] 悬浮笔记交互门（LineageFloatingNotes：判据=活动会话 IO 在途）的会话域锁定。
  *
- * 既有两件（lineage-floating-note-ui／-rework）只有活动会话自身的 IO 断言——全 tests 无「他会话
- * saving、当前会话 IO clean」场景。本件：
- * - 判别面：挂起会话 f-b 的写 IPC 真在途（lane.save，回显挂起）时，当前图（主图）的笔记可交互——
- *   pointer-events 不让位、书签柄在场、空白右键开菜单、新建进编辑态、blur 提交入**当前会话**队列
- *   （f-b 的队列引用原样、历史不被写入）；
- * - 对照面：当前会话自身的写在途→照旧让位；落定后恢复可达（同会话 saving 锁不因跨会话放行而丢）。
+ * 判别面：挂起会话 f-b 的写在途（B8 patchNode 桩挂起）时，当前图（桥世界夹具图）的笔记可交互——
+ * pointer-events 不让位、书签柄在场、空白右键开菜单、新建进编辑态、blur 提交入**当前会话课题链**
+ * （f-b 的队列引用原样、历史不被写入）；对照面：当前会话自身的写在途→照旧让位；落定后恢复可达。
+ * [W12-E2 02c-tail] 世界迁移：当前图的创建/blur 提交=用户语境→课题链——迁 w9-edge-scope-fixture
+ * 桥世界；观察点换轨（语义不变）：B8 队列/undoStack 投影→桥 submit 记录＋dbNote 实读；创建聚焦
+ * 显式 focus 对齐（申报 1——jsdom 焦点呈现环境差异，w9-floating 同款）。
  * always-active 裸 describe（K3）。量测桩口径同首版件（own 域 1000×800，origin 40/20）。
  */
-import { makeApiStub } from '../../utils/api-client-mock'
-
-const stubApi = makeApiStub({
-  lineage: {
-    graph: vi.fn(),
-    patchNode: vi.fn(),
-    upsertFloatingNote: vi.fn(),
-    removeFloatingNote: vi.fn()
-  }
-})
-
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  api,
+  dbNote,
+  FOLDER,
+  forwardSubmits,
+  seedNote,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import type { FloatingNote, LineageNode } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
-import { resetLineageSessionsForTests } from './lineage-test-session-reset'
-
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-const MAIN = '__main__'
+const MAIN = FOLDER // 当前图=桥世界夹具图
 const SUSPENDED = 'f-b'
 
-function note(over: Partial<FloatingNote> = {}): FloatingNote {
-  return { id: 'fn-1', folderId: MAIN, x: 100, y: 100, content: '内容甲', createdAt: 't0', updatedAt: 't0', ...over }
+function note(content: string): FloatingNote {
+  return { id: 'fn-1', folderId: MAIN, x: 100, y: 100, content, createdAt: 't0', updatedAt: 't0' }
 }
 function node(id: string, folderId: string): LineageNode {
   return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: 1, y: 1, month: 9, slot: 0, folderId, createdAt: 't', updatedAt: 't' }
@@ -93,29 +91,12 @@ const flushTurns = async (turns = 10): Promise<void> => {
   }
 }
 
-beforeEach(() => {
-  resetLineageSessionsForTests()
+beforeEach(async () => {
   vi.clearAllMocks()
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [], floatingNotes: [] } })
-  stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true as const, data: { ...node(String(req.id), MAIN), ...req } }))
-  stubApi.lineage.upsertFloatingNote.mockImplementation(async (req: Partial<FloatingNote>) => ({ ok: true as const, data: note(req) }))
-  useLineageStore.setState({
-    nodes: [],
-    edges: [],
-    floatingNotes: [note()],
-    status: 'ready',
-    error: null,
-    saveStatus: 'clean',
-    lastWriteError: null,
-    queue: [],
-    flushing: false,
-    inflight: null,
-    undoStack: [],
-    redoStack: [],
-    unfinalized: false,
-    folderId: MAIN
-  })
+  await setupEdgeScope()
+  seedNote('fn-1', '内容甲', 100, 100)
+  api.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true as const, data: { ...node(String(req.id), MAIN), ...req, updatedAt: 'server' } }))
+  show()
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
 })
 
@@ -134,22 +115,22 @@ afterEach(async () => {
   for (const release of heldWrites.splice(0)) release()
   await flushTurns()
   lineageRegistry.cancelAllIdle()
-  resetLineageSessionsForTests()
+  teardownEdgeScope()
 })
 
 describe('其他 folder saving 不锁当前 folder 交互（§2.2、INV-149——[回炉 W-D1]）', () => {
-  it('挂起会话 f-b 的写在途：当前图笔记可达、可新建、提交入当前会话队列；f-b 的队列与历史不被写入', async () => {
+  it('挂起会话 f-b 的写在途：当前图笔记可达、可新建、提交入当前会话课题链；f-b 的队列与历史不被写入', async () => {
     let release!: (v: { ok: true; data: LineageNode }) => void
     const landB1 = (): void => {
-      release({ ok: true, data: { ...node('B1', SUSPENDED), x: 20, y: 20 } })
+      release({ ok: true, data: { ...node('B1', SUSPENDED), x: 20, y: 20, updatedAt: 'server' } })
     }
     heldWrites.push(landB1)
-    stubApi.lineage.patchNode.mockImplementation((req: Partial<LineageNode>) =>
-      req.id === 'B1' ? new Promise((r) => { release = r }) : Promise.resolve({ ok: true as const, data: { ...node(String(req.id), MAIN), ...req } })
+    api.lineage.patchNode.mockImplementation((req: Partial<LineageNode>) =>
+      req.id === 'B1' ? new Promise((r) => { release = r }) : Promise.resolve({ ok: true as const, data: { ...node(String(req.id), MAIN), ...req, updatedAt: 'server' } })
     )
     lineageRegistry.ensure(SUSPENDED)
     lineageRegistry.update(SUSPENDED, { nodes: [node('B1', SUSPENDED)], status: 'ready' })
-    lineageRegistry.lane(SUSPENDED).commands.moveNode('B1', 20, 20) // 挂起会话：Q=1、undo 1
+    lineageRegistry.lane(SUSPENDED).commands.moveNode('B1', 20, 20) // 挂起会话：Q=1、undo 1（B8 图事务保留面）
     const suspendedQueue = suspended().queue
     const suspendedUndo = suspended().undoStack
     act(() => {
@@ -158,8 +139,8 @@ describe('其他 folder saving 不锁当前 folder 交互（§2.2、INV-149—�
     await flushTurns()
     expect(suspended().inflight?.kind, '前提：f-b 写在途').toBe('write')
     expect(suspended().saveStatus).toBe('saving')
-    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
-    expect(state().inflight, '当前会话（主图）IO clean、无在途').toBeNull()
+    expect(api.lineage.patchNode).toHaveBeenCalledTimes(1)
+    expect(state().inflight, '当前会话 IO clean、无在途').toBeNull()
     expect(state().folderId).toBe(MAIN)
 
     mountNotes()
@@ -177,21 +158,25 @@ describe('其他 folder saving 不锁当前 folder 交互（§2.2、INV-149—�
     expect(state().floatingNotes, '新建笔记落当前图（他会话在途不拒本会话的编辑单元）').toHaveLength(2)
     const created = state().floatingNotes[1]!
     expect(created.folderId, '新笔记落当前图').toBe(MAIN)
+    await flushTurns()
     const ta = noteElOf(created.id)!.querySelector('textarea')
+    expect(ta, '创建即编辑态（航段结算后编辑器回挂）').not.toBeNull()
+    await act(async () => { ta!.focus() }) // 显式 focus 对齐（申报 1 环境差异——w9-floating 同款）
     expect(document.activeElement, '创建即编辑态聚焦').toBe(ta)
-    // 编辑提交：入当前会话队列（动作载荷专项）
+    // 编辑提交：当前会话课题链（载荷专项）
     act(() => {
       typeInto(ta!, '乙稿')
     })
     act(() => {
       blurTa(ta!)
     })
-    expect(state().queue).toEqual([
-      { kind: 'upsert-floating-note', input: { id: created.id, folderId: MAIN, x: created.x, y: created.y, content: '乙稿' } }
-    ])
-    expect(state().undoStack.map((e) => e.command)).toEqual(['addFloatingNote', 'updateFloatingNote'])
-    expect(state().saveStatus).toBe('dirty')
-    // 其他 folder 不动：f-b 的队列引用原样、历史不被写入；f-b 的写仍在途
+    await flushTurns()
+    // 当前会话提交恰两笔（add+edit）且落库；f-b 不动：队列引用原样、历史不被写入；f-b 的写仍在途
+    expect(forwardSubmits().map((c) => c.command)).toEqual(['floating-note-add', 'floating-note-edit'])
+    const e = forwardSubmits().filter((c) => c.command === 'floating-note-edit')[0]!.forward as { content: string }
+    expect(e.content).toBe('乙稿')
+    expect(dbNote(created.id)).toMatchObject({ folderId: MAIN, content: '乙稿' }) // 真实落库
+    expect(snap().past).toHaveLength(2) // 两编辑单元（课题链账面——用户写零 B8 入栈）
     expect(suspended().queue, 'f-b 队列引用原样').toBe(suspendedQueue)
     expect(suspended().undoStack, 'f-b 历史不被写入').toBe(suspendedUndo)
     expect(suspended().floatingNotes, '新笔记不落 f-b 图').toEqual([])
@@ -209,13 +194,13 @@ describe('其他 folder saving 不锁当前 folder 交互（§2.2、INV-149—�
   it('对照：当前会话自身的写在途→照旧让位（pointer-events none、空白右键无菜单）；落定后恢复可达', async () => {
     let release!: (v: { ok: true; data: FloatingNote }) => void
     const landNote = (): void => {
-      release({ ok: true, data: note({ content: '甲改' }) })
+      release({ ok: true, data: { ...note('甲改'), updatedAt: 'server' } })
     }
     heldWrites.push(landNote)
-    stubApi.lineage.upsertFloatingNote.mockImplementation(() => new Promise((r) => { release = r }))
+    api.lineage.upsertFloatingNote.mockImplementation(() => new Promise((r) => { release = r }))
     mountNotes()
     act(() => {
-      state().updateFloatingNote('fn-1', { content: '甲改' }) // 当前会话：Q=1
+      state().updateFloatingNote('fn-1', { content: '甲改' }) // 当前会话：B8 队列 Q=1（低层直调保留面）
       void state().save()
     })
     await flushTurns()

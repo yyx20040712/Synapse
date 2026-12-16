@@ -8,7 +8,7 @@
  *   · 首次和解 applied／failed 即返回（#10b 成功＝权威应用清位／#10c 失败＝error 位保留——
  *     失败不续拉，重试留给下一次命令）；
  *   · 首次和解 'dropped'（不写图态、位保留——来源见本件头注「被丢原因」）→ 有界续拉：先核
- *     会话存活（孤儿会话 alive()===false＝恢复替换／删除／remap 离场：停止，不再发 keyed 读），
+ *     会话存活（孤儿会话 alive()===false＝会话移除／改键／课题切换 reset／remap 离场：停止，不再发 keyed 读），
  *     drain 新 Q（应用判据 Q0 的前提），再按当前 epoch 重新单飞（经既有和解链任务——在途读
  *     可复用则复用，不并发两读）；
  *   · drain 失败（续拉前新写系统型失败）＝停止：error 态、失败写保留、位保留（调用方按预
@@ -18,7 +18,7 @@
  *   「无端口=位保留 no-op」）。
  *
  * ── 被丢原因（'dropped' 的全部来源——续拉能化解的是「读到达时应用判据不成立」）──
- * 应用时刻 Q>0（gate 旁路注入待写——恢复载入／后台事件路径）或存在他任务在途（lineage-
+ * 应用时刻 Q>0（读在途期间新入链的待写）或存在他任务在途（lineage-
  * session-loader applyKeyed）；读身份不准入（他径已发更新的 keyed 读、会话换代）；epoch 在读
  * 在途期间被推进两次以上（和解任务体自身已按当前 epoch 续读一次）；会话切离；孤儿会话；
  * 无和解端口。
@@ -45,7 +45,7 @@ export interface ReconcileTailDeps {
   reconcile?(): Promise<ReconcileOutcome>
   /** 被丢后 drain 新 Q（应用判据 Q0 的前提） */
   drain(): Promise<DrainOutcome>
-  /** 会话仍注册（恢复替换／删除／remap 离场后=false——孤儿会话停止续拉） */
+  /** 会话仍注册（会话移除／改键／课题切换 reset／remap 离场后=false——孤儿会话停止续拉） */
   alive(): boolean
 }
 

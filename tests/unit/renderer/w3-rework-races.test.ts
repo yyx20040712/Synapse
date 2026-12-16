@@ -43,6 +43,7 @@ function installApi(input: {
       ok: true,
       data: {
         workspaceId: 'default',
+        acknowledgedRequestId: input.coordinator.getAcknowledgedRequestId(input.generation)!,
         snapshot: topicHistorySnapshotSchema.parse(input.coordinator.getSnapshot(input.generation))
       }
     }),

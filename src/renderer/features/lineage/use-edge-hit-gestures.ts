@@ -14,13 +14,25 @@
  * onEdgeHitDbl 加点一次（程序直派 path 合约不变，不用 detail===2 误伤）
  * ②同手势已提交=采纳该结果不再写 ③无确证来源的柄/跨边串=不接管。一个原生
  * 事件只消费一次；真实拖动/门拒/中断/换图换工具不冒充已提交；无等待时钟。
+ *
+ * [E2 回炉 r1-F3] 凭据两态（已接纳待回执→回执已确认）：课题链边写无同步乐观
+ * 前进（真实 store 前进=提交回显段），门后同步 store 读数恒等于起始 via——
+ * 旧 committed 记账在唯一课题路由下恒不置位（审核 r1 实测 D1 dblConsumed=[false]）。
+ * 改法：零位移提交被门接受时只记「已接纳」目标 via（绑定 edgeId+起始 via+目标
+ * via）；回执确认=消费时读权威 store（echo 落定后经由 equals 目标 via）——
+ * 终局拒绝/结果未知的行保持旧 via=不确认，同值物化回显即确认。拖动（moved）、
+ * 门拒（未记账）、跨边（edgeId 失配不查 store）仍作废；单槽短时凭据随臂替/消费/
+ * 会话收尾清空，无等待时钟。
  */
 import { useCallback, useMemo, useRef } from 'react'
-import type { LineageViaPoint } from '@shared/models/lineage'
+import type { LineageEdge, LineageViaPoint } from '@shared/models/lineage'
 import { viaEquals } from './edge-edit'
 import { clientToOwnPt } from './timeline-zoom'
 import type { EdgeEditState } from './edge-edit-session-model'
 import type { Pt } from './routing/anchors'
+
+/** store 读面端口（回执确认读权威 via——宿主传 useLineageStore.getState；缺席=不确认） */
+type EdgeLookup = () => { edges: LineageEdge[] }
 
 /** 原生双击来源（svg 层按实际 target 归类——事件归属单入口） */
 export type EdgeDblSource =
@@ -42,8 +54,10 @@ interface SegGesture {
   startVia: LineageViaPoint[]
   /** 真实拖动发生过（首拍段会话或第二拍顶点会话）——凭据作废 */
   moved: boolean
-  /** 首拍零位移提交被提交门接受且 store 实际前进后的 via（null=未提交） */
-  committed: LineageViaPoint[] | null
+  /** [E2 回炉 r1-F3] 已接纳待回执：首拍零位移提交被提交门接受后的目标 via
+   *  （提交门规范化实参；null=门拒/未提交——不记账）。回执确认在消费时经
+   *  权威 store 判定（acceptedVia 状态+confirmLanded 谓词），不记门后同步读数 */
+  acceptedVia: LineageViaPoint[] | null
 }
 
 export interface EdgeHitGestureApi {
@@ -52,11 +66,12 @@ export interface EdgeHitGestureApi {
   armSegBeat(edgeId: string, startVia: LineageViaPoint[]): void
   /** [P2 返工 B3] svg 层 mousedown 串证人：detail=1 新串首拍=废弃被替旧凭据；≥2 同串第二拍=恢复首拍被整替凭据（P2-0 实测 pointerdown detail 恒 0——判别源=mousedown） */
   noteChordBeat(detail: number): void
-  /** 任一相关会话出现真实 move——committed 声明作废 */
+  /** 任一相关会话出现真实 move——凭据声明作废 */
   markMoved(): void
-  /** 首拍零位移提交路：expected=提交门实参；storeAfter=门后 store 读数——
-   *  仅两者一致且相对起始 via 实际前进时记一次已提交（store 闸） */
-  noteZeroMoveCommit(edgeId: string, expected: LineageViaPoint[], storeAfter: LineageViaPoint[]): void
+  /** [E2 回炉 r1-F3] 首拍零位移提交路：提交门接受（非拒绝返回）后记「已接纳」
+   *  目标 via（=门规范化实参）。不读 store——课题链回显异步，门后同步读数恒为
+   *  起始 via（记账恒败的旧缺陷）；回执确认由 resolveDbl 消费时判定 */
+  noteAcceptedCommit(edgeId: string, acceptedVia: LineageViaPoint[]): void
   /** 会话收尾（idle/Esc/中断/换图换工具/边失效）与卸载清残留 */
   clear(): void
   /** 唯一双击分派裁决（调用即消费凭据——一个原生事件只消费一次） */
@@ -74,14 +89,14 @@ export function classifyEdgeDblSource(target: Element, selectedEdgeId: string | 
   return { kind: 'other' }
 }
 
-export function useEdgeHitGestures(): EdgeHitGestureApi {
+export function useEdgeHitGestures(store?: EdgeLookup): EdgeHitGestureApi {
   const ref = useRef<SegGesture | null>(null)
   /** [P2 返工 B3] armSegBeat 整替前暂存的旧凭据（串证人裁决：新串首拍废弃/同串第二拍恢复） */
   const pendingRef = useRef<SegGesture | null>(null)
 
   const armSegBeat = useCallback((edgeId: string, startVia: LineageViaPoint[]): void => {
     pendingRef.current = ref.current // 整替前暂存——去留由 noteChordBeat 按原生串 detail 裁决
-    ref.current = { edgeId, startVia: startVia.map((v) => ({ ...v })), moved: false, committed: null }
+    ref.current = { edgeId, startVia: startVia.map((v) => ({ ...v })), moved: false, acceptedVia: null }
   }, [])
 
   const noteChordBeat = useCallback((detail: number): void => {
@@ -96,16 +111,22 @@ export function useEdgeHitGestures(): EdgeHitGestureApi {
     if (g !== null) g.moved = true
   }, [])
 
-  const noteZeroMoveCommit = useCallback((edgeId: string, expected: LineageViaPoint[], storeAfter: LineageViaPoint[]): void => {
+  const noteAcceptedCommit = useCallback((edgeId: string, acceptedVia: LineageViaPoint[]): void => {
     const g = ref.current
-    // 门后 store 闸：提交门非拒绝返回不冒记——须 expected 与 store 读数一致、
-    // 非空且相对首拍起始 via 实际前进（EdgeHitLayer 首拍物化凭据）
+    // 门拒不冒记（commitEdgeVia 拒绝=false 不到此处——调用点判 ok）；空 via=清除
+    // 路不属物化记账；真实拖动过的凭据作废
     if (g === null || g.edgeId !== edgeId || g.moved) return
-    if (expected.length === 0 || storeAfter.length === 0) return
-    if (!viaEquals(expected, storeAfter)) return
-    if (viaEquals(g.startVia, storeAfter)) return
-    g.committed = storeAfter.map((v) => ({ ...v }))
+    if (acceptedVia.length === 0) return
+    g.acceptedVia = acceptedVia.map((v) => ({ ...v }))
   }, [])
+
+  /** [E2 回炉 r1-F3] 回执确认（消费时判）：权威 store 该边经由已等于已接纳目标
+   *  via=回显落定（已落库）；终局拒绝/结果未知的行保持旧经=不确认（不冒充已提交）。
+   *  store 端口缺席=无法确认（不 adopt——降级为普通加点的既有合约面） */
+  const confirmLanded = (edgeId: string, via: LineageViaPoint[]): boolean => {
+    const row = store?.().edges.find((x) => x.id === edgeId)
+    return row !== undefined && viaEquals(row.via ?? [], via)
+  }
 
   const clear = useCallback((): void => {
     ref.current = null
@@ -116,22 +137,22 @@ export function useEdgeHitGestures(): EdgeHitGestureApi {
     const g = ref.current
     ref.current = null
     if (source.kind === 'line-body') {
-      // ②第二拍仍落线身但首拍已完成同一加点=采纳该手势已提交结果
-      if (g !== null && g.edgeId === source.edgeId && !g.moved && g.committed !== null) return { action: 'adopt' }
-      // ③跨边串（另一条线的线身）不接管——防借用的凭据冒充/跨边采纳
-      if (g !== null && g.edgeId !== source.edgeId && g.committed !== null) return { action: 'ignore' }
+      // ②第二拍仍落线身但首拍已完成同一加点且回执确认=采纳该结果不再写
+      if (g !== null && g.edgeId === source.edgeId && !g.moved && g.acceptedVia !== null && confirmLanded(g.edgeId, g.acceptedVia)) return { action: 'adopt' }
+      // ③跨边串（另一条线的线身）不接管——不查 store（他边回执不外借）
+      if (g !== null && g.edgeId !== source.edgeId && g.acceptedVia !== null) return { action: 'ignore' }
       // ①普通线身（含无凭据的程序直派 path dblclick=既有合法合约）
       return { action: 'add', edgeId: source.edgeId }
     }
     if (source.kind === 'vertex-handle') {
-      // ②同手势刚产生的顶点覆盖线身=采纳已提交结果；已存在的柄/跨边柄不借用
-      if (g !== null && g.edgeId === source.edgeId && !g.moved && g.committed !== null) return { action: 'adopt' }
+      // ②同手势刚产生的顶点覆盖线身且回执确认=采纳已提交结果；已存在的柄/跨边柄不借用
+      if (g !== null && g.edgeId === source.edgeId && !g.moved && g.acceptedVia !== null && confirmLanded(g.edgeId, g.acceptedVia)) return { action: 'adopt' }
       return { action: 'ignore' }
     }
     return { action: 'ignore' }
-  }, [])
+  }, [store])
 
-  return useMemo(() => ({ armSegBeat, noteChordBeat, markMoved, noteZeroMoveCommit, clear, resolveDbl }), [armSegBeat, noteChordBeat, markMoved, noteZeroMoveCommit, clear, resolveDbl])
+  return useMemo(() => ({ armSegBeat, noteChordBeat, markMoved, noteAcceptedCommit, clear, resolveDbl }), [armSegBeat, noteChordBeat, markMoved, noteAcceptedCommit, clear, resolveDbl])
 }
 
 /** [F-EDGEDBL-01] svg 局部事件层唯一双击分派（EdgeHitLayer onDoubleClick 消费

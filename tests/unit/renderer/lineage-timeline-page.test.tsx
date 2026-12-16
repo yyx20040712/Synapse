@@ -209,8 +209,10 @@ describe('LineagePage —— 取数三态（lineage.store 数据单源）', () =
     expect(timeline?.querySelector('.sr-only')?.textContent).toBe('正在加载脉络图')
     // 删除可见教学式 loading 文案（占位宿主内只有 sr-only 文本节点）
     expect(host?.querySelector('.tl-content'), 'loading 态不渲染画布内容层').toBeNull()
-    // 数据控件按 §2.3 禁用：保存/撤销/重做/编辑工具/缩放/清空聚焦
-    for (const id of ['lineage-save-btn', 'lineage-undo', 'lineage-redo', 'lineage-tool-select', 'lineage-tool-solid', 'lineage-tool-dashed', 'lineage-zoom-out', 'zoom-badge', 'lineage-zoom-in', 'lineage-focus-clear']) {
+    // 数据控件按 §2.3 禁用：撤销/重做/编辑工具/缩放/清空聚焦
+    // [02d] 主保存钮=定稿入口（busy/quit 判可用性）——图非 ready 不禁用，脱离本禁用组
+    expect(host?.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')?.disabled, 'loading：主钮仍可点（定稿不依赖图 ready）').toBe(false)
+    for (const id of ['lineage-undo', 'lineage-redo', 'lineage-tool-select', 'lineage-tool-solid', 'lineage-tool-dashed', 'lineage-zoom-out', 'zoom-badge', 'lineage-zoom-in', 'lineage-focus-clear']) {
       expect(host?.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)?.disabled, `loading：${id} 禁用`).toBe(true)
     }
   })

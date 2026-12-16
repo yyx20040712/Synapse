@@ -70,6 +70,7 @@ beforeEach(() => {
       ok: true as const,
       data: {
         workspaceId: 'default',
+        acknowledgedRequestId: coordinator.getAcknowledgedRequestId(realGeneration)!,
         snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(realGeneration))
       }
     }),

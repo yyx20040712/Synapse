@@ -163,7 +163,7 @@ export function runGlobalHistory(direction: 'undo' | 'redo', context: GlobalHist
     // [W8/S2] 图域：可见图身份缺失（非图页/未 ready/缺端口）→零写拒绝；唯一所属图
     // 判断在 prepare（domain+单项 scope+scopeId===冻结 folderId）——错图立即 empty，
     // 不占请求号、不查较深层、不 setFolder、不开图、不读图猜。originInstance=冻结
-    // 图会话身份（W7c 同型：来源实例等值=恢复替换边界的清除匹配键）。
+    // 图会话身份（逆向信封必填；Task 4（R23）图恢复替换边界退役后不再充当清除匹配键）。
     if (selected.domain !== 'lineage') return false
     const identity = visibleGraph
     if (context.lineage === undefined || identity === undefined) return false

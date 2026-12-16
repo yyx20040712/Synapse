@@ -46,7 +46,7 @@ function installApi(): void {
     currentGeneration: generation, currentVersion: 1
   })
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot } }),
     submit: async req => {
       submitted.push(req.request.requestId)
       return {

@@ -8,13 +8,23 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// [W12-E2 02c-tail] 世界迁移：drawEdge=用户语境→课题链（isolatedEdge 唯一路由）——迁桥世界。
+// 观察点换轨（语义不变）：B8 upsert-edge IPC→桥 submit 记录＋dbEdge 实读（落边载荷=双锚身份）。
+import {
+  dbEdge,
+  removeRepoNode,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { makeApiStub } from '../../utils/api-client-mock'
-
-const stubApi = makeApiStub({
+makeApiStub({
   lineage: { graph: vi.fn(), upsertNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn() }
 })
 
-import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
+import type { LineageNode } from '../../../src/shared/models/lineage'
 import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 
 import { contentScale } from '../../../src/renderer/features/lineage/timeline-zoom'
@@ -29,10 +39,6 @@ function node(id: string): LineageNode {
     id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022,
     x: null, y: null, month: 9, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't'
   }
-}
-
-function edge(id: string, from: string, to: string): LineageEdge {
-  return { id, fromNode: from, toNode: to, label: '', dashed: false, color: '#1e3a8a', createdAt: 't', updatedAt: 't' }
 }
 
 let root: Root | null = null
@@ -57,12 +63,12 @@ function mockGeometry(rects: Record<string, { x: number; y: number }>): void {
   }
 }
 
-function mountTimeline(nodes: LineageNode[], rects: Record<string, { x: number; y: number }>): void {
+function mountTimeline(_nodes: LineageNode[], rects: Record<string, { x: number; y: number }>): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
-    root?.render(<LineageTimeline nodes={nodes} edges={[]} />)
+    root?.render(<LineageTimeline nodes={useLineageStore.getState().nodes} edges={useLineageStore.getState().edges} />)
   })
   mockGeometry(rects)
 }
@@ -109,19 +115,16 @@ function dragTo(srcAnchor: { x: number; y: number }, moveTo: { x: number; y: num
   docPointer('pointermove', moveTo.x, moveTo.y)
 }
 
-beforeEach(() => {
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({
-    ok: true, data: { nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }
-  })
-  stubApi.lineage.upsertEdge.mockImplementation(async (r: { id?: string; from: string; to: string }) =>
-    ({ ok: true, data: edge(r.id ?? `e-${r.from}-${r.to}`, r.from, r.to) })
-  )
-  useLineageStore.setState({
-    nodes: [node('A'), node('B')], edges: [], lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
-    queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
-  })
+beforeEach(async () => {
+  vi.clearAllMocks()
+  await setupEdgeScope()
+  removeRepoNode('n-a')
+  removeRepoNode('n-b')
+  seedFramePaper('paper-A')
+  seedFramePaper('paper-B')
+  seedFrameNode('A', 'paper-A', '节点A', 0)
+  seedFrameNode('B', 'paper-B', '节点B', 0)
+  show()
   useLineageViewStore.setState({
     mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
@@ -136,10 +139,11 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
+  teardownEdgeScope()
 })
 
 describe('F-VISFB-66 钉定模型（预览端点=按下锚/命中锚——裁决 D 翻案：两端钉定不 morph）', () => {
-  it('竖向布局：snap 端=所按 B 左 ¼ 锚本身（非 selectAnchor 规则锚）+起点恒 from.pt（按下锚）', () => {
+  it('竖向布局：snap 端=所按 B 左 ¼ 锚本身（非 selectAnchor 规则锚）+起点恒 from.pt（按下锚）', async () => {
     mountTimeline([node('A'), node('B')], { A: { x: 100, y: 100 }, B: { x: 100, y: 300 } })
     // 起拖=A 右中锚 (228,136)；move 落 B 左 ¼ 锚 (100,318)——钉定模型下 snap=命中锚
     dragTo({ x: 228, y: 136 }, { x: 100, y: 318 })
@@ -153,8 +157,9 @@ describe('F-VISFB-66 钉定模型（预览端点=按下锚/命中锚——裁决
     expect(Number(hintDot.getAttribute('cx'))).toBeCloseTo(100, 6)
     expect(Number(hintDot.getAttribute('cy'))).toBeCloseTo(318, 6)
     docPointer('pointerup', 100, 318)
-    // 落边双锚载荷=按下锚/命中锚（right 1/left 0——身份直证）
-    const e = useLineageStore.getState().edges[0]!
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
+    // 落边双锚载荷=按下锚/命中锚（right 1/left 0——身份直证；提交落库经 dbEdge 实读）
+    const e = dbEdge(`e-${'A'}-${'B'}`) ?? useLineageStore.getState().edges[0]!
     expect(e.fromAnchor).toEqual({ side: 'right', slot: 1 })
     expect(e.toAnchor).toEqual({ side: 'left', slot: 0 })
   })

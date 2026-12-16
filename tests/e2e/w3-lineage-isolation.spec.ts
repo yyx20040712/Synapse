@@ -30,14 +30,14 @@ const NODE_B_TITLE = 'W3 隔离落点卡'
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
   // ③-B：包目录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才到
-  // 达）。隔离档口径保留：cwd＋args:['.']、rollout=reader、退出确认 seam 默认
-  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // 达）。缺省启动不注入 rollout（W12-E3 §6.1：撤销历史恒交付，缺省 launch 不
+  // 传旧参数）；cwd＋args:['.']、退出确认 seam 默认开、首窗显式 show 兜底＋
+  // DOMContentLoaded 等待。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout: 'reader',
     waitDomContentLoaded: true
   })
 }

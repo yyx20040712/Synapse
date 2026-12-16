@@ -6,7 +6,7 @@
  *   退出拦截值直注）+ guideHidden（LibraryPage 引导态布尔——App 侧 isGuideState
  *   投影注入，本件不订阅 workspace store，§3.2 纯 props/禁双层订阅）。
  * - [B4-A R2 §2.5 #38] WorkspacesPage 注入全量 prepare（workspace-switch 编排
- *   单源）+恢复副本 release 回调（recoveryScheduler）——本件不持编排状态。
+ *   单源）——本件不持编排状态。
  * - ErrorBoundary 位置随迁：四视图共同包裹在 main 内——reader 子树边界与旧
  *   App main 内边界等价（整页异常不炸壳层）。
  * - ReaderPage 经模块顶层 lazy 动态装配，Suspense 仅提供无文字的一帧占位；
@@ -19,11 +19,9 @@ import { LibraryPage } from '../features/library/LibraryPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
 import { LineagePage } from '../features/lineage/LineagePage'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
-import { prepareRecoveryWorkspaceSwitch } from '../features/lineage/recoveryScheduler'
 import { ErrorBoundary } from './ErrorBoundary'
 import { clearAllMemoryHistoryForSwitch, prepareWorkspaceSwitch } from './workspace-switch'
 import { blockTopicSwitchUnlessFinalized } from './topic-finalize/switch-gate'
-import { topicHistoryIsolationActive } from '../shared/history/topic-history-client'
 import type { ViewId } from './Rail'
 
 const ReaderPage = lazy(() => import('../features/reader/view/ReaderPage').then((module) => ({ default: module.ReaderPage })))
@@ -52,11 +50,11 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
           <WorkspacesPage
             dirty={props.quitDirty}
             prepare={prepareWorkspaceSwitch}
-            onSwitched={prepareRecoveryWorkspaceSwitch}
-            // [F-UNDOHIST-02 W6] 定稿门与清史后移注入（C4——prepare 注入零改动；
-            // afterSwitch 仅隔离档条件注入，常规/off=undefined 零操作=B8 零行为变化）
+            // [F-UNDOHIST-02 W6→W12-E2 02d 常接] 定稿门与清史后移注入（C4——
+            // prepare 注入零改动；afterSwitch 恒注入——仅异课题 switch 成功路径
+            // 执行，清史单点在成功后、reload 前）
             gate={blockTopicSwitchUnlessFinalized}
-            afterSwitch={topicHistoryIsolationActive() ? clearAllMemoryHistoryForSwitch : undefined}
+            afterSwitch={clearAllMemoryHistoryForSwitch}
           />
         )}
       </ErrorBoundary>

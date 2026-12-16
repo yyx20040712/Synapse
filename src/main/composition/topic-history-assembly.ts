@@ -3,10 +3,10 @@
  *
  * bootstrap 启动只经本件生成一份「实际能力与获准面」决定，由同一决定驱动各端：
  * 删除足迹端口绑定（数据层每次装库消费）、两域 adapter、协调器首代与换代、
- * 隔离 IPC 注册、窗口 preload argv（`--synapse-history-isolation`——E2.1 删链）。
- * W12-E1② 删除原四条件门（显式 SYNAPSE_USER_DATA＋非打包＋隔离构建＋rollout
- * 非 off）：统一课题历史是唯一撤销/重做系统，常规启动即完整装配，缺件即启动/
- * 使用失败，不降级、不回退 B8；装配序列异常向上抛。
+ * 隔离 IPC 注册。W12-E1② 删除原四条件门（显式 SYNAPSE_USER_DATA＋非打包＋
+ * 隔离构建＋rollout 非 off）；W12-E2 02a 删仅供 argv 的 enabled 字段（窗口
+ * 常显原桥，无附加参数链）：统一课题历史是唯一撤销/重做系统，常规启动即完整
+ * 装配，缺件即启动/使用失败，不降级、不回退 B8；装配序列异常向上抛。
  *
  * 接缝：bootstrap.ts（工厂调用与各消费点）——本件不解析环境档位（解析单点仍在
  * bootstrap，诊断打印随装配点），不持有 db（删除足迹 repo 每次 assemble 由
@@ -29,12 +29,6 @@ export interface TopicHistoryCapabilityInputs {
 }
 
 export interface TopicHistoryCapability {
-  /**
-   * 装配常通（W12-E1② 删四条件门）。窗口 preload argv 仍由本字段驱动
-   * （E2.1 删业务 isolationHistoryEnabled 链）；已运行不能热降档，装配失败
-   * 不在同一会话试另一写路。
-   */
-  readonly enabled: boolean
   /** [W7a] 删除入口清除绑定（每库经 bootstrap 以本绑定创建删除足迹端口） */
   readonly historyDeleteTarget: HistoryDeleteEvictBinding
   /** 首装装配后创建协调器并绑定首代（缺此步=后续使用失败向上抛） */
@@ -127,7 +121,6 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
   }
 
   return {
-    enabled: true,
     historyDeleteTarget,
     attachCoordinator,
     rotateGeneration,

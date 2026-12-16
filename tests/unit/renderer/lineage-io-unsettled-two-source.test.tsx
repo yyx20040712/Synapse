@@ -41,7 +41,7 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import { defaultLineTypeNames, type LineageNode } from '../../../src/shared/models/lineage'
-import type { WriteAction } from '../../../src/shared/recovery/schemas'
+import type { WriteAction } from '../../../src/shared/models/lineage-edit'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -220,12 +220,12 @@ describe('退出握手 runQuitFlush：等待名单与 stillDirty 按两源', () 
 })
 
 describe('课题切换 prepareWorkspaceSwitch：等待名单按两源（清史时机不变）', () => {
-  it('Q0/F0 error：不进等待名单、不中止切换；成功后既有 reset 清内存错误', async () => {
+  it('[02d] Q0/F0 error：不进等待名单、不中止切换；prepare 不清史——error 态驻留（清错误=成功后 afterSwitch reset，见 workspace-switch-recovery）', async () => {
     implantSettledError()
     const saveSpy = vi.spyOn(lineageRegistry.lane(MAIN), 'save')
     await expect(prepareWorkspaceSwitch()).resolves.toBe(true)
     expect(saveSpy, 'Q0/F0 error 不进课题等待名单').not.toHaveBeenCalled()
-    expect([state().saveStatus, state().lastWriteError], '成功切换后的全域 reset 清内存错误').toEqual(['clean', null])
+    expect([state().saveStatus, state().lastWriteError], 'prepare 放行零失效动作——error 态原样驻留').toEqual(['error', '历史栈未变化'])
   })
 
   it('普通写失败 Q≥1：切换中止（留旧课题，失败写保留）', async () => {

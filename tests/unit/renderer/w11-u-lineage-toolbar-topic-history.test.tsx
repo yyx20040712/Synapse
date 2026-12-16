@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 /**
- * [W11 片 U] 隔离档 lineage 工具栏撤销/重做与 W8 键面同头（课题级方向可执行态）。
+ * [W11 片 U] lineage 工具栏撤销/重做与 W8 键面同头（课题级方向可执行态）。
  * 契约面：点击走 runGlobalHistory 同一入场槽（不触 B8 store().undo/redo）；无
  * 可见图/无顶如实禁用；跨域顶（reader 顶）同样可点可执行——焦点不决定业务头；
- * 冻结禁用；常规档照旧 store undo/redo 课题层零接触（负锚）。装配沿 w8-key-
- * routing-fixture（先 import 夹具、后 import 被测模块——vi.mock 顺序契约）。
+ * 冻结禁用；[W12-E2 02d] 无桥（唯一路由）下 B8 旧栈不再引回钮态、点击零旧命令
+ * 零课题接触（负锚）。装配沿 w8-key-routing-fixture（先 import 夹具、后 import
+ * 被测模块——vi.mock 顺序契约）。
  */
 import { vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -139,19 +140,19 @@ it('冻结（quit closing）：两方向钮禁用；解除后按课题态恢复'
   expect(button('lineage-undo').disabled).toBe(false)
 })
 
-it('常规档（隔离关）：按钮照旧走 store undo/redo，课题层零接触', async () => {
-  const { isolationOn } = await import('./w8-key-routing-fixture')
-  isolationOn(false)
-  await forwardEdgeLabel(FOLDER_A, '边A改') // 常规档=B8 recorder 入栈
+it('无桥（唯一路由）：B8 栈有项钮仍禁用、点击零 store undo/redo、课题零接触', async () => {
+  const { dropBridge } = await import('./w8-key-routing-fixture')
+  dropBridge()
+  act(() => { useLineageStore.setState({ undoStack: [{ id: 'h-b8', folderId: FOLDER_A, command: 'moveNode', changes: [] }] }) })
   mountLineageToolbar()
   const c = counters()
-  expect(button('lineage-undo').disabled).toBe(false) // B8 栈深驱动（口径不变）
+  expect(button('lineage-undo').disabled).toBe(true) // 旧栈不再引回钮态（缺桥/空顶禁用）
   const spies = spyLineageHistory()
   try {
     await act(async () => { button('lineage-undo').click() })
     await settle()
-    expect(spies.undo).toHaveBeenCalledTimes(1) // B8 命令入口原样
-    expect(c.submitDelta()).toBe(0) // 课题层零接触
+    expect(spies.undo).toHaveBeenCalledTimes(0) // 零 B8 命令入口
+    expect(c.submitDelta()).toBe(0) // 课题零接触（缺传输零写）
     expect(c.snapshotDelta()).toBe(0)
   } finally { spies.restore() }
 })

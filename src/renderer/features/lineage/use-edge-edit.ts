@@ -92,8 +92,8 @@ export function useEdgeEdit(args: {
 } {
   const [state, setState] = useState<EdgeEditState>({ phase: 'idle' })
   const [menu, setMenu] = useState<EdgeMenuTarget | null>(null)
-  // [②U5/RR8] 卡 rect 与坐标换算锚驻 host；采集键=布局/路由变化，避免逐渲染采集。
-  // 换算器 z/u 在判定时取值（缩放后不滞留）。
+  // [②U5/RR8] 仅卡与车道本地几何驻 host 随键缓存（采集键=布局/路由变化，避免逐渲染
+  // 采集）；内容层原点与换算器 z/u 在换算时读（缩放后不滞留）。
   // [F-VISFB-31] 采集/换算÷s_eff=own 域——与路由快照（pathsRef pts）及
   // SNAP_R/PAD 常量族同系（旧 ÷z 与 own 域路由 pts 混算=u≠1 档调线错位）
   // [F-LANEGRID-01 B3b] 车道格线集随同键采集（buildSnapshot→laneLinesOf——
@@ -109,7 +109,10 @@ export function useEdgeEdit(args: {
       return { nodeId: el.dataset.nodeId ?? '', rect: clientToOwnRect(r, base) }
     })
     linesRef.current = laneLinesOf(buildSnapshot(content))
-    setPointConverter((cx, cy) => clientToOwnPt(base, cx, cy))
+    // [INV-154③] 原点按次现读：卡 rect 缓存的是相对内容层的 own 域几何，滚动/定稿
+    // 结果行使画布整体位移时不变；内容层的 client 域原点却随之改变，闭包采集时的
+    // base 会让光标 own 域滞后该位移（E-RC-01：下移 24→锚 left/2）
+    setPointConverter((cx, cy) => clientToOwnPt(content.getBoundingClientRect(), cx, cy))
   }, [args.hostRef, args.recomputeKey])
   const stateRef = useRef(state)
   stateRef.current = state
@@ -142,8 +145,8 @@ export function useEdgeEdit(args: {
   }
 
   // [F-EDGEDBL-01] 手势短时凭据实例（首拍线身建立→svg 层 dblclick 裁决→
-  // 会话收尾清空）
-  const gestures = useEdgeHitGestures()
+  // 会话收尾清空；store 端口=回执确认读权威经由——[E2 回炉 r1-F3]）
+  const gestures = useEdgeHitGestures(store)
 
   // [F-EDGEDBL-01] 工作折线+via 双击/顶点/段手势（use-edge-via-gestures 拆件
   // ——等价迁移；端点重连/选择/菜单仍驻宿主）

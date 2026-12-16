@@ -23,16 +23,6 @@ import {
   lineTypeNamesSchema
 } from '../models/lineage'
 import { folderSchema } from '../models/folder'
-import {
-  recoveryPeekReqSchema,
-  recoveryPeekResSchema,
-  recoveryReadReqSchema,
-  recoveryReadResSchema,
-  recoveryReleaseReqSchema,
-  recoveryReleaseResSchema,
-  recoverySaveReqSchema,
-  recoverySaveResSchema
-} from '../recovery/schemas'
 import * as S from './schemas'
 import * as AI from './ai-schemas'
 import { lineageHistoryUnitReqSchema, lineageHistoryUnitResSchema } from './lineage-history.schemas'
@@ -152,7 +142,7 @@ export const API_SURFACE = {
   },
   tags: {
     // [F-TAGS-02 / DB-1 U4] list Req=folderId 必填（域内列表——无全域并集消费面；
-    // Req 形状变通道数不变：本域八通道（沿革注：立项时全表 pin=62，现行全表=94））
+    // Req 形状变通道数不变：本域八通道（沿革注：立项时全表 pin=62，现行全表以 api-surface-closure 契约的通道数 pin 为准））
     list: { channel: 'tags/list', Req: S.tagListReqSchema, Res: z.array(S.tagWithCountSchema) },
     upsert: { channel: 'tags/upsert', Req: S.tagNameReqSchema, Res: tagSchema },
     attach: { channel: 'tags/attach', Req: S.attachTagReqSchema, Res: S.trueAckSchema },
@@ -264,15 +254,8 @@ export const API_SURFACE = {
   ai_cascade: {
     preview: { channel: 'ai-cascade/preview', Req: AI.aiCascadePreviewReqSchema, Res: AI.aiCascadePreviewResSchema }
   },
-  // recovery 域（[F-VISFB-65] 恢复副本四通道——设计书 §2；全 invoke、请求显式
-  // 携 workspaceId（main 校验≠当前工作区=INVALID_REQUEST 拒）；服务=bootstrap
-  // 应用级单例（IpcDeps.recovery——工作区隔离目录编排，不入课题容器）
-  recovery: {
-    peek: { channel: 'recovery/peek', Req: recoveryPeekReqSchema, Res: recoveryPeekResSchema },
-    save: { channel: 'recovery/save', Req: recoverySaveReqSchema, Res: recoverySaveResSchema },
-    read: { channel: 'recovery/read', Req: recoveryReadReqSchema, Res: recoveryReadResSchema },
-    release: { channel: 'recovery/release', Req: recoveryReleaseReqSchema, Res: recoveryReleaseResSchema }
-  },
+  // [Task 4 I] recovery 域四通道退役（[F-VISFB-65] 恢复副本 peek/save/read/release——脉络图
+  // 恢复副本停止磁盘读写；旧恢复文件不读、不迁、不清，不设替代通道）
   // snapshot 域（[F-DBCAMP-01 DB-3 U2] 快照导出面——设计书 §13.6 E2E/§13.8 U2；
   // [DB-3 U3] +importFromFile 六闸导入合并面——通道 5→6/域 21 不变）：
   // getSyncKey=本库密钥显形（§13.9-1 b 案——密钥不出「用户显式打开设置页」面，

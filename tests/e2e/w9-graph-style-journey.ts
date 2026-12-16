@@ -31,13 +31,13 @@ const NEW_NAME = '主色行名'
 const STYLE_COLOR = '#c2447f'
 
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
-  // 隔离档口径同 w3 登记 spec（historyActiveRuntime 派生包目录——guard 在发起 spec）
+  // 隔离档口径同 w3 登记 spec（historyActiveRuntime 派生包目录——guard 在发起 spec）；
+  // W12-E3 §6.1：缺省 launch 不注入 rollout。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout: 'reader',
     waitDomContentLoaded: true
   })
 }

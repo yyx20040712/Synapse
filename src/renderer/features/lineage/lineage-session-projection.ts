@@ -14,12 +14,12 @@
  *   恒等（每个文件夹恰一个会话；改键=换新身份=新 entry）：携异键 folderId 的
  *   patch=身份写越界，apply 拒收整条。
  * - 聚焦集成员有效性（[B5 设计稿 §5 C3]：focusSet(folder) ⊆ ids(session(folder).nodes)）：
- *   · entry 写归一化——apply 与 replace 入口对携 nodes 的 patch 按 patch 后 nodes 剪枝
+ *   · entry 写归一化——apply 入口对携 nodes 的 patch 按 patch 后 nodes 剪枝
  *     （纯件=lineage-focus-membership）：活动会话的现集合读 lineage-view.store（活动
  *     focusSet 的存储面，不加入 LineageStore 投影字段表），剪枝结果与 nodes 同一写提交
  *     生效并同步 view.store（合法集合同值同引用时不写）；挂起会话读 entry.data.focusSet。
  *   · 统一活动整幅投影口 projectActiveSession(entry)——按 entry.nodes 归一化 entry.data.
- *     focusSet → 整幅写入投影宿主 → 同步 view.store focusSet。activate、活动 replace、
+ *     focusSet → 整幅写入投影宿主 → 同步 view.store focusSet。activate、
  *     rekey 切活动键后、课题切换 reset 的整幅投影都必须走此口，不得直接 projector.set
  *     (projectAll(...)) 绕开 focusSet（独立 setAll 接口面已删——[closeout W3 2026-11-26]
  *     零消费且留面即留旁路）。
@@ -31,11 +31,11 @@
  *   即类型错误）。
  * - projectPatch：会话 patch→投影 patch（只取投影键；值 undefined 的键跳过——不以
  *   undefined 覆盖投影现值）。projectAll：会话数据→整幅投影（store 初态装配、切换
- *   活动会话、恢复替换、课题切换 reset）。
+ *   活动会话、课题切换 reset）。
  * - 投影宿主（RegistryProjector——useLineageStore 的 set/get 面）由本件持有：attach 装配
  *   一次（装配位=store 模块求值期 registry.attachProjector）；未装配时写入为 no-op
  *   （registry 模块求值早于 store）。setPatch 是否执行由调用方判定——仅活动
- *   会话的写投影（registry.activate/replace/resetWorkspace）；整幅投影与切图时序见
+ *   会话的写投影（registry.activate/resetWorkspace）；整幅投影与切图时序见
  *   lineage-session-registry 头注。
  * - 聚焦集读点/清点（[B4 L2 §2.3 focusSet 行；B5 §5.2] 委托面自 registry 迁驻本件——
  *   registry 与 lineage-view.store 的聚焦集接缝全部收在本件，registry 不直接读写 view.store）：
@@ -74,8 +74,8 @@ export type StorePatch = Partial<LineageStore> | ((s: LineageStore) => Partial<L
 const PROJECT_KEYS = [
   'nodes', 'edges', 'paperMetrics', 'pubNos', 'tagNames', 'lineTypeNames', 'floatingNotes',
   'status', 'error', 'folderId', 'sessionGeneration', 'saveStatus', 'lastWriteError', 'lastWriteErrorSource', 'queue',
-  'flushing', 'inflight', 'needsReload', 'invalidationEpoch', 'undoStack', 'redoStack',
-  'unfinalized', 'editRevision', 'restoredAwaitingCommand', 'staleHistory'
+  'flushing', 'inflight', 'forwardWrite', 'reverseUnknown', 'needsReload', 'invalidationEpoch', 'undoStack', 'redoStack',
+  'unfinalized', 'editRevision', 'staleHistory'
 ] as const satisfies readonly (keyof LineageSession)[]
 type ProjectedKey = (typeof PROJECT_KEYS)[number]
 export type StoreStateOf<T> = Omit<T, { [K in keyof T]: T[K] extends (...args: never[]) => unknown ? K : never }[keyof T]>
@@ -107,8 +107,6 @@ export interface SessionProjection {
   setPatch(next: Partial<LineageSession>): void
   /** [B5 §5.2] 统一活动整幅投影口：按 entry.nodes 归一化 entry.data.focusSet→整幅写入投影宿主→同步 view.store focusSet（合法集合保持引用）——[closeout W3 2026-11-26] 整幅投影唯一入口（独立 setAll 面删除，防绕开 focusSet 同步） */
   projectActiveSession(entry: SessionEntry): void
-  /** [B5 §5.2] replace 入口的数据归一化：读源=patch 显式 focusSet ?? entry.data.focusSet（新会话初值=空集），按 patch 后 nodes 剪后就地合并 */
-  replaceData(entry: SessionEntry, patch: Partial<LineageSession>): void
   /** [B5 §2.2/§5.2] 活动投影同步口（同图 ready 重挂——零 graph IPC）：view.store 现集合按活动会话 nodes 剪后回写 entry 副本，再经统一投影口 */
   resyncActive(): void
   /** [B5 §5.2] 离场会话的集合挂起：活动集合按离场图自身 nodes 剪后落 entry 副本 */
@@ -164,9 +162,6 @@ export function createSessionProjection(host: ProjectionHost): SessionProjection
       projector?.set(projectPatch(next))
     },
     projectActiveSession,
-    replaceData: (entry, patch) => {
-      Object.assign(entry.data, normalizeFocusInPatch(entry.data.focusSet, patch))
-    },
     resyncActive() {
       const entry = host.activeEntry()
       if (entry === undefined) return

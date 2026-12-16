@@ -13,12 +13,10 @@ import {
   submitTopicTextLocalReconcile
 } from '../../../shared/history/topic-comment-client'
 import {
-  currentReaderHistoryBackend,
   currentReaderHistoryWorkspaceId
 } from '../../../shared/history/reader-history-backend'
 import {
-  peekTopicHistorySession,
-  topicHistoryIsolationActive
+  peekTopicHistorySession
 } from '../../../shared/history/topic-history-client'
 import { peekTopicFinalizeBoundary } from '../../../shared/history/topic-finalize-boundary'
 import { registerTopicProjectionSweep } from '../../../shared/history/topic-projection-sweep'
@@ -30,10 +28,8 @@ import type {
 } from '@shared/history/topic-contract'
 import type { Annotation } from '@shared/models/annotation'
 
-/** 与 annotation-comment-isolation 同判据（本地计算——两件互不 import，零环）。 */
-function commentIsolationWriteActive(): boolean {
-  return topicHistoryIsolationActive() && currentReaderHistoryBackend() !== 'off'
-}
+// W12-E2 02b：comment 选档器删除（与 annotation-comment-isolation 同口径——
+// 唯一路由下已关联且后值匹配的局部逆写一律派发和解，传输不可用沿 catch 静默）。
 
 interface CommentUnitAssociation {
   unitId: string
@@ -119,7 +115,7 @@ export function dispatchCommentTextReconcile(args: {
   /** 实际逆写落库后的真实端态行（回执行，非伪行）。 */
   actualEndRow: Annotation
 }): void {
-  if (!commentIsolationWriteActive()) return
+  // W12-E2 02b：选档门删除（去可选后端——已关联且后值匹配才和解；其余判定不变）
   const list = associationsByAnnotation.get(args.annotationId)
   if (list === undefined) return
   const related = [...list].reverse().find((item) => item.afterComment === args.reversedFrom)

@@ -7,7 +7,8 @@ import { api, unwrap, ApiClientError } from '../../api/client'
 import {
   beginNotesAuthorityRead as beginNotesAuthorityReadMarkers,
   failNoteAuthorityRead,
-  finishNoteAuthorityRead,
+  finishNoteAuthorityRead as finishNoteAuthorityReadMarkers,
+  noteAuthorityReading,
   recordNoteAuthority,
   recordNoteAuthorityAbsence,
   resetNoteAuthorityForTests
@@ -15,13 +16,42 @@ import {
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
 import { useNotesStore, type NoteDraft } from './notes.store'
 
-export { finishNoteAuthorityRead }
+export type NoteAuthorityUnsettled = 'reading' | 'failed' | 'released'
 
-/** 结构事件单口：先取消旧 idle timer，再登记该篇读取冻结。 */
+// [flw-C 2026-12-13 先读后写] 无基线结束信号：权威读的三类结算（成功/失败/同代
+// 释放但未取到 notes）都要让订阅者复查 notesRawReady。发布面=store 未决投影
+// （面板经 notes.store 白名单消费）；readOne 结算先行记 token，finish 释放时
+// token 不匹配=本 begin 未取到 notes 才发布 released——不把释放标记当读成功。
+const beginTokens = new Map<string, number>()
+const settledTokens = new Map<string, number>()
+
+function publishUnsettled(paperId: string, phase: NoteAuthorityUnsettled | 'resolved'): void {
+  const store = useNotesStore.getState()
+  const next = { ...store.noteAuthorityUnsettledByPaper }
+  if (phase === 'resolved') delete next[paperId]
+  else next[paperId] = phase
+  useNotesStore.setState({ noteAuthorityUnsettledByPaper: next })
+}
+
+/** 结构事件单口：先取消旧 idle timer，再登记该篇读取冻结，并声明更新读接管。 */
 export function beginNotesAuthorityRead(papers: readonly string[], epoch: number): void {
   const notes = useNotesStore.getState()
   for (const paperId of papers) notes.pauseAutosaveForAuthorityRead(paperId)
   beginNotesAuthorityReadMarkers(papers, epoch)
+  for (const paperId of papers) {
+    beginTokens.set(paperId, (beginTokens.get(paperId) ?? 0) + 1)
+    publishUnsettled(paperId, 'reading')
+  }
+}
+
+/** 同代释放：成功/失败结算已记 token——未取到 notes 的释放才发布 released。
+ *  finish 亦被 reader-structure-reconcile 在 finally 调用（tab 先关闭时仍须释放）。 */
+export function finishNoteAuthorityRead(paperId: string, epoch: number): void {
+  const reading = noteAuthorityReading(paperId)
+  finishNoteAuthorityReadMarkers(paperId, epoch)
+  if (reading && !noteAuthorityReading(paperId) && settledTokens.get(paperId) !== beginTokens.get(paperId)) {
+    publishUnsettled(paperId, 'released')
+  }
 }
 
 const sequences = new Map<string, number>()
@@ -43,8 +73,11 @@ async function readOne(paperId: string): Promise<void> {
     if (sequences.get(paperId) !== seq || epoch !== currentReaderAuthorityEpoch()) return
     if (note !== null) recordNoteAuthority(note)
     else recordNoteAuthorityAbsence(paperId)
+    // [flw-C] 本 begin 已取到 notes（先记 token——随后释放不再报 released）
+    settledTokens.set(paperId, beginTokens.get(paperId) ?? 0)
     finishNoteAuthorityRead(paperId, epoch)
     const baseline = note?.updatedAt ?? null
+    // 权威接管结算=读成功：markAuthoritativeLoaded 发布读投影并清未决（store 通知）
     useNotesStore.getState().markAuthoritativeLoaded(paperId)
     const conflicted = useNotesStore.getState().noteByPaper[paperId]?.pending === true
     if (conflicted) {
@@ -62,6 +95,9 @@ async function readOne(paperId: string): Promise<void> {
   } catch (e) {
     if (sequences.get(paperId) !== seq || epoch !== currentReaderAuthorityEpoch()) return
     failNoteAuthorityRead(paperId, epoch)
+    // [flw-C] 权威读失败也是一次结算：发布 failed（订阅者据此给失败/重试位置提示）
+    settledTokens.set(paperId, beginTokens.get(paperId) ?? 0)
+    publishUnsettled(paperId, 'failed')
     if (useNotesStore.getState().noteByPaper[paperId]?.pending === true) {
       setDraft(paperId, { saving: false, saveFailed: true, structureConflict: true })
       return
@@ -89,5 +125,8 @@ export function resetNotesAuthoritativeLoadForTests(): void {
   sequences.clear()
   inflight.clear()
   dirty.clear()
+  beginTokens.clear()
+  settledTokens.clear()
+  useNotesStore.setState({ noteAuthorityUnsettledByPaper: {} })
   resetNoteAuthorityForTests()
 }

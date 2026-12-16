@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 /**
  * [回炉 W-B2c / 设计稿 §2.5 #10a/#34/#39、§8.3「返回不双取」；io-phase-inventory §12]
- * 恢复待令会话（restoredAwaitingCommand——恢复载入后、本会话写链尚无任务起步）在脉络页
- * 挂载／页面返回时不自动和解：恢复图的和解时点=首次命令入链（T1 语义）。
- * - 回归点：W-B2·R-W2 删除「非 clean 会话挂载不同步目标图」的早退后，挂载效应对恢复会话
- *   （needsReload=1、Q=0）调 setFolder→loader 裁决为和解→keyed 读以库态覆盖恢复图（e2e
- *   recovery.spec E7 非确定失败的根因）。
- * - 对照（非恢复的 needsReload 会话挂载仍和解）=既有 lineage-b2-remount-refetch.test.tsx
+ * [Task 4 T4] 恢复待令会话（restoredAwaitingCommand）随磁盘恢复域退役：本文件改锁普通
+ * 就绪会话在脉络页挂载／返回时的取数裁决与真实文本渲染——正常重挂零 keyed 读（ready
+ * 同图且无 needsReload）、含待写（Q=1）挂载同样零读且待写原样保留、needsReload 置位
+ * 时挂载单飞和解恰一次、显式同图重选（setFolder 同值）和解恰一次（#34 显式返回路径）。
+ * - 回归点：W-B2·R-W2 删除「非 clean 会话挂载不同步目标图」的早退后，挂载效应对同图
+ *   ready 会话走 syncActiveSession 零 graph IPC 分支；needsReload 置位才交 setFolder 裁决。
+ * - 对照（非 ready / needsReload 的普通会话挂载仍和解）=既有 lineage-b2-remount-refetch.test.tsx
  *   「needsReload=true 同图挂载仍重取」，本文件不重复。
- * - 边界（任务书第 3 条）：用户在图下拉里显式重选同一图保持现状——loader 裁决为和解（#34
- *   显式返回路径）。
  * mock 面申报：makeApiStub（api/client 展开型）+apiEvents.onFoldersChanged（nav-graph-picker
  * 订阅面）。always-active。
  */
@@ -17,7 +16,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FloatingNote, LineageNode } from '../../../src/shared/models/lineage'
-import type { LineageRecoveryPayload } from '../../../src/shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
@@ -37,9 +36,9 @@ import { useLibraryStore } from '../../../src/renderer/features/library/library.
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 const NAMES = ['一', '二', '三', '四', '五', '六']
-/** 库态笔记正文与恢复副本笔记正文（同一条笔记 fn——恢复图与库态在此分叉） */
-const DB_TEXT = '库态正文——挂载不得读回'
-const COPY_TEXT = '旧副本正文——崩溃前未落库的编辑'
+/** 库态笔记正文与会话驻留笔记正文（同一条笔记 fn——本地图与库态在此分叉） */
+const DB_TEXT = '库态正文——权威重取才覆盖'
+const COPY_TEXT = '本地图正文——会话驻留文本'
 
 function node(id: string, patch: { x?: number | null; y?: number | null } = {}): LineageNode {
   return {
@@ -77,14 +76,21 @@ function dbGraph(): { ok: true; data: Record<string, unknown> } {
   }
 }
 
-/** 恢复副本载荷：图含库中不存在的笔记正文与不同的节点位置 */
-function copyPayload(queue: LineageRecoveryPayload['queue'] = []): LineageRecoveryPayload {
-  return {
-    folderId: '__main__',
-    graph: { nodes: [node('A', { x: 100, y: 100 })], edges: [], lineTypeNames: NAMES, floatingNotes: [note('fn', COPY_TEXT)] },
+/** 普通就绪会话的本地图四面＋可选待写队列与待和解位 */
+function seedReady(queue: WriteAction[] = [], needsReload = false): void {
+  useLineageStore.setState({
+    nodes: [node('A', { x: 100, y: 100 })],
+    edges: [],
+    lineTypeNames: NAMES,
+    floatingNotes: [note('fn', COPY_TEXT)],
+    status: 'ready',
+    error: null,
+    saveStatus: queue.length > 0 ? 'dirty' : 'clean',
+    needsReload,
     queue,
-    draft: null
-  }
+    flushing: false,
+    inflight: null
+  })
 }
 
 let root: Root | null = null
@@ -154,44 +160,44 @@ beforeEach(() => {
 
 afterEach(() => {
   if (root !== null) unmount()
-  resetLineageSessionsForTests() // 恢复会话（位=1、相位=dirty）不向后续用例泄漏
+  resetLineageSessionsForTests()
 })
 
-describe('恢复待令会话：脉络页挂载／页面返回零 keyed 读（和解时点=首次命令入链）', () => {
-  it('(i) 恢复载入后挂载：零 keyed 读、恢复图四面保留、needsReload 保持、笔记真实文本渲染', async () => {
+describe('普通就绪会话：脉络页挂载／页面返回零 keyed 读（正常重挂）', () => {
+  it('(i) 就绪同图挂载：零 keyed 读、本地图四面保留、笔记真实文本渲染', async () => {
     act(() => {
-      state().applyRecoverySession(copyPayload())
+      seedReady()
     })
-    expect(state().needsReload).toBe(true) // 前提自证：恢复会话权威存疑位已置（#39）
-    expect(state().queue).toHaveLength(0) // 前提自证：Q=0——loader.activate 对它裁决为「和解」
+    expect(state().needsReload).toBe(false)
+    expect(state().queue).toHaveLength(0) // 前提自证：Q=0
     mount()
     await flush()
-    expect(graphCalls(), '恢复载入后的页面挂载不做自动和解——库态不得覆盖恢复图').toEqual([])
+    expect(graphCalls(), 'ready 同图且无 needsReload：零 graph IPC（不覆盖会话驻留图）').toEqual([])
     expect(state().floatingNotes.map((n) => n.content)).toEqual([COPY_TEXT])
     expect(state().nodes[0]?.x).toBe(100)
-    expect(state().needsReload, '和解位保持——留待首次命令入链').toBe(true)
-    expect(host?.textContent, '渲染的是恢复图的真实文本').toContain(COPY_TEXT)
+    expect(state().needsReload).toBe(false)
+    expect(host?.textContent, '渲染的是会话驻留图的真实文本').toContain(COPY_TEXT)
     expect(host?.textContent).not.toContain(DB_TEXT)
   })
 
-  it('(i) 页面返回（卸载再挂载）：同样零 keyed 读，恢复图仍渲染', async () => {
+  it('(i) 页面返回（卸载再挂载）：同样零 keyed 读，本地图仍渲染', async () => {
     act(() => {
-      state().applyRecoverySession(copyPayload())
+      seedReady()
     })
     mount()
     await flush()
     unmount()
     mount()
     await flush()
-    expect(graphCalls(), '页面返回不是 #34 的「返回 needsReload 会话」——恢复待令会话零 graph IPC').toEqual([])
+    expect(graphCalls(), '页面返回同图 ready：零 graph IPC').toEqual([])
     expect(state().floatingNotes.map((n) => n.content)).toEqual([COPY_TEXT])
-    expect(state().needsReload).toBe(true)
+    expect(state().needsReload).toBe(false)
     expect(host?.textContent).toContain(COPY_TEXT)
   })
 
-  it('恢复会话含待写（Q=1）：挂载零 keyed 读，待写原样保留（不被挂载触发落库）', async () => {
+  it('含待写（Q=1）：挂载零 keyed 读，待写原样保留（不被挂载触发落库）', async () => {
     act(() => {
-      state().applyRecoverySession(copyPayload([{ kind: 'patch-node', id: 'A', patch: { x: 3, y: 3 } }]))
+      seedReady([{ kind: 'patch-node', id: 'A', patch: { x: 3, y: 3 } }])
     })
     mount()
     await flush()
@@ -204,42 +210,40 @@ describe('恢复待令会话：脉络页挂载／页面返回零 keyed 读（和
     })
   })
 
-  it('首次命令入链之后不再豁免：其后 needsReload 再置位（#41／CONFLICT）时，挂载恢复 #34 的单飞和解', async () => {
+  it('needsReload 置位：挂载触发单飞和解恰一次→位清、图=库态；落定后同图再进入不再取数', async () => {
     act(() => {
-      state().applyRecoverySession(copyPayload())
+      seedReady([], true)
     })
-    await act(async () => {
-      await state().save() // 首次命令：drain→和解一次→位清
-    })
-    expect(state().needsReload).toBe(false)
-    act(() => {
-      useLineageStore.setState({ needsReload: true }) // 其后的失效置位（非恢复载入）
-    })
+    expect(state().needsReload, '前提：失效位在场').toBe(true)
     stubApi.lineage.graph.mockClear()
     mount()
     await flush()
-    expect(graphCalls(), '标记已随首次命令入链而清——会话回到 #34「返回 needsReload 会话」的常规路径').toEqual([
+    expect(graphCalls(), '#34 返回 needsReload 会话：挂载单飞和解恰一次').toEqual([
       { folderId: '__main__' }
     ])
     expect(state().needsReload).toBe(false)
+    expect(state().floatingNotes.map((n) => n.content)).toEqual([DB_TEXT])
+    expect(host?.textContent).toContain(DB_TEXT)
+    act(() => {
+      useLineageStore.getState().setFolder('__main__')
+    })
+    await flush()
+    expect(graphCalls(), '已和解会话再进入/同值重选不再取数').toEqual([{ folderId: '__main__' }])
   })
 })
 
-describe('边界：显式同图重选保持现状（#34 显式返回路径——本波不改）', () => {
-  it('恢复待令会话上显式重选同一图（setFolder 同值）：和解恰一次、标记清、图=库态', async () => {
+describe('边界：显式同图重选保持现状（#34 显式返回路径）', () => {
+  it('待和解会话上显式重选同一图（setFolder 同值）：和解恰一次、图=库态', async () => {
     act(() => {
-      state().applyRecoverySession(copyPayload())
+      seedReady([], true)
     })
-    mount()
-    await flush()
-    expect(graphCalls()).toEqual([]) // 前提：挂载零读
+    expect(graphCalls()).toEqual([])
     act(() => {
       state().setFolder('__main__') // 用户在图下拉里重选当前图
     })
     await flush()
     expect(graphCalls()).toEqual([{ folderId: '__main__' }])
     expect(state().needsReload).toBe(false)
-    expect(state().restoredAwaitingCommand).toBe(false)
     expect(state().floatingNotes.map((n) => n.content)).toEqual([DB_TEXT])
   })
 })

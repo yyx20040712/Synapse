@@ -43,13 +43,11 @@
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import {
-  currentReaderHistoryBackend,
   currentReaderHistoryWorkspaceId
 } from '../../../shared/history/reader-history-backend'
 import {
   cancelTopicHistoryRequest,
-  readAuthorityRow,
-  topicHistoryIsolationActive
+  readAuthorityRow
 } from '../../../shared/history/topic-history-client'
 import {
   prepareTopicAnnotationCommentSave,
@@ -79,9 +77,8 @@ import {
 
 const COMMENT_SAVE_FAILED = '标注保存失败'
 
-export function commentIsolationWriteActive(): boolean {
-  return topicHistoryIsolationActive() && currentReaderHistoryBackend() !== 'off'
-}
+// W12-E2 02b：comment 选档器（commentIsolationWriteActive）删除——唯一路由下
+// 全部批注写走真实意图冻结/ordinary/裸预写/同号核账/关闭等待；不可用按失败保草稿。
 
 function storeAnnotationRow(paperId: string, annotationId: string): Annotation | null {
   return useReaderStore.getState().tabs?.[paperId]?.annotations?.find((item) => item.id === annotationId) ?? null

@@ -55,8 +55,7 @@ import type {
   LineageHistoryUnitReq,
   LineageHistoryUnitRes
 } from '@shared/ipc/lineage-history.schemas'
-import type { WriteAction } from '@shared/recovery/schemas'
-import { markRecoveryClean } from './recoveryScheduler'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import { admitWriteback, targetOf, type SessionStamp } from './lineage-writeback-admission'
 import { settledIoPhase } from './lineage-io-phase'
 import { reanchorHistory, type EntityEcho } from './lineage-history-commands'
@@ -97,7 +96,7 @@ export interface HistoryUnitDeps {
   set(patch: Partial<HistoryUnitHost> | ((s: HistoryUnitHost) => Partial<HistoryUnitHost>)): void
   /** 会话代际（恢复载入/切图/弃会话递增——迟到响应身份键之一） */
   sessionGeneration(): number
-  /** [B4 L2 §2.5 #19] 会话仍注册（恢复替换/删除后=false——本链已成孤儿：迟到回显
+  /** [B4 L2 §2.5 #19] 会话仍注册（移除后失活=false——本链已成孤儿：迟到回显
    *  不写新会话、命令结果记失败；缺省=恒存活，单会话夹具） */
   alive?(): boolean
   drain(): Promise<DrainOutcome>
@@ -181,7 +180,6 @@ export function createHistoryUnit(deps: HistoryUnitDeps): HistoryUnit {
         ...writeFailureCleared()
       }
     })
-    markRecoveryClean('clean', res.folderId) // history 已落库且 IO clean（Q0——同会话 saving 锁保证）
   }
 
   const run = async (direction: LineageHistoryDirection): Promise<boolean> => {

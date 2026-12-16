@@ -6,7 +6,7 @@
  * 拦截一次 IPC 回真实 Result 信封（{ok:false,error}→ApiClientError=明确未写）。
  * 覆盖：三连翻转（旧 r 扣失败交付不落值）、双失败（相交批末 detail 核实）、
  * 下一帧前连续点击（两笔布尔相反）、库点未回执切图反向点（两笔相反+图终显
- * 示=SQLite）、另篇并发互不等待、同 ID 换课题（旧键写丢回写）、图换代（旧回
+ * 示=SQLite）、另篇并发互不等待、同 ID 换课题（旧键写丢回写）、图失活重建（旧回
  * 滚不写新会话）、NOT_FOUND 不插回行、通知出口带类型可订阅（SL/SG 信号；
  * 本片不安装接收器）。
  */
@@ -33,6 +33,7 @@ import { PaperList } from '../../../src/renderer/features/library/PaperList'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -242,14 +243,17 @@ describe('W10-S0 同篇星标结算', () => {
     setReaderHistoryWorkspaceId('')
   })
 
-  it('图换代：旧回滚不写新会话（节点数组引用不变），错误仍可见', async () => {
+  it('图失活重建（旧 entry 被移除、同键新建代）：旧回滚不写新会话（节点数组引用不变），错误仍可见', async () => {
     seedPaper('p-gen')
     setLineage([node('n-1', 'p-gen', false)])
     const r1 = holdStar(FAIL('明确未写'))
     const g1 = useLineageStore.getState().toggleNodeStar({ id: 'n-1', paperId: 'p-gen', isStarred: false })
     expect(nodeStar('n-1')).toBe(true)
-    lineageRegistry.replace(MAIN, { nodes: [node('n-1', 'p-gen', false)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready' })
-    const fresh = lineageRegistry.entry(MAIN)
+    // [Task 4 T5] 原输入=registry.replace（恢复替换）；现=真实移除＋同名新代
+    const { previous, entry: fresh } = rebuildLineageEntry(lineageRegistry, MAIN, { nodes: [node('n-1', 'p-gen', false)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready' })
+    const stale = previous!
+    expect(lineageRegistry.isAlive(stale), '旧 entry 出表成孤儿').toBe(false)
+    expect(fresh.data.sessionGeneration, '同名新代').toBeGreaterThan(stale.data.sessionGeneration)
     const before = fresh?.data.nodes
     r1()
     await g1

@@ -6,6 +6,8 @@ import type { Annotation, AnnotationInput } from '../../../src/shared/models/ann
 import type { TopicHistoryIsolationApi, TopicHistorySnapshotResponse, TopicHistoryStartResponse, TopicHistorySubmitResponse } from '../../../src/shared/history/topic-isolation-surface'
 import { configureReaderHistoryBackend, currentReaderHistoryWorkspaceId, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import {
+  ensureTopicHistorySession,
+  peekTopicHistorySession,
   prepareTopicAnnotationCreate,
   resetTopicHistoryClientForTests,
   submitPreparedTopicAnnotationCreate
@@ -69,15 +71,16 @@ function installApi(): void {
         ok: true,
         data: {
           workspaceId: 'default',
-        snapshot: {
-          status: 'active' as const,
-          generation,
-          version: 0,
-          past: [],
-          future: [],
-          currentGeneration: generation,
-          currentVersion: 0
-        }
+          acknowledgedRequestId: 0,
+          snapshot: {
+            status: 'active' as const,
+            generation,
+            version: 0,
+            past: [],
+            future: [],
+            currentGeneration: generation,
+            currentVersion: 0
+          }
         }
       }
     },
@@ -139,6 +142,47 @@ afterEach(() => {
   resetTopicHistoryClientForTests()
   resetReaderHistoryBackendForTests()
   delete window.apiHistoryIsolation
+})
+
+describe('同代重载后首次绑定', () => {
+  it('只用主进程已确认的前缀恢复取号和确认起点，不从版本推算', async () => {
+    const api = window.apiHistoryIsolation!
+    const start = api.start
+    api.start = async () => {
+      const result = await start()
+      return result.ok ? { ok: true, data: { ...result.data, acknowledgedRequestId: 3 } } : result
+    }
+    const [first, second] = await Promise.all([ensureTopicHistorySession(), ensureTopicHistorySession()])
+    expect(first).toBe(second)
+    expect(first.projection.queryRequest(3).status).toBe('stale')
+    expect(first.projection.queryRequest(4).status).toBe('unknown')
+    expect(first.nextRequestId).toBe(4)
+    expect(calls).toEqual(['start'])
+    const created = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId: 'p-1', annotation: input('four'), originInstance: 'tab-t' })
+    if (!created.done) throw new Error(created.reason)
+    expect((await submitPreparedTopicAnnotationCreate(created.prepared)).done).toBe(true)
+    expect(calls).toEqual(['start', 'submit:4', 'ack:4'])
+    first.projection.rebind(first.projection.snapshot!, 0)
+    expect(first.projection.queryRequest(4).status).toBe('stale')
+    expect((await ensureTopicHistorySession()).nextRequestId).toBe(5)
+  })
+
+  it.each([undefined, -1, 1.5, '3', Number.MAX_SAFE_INTEGER])('拒绝缺失或无效的确认末号 %s，后续可重新绑定', async (bad) => {
+    const api = window.apiHistoryIsolation!
+    const start = api.start
+    api.start = async () => {
+      const result = await start()
+      if (!result.ok) return result
+      const data = { workspaceId: result.data.workspaceId, snapshot: result.data.snapshot,
+        ...(bad === undefined ? {} : { acknowledgedRequestId: bad }) }
+      return { ok: true, data: data as TopicHistoryStartResponse }
+    }
+    await expect(ensureTopicHistorySession()).rejects.toThrow()
+    expect(peekTopicHistorySession()).toBeNull()
+    expect(calls).toEqual(['start'])
+    api.start = start
+    expect((await ensureTopicHistorySession()).nextRequestId).toBe(1)
+  })
 })
 
 describe('W2 topic history client', () => {

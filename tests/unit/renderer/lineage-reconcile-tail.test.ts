@@ -4,13 +4,14 @@
  * design-inventory 表 2] 和解读被丢后的链尾续拉（原缺陷：flush 尾忽略 reconcile 返回值、
  * finalize 与 history 前遇 'dropped' 直接判失败——一次竞态下保存/撤销无报错结束，需再点一次）。
  *
- * 被丢的构造：和解读在途时经 gate 旁路（恢复载入/后台事件路径——saving 期可达）直注待写，
+ * 被丢的构造：和解读在途时经 gate 旁路（读在途期间新入链的待写——saving 期可达）直注待写，
  * 读到达时应用判据 Q0 不成立→'dropped'（四面未变、位保留）。续拉＝链在 drain 新 Q 之后按
  * 当前 epoch 重新单飞（lineage-reconcile-tail；上界含首次和解）。
  *
  * 覆盖：flush 尾／finalize 前／history 前三处调用点的被丢→续拉成功、续拉仍被丢（上界）、
- * 续拉前新写失败；孤儿会话停止；和解失败不续拉（对照）。flush 尾的恢复会话形见
- * lineage-recovery-authority.test.ts T8（翻转后）。always-active。
+ * 续拉前新写失败；孤儿会话停止；和解失败不续拉（对照）。[Task 4 T4] 孤儿输入由恢复替换
+ * 改为失活重建（lineage-entry-rebuild 助手：移除旧 entry＋同名新代）；flush 尾的冲突/结构
+ * 失效形见 lineage-recovery-authority.test.ts T4/T8（翻转后）。always-active。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -33,9 +34,9 @@ import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
-import { defaultLineTypeNames, type FloatingNote, type LineageEdge, type LineageNode } from '../../../src/shared/models/lineage'
+import { defaultLineTypeNames, type LineageNode } from '../../../src/shared/models/lineage'
 import type { LineageHistoryUnitReq } from '../../../src/shared/ipc/lineage-history.schemas'
-import type { LineageRecoveryPayload } from '../../../src/shared/recovery/schemas'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 
 function node(id: string, over: Partial<LineageNode> = {}): LineageNode {
   return {
@@ -224,7 +225,7 @@ describe('flush 尾（save()＝IO 收口）：被丢→drain 新 Q→按当前 e
     expect(loadSpy).toHaveBeenCalledTimes(TAIL_MAX_ROUNDS + 1)
   })
 
-  it('孤儿会话：首读在途时会话被恢复替换→被丢后续拉停止——不再发读、不派发旧会话的待写；新会话的位与恢复待令标记不动', async () => {
+  it('孤儿会话：首读在途时会话被失活重建（同名新代）替换→被丢后续拉停止——不再发读、不派发旧会话的待写；新会话的图、代际与待和解位不动', async () => {
     dbNodes = () => [node('R')]
     useLineageStore.setState({ nodes: [node('A')], needsReload: true })
     const old = lineageRegistry.entry('__main__')!
@@ -233,25 +234,32 @@ describe('flush 尾（save()＝IO 收口）：被丢→drain 新 Q→按当前 e
     await settle()
     expect(loadSpy).toHaveBeenCalledTimes(1)
     bypass(9, 9) // 旁路待写落在当时的活动会话
-    state().applyRecoverySession({
-      // 首读在途时会话被恢复替换——旧链成孤儿
-      folderId: '__main__',
-      graph: { nodes: [node('R')], edges: [] as LineageEdge[], lineTypeNames: defaultLineTypeNames(), floatingNotes: [] as FloatingNote[] },
+    // [Task 4 T4] 原输入=applyRecoverySession 恢复替换；现=失活重建（真实移除＋同名新代，图态同形带入）
+    const { previous, entry: rebuilt } = rebuildLineageEntry(lineageRegistry, '__main__', {
+      nodes: [node('R')],
+      edges: [],
+      lineTypeNames: defaultLineTypeNames(),
+      floatingNotes: [],
+      status: 'ready',
       queue: [],
-      draft: null
-    } satisfies LineageRecoveryPayload)
+      needsReload: true
+    })
+    expect(previous === old, '旧 entry 句柄=首读所属会话').toBe(true)
+    expect(lineageRegistry.isAlive(old), '旧 entry 出表成孤儿').toBe(false)
+    expect(rebuilt === old, '失活重建=新 entry（非同 entry 原位换代）').toBe(false)
     const generation = state().sessionGeneration
+    expect(generation, '活动投影=新会话').toBe(rebuilt.data.sessionGeneration)
     first.resolve(graphOk([node('A')])) // 旧读到达：孤儿会话不准入→被丢
     await saving
     expect(lineageRegistry.isAlive(old)).toBe(false)
     expect(loadSpy).toHaveBeenCalledTimes(1) // 孤儿：不再发 keyed 读
     expect(patchSpy).not.toHaveBeenCalled() // 旧会话的待写不被派发（续拉在 drain 之前停止）
     expect(old.data.queue).toHaveLength(1)
-    // 新会话不受旧链收尾影响：图、代际、位、恢复待令标记均为载入时的值
+    // 新会话不受旧链收尾影响：图、代际、待和解位均为重建时的值
     expect(state().nodes.map((n) => n.id)).toEqual(['R'])
     expect(state().sessionGeneration).toBe(generation)
     expect(state().needsReload).toBe(true)
-    expect(state().restoredAwaitingCommand).toBe(true)
+    expect(rebuilt.data.queue).toEqual([])
   })
 
   it('对照（#10c）：和解读失败＝error+位保留、零续拉——重试留给下一次命令', async () => {

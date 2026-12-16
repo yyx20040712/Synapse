@@ -27,7 +27,7 @@ beforeEach(() => {
   generation = coordinator.newSession('default').sessionGeneration
   resetTopicHistoryClientForTests(); configureReaderHistoryBackend('reader')
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async req => ({ ok: true, data: topicHistoryResponseSchema.parse(await coordinator.submit(req.generation, req.request)) }),
     snapshot: async req => ({ ok: true, data: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(req.generation)) }),
     acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } }),

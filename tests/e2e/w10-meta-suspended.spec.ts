@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedPaperRow, seedLineageGraph, liveDbScript } from './e2e-env'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
 
 /**
  * [W10-MH] 元数据：挂起图恢复 e2e（w10-impl-plan §3 MH——Electron 运行由主控跑；
@@ -15,6 +16,10 @@ import { bootstrapMigrations, launch, seedPaperRow, seedLineageGraph, liveDbScri
  * 与旧读身份格由单测件 w10-meta-suspended.test.ts 承担（e2e 不数 IPC）。
  * 断言锚=真实渲染文本/类（.tl-card[data-node-id]、.c-no/.c-title、.tl-year-num、
  * .month-tag、[data-testid="lineage-nav-graph(-menu)"]）。
+ * [W12-E3 §4.2 #61 迁移] 图域切换并入 W6 门（D1=A——mc-e2e :61「B 卡不可见」
+ * 实红根因=门拦）：非空课题异图 pick 先拦（W6b 文案＋零 setFolder 实红面锁进
+ * 断言）→显式定稿 S 后逐图放行（每物化一图即重定稿换凭证——D1=A 捕获向量语义，
+ * 01b U04 实证边界）；挂起图改库年月的核心语义与四段断言全保。
  */
 
 const P1 = { id: 'e2e-w10-mh-1', title: 'MH排序论文甲', year: 2021 } as const
@@ -57,10 +62,22 @@ test('挂起图恢复：A 活动时改 B 篇年/月——A 编号库级重排题
     await expect(cardOf(win, NODE_A)).toBeVisible({ timeout: 15_000 }) // 主图首拉（A 会话 ready）
     await expect(win.locator('.tl-year-num')).toHaveText(['2021'])
     await expect(cardOf(win, NODE_A).locator('.c-no')).toHaveText('·001') // 2021 早于 2023：甲 ·001
-    await pickGraph(win, FB) // B 首拉（B 会话 ready）
+    // [#61] 异图 pick 先拦（W6 门——原 :61 实红面锁进断言）：W6b 文案一次、
+    // 零 setFolder（图名不变）、A 卡仍在、B 卡仍缺席
+    const picker = win.getByTestId('lineage-nav-graph')
+    await picker.click()
+    await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: FB, exact: true }).click()
+    await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+    await expect(picker, '门拦零 setFolder').toContainText(MAIN)
+    await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
+    await expect(cardOf(win, NODE_A), '留原图').toBeVisible()
+    await expect(cardOf(win, NODE_B)).toHaveCount(0)
+    await finalizeTopicS(win) // 显式定稿（捕获=已物化主图）
+    await pickGraph(win, FB) // B 首拉放行（未物化图首切不在捕获向量内——U04 实证语义）
     await expect(cardOf(win, NODE_B)).toBeVisible({ timeout: 15_000 })
     await expect(win.locator('.tl-year-num')).toHaveText(['2023'])
     await expect(cardOf(win, NODE_B).locator('.c-no')).toHaveText('·002')
+    await finalizeTopicS(win) // 夹乙物化后再定稿——捕获={主图,夹乙}，回主图放行
     await pickGraph(win, MAIN) // 返回 A：B 缓存挂起（零重拉——缓存分支）
     await expect(cardOf(win, NODE_A)).toBeVisible({ timeout: 15_000 })
     await expect(cardOf(win, NODE_A).locator('.c-no')).toHaveText('·001')

@@ -314,7 +314,7 @@
    （负锚=tests/unit/renderer/theme.test.ts 壳层形态锁）。 */
 
 /** [F-VISFB-65 回炉 R2] 内容区列容器（.app-shell 第 2 网格子项=本容器——
-   两行模板不动：恢复条与本内容行纵向排布，条空窗 0 高不占位） */
+    两行模板不动；Task 4（R23）恢复副本确认条皮肤退役后只包内容行） */
 .app-content-zone {
   display: flex;
   flex-direction: column;
@@ -324,39 +324,6 @@
 .app-content-zone > .app-content-row {
   flex: 1 1 auto;
   min-height: 0;
-}
-
-/* ══ [F-VISFB-65] 恢复副本确认条（RecoveryBar——header 下应用级横条；
-   皮肤住此处：--panel-2 底+上下 1px --line+微字号；chip 态=同底无按钮组
-   常驻（degraded/pendingChip——INV-166 持久视觉态不 toast 轰炸）══ */
-.recovery-bar {
-  flex: none;
-  background: var(--panel-2);
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 14px;
-  font-size: var(--fs-micro);
-  color: var(--text-dim);
-}
-.recovery-bar .recovery-bar-actions {
-  display: flex;
-  gap: 8px;
-  flex: none;
-}
-.recovery-bar .recovery-primary {
-  font-weight: 600;
-}
-.recovery-bar-chips {
-  justify-content: flex-start;
-}
-.recovery-bar .recovery-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--signal);
 }
 
 /* ══ [F-VISFB-65 单元二] GHOST_FOLDER 降级询问 modal（ConflictDialog——

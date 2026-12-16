@@ -67,7 +67,7 @@ function snapshotOf(version: number, pastUnitIds: string[] = []) {
 
 function installBridge(pastUnitIds: string[] = []): void {
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion, pastUnitIds) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion, pastUnitIds) } }),
     submit: async () => {
       bridgeVersion += 1
       return { ok: true as const, data: topicHistoryResponseSchema.parse({
@@ -195,10 +195,11 @@ describe('W7b 快照导入前置门·隔离档', () => {
     await settle()
   })
 
-  it('off 档（backend=off）：门件短路 pass，凭证缺失也照常导入', async () => {
+  it('[02d] backend off 不再短路：参与者非空缺凭证→blocked 零 import、原提示恰一次', async () => {
     seedReaderTab('p-off')
     configureReaderHistoryBackend('off')
     await clickImport()
-    expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
+    expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
   })
 })

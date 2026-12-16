@@ -7,30 +7,33 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// [W12-E2 02c-tail batch6] 世界迁移：换端/画边=用户语境→课题链（isolatedEdge 唯一路由，
+// 无桥=拒绝零写）——迁 w9-edge-scope-fixture 桥世界（edge-edit-ui 同配方：几何入库+show
+// 投影；观察点换轨语义不变：queue/undoStack→snap().past＋dbEdge 实读＋submit 记录；
+// store 边行=提交回执后观察）
+import {
+  dbEdge,
+  removeRepoNode,
+  seedEdgeExact,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
 
-const stubApi = makeApiStub({
+makeApiStub({
   lineage: { graph: vi.fn(), patchNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn() }
 })
 
-import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-
-function node(id: string): LineageNode {
-  return {
-    id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022,
-    x: null, y: null, month: 9, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't'
-  }
-}
-
-function edge(id: string, from: string, to: string, patch: Partial<LineageEdge> = {}): LineageEdge {
-  return { id, fromNode: from, toNode: to, label: '', dashed: false, color: '#1e3a8a', createdAt: 't', updatedAt: 't', ...patch }
-}
 
 /** 三卡夹具（内容坐标）：A(100,100) B(100,300) C(400,100)——128×72。
  *  [F-LANEGRID-01 B2b] 月框 rect 桩（快照 frames 源——jsdom 零盒下无桩即
@@ -86,8 +89,9 @@ function mount3(zoom = 1): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
+  // [batch6] store 投影渲染（repo 种子经 show 再水化——静态字面 props 面退役）
   act(() => {
-    root?.render(<LineageTimeline nodes={[node('A'), node('B'), node('C')]} edges={[edge('e1', 'A', 'B')]} />)
+    root?.render(<LineageTimeline nodes={useLineageStore.getState().nodes} edges={useLineageStore.getState().edges} />)
   })
   mockGeometry(zoom)
   flushRafs()
@@ -127,17 +131,24 @@ function dragEndTo(x: number, y: number): void {
 }
 
 const state = () => useLineageStore.getState()
-
-beforeEach(() => {
-  for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
-  stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
-  useLineageStore.setState({
-    nodes: [node('A'), node('B'), node('C')],
-    edges: [edge('e1', 'A', 'B')],
-    lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
-    queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
+/** 课题链航段结算排水（提交派发→协调器落库→回执应用——微任务级联） */
+const settle = async (turns = 24): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < turns; i++) await Promise.resolve()
   })
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  await setupEdgeScope()
+  removeRepoNode('n-a') // 清夹具预置节点——自种 A/B/C（防锚位漂移）
+  removeRepoNode('n-b')
+  for (const id of ['A', 'B', 'C']) {
+    seedFramePaper(`paper-${id}`)
+    seedFrameNode(id, `paper-${id}`, `节点${id}`, 0)
+  }
+  seedEdgeExact('e1', 'A', 'B', '线e1', undefined)
+  show()
   useLineageViewStore.setState({
     mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select', currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
@@ -154,6 +165,7 @@ afterEach(() => {
   // [回炉 R22] rAF 桩/全局 stub 清理（跨用例零残留）
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  teardownEdgeScope()
 })
 
 describe('F-VISFB-66·换端落点分层表余格（§C.3 终裁修正版）', () => {
@@ -193,13 +205,16 @@ describe('F-VISFB-66·换端落点分层表余格（§C.3 终裁修正版）', (
     expect(state().edges[0]!.toNode).toBe('B')
   })
 
-  it('第三卡锚=合法换端（duplicate 分层由 store 结果承载——本格换端成功径）', () => {
+  it('第三卡锚=合法换端（duplicate 分层由 store 结果承载——本格换端成功径）', async () => {
     mount3()
+    const before = snap().past.length
     dragEndTo(400, 136) // C 左中锚
+    await settle()
     expect(state().edges[0]!.toNode).toBe('C')
     expect(state().edges[0]!.toAnchor).toEqual({ side: 'left', slot: 1 })
     expect(state().edges[0]!.via).toBeUndefined()
-    expect(state().queue).toHaveLength(1)
+    expect(dbEdge('e1')?.toNode).toBe('C') // 提交落库（queue 计数观察点→桥实读换轨）
+    expect(snap().past.length).toBe(before + 1) // 一重连=一编辑单元（课题链账面）
   })
 
   it('[R10] 本端卡非锚区=静默取消（卡身膨胀圈内未命中锚——不 toast 零写入）', () => {
@@ -212,11 +227,9 @@ describe('F-VISFB-66·换端落点分层表余格（§C.3 终裁修正版）', (
     expect(state().edges[0]!.toNode).toBe('B')
   })
 
-  it('[R10] 第三卡锚但同端点对已存在→duplicate toast+边不变（取消分支）', () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B'), node('C')],
-      edges: [edge('e1', 'A', 'B'), edge('e2', 'A', 'C')]
-    })
+  it('[R10] 第三卡锚但同端点对已存在→duplicate toast+边不变（取消分支）', async () => {
+    seedEdgeExact('e2', 'A', 'C', '线e2', undefined) // pair(A,C) 先在——duplicate 分层
+    await act(async () => { show() })
     mount3()
     dragEndTo(400, 136) // C 左中锚——pair(A,C) 已存在（e2）
     expect(toastStoreSpy).toHaveBeenCalledWith('两节点间已存在连线', 'error')
@@ -224,11 +237,9 @@ describe('F-VISFB-66·换端落点分层表余格（§C.3 终裁修正版）', (
     expect(state().queue).toHaveLength(0)
   })
 
-  it('[R10/R3] 固定端已钉定→保持（换 from 端——to 端钉定现值沿承）', () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B'), node('C')],
-      edges: [edge('e1', 'A', 'B', { toAnchor: { side: 'left', slot: 1 } })]
-    })
+  it('[R10/R3] 固定端已钉定→保持（换 from 端——to 端钉定现值沿承）', async () => {
+    seedEdgeExact('e1', 'A', 'B', '线e1', undefined, { toAnchor: { side: 'left', slot: 1 } })
+    await act(async () => { show() })
     mount3()
     // 拖 from 端（A 侧）至 C 左中锚
     const hit = host?.querySelector('.tl-edge-hit[data-edge-id="e1"]')
@@ -242,23 +253,18 @@ describe('F-VISFB-66·换端落点分层表余格（§C.3 终裁修正版）', (
     })
     docMove(401, 135)
     docUp(400, 136)
+    await settle()
     const e = state().edges.find((x) => x.id === 'e1')!
     expect(e.fromNode).toBe('C') // 换端
     expect(e.fromAnchor).toEqual({ side: 'left', slot: 1 }) // 被抓端新锚
-    expect(e.toAnchor).toEqual({ side: 'left', slot: 1 }) // 固定端钉定保持（R3）
+    expect(e.toAnchor).toEqual({ side: 'left', slot: 1 }) // 固定端钉定保持（R3——main 从实际行沿承）
     expect(e.via).toBeUndefined() // 清 via
+    expect(dbEdge('e1')?.toAnchor).toEqual({ side: 'left', slot: 1 }) // 提交落库=固定端现值保持
   })
 
-  it('[R28] 选钉定 manual 边→端柄=钉定锚（polylineOf 钉定优先——手柄位置直证）', () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B'), node('C')],
-      edges: [
-        edge('e1', 'A', 'B', {
-          via: [{ x: 164, y: 200 }, { x: 164, y: 300 }],
-          fromAnchor: { side: 'right', slot: 1 }
-        })
-      ]
-    })
+  it('[R28] 选钉定 manual 边→端柄=钉定锚（polylineOf 钉定优先——手柄位置直证）', async () => {
+    seedEdgeExact('e1', 'A', 'B', '线e1', [{ x: 164, y: 200 }, { x: 164, y: 300 }], { fromAnchor: { side: 'right', slot: 1 } })
+    await act(async () => { show() })
     mount3()
     const hit = host?.querySelector('.tl-edge-hit[data-edge-id="e1"]')
     if (!(hit instanceof SVGElement)) throw new Error('命中层未渲染')
@@ -279,7 +285,7 @@ describe('F-VISFB-66·zoom≠1 锚恒等（W-05r2——own 域一致性：hint/m
     })
   }
 
-  it('zoom=1.5：hint 命中/起拖命中/落边双锚三面恒等（同锚身份）', () => {
+  it('zoom=1.5：hint 命中/起拖命中/落边双锚三面恒等（同锚身份）', async () => {
     mount3(1.5)
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid')
@@ -296,10 +302,12 @@ describe('F-VISFB-66·zoom≠1 锚恒等（W-05r2——own 域一致性：hint/m
     })
     docMove(601, 203)
     docUp(600, 204)
+    await settle() // [batch6] 画边=课题链正向——落边回执后观察
     const e = state().edges.find((x) => x.fromNode === 'B' && x.toNode === 'C')
     expect(e).toBeDefined()
     expect(e!.fromAnchor).toEqual({ side: 'right', slot: 1 }) // 与 zoom=1 同锚身份
     expect(e!.toAnchor).toEqual({ side: 'left', slot: 1 })
+    expect(dbEdge(e!.id)?.fromAnchor).toEqual({ side: 'right', slot: 1 }) // 提交落库=双锚身份
   })
 })
 describe('F-VISFB-66·[回炉 S2] 光标真跟随方向性（中带按下→移入触发区→滚→移回中带→停）', () => {

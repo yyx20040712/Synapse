@@ -3,9 +3,9 @@
  * hook（IO quitDirty / U 角标 / lineagePending 分列单源）。
  *
  * ── 行为层 ──
- * - quitDirty（INV-22/INV-187）：只消费 IO（annotations 失败残留 ∪ notes
- *   pending ∪ lineage IO ∪ 悬浮笔记草稿）——unfinalized 不参与（灰点不卡
- *   退出；§2.5 #37「U 不进入 stillDirty」）。
+ * - quitDirty（INV-22/INV-187）：消费 IO、未决的图命令与悬浮笔记草稿
+ *   （annotations 失败残留 ∪ notes pending ∪ lineage Q/F ∪ forwardWrite ∪ reverseUnknown ∪ draft）；
+ *   unfinalized 不参与，已知历史拒绝与裸 error 不构成未决命令。
  * - lineagePending（INV-91 S1 队列闸）：=全 registry lineage 实际待写（任一会话 队列非空∨
  *   在途写在场——[B5 设计稿 §7 C2=B] 相位不再是输入：Q0/F0 的 error 只保留可见告警，不互斥
  *   结构写；普通写失败队首保留 Q≥1 继续互斥）——U 不参与 folders/papers 结构写互斥。
@@ -21,13 +21,15 @@
  * - app 组合根件：可引各域 facade（tab-dirty/lineage.store hooks——App 同层
  *   先例）；hook 无条件调用（Rules of Hooks——app-quit-dirty 回归锁）。
  */
+import { useSyncExternalStore } from 'react'
 import { useTabAutosaveSignals, useTabUnfinalizedAggregate, readTabAutosaveSignals, readTabUnfinalizedAggregate } from '../features/reader/state/tab-dirty'
 import { useLineageDirty, useLineageUnfinalized } from '../features/lineage/lineage.store'
 import { useNoteDraftPending, noteDraftPending } from '../features/lineage/lineage-note-draft'
 import { lineageRegistry } from '../features/lineage/lineage-session-registry'
+import { lineageCommandOutstanding } from '../features/lineage/lineage-forward-exit'
 
 export interface SaveAggregates {
-  /** 退出拦截上报（IO 单源——U 不入） */
+  /** 退出拦截上报（Q/F、forwardWrite 与草稿分列——U 不入） */
   quitDirty: boolean
   /** rail 阅读器角标（全部打开 tab U OR） */
   readerUnfinalized: boolean
@@ -40,11 +42,12 @@ export interface SaveAggregates {
 export function useSaveAggregates(): SaveAggregates {
   const { annoDirty, notePending } = useTabAutosaveSignals()
   const lineageDirty = useLineageDirty() // 全 registry 实际待写（Q∨F——[B5 C2=B]；registry 订阅单源）
+  const commandDirty = useSyncExternalStore(lineageRegistry.subscribe, lineageCommandOutstanding)
   const lineageUnfinalized = useLineageUnfinalized() // 全 registry U OR
   const noteDraft = useNoteDraftPending()
   const readerUnfinalized = useTabUnfinalizedAggregate()
   return {
-    quitDirty: annoDirty || notePending || lineageDirty || noteDraft,
+    quitDirty: annoDirty || notePending || lineageDirty || commandDirty || noteDraft,
     readerUnfinalized,
     lineageUnfinalized,
     lineagePending: lineageDirty
@@ -60,7 +63,7 @@ export function readSaveAggregates(): SaveAggregates {
   const { annoDirty, notePending } = readTabAutosaveSignals()
   const lineageDirty = lineageRegistry.ioDirty()
   return {
-    quitDirty: annoDirty || notePending || lineageDirty || noteDraftPending(),
+    quitDirty: annoDirty || notePending || lineageDirty || lineageCommandOutstanding() || noteDraftPending(),
     readerUnfinalized: readTabUnfinalizedAggregate(),
     lineageUnfinalized: lineageRegistry.unfinalizedAny(),
     lineagePending: lineageDirty

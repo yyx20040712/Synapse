@@ -27,12 +27,50 @@ import {
 } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import type { Annotation } from '@shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('ws-02b-unpin') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
+// [W12-E2 02b] 真桥世界旋钮：创建唯一路由=topic 正向——saveMock 作零调用哨兵；
+// 「落库参数」观察点=提交单元 forward.input（冻结载荷同源）
+import { makeTab } from '../../utils/factories'
+import { seedPaper } from '../../utils/lineage-history-db'
+import {
+  setupTopicWorld,
+  teardownW4IsolationFixture,
+  db,
+  repos
+} from '../../utils/w4-isolation-fixture'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+
+let selWorldUp = false
+const selCreateInputs: Array<{
+  page?: number
+  rects?: Array<{ page?: number; x?: number; y?: number; w?: number; h?: number }>
+  quoteText?: string
+  startOffset?: number
+  endOffset?: number
+}> = []
+function setupSelectionWorld(): void {
+  setupTopicWorld()
+  selWorldUp = true
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get('p-1') === undefined) seedPaper(db, 'p-1')
+  useReaderStore.setState({
+    tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-sel' }) },
+    order: ['p-1'],
+    activeId: 'p-1'
+  })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    const unit = (req.request as { unit?: { command?: string; forward?: { input?: typeof selCreateInputs[number] } } }).unit
+    if (unit?.command === 'annotation-create' && unit.forward !== undefined) selCreateInputs.push(unit.forward.input ?? {})
+    return real(req)
+  }
+}
 // unwrap 透传 Result.data（成功路径——失败路径不经组件分支外的形态）
 stubUnwrap(async (p: Promise<{ ok: boolean; data: unknown }>): Promise<unknown> => {
   const r = await p
@@ -119,6 +157,8 @@ beforeEach(() => {
   stubElementRects(rects)
   rangeStub = stubRangeGBCR(() => rangeRect)
   window.getSelection()?.removeAllRanges()
+  selCreateInputs.length = 0
+  setupSelectionWorld()
 })
 
 afterEach(() => {
@@ -131,6 +171,12 @@ afterEach(() => {
   rangeStub?.restore()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+  vi.useRealTimers()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (selWorldUp) {
+    selWorldUp = false
+    teardownW4IsolationFixture()
+  }
   vi.useRealTimers()
 })
 
@@ -260,23 +306,24 @@ describe('SelectionLayer 动态锚定根（选区态状态机）', () => {
     act(() => {
       fireMouseUp()
     })
-    const saved: Annotation = {
-      id: 'a-1', paperId: 'p-1', page: 1, kind: 'highlight', color: 'yellow',
-      quoteText: 'page', prefixText: '', suffixText: '', startOffset: 0, endOffset: 4,
-      rects: [], comment: '', createdAt: '2026-08-28T00:00:00Z', updatedAt: '2026-08-28T00:00:00Z'
-    }
-    saveMock.mockResolvedValue({ ok: true, data: saved })
+    // [W12-E2 02b] 落库参数=提交单元 forward.input（选区所在页 0 基动态推导同源）
     await act(async () => {
       const highlight = Array.from(toolbar()!.querySelectorAll<HTMLButtonElement>('button')).find(
         (b) => b.textContent === '高亮'
       )!
       highlight.click()
       await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
-    expect(saveMock).toHaveBeenCalledTimes(1)
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { page: number; rects: Array<{ page: number }> } }
-    expect(arg.annotation.page).toBe(1)
-    expect(onSaved).toHaveBeenCalledWith(saved)
+    expect(saveMock).not.toHaveBeenCalled()
+    const arg = selCreateInputs[0] ?? {}
+    expect(arg.page).toBe(1)
+    // onSaved 回流=真实库行（repo 生成 id/时戳——值域同源）
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    const savedRow = onSaved.mock.calls[0]![0] as Annotation
+    expect(savedRow.page).toBe(1)
+    expect(savedRow.quoteText).toBe('page')
+    expect(repos.annotations.listByPaper('p-1').some((a) => a.id === savedRow.id)).toBe(true)
     // 保存成功即清选区（原生 removeAllRanges）
     expect(toolbar()).toBeNull()
   })

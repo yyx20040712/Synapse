@@ -56,9 +56,9 @@
  * - 常规档：out/main/index.js、context 级默认超时 60s（[ciatimeout-a2]——
  *   _electron.launch 自建 BrowserContext 不吃 playwright.config 的 use.
  *   actionTimeout）、无 DOMContentLoaded 等待。
- * - 私有产物档（隔离与常规负向）：各自产物目录 cwd＋args:['.']、既有
- *   rollout/退出确认覆盖、首窗显式 show 兜底（[w8-e2e-show]——本地 xvfb 下
- *   ready-to-show 可因首帧合成不产出而不触发）＋DOMContentLoaded 等待。
+ * - 私有产物档（隔离与常规两相）：各自产物目录 cwd＋args:['.']、调用方 rollout/
+ *   退出确认覆盖（W12-E3 起缺省不传、显式对照仅 lineage）、首窗显式 show 兜底
+ *   （[w8-e2e-show]——本地 xvfb 下 ready-to-show 可因首帧合成不产出而不触发）＋DOMContentLoaded 等待。
  * - 不改 src/main/windows/main-window.ts:140；不搬 seed/断言（迁移→关→种子→
  *   同库重启次序仍在各调用方）。
  *
@@ -144,7 +144,7 @@ export interface LaunchSynapseOptions {
   groupPhase: string
   /** 私有产物档：cwd=产物目录、args 固定 ['.']；缺省=常规档 out/main/index.js */
   buildDir?: string
-  /** 隔离/两相档 rollout 覆盖（SYNAPSE_UNDO_ROLLOUT） */
+  /** SYNAPSE_UNDO_ROLLOUT 透传缝（通用透传保留；W12-E3 起缺省不传、显式对照仅 lineage） */
   rollout?: string
   /** 附加 env——在 AUTOCONFIRM 默认之后展开（lineage T3 的 '0' 覆盖先例保持） */
   extraEnv?: Record<string, string>

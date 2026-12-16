@@ -51,8 +51,7 @@ import { createImportGate } from './import-gate'
 import { migrateLegacyUserData } from './migrate-user-data'
 import { countPapersInDir, ensureWorkspaceLayout, initWorkspaceDb } from './workspace-layout'
 import { createWorkspaceService } from './services/workspaces/workspace.service'
-import { DEFAULT_WS_ID, listWorkspaceIds } from './services/workspaces/workspace.fs'
-import { createRecoveryService } from './services/recovery/recovery.service'
+import { DEFAULT_WS_ID } from './services/workspaces/workspace.fs'
 import { createIpcHandlers } from './ipc'
 import { registerIpc } from './ipc/register'
 import { registerAppFileProtocol } from './protocol/app-file.protocol'
@@ -114,19 +113,12 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
   // ── 课题布局（最早段：遗留迁移→指针解析→当前课题数据目录——R1-WS1）──
   const layout = await ensureWorkspaceLayout(userDataDir)
 
-  // ── [F-VISFB-65] 恢复副本服务（应用级单例——<userData>/recovery/<wsId>/ 工作
-  //    区隔离；当前课题 id 随装配/切换原子更新〔下方 assembleInto 包装点〕）。
-  //    启动扫（IPC 注册前，设计书 §1/§6）：根 ensure+孤儿目录清理+tmp 提升
-  //    ——peek 屏障在读面前完成提升，bootstrap 完成前不服务 IPC ──
+  // ── 当前课题 id：课题容器外的闭包外参（services 注入面与课题历史能力清单的
+  //    判定源），随课题装配/切换原子更新〔下方 assembleInto 包装点〕。
+  //    [R24] 启动段不访问 <userData>/recovery：不建恢复根、不扫描、不读取、不
+  //    提升、不覆盖、不清理，旧副本文件原样留置（访问账本锚=
+  //    tests/unit/main/lineage-disk-free-bootstrap.test.ts）──
   let currentWorkspaceId = layout.currentId
-  const recoveryService = createRecoveryService({
-    recoveryRoot: join(userDataDir, 'recovery'),
-    currentWorkspaceId: () => currentWorkspaceId
-  })
-  await recoveryService.startupScan({
-    workspaceIds:
-      layout.mode === 'legacy-fresh' ? [DEFAULT_WS_ID] : await listWorkspaceIds(layout.rootDir)
-  })
 
   // ── 出网（Electron net.fetch 跟随系统代理；安全：host 白名单在 http-client 内强制）──
   const fetchLike = net.fetch as unknown as typeof globalThis.fetch
@@ -221,9 +213,9 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       return { db, repos, fileStore, services }
     }
   })
-  // [W11-A/W12-E1②] 课题业务历史能力清单=组合根单件（composition/topic-history-
-  // assembly）：无条件装配（四条件门已删）——删除足迹绑定、协调器首代、换代与
-  // 隔离 IPC 注册的唯一决定源；窗口 preload argv 仍由本清单驱动（E2.1 删链）。
+  // [W11-A/W12-E1②/W12-E2 02a] 课题业务历史能力清单=组合根单件（composition/
+  // topic-history-assembly）：无条件装配（四条件门已删，enabled 链已删）——删除
+  // 足迹绑定、协调器首代、换代与隔离 IPC 注册的唯一决定源。
   // 位置在容器创建后、首装前——上方 assemble 闭包经闭包引用本清单（TDZ 不可能
   // 触发：删除足迹端口在 assembleInto 执行时才消费）。
   const topicHistoryCapability = assembleTopicHistoryCapability({
@@ -247,8 +239,8 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
     closeCurrent: () => container.closeCurrent(),
     assembleInto: async (dataDir) => {
       await container.assembleInto(dataDir)
-      // [F-VISFB-65] 恢复服务根随课题装配原子切换（B-05 workspaceId 校验源——
-      // legacy-fresh 数据目录=userData，工作区 id 归一 default）
+      // 当前课题 id 随课题装配原子切换（条件写守卫、历史域适配器与范围边界按它
+      // 判 workspaceId；legacy-fresh 数据目录=userData，工作区 id 归一 default）
       currentWorkspaceId = dataDir === userDataDir ? DEFAULT_WS_ID : basename(dataDir)
       // [W11-A] 换代由能力清单承载（课题实际变化才换）
       topicHistoryCapability.rotateGeneration(currentWorkspaceId)
@@ -292,9 +284,7 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       // renderer，必然晚于窗口创建；dialogs 惰性 getter 同段先例）
       controlWindow: (action) => controlWindow(window, action),
       // P7E-04：剪贴板写口（electron.clipboard 结构兼容 deps.clipboard 注入面）
-      clipboard,
-      // [F-VISFB-65] 恢复副本服务（应用级单例——recovery 域四通道消费）
-      recovery: recoveryService
+      clipboard
     }),
     workspaces: workspaceService
   }
@@ -328,9 +318,8 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       preloadScript: join(__dirname, '../preload/index.cjs'),
       isDev,
       startupTheme,
-      // [W12-E1②] rollout 解析结果不再传窗口（renderer 无 query 自升档/降档路径）；
-      // preload argv 链暂由 enabled 驱动（E2.1 删业务 isolationHistoryEnabled）
-      isolationHistoryEnabled: topicHistoryCapability.enabled
+      // [W12-E2 02a] rollout 解析结果与 enabled 链均不传窗口（业务字段退役——
+      // preload 常显原桥，无附加参数链；renderer 直配唯一交付档）
     },
     {
       x: clamped.x,
@@ -409,7 +398,7 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
   // 图标态；初值由 renderer 挂载时 get-state 拉取（主控预裁②：时序自包含）
   bindWindowStateEvents(window, (p) => window.webContents.send(EVENT_CHANNELS.windowState, p))
 
-  // 幂等 shutdown：window-all-closed 与 before-quit 都会触发，二次 close 未定义
+  // 窗口销毁后 window-all-closed 与 will-quit 都可能到达；数据库只关闭一次。
   let dbClosed = false
   return {
     window,

@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 /**
- * W11 片 F 入口范围路由：隔离档图**主保存钮**（LineageSaveButton 槽位）取代
- * W5 薄钮旁路——title/sr-only/清双侧说明明示「定稿课题」全课题范围、无 IO 也
- * 可显式定稿（不依赖图 ready/Q/U、不以两侧空禁用）、busy/quit 冻结禁用、点击
- * 恰一次 finalize IPC 且零 saveActiveFolder 落库；图页 Ctrl+S（含悬浮笔记框内）
- * 与主钮同一单飞。reader「定稿本篇」可见实字仅在隔离档出现、命令仍为本篇
- * finalizeTab；常规 reader/off 两域无 W5 文案、图主钮保持四态原语义、图 Ctrl+S
- * 保留原 fireCommit+saveActiveFolder 语义、结果行不渲染、W5 薄钮退役不渲染。
+ * W11 片 F 入口范围路由（W12-E2 02d 起=唯一语义，无档位分域）：图**主保存钮**
+ * （LineageSaveButton 槽位）取代 W5 薄钮旁路——title/sr-only/清双侧说明明示
+ * 「定稿课题」全课题范围、无 IO 也可显式定稿（不依赖图 ready/Q/U、不以两侧空
+ * 禁用）、busy/quit 冻结禁用、点击恰一次 finalize IPC 且零 saveActiveFolder 落
+ * 库；图页 Ctrl+S（含悬浮笔记框内）与主钮同一单飞（已有待写先 drain 成功再恰
+ * 一 finalize——成功清双侧/队列/U 按修订，零旧 fireCommit+saveActiveFolder）。
+ * reader「定稿本篇」可见实字恒在、命令仍为本篇 finalizeTab；结果行按真实结果
+ * 渲染（idle/busy 不渲染）、W5 薄钮退役不渲染。backend off 不再产生旧语义
+ * （第二 describe 以 off 世界锁唯一语义）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 const mocks = vi.hoisted(() => ({
   fireCommit: vi.fn(),
   patchNode: vi.fn(() => Promise.resolve({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'graph-save', x: 2, y: 0, createdAt: '', updatedAt: '' } }))
@@ -49,6 +50,8 @@ import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 
 const generation = 'w5-toolbar:1'
 let submitted: unknown[] = []
+/** 收口→发令顺序（drain 成功先于 finalize 提交——invocation 真实序） */
+const commandOrder: string[] = []
 
 let bridgeVersion = 0
 
@@ -59,9 +62,10 @@ function installBridge(): void {
     currentGeneration: generation, currentVersion: version
   })
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(0) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(0) } }),
     submit: async (req: { request: { requestId: number } }) => {
       submitted.push(req)
+      commandOrder.push('finalize')
       bridgeVersion = Math.max(bridgeVersion, 1)
       return {
         ok: true as const,
@@ -98,6 +102,7 @@ beforeEach(() => {
   mocks.fireCommit.mockClear()
   mocks.patchNode.mockClear()
   submitted = []
+  commandOrder.length = 0
   resetTabLanes()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   resetTopicHistoryClientForTests()
@@ -243,7 +248,7 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
     textarea.remove()
   })
 
-  it('reader「定稿本篇」仅在隔离档以 title+sr-only 承载且命令仍为本篇保存', async () => {
+  it('reader「定稿本篇」恒以 title+sr-only 承载且命令仍为本篇保存', async () => {
     useReaderStore.setState({
       tabs: { 'p-1': makeTab('p-1', { status: 'ready' }) },
       order: ['p-1'],
@@ -258,12 +263,12 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
   })
 })
 
-describe('W11 片 F 常规构建负向（backend off=隔离门关闭）', () => {
+describe('W12-E2 02d：off 世界同唯一语义（档位不再分域）', () => {
   beforeEach(() => {
     configureReaderHistoryBackend('off')
   })
 
-  it('W5 薄钮退役零在场；图主钮无定稿文案（四态 title 不变）；结果行不渲染', async () => {
+  it('结果行按真实结果渲染（idle 不渲染）；W5 薄钮零在场；reader「定稿本篇」恒在', async () => {
     await render(<LineageFinalizeResultLine />)
     expect(host!.querySelector('[data-testid="lineage-finalize-result"]')).toBeNull()
     useReaderStore.setState({
@@ -274,44 +279,43 @@ describe('W11 片 F 常规构建负向（backend off=隔离门关闭）', () => 
     await render(<ReaderToolbarCommands />)
     const button = host!.querySelector('[data-testid="reader-toolbar-save"]')
     expect(button).not.toBeNull()
-    expect(button!.getAttribute('title')).not.toContain('定稿本篇')
-    expect(button!.textContent).not.toContain('定稿本篇')
+    expect(button!.getAttribute('title')).toBe('定稿本篇')
+    expect(button!.textContent).toContain('定稿本篇')
+    expect(host!.querySelector('[data-testid="lineage-finalize-btn"]')).toBeNull()
   })
 
-  it('图页 Ctrl+S 保留原语义：fireCommit 先行、真实 saveActiveFolder 落库（redo 清账）且零隔离 submit', async () => {
-    // 可保存的真实目标：活动会话 ready+待写队列+未定稿标记+redo 项
+  it('图页 Ctrl+S=课题定稿单飞：已有待写先 drain 成功再恰一 finalize；零旧 fire/主保存', async () => {
+    // 可收口的真实目标：活动会话 ready+待写队列+未定稿标记（定稿参与者统一收口）
     const registry = (await import('../../../src/renderer/features/lineage/lineage-session-registry')).lineageRegistry
     const entry = registry.ensure('graph-save')
     entry.data.status = 'ready'
     entry.data.unfinalized = true
-    entry.data.redoStack = [{ id: 'h-1', folderId: 'graph-save', command: 'moveNode', changes: [] }]
     entry.data.floatingNotes = []
     entry.data.nodes = [{
       id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0,
       folderId: 'graph-save', x: 1, y: 0, createdAt: '', updatedAt: ''
     }]
     registry.activate('graph-save')
-    mocks.patchNode.mockResolvedValueOnce({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'graph-save', x: 2, y: 0, createdAt: '', updatedAt: '' } })
+    const drainOrder: string[] = []
+    mocks.patchNode.mockImplementation(async () => {
+      drainOrder.push('patch')
+      commandOrder.push('patch')
+      return { ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'graph-save', x: 2, y: 0, createdAt: '', updatedAt: '' } }
+    })
     entry.lane.enqueue({ kind: 'patch-node', id: 'n', patch: { x: 2 } })
     await render(<ShortcutHost />)
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
     })
-    // 真实保存链执行：显式保存=drain 落库（patchNode 被调）+清 redo/U
+    // 已有待写先 drain 成功再恰一 finalize（invocation 真实序=patch→finalize）
     await act(async () => {
-      await vi.waitFor(() => expect(mocks.patchNode).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 10 })
+      await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 2000, interval: 10 })
     })
-    expect(mocks.fireCommit).toHaveBeenCalled()
-    // 调用顺序：先 commit 草稿（fireCommit）再落库（patchNode——invocation 序）
-    const commitOrder = mocks.fireCommit.mock.invocationCallOrder[0]
-    const patchOrder = mocks.patchNode.mock.invocationCallOrder.at(-1)
-    expect(commitOrder).toBeDefined()
-    expect(patchOrder).toBeDefined()
-    expect(commitOrder).toBeLessThan(patchOrder as number)
-    // 显式保存清账（B8 语义：redo 清、U 清——旧保存真实发生的落库+清账证据）
-    expect(entry.data.redoStack).toHaveLength(0)
-    expect(entry.data.unfinalized).toBe(false)
+    expect(mocks.patchNode).toHaveBeenCalledTimes(1)
+    expect(mocks.fireCommit).not.toHaveBeenCalled() // 零旧预提交
+    expect(commandOrder).toEqual(['patch', 'finalize'])
+    // 成功凭证与清双侧：队列清、U 按修订清（B8 redo 不属本命令面）
     expect(entry.data.queue).toHaveLength(0)
-    expect(submitted).toHaveLength(0)
+    expect(entry.data.unfinalized).toBe(false)
   })
 })

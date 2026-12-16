@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
 
 /**
  * [F-FOLDER-02·F/S1] move-paper e2e —— 移动事务序（design §3.4 终裁）：
@@ -16,6 +17,10 @@ import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript
  * 子面无「移出」尾项（renderer 无 null 入口——主控裁决断言面）。
  * setup 经真实 window.api 通道（moveFolder 自动建节点=「导入到文件夹」同族
  * 语义链）；断言锚真实渲染文本（脉络卡片/库行）。
+ * [W12-E3 §4.2 #47 迁移] 图域切换并入 W6 门（D1=A）：甲卡在场的非空课题下
+ * 异图 pick 先拦（W6b 文案＋零 setFolder——mc-e2e :131「乙卡不可见」实红根
+ * 因＝门拦），显式定稿 S 后重点放行；未物化目标图首切放行语义=01b U04 已锁
+ * 实证（01a §7.2 边界）。
  */
 
 const PAPERS = [
@@ -126,7 +131,20 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
   await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹一' }).click()
   await expect(nodeCard(win, '移动甲文献')).toBeVisible({ timeout: 10_000 })
   await expect(nodeCard(win, '移动乙文献')).toHaveCount(0)
-  await win.getByTestId('lineage-nav-graph').click()
+  // [#47 §4.2] F1→F2 选图先核 G：非空课题（夹一会话已物化含卡）无凭证异图 pick
+  // 被拦——W6b 文案一次、菜单收起、图名不变（零 setFolder）、甲卡仍在乙卡仍缺席
+  const picker = win.getByTestId('lineage-nav-graph')
+  await picker.click()
+  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹二' }).click()
+  await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+  await expect(picker, '门拦零 setFolder——图名不变').toContainText('文件夹一')
+  await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
+  await expect(nodeCard(win, '移动甲文献'), '留原图').toBeVisible()
+  await expect(nodeCard(win, '移动乙文献')).toHaveCount(0)
+  // 显式定稿（S——本图封口清两侧）→异图重点放行（未物化夹二首切不在捕获向量内
+  // ——01b U04 实证语义）
+  await finalizeTopicS(win)
+  await picker.click()
   await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹二' }).click()
   await expect(nodeCard(win, '移动乙文献')).toBeVisible({ timeout: 10_000 })
 
@@ -207,13 +225,28 @@ test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程�
   const folderOf = async (): Promise<string> =>
     ((await liveDbScript(userData, 'get', 'SELECT folder_id FROM papers WHERE id = ?', ['e2e-sg01-paper'])) as { folder_id: string }).folder_id
   expect(await folderOf(), '旧归属实读：未移动').toBe('__main__')
-  // 用户显式保存（reader 唯一显式保存入口）清 U；仍不自动移动
+  // [#48 §4.2] 逐篇显式保存（R）——完成锚=U 轴灰点 1→0（label 恒「定稿本篇」，
+  // 旧四态 aria 已随 E2 退役——01a R 锚换面同口径）
   await win.getByRole('button', { name: '阅读器', exact: true }).click()
+  const tabBar = win.getByRole('tablist', { name: '打开的文献' })
+  await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(1, { timeout: 10_000 })
   const save = win.getByTestId('reader-toolbar-save')
   await save.click()
-  await expect(save).toHaveAttribute('aria-label', '已保存', { timeout: 10_000 })
-  expect(await folderOf(), '定稿后不自动续办').toBe('__main__')
-  // 重发：成功——新夹显示论文实字
+  await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(0, { timeout: 15_000 })
+  // R 后打开篇仍无全局凭证：菜单重发移动仍被拦（打开篇=课题参与面非空，逐篇
+  // 保存不签发课题定稿凭证）、零移动、旧归属实读不变
+  await win.getByRole('button', { name: '文献库' }).click()
+  await row.click({ button: 'right' })
+  await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
+  await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
+  await expect(win.getByText('请先定稿保存，再移动文献')).toBeVisible({ timeout: 10_000 })
+  await expect(win.getByTestId('paper-row-menu')).toHaveCount(0)
+  expect(await folderOf(), 'R 后仍零移动').toBe('__main__')
+  // 课题定稿（S——图主钮）：不自动续办移动（folder_id 仍旧值）
+  await win.getByRole('button', { name: '脉络', exact: true }).click()
+  await finalizeTopicS(win)
+  expect(await folderOf(), 'S 不自动续办').toBe('__main__')
+  // 手动重发：恰一次成功——DB folder_id=目标夹＋目标夹筛选行论文实字
   await win.getByRole('button', { name: '文献库' }).click()
   await row.click({ button: 'right' })
   await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()

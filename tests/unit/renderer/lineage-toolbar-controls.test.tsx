@@ -140,16 +140,17 @@ describe('[B5 §6.2/§6.3] 三模式命令面＋保存钮 title 恒定＋history
     host = null
   }
 
-  it('[B5 §6.2] 保存钮 title/aria-label 恒为「保存全部修改（Ctrl+S——落库并标记为已保存）」——failed 态不再变成通用重试（主保存钮只表示显式保存）', () => {
+  it('[02d] 主钮 title/aria 恒为「定稿课题」＋清双侧说明可发现；IO 告警与重试入口不随主钮语义变化', () => {
     mountToolbar()
-    const TITLE = '保存全部修改（Ctrl+S——落库并标记为已保存）'
+    const TITLE = '定稿课题'
     expect(btn('lineage-save-btn').title).toBe(TITLE)
     expect(btn('lineage-save-btn').getAttribute('aria-label')).toBe(TITLE)
+    const descId = btn('lineage-save-btn').getAttribute('aria-describedby')
+    expect(descId).not.toBeNull()
+    expect(document.getElementById(descId!)?.textContent).toContain('清空本课题的全局撤销和重做')
     // save 来源失败：主保存钮名称不变；重试入口=告警内的 lineage-save-retry
     setState({ saveStatus: 'error', lastWriteError: '写入失败', queue: [{ kind: 'remove-edge', id: 'e1' }], lastWriteErrorSource: 'save' })
     expect(btn('lineage-save-btn').title).toBe(TITLE)
-    expect(btn('lineage-save-btn').getAttribute('aria-label')).toBe(TITLE)
-    expect(btn('lineage-save-btn').textContent).toBe('保存')
     expect(q('[data-testid="lineage-save-retry"]')).not.toBeNull()
     // history 来源失败：主保存钮名称同样不变
     setState({ lastWriteError: '重做事务失败', lastWriteErrorSource: 'history-redo', queue: [] })
@@ -171,41 +172,34 @@ describe('[B5 §6.2/§6.3] 三模式命令面＋保存钮 title 恒定＋history
     expect(undoAlert.textContent).toContain('历史栈未变化，重按撤销即可重试')
     expect(undoAlert.textContent).not.toContain('保存失败')
     expect(q('[data-testid="lineage-save-retry"]'), 'history-undo 来源不渲染保存重试').toBeNull()
-    expect(btn('lineage-undo').disabled, '重试入口=重按撤销').toBe(false)
-    // 重按撤销=重发 undo（成功后栈推进）
-    click(btn('lineage-undo'))
-    await settleTurns()
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(10)
-    expect(q('[data-testid="lineage-save-error"]'), '成功=message/source 同清→告警消失').toBeNull()
+    // [02d] 撤销钮按课题顶（缺桥如实禁用）——B8 域重试路径随本域监听退役；告警文本面保留
+    expect(btn('lineage-undo').disabled, '课题空钮禁用').toBe(true)
+    setState({ saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null })
+    expect(q('[data-testid="lineage-save-error"]'), '清源→告警消失').toBeNull()
     setState({ saveStatus: 'error', lastWriteError: '重做事务失败', lastWriteErrorSource: 'history-redo', queue: [] })
     const redoAlert = req('[data-testid="lineage-save-error"]')
     expect(redoAlert.textContent).toContain('重做失败：重做事务失败')
     expect(redoAlert.textContent).toContain('重按重做即可重试')
     expect(q('[data-testid="lineage-save-retry"]')).toBeNull()
-    expect(btn('lineage-redo').disabled).toBe(false)
-    expect(btn('lineage-save-btn').disabled, 'history 失败不改变保存钮自身的四态（此处 U 真可点）').toBe(false)
+    expect(btn('lineage-redo').disabled).toBe(true)
+    expect(btn('lineage-save-btn').disabled, 'history 失败不改变主钮可用性（busy/frozen 判）').toBe(false)
   })
 
-  it('[B5 §2.3/§6.3] 三模式命令面：browse/focus 下保存=显式保存定稿（清 redo/U，undo 保留）、撤销/重做按栈可用', async () => {
+  it('[02d] 三模式命令面统一：主钮=定稿单飞（缺传输零写——零旧主保存旁路）、双钮按课题顶如实禁用', async () => {
     for (const mode of ['browse', 'focus'] as const) {
       mountToolbar(mode)
       act(() => {
         useLineageStore.getState().moveNode('A', 10, 10)
       })
-      expect(btn('lineage-undo').disabled, `${mode}：有栈可撤`).toBe(false)
-      click(btn('lineage-undo'))
-      await settleTurns()
-      expect(useLineageStore.getState().nodes[0]?.x).toBe(null)
-      expect(btn('lineage-redo').disabled, `${mode}：撤销后可重做`).toBe(false)
-      click(btn('lineage-redo'))
-      await settleTurns()
-      expect(useLineageStore.getState().nodes[0]?.x).toBe(10)
-      expect(btn('lineage-save-btn').disabled, `${mode}：U 真=保存可点`).toBe(false)
+      expect(btn('lineage-undo').disabled, `${mode}：课题空禁用（B8 栈不驱动）`).toBe(true)
+      expect(btn('lineage-redo').disabled, `${mode}：课题空禁用`).toBe(true)
+      expect(btn('lineage-save-btn').disabled, `${mode}：主钮按 busy/quit（可点）`).toBe(false)
       click(btn('lineage-save-btn'))
       await settleTurns()
-      expect(useLineageStore.getState().unfinalized).toBe(false)
-      expect(useLineageStore.getState().redoStack).toHaveLength(0) // 显式保存只清 redo
-      expect(useLineageStore.getState().undoStack).toHaveLength(1) // undo 保留
+      // 缺传输：定稿 unavailable——零旧 saveActiveFolder 旁路（redo/U/undo 全原样）
+      expect(useLineageStore.getState().unfinalized).toBe(true)
+      expect(useLineageStore.getState().redoStack).toHaveLength(0)
+      expect(useLineageStore.getState().undoStack).toHaveLength(1)
       unmountNow()
     }
   })
@@ -246,6 +240,8 @@ describe('[B5 §3.1] 缩放控件 LineageZoomControls（zoom-badge 迁百分比�
     setViewState({ zoom: 1 })
     for (const status of ['loading', 'error'] as const) {
       setState({ status })
+      // [02d] 主钮可用性=busy/quit——图非 ready 不禁用（显式定稿不依赖图 ready）
+      expect(btn('lineage-save-btn').disabled, `图 ${status}：主钮仍可点`).toBe(false)
       for (const id of ['lineage-zoom-out', 'zoom-badge', 'lineage-zoom-in']) {
         expect(btn(id).disabled, `图 ${status}：${id} 应禁用`).toBe(true)
       }
@@ -256,11 +252,11 @@ describe('[B5 §3.1] 缩放控件 LineageZoomControls（zoom-badge 迁百分比�
     }
   })
 
-  it('[B5 §2.3] 图非 ready：保存禁用、撤销/重做禁用、清空聚焦禁用；模式钮与左右栏开关仍可用（稳定外壳）', () => {
+  it('[B5 §2.3/02d] 图非 ready：双钮禁用（课题空）、清空聚焦禁用、主钮仍可点（busy/quit 判）；模式钮与左右栏开关仍可用（稳定外壳）', () => {
     mountToolbar('focus')
     setViewState({ focusSet: ['A'] }) // 集非空：清空聚焦钮在 ready 下本可用——非 ready 才是禁用原因
     setState({ status: 'loading' })
-    expect(btn('lineage-save-btn').disabled).toBe(true)
+    expect(btn('lineage-save-btn').disabled).toBe(false) // [02d] 主钮按 busy/quit——不依赖图 ready
     expect(btn('lineage-undo').disabled).toBe(true)
     expect(btn('lineage-redo').disabled).toBe(true)
     expect(btn('lineage-focus-clear').disabled).toBe(true)

@@ -22,20 +22,27 @@ import { makeAnnotation, makeTab } from '../../utils/factories'
 import { requestCloseTab, chooseCloseTabDecision } from '../../../src/renderer/features/reader/state/reader-close-tab'
 import { CLOSE_TAB_CONFIRM_TEXT, CloseTabDialogHost, closeTabErrorText } from '../../../src/renderer/features/reader/view/CloseTabDialogHost'
 import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
-import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import {
   hasPendingAnnotationDrafts,
-  registerDraftFlush,
   saveAnnotationDraft,
-  takeAnnotationDraft,
-  unregisterDraftFlush
+  takeAnnotationDraft
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import type { TabState } from '../../../src/renderer/features/reader/state/reader.store'
-import type { AnnotationRect } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+// [W12-E2 02b] notes/批注普通写唯一路由=W1 topic 提交——setupTopicWorld 供真实
+// coordinator＋七方法桥＋tab 实例；notes 观察点=submitCallsArr/submitCommandsArr
+// ＋真实 DB 行，api.notes.save/api.reader.updateAnnotation 作旧正向零调用哨兵。
+import {
+  setupTopicWorld,
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos,
+  type W4IsolationKnobs,
+  type W4SubmitGate
+} from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
 
 const mocks = vi.hoisted(() => ({
   notesGet: vi.fn(),
@@ -55,16 +62,61 @@ async function drain(turns = 30): Promise<void> {
   for (let i = 0; i < turns; i++) await Promise.resolve()
 }
 
-const noteResult = (paperId: string, contentMd: string) => ({
-  ok: true as const,
-  data: { id: `n-${paperId}`, paperId, contentMd, createdAt: 't0', updatedAt: 't1' }
-})
+/** 世界旋钮（beforeEach 装默认世界；在途格换装门控旋钮世界） */
+let world: ReturnType<typeof setupTopicWorld>
 
-/** 非门控 dirty 篇（loadedOnce 后 edit） */
+/** 首发提交门控旋钮世界（首笔 topic 提交扣住——在途写挂起；release 由夹具注入） */
+function setupGateWorld(): W4IsolationKnobs & { submitCallsArr: number[]; submitCommandsArr: string[]; releaseFirst(): void } {
+  const submitCallsArr: number[] = []
+  const submitCommandsArr: string[] = []
+  let gate: W4SubmitGate | null = null
+  const knobs = {
+    workspaceRef: { current: 'default' },
+    submitCalls: () => submitCallsArr,
+    submitCommands: () => submitCommandsArr,
+    submitGate: (): W4SubmitGate | null => {
+      if (submitCallsArr.length !== 1 || gate !== null) return null
+      gate = { requestId: submitCallsArr[0] ?? 0, release: () => undefined, armed: false }
+      return gate
+    },
+    failRequestIds: () => new Set<number>(),
+    submitCallsArr,
+    submitCommandsArr,
+    releaseFirst: () => { gate?.release(); gate = null }
+  }
+  setupW4IsolationFixture(knobs)
+  return knobs
+}
+
+/**
+ * 非门控 dirty 篇（loadedOnce 后 edit）：真实 DB 预置权威行＋get mock 返回同行
+ * （expectedRow 核账对真实库）＋tab 实例（writeNoteViaTopic fail-closed；
+ * merge 进已 seed 的 tab——instanceId 补齐，其余 patch 保留）。
+ */
 async function seedDirtyNote(paperId: string, content: string): Promise<void> {
-  mocks.notesGet.mockResolvedValueOnce(noteResult(paperId, '基线'))
+  seedPaper(db, paperId)
+  const seeded = repos.notes.upsert({ paperId, contentMd: '基线' })
+  mocks.notesGet.mockResolvedValueOnce({ ok: true as const, data: seeded })
+  const tabs = useReaderStore.getState().tabs
+  useReaderStore.setState({
+    tabs: {
+      ...tabs,
+      [paperId]: { ...(tabs[paperId] ?? makeTab(paperId)), instanceId: `tab-${paperId}` }
+    }
+  })
   await useNotesStore.getState().load(paperId)
   useNotesStore.getState().edit(paperId, { contentMd: content })
+}
+
+/** 失败注入：真实 DB 权威行正文漂移（严格条件写核账拒绝；updatedAt 不参与指纹
+ *  ——同 id 行恢复正文即可让重试提交） */
+function driftNoteRow(paperId: string): void {
+  repos.notes.upsert({ paperId, contentMd: '漂移' })
+}
+
+/** 漂移行恢复（id/createdAt 保持——sameNote 不比 updatedAt） */
+function restoreNoteRow(paperId: string, contentMd = '基线'): void {
+  repos.notes.upsert({ paperId, contentMd })
 }
 
 function mountTabBar(tabs: Record<string, TabState>, order: string[], activeId: string): void {
@@ -88,6 +140,7 @@ function dialogText(): string {
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
+  world = setupTopicWorld()
   mocks.notesGet.mockReset()
   mocks.notesSave.mockReset()
   mocks.annoUpdate.mockReset()
@@ -103,6 +156,7 @@ afterEach(() => {
   host?.remove()
   root = null
   host = null
+  teardownW4IsolationFixture()
 })
 
 describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#29）', () => {
@@ -127,10 +181,12 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       activeId: 'pc-2'
     })
     await seedDirtyNote('pc-2', '最新草稿')
-    mocks.notesSave.mockResolvedValueOnce(noteResult('pc-2', '最新草稿'))
     await expect(requestCloseTab('pc-2')).resolves.toBe(true)
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
-    expect(mocks.notesSave).toHaveBeenCalledWith({ paperId: 'pc-2', contentMd: '最新草稿' })
+    // [W12-E2 02b] 观察点迁移：普通写=恰一 paper-note-save topic 提交＋真实 DB 行
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(world.submitCommandsArr).toContain('paper-note-save')
+    expect(mocks.notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper('pc-2')?.contentMd).toBe('最新草稿')
     expect(confirmSpy).not.toHaveBeenCalled()
     expect(useNotesStore.getState().noteByPaper['pc-2']?.pending).toBe(false)
   })
@@ -142,7 +198,6 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       activeId: 'pc-u'
     })
     await seedDirtyNote('pc-u', '草稿')
-    mocks.notesSave.mockResolvedValueOnce(noteResult('pc-u', '草稿'))
     useReaderStore.getState().markTabUnfinalized('pc-u')
     const closing = requestCloseTab('pc-u')
     await drain()
@@ -158,12 +213,14 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
     expect(useReaderStore.getState().tabs['pc-u']?.unfinalized).toBe(true)
     expect(useReaderStore.getState().tabs['pc-u']?.closing?.phase ?? 'none').toBe('none')
     // 是：放行（#27——清史接缝归调用方 closeTab）
-    mocks.notesSave.mockClear()
     const closing2 = requestCloseTab('pc-u')
     await drain()
     expect(useReaderStore.getState().tabs['pc-u']?.closing?.phase).toBe('confirm')
     chooseCloseTabDecision('pc-u', true)
     await expect(closing2).resolves.toBe(true)
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper('pc-u')?.contentMd).toBe('草稿')
   })
 
   it('#29 flush 失败：error 相真实错误+重试/留下——留下=不关闭不弃改（弃改路径删除）', async () => {
@@ -173,7 +230,8 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       activeId: 'pc-3'
     })
     await seedDirtyNote('pc-3', '会失败')
-    mocks.notesSave.mockResolvedValueOnce({ ok: false as const, error: { code: 'E', message: '写失败' } })
+    // 失败注入=真实 DB 权威行正文漂移（严格条件写核账拒绝——写已派发非零写）
+    driftNoteRow('pc-3')
     const closing = requestCloseTab('pc-3')
     await drain()
     expect(useReaderStore.getState().tabs['pc-3']?.closing?.phase).toBe('error')
@@ -181,6 +239,8 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
     mountDialogHostProbe()
     expect(dialogText()).toContain('有修改未能落库：笔记保存失败。请重试保存后再关闭。')
     expect(dialogText()).toContain(closeTabErrorText('笔记保存失败'))
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
     // 留下：草稿保留、不关闭
     chooseCloseTabDecision('pc-3', false)
     await expect(closing).resolves.toBe(false)
@@ -197,18 +257,20 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       activeId: 'pc-4'
     })
     await seedDirtyNote('pc-4', '先败后成')
-    mocks.notesSave
-      .mockResolvedValueOnce({ ok: false as const, error: { code: 'E', message: '写失败' } })
-      .mockResolvedValueOnce(noteResult('pc-4', '先败后成'))
+    driftNoteRow('pc-4')
     const closing = requestCloseTab('pc-4')
     await drain()
     expect(useReaderStore.getState().tabs['pc-4']?.closing?.phase).toBe('error')
+    // 重试前恢复权威行正文（id/createdAt 保持——sameNote 不比 updatedAt）
+    restoreNoteRow('pc-4')
     chooseCloseTabDecision('pc-4', 'retry')
     await drain()
     // 重试成功且 U=0 → 直接关闭
     await expect(closing).resolves.toBe(true)
-    expect(mocks.notesSave).toHaveBeenCalledTimes(2)
+    expect(world.submitCallsArr).toHaveLength(2)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
     expect(useNotesStore.getState().noteByPaper['pc-4']?.pending).toBe(false)
+    expect(repos.notes.findByPaper('pc-4')?.contentMd).toBe('先败后成')
   })
 
   it('annotations 面残留（TabState.dirty，无自动存路径）：error 相承接（旧 confirm 放弃路径删除）', async () => {
@@ -244,27 +306,26 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
   })
 
   it('重入（#24）：flush 在途时第二击返回同一关闭 promise——身份相同、单次写入、同一终态', async () => {
+    const gate = setupGateWorld()
     useReaderStore.setState({
       tabs: { 'pc-7': makeTab('pc-7') },
       order: ['pc-7'],
       activeId: 'pc-7'
     })
     await seedDirtyNote('pc-7', '慢写')
-    let resolveSave!: (v: ReturnType<typeof noteResult>) => void
-    mocks.notesSave.mockImplementationOnce(
-      () => new Promise((r) => { resolveSave = r as typeof resolveSave })
-    )
     const first = requestCloseTab('pc-7')
     await drain()
     const second = requestCloseTab('pc-7')
     // 同一在途关闭 promise（对象身份——§2.5 #24「重入只返回同一关闭 promise，不二次写」）
     expect(second).toBe(first)
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
+    expect(gate.submitCallsArr).toHaveLength(1)
     // 同一终态：两个引用随同一次关闭流程兑现；收口写恰一次
-    resolveSave(noteResult('pc-7', '慢写'))
+    gate.releaseFirst()
     await expect(first).resolves.toBe(true)
     expect(await second).toBe(true)
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
+    expect(gate.submitCallsArr).toHaveLength(1)
+    expect(repos.notes.findByPaper('pc-7')?.contentMd).toBe('慢写')
+    expect(mocks.notesSave).not.toHaveBeenCalled()
   })
 
   it('TabBar 装配：U=1 关闭叉→confirm Dialog 点「是」→tab 移除', async () => {
@@ -297,12 +358,13 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       'pc-10'
     )
     await seedDirtyNote('pc-10', '连点')
-    mocks.notesSave.mockResolvedValueOnce({ ok: false as const, error: { code: 'E', message: '写失败' } })
+    driftNoteRow('pc-10')
     await act(async () => {
       closeButtons()[0]?.click()
       await drain()
     })
     expect(dialogText()).toContain('有修改未能落库：笔记保存失败。请重试保存后再关闭。')
+    expect(world.submitCallsArr).toHaveLength(1)
     await act(async () => {
       // error Dialog 次钮=留在当前 tab（actions 区第一个 button 为否/留下位）
       const stay = [...(host?.querySelectorAll<HTMLButtonElement>('[role="dialog"] button') ?? [])].find(
@@ -315,28 +377,27 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
   })
 
   it('TabBar 连点：flush 在途时第二次点击忽略（单写单关）', async () => {
+    const gate = setupGateWorld()
     mountTabBar(
       { 'pc-12': makeTab('pc-12'), 'pc-13': makeTab('pc-13') },
       ['pc-12', 'pc-13'],
       'pc-12'
     )
     await seedDirtyNote('pc-12', '连点')
-    let resolveSave!: (v: ReturnType<typeof noteResult>) => void
-    mocks.notesSave.mockImplementationOnce(
-      () => new Promise((r) => { resolveSave = r as typeof resolveSave })
-    )
     await act(async () => {
       closeButtons()[0]?.click()
       await drain(5)
       closeButtons()[0]?.click()
       await drain(5)
     })
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
+    expect(gate.submitCallsArr).toHaveLength(1)
     await act(async () => {
-      resolveSave(noteResult('pc-12', '连点'))
+      gate.releaseFirst()
       await drain()
     })
     expect(useReaderStore.getState().tabs['pc-12']).toBeUndefined()
+    expect(gate.submitCallsArr).toHaveLength(1)
+    expect(repos.notes.findByPaper('pc-12')?.contentMd).toBe('连点')
   })
 
   it('[回炉 B-1] 切 tab flush-first：dirty notes 防抖在排态×switchTabFlushFirst→立即写最新值+切回不丢', async () => {
@@ -349,12 +410,13 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
     await seedDirtyNote('ps-1', '切走前最新值')
     // 防抖在排（1.5s 真实 timer——本用例内永不触发；立存不得依赖 timer 通道）
     useNotesStore.getState().saveSoon('ps-1')
-    mocks.notesSave.mockResolvedValueOnce(noteResult('ps-1', '切走前最新值'))
     switchTabFlushFirst('ps-2')
     expect(useReaderStore.getState().activeId).toBe('ps-2')
     await drain()
-    expect(mocks.notesSave).toHaveBeenCalledTimes(1)
-    expect(mocks.notesSave).toHaveBeenCalledWith({ paperId: 'ps-1', contentMd: '切走前最新值' })
+    expect(world.submitCallsArr).toHaveLength(1)
+    expect(world.submitCommandsArr).toContain('paper-note-save')
+    expect(mocks.notesSave).not.toHaveBeenCalled()
+    expect(repos.notes.findByPaper('ps-1')?.contentMd).toBe('切走前最新值')
     const draft = useNotesStore.getState().noteByPaper['ps-1']
     expect(draft?.contentMd).toBe('切走前最新值')
     expect(draft?.pending).toBe(false)
@@ -387,133 +449,19 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       activeId: 'pw-4'
     })
     await seedDirtyNote('pw-4', '同步抛稿')
-    mocks.notesSave.mockImplementationOnce(() => {
-      throw new Error('sync boom')
-    })
+    // [W12-E2 02b] 失败注入=真实 DB 权威行正文漂移（严格条件写拒绝；旧 notes.save
+    // 同步抛注入面随写路退役——失败承接面同格）
+    driftNoteRow('pw-4')
     const closing = requestCloseTab('pw-4')
     await drain()
     expect(useReaderStore.getState().tabs['pw-4']?.closing?.phase).toBe('error')
+    expect(world.submitCallsArr).toHaveLength(1)
     chooseCloseTabDecision('pw-4', false)
     await expect(closing).resolves.toBe(false)
+    expect(mocks.notesSave).not.toHaveBeenCalled()
   })
 })
 
-describe('F-VISFB-15 ①面1/面2 —— 切 tab fire-first / 关 ACTIVE tab await 挂载句柄', () => {
-  it('①面1 切 tab：离场篇挂载句柄 fire-first 消费（不阻切换——activeId 同步已变）', async () => {
-    const { switchTabFlushFirst } = await import('../../../src/renderer/features/reader/state/tab-dirty')
-    useReaderStore.setState({
-      tabs: { 'p15-e': makeTab('p15-e'), 'p15-f': makeTab('p15-f') },
-      order: ['p15-e', 'p15-f'],
-      activeId: 'p15-e'
-    })
-    const flush = vi.fn(async () => 'saved' as const)
-    registerDraftFlush('anno-p15e', flush)
-    try {
-      switchTabFlushFirst('p15-f')
-      expect(useReaderStore.getState().activeId).toBe('p15-f')
-      await drain()
-      expect(flush).toHaveBeenCalledTimes(1)
-    } finally {
-      unregisterDraftFlush('anno-p15e')
-    }
-  })
-
-  it('①面2 ACTIVE tab clean 两写面：挂载句柄 un-attempted dirty→await 立存→U=0 关闭 true 零弹窗', async () => {
-    useReaderStore.setState({
-      tabs: { 'p15-a': makeTab('p15-a') },
-      order: ['p15-a'],
-      activeId: 'p15-a'
-    })
-    const flush = vi.fn(async () => 'saved' as const)
-    registerDraftFlush('anno-p15a', flush)
-    try {
-      await expect(requestCloseTab('p15-a')).resolves.toBe(true)
-      expect(flush).toHaveBeenCalledTimes(1)
-    } finally {
-      unregisterDraftFlush('anno-p15a')
-    }
-  })
-
-  it('①面2 句柄 failed 终态：error 相承接（TabState.dirty 置位——IO 失败残留单源）', async () => {
-    useReaderStore.setState({
-      tabs: { 'p15-b': makeTab('p15-b') },
-      order: ['p15-b'],
-      activeId: 'p15-b'
-    })
-    registerDraftFlush('anno-p15b', vi.fn(async () => 'failed' as const))
-    try {
-      const closing = requestCloseTab('p15-b')
-      await drain()
-      expect(useReaderStore.getState().tabs['p15-b']?.closing?.phase).toBe('error')
-      expect(useReaderStore.getState().tabs['p15-b']?.dirty).toBe(true)
-      chooseCloseTabDecision('p15-b', false)
-      await expect(closing).resolves.toBe(false)
-    } finally {
-      unregisterDraftFlush('anno-p15b')
-    }
-  })
-
-  it('①面2 关非活动 tab：活动篇挂载句柄不被消费不误入仍脏（clean 直通零弹窗）', async () => {
-    useReaderStore.setState({
-      tabs: { 'p15-c': makeTab('p15-c'), 'p15-d': makeTab('p15-d') },
-      order: ['p15-c', 'p15-d'],
-      activeId: 'p15-c'
-    })
-    const flush = vi.fn(async () => 'failed' as const)
-    registerDraftFlush('anno-p15c', flush)
-    try {
-      await expect(requestCloseTab('p15-d')).resolves.toBe(true)
-      expect(flush).not.toHaveBeenCalled()
-    } finally {
-      unregisterDraftFlush('anno-p15c')
-    }
-  })
-
-  it('①面2 集成：挂载编辑器 un-attempted dirty（<1.5s 窗内值）→关 ACTIVE tab→值经句柄立存（U=1 走二选）', async () => {
-    const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
-    const anno = { ...makeAnnotation(''), id: 'anno-p15g', paperId: 'p15-g' }
-    useReaderStore.setState({
-      tabs: { 'p15-g': makeTab('p15-g', { annotations: [anno] }) },
-      order: ['p15-g'],
-      activeId: 'p15-g'
-    })
-    mocks.annoUpdate.mockResolvedValue({ ok: true, data: { ...anno, comment: '窗内值' } })
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    root = createRoot(host)
-    act(() => {
-      root?.render(
-        <AnnotationPopups
-          menu={null}
-          editing={{ annotation: anno, rect: RECT }}
-          busy={false}
-          setMenu={vi.fn()}
-          setEditing={vi.fn()}
-          setBusy={vi.fn()}
-          onChanged={vi.fn()}
-        />
-      )
-    })
-    const ta = host.querySelector('textarea') as HTMLTextAreaElement
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-    act(() => {
-      setter?.call(ta, '窗内值')
-      ta.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    // 不推进 1.5s——un-attempted（防抖窗内值，两写面信号净）；输入已置 U（R2）
-    expect(useReaderStore.getState().tabs['p15-g']?.unfinalized).toBe(true)
-    const closing = requestCloseTab('p15-g')
-    await drain()
-    expect(mocks.annoUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.annoUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ annotation: expect.objectContaining({ comment: '窗内值' }) })
-    )
-    // U=1 → confirm 相；点「是」放行
-    expect(useReaderStore.getState().tabs['p15-g']?.closing?.phase).toBe('confirm')
-    chooseCloseTabDecision('p15-g', true)
-    await expect(closing).resolves.toBe(true)
-  })
-})
 /** confirm/error 相 Dialog 直挂（不经 TabBar——决策注入面用例共用） */
 function mountDialogHostProbe(): void {
   const probeHost = document.createElement('div')
@@ -539,8 +487,3 @@ afterEach(() => {
     h.remove()
   }
 })
-/** tab 项节点（TabBar 装配用例消费） */
-function tabItems(): HTMLElement[] {
-  return [...(host?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
-}
-void tabItems

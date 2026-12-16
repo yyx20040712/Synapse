@@ -16,19 +16,25 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
-import { makeAnnotation, mkItem, mkText, seedRegistry } from '../../utils/factories'
+import { makeTab, mkItem, mkText, seedRegistry } from '../../utils/factories'
 import { stubElementRects, stubRangeGBCR, type StubBox } from '../../utils/geometry'
+import {
+  dbNote,
+  FOLDER,
+  forwardSubmits,
+  seedNote,
+  setupEdgeScope,
+  show,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
 
-const mocks = vi.hoisted(() => ({
-  annoCreate: vi.fn(),
-  lineageUpsertNote: vi.fn()
-}))
-makeApiStub({
-  reader: { saveAnnotation: mocks.annoCreate },
-  lineage: { upsertFloatingNote: mocks.lineageUpsertNote }
-})
+const mocks = vi.hoisted(() => ({ annoCreate: vi.fn() }))
+makeApiStub({ reader: { saveAnnotation: mocks.annoCreate } })
 
 import { runQuitInternal, setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
+// [batch7] 穿闸链可达性：提交航段的 pageVisible 准入读脉络页挂载边界——本格补挂
+// （生产语义=笔记编辑发生在脉络页在场时；卸载归 finally）
+import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
@@ -43,13 +49,14 @@ import { SelectionLayer } from '../../../src/renderer/features/reader/interact/S
 import { useAnnotationDraft } from '../../../src/renderer/features/reader/interact/use-annotation-draft'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import type { FloatingNote } from '../../../src/shared/models/lineage'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+// [W12-E2 02b] SelectionLayer 创建=annotation-create topic 提交——setupTopicWorld
+// 供真实 coordinator＋七方法桥＋tab 实例；api.reader.saveAnnotation 作旧正向零调用哨兵
+import { setupTopicWorld, teardownW4IsolationFixture } from '../../utils/w4-isolation-fixture'
 
 
 const NOTE: FloatingNote = {
   id: 'fn-1',
-  folderId: '__main__',
+  folderId: FOLDER,
   x: 10,
   y: 10,
   content: '基线内容',
@@ -59,6 +66,21 @@ const NOTE: FloatingNote = {
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+let knobs: ReturnType<typeof setupTopicWorld> | null = null
+let world: 'reader' | 'notes' | null = null
+
+/** 既有笔记走真库＋真 lineage 适配器；编辑成功不能只靠无桥 IPC 假成功。 */
+async function setupRealNotes(): Promise<void> {
+  world = 'notes'
+  await setupEdgeScope()
+  seedNote(NOTE.id, NOTE.content, NOTE.x, NOTE.y)
+  show()
+}
+
+function setupReaderWorld(): void {
+  world = 'reader'
+  knobs = setupTopicWorld()
+}
 
 /** 挂真实 LineageFloatingNotes（edit+select 交互门开——beginEdit/textarea 可达） */
 function mountNotes(contentEl: HTMLDivElement): void {
@@ -74,6 +96,8 @@ function mountNotes(contentEl: HTMLDivElement): void {
 beforeEach(() => {
   vi.clearAllMocks()
   setQuitClosing(false)
+  world = null
+  knobs = null
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   // notes 编辑态清扫（弃改 API 退役——测试隔离锚）
   useNotesStore.getState().resetEditStateForTests()
@@ -96,6 +120,9 @@ afterEach(() => {
   act(() => {
     root?.unmount()
   })
+  if (world === 'notes') teardownEdgeScope()
+  if (world === 'reader') teardownW4IsolationFixture()
+  world = null
   host?.remove()
   root = null
   host = null
@@ -104,7 +131,8 @@ afterEach(() => {
 })
 
 describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64）', () => {
-  it('[轮2 W-r1-02] ②.5 真实同步链判别对：裸 fire closing 下提交会话被闸（红锚）；runQuitInternal 包裹穿闸提交', () => {
+  it('[轮2 W-r1-02] ②.5 真实同步链判别对：裸 fire closing 下提交会话被闸（红锚）；runQuitInternal 包裹穿闸提交（课题链派发）', async () => {
+    await setupRealNotes()
     const contentEl = document.createElement('div')
     document.body.appendChild(contentEl)
     mountNotes(contentEl)
@@ -120,18 +148,25 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
       ta.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(noteDraftPending()).toBe(true)
+    const cmds0 = forwardSubmits().length
     try {
       setQuitClosing(true)
       // 裸调（无豁免域，非 quit 收口链调用形）：closeEdit 提交会话整体被闸——
-      // 编辑会话+pending 保真（不静默丢稿）、零入队
+      // 编辑会话+pending 保真（不静默丢稿）、零派发
       fireLineageNoteCommit()
       expect(noteDraftPending()).toBe(true)
-      expect(useLineageStore.getState().queue).toEqual([])
-      // 包裹（quit-flush ②.5 同形同步豁免域）：穿闸提交成功入队+pending 清
+      expect(forwardSubmits()).toHaveLength(cmds0) // [batch7] 零派发（真实 W9 桥 submit 记录）
+      // 包裹（quit-flush ②.5 同形同步豁免域）：穿闸提交派发+pending 清
+      lineagePageMounted() // [batch7] 航段 pageVisible 准入（脉络页在场——生产语境）
       runQuitInternal(fireLineageNoteCommit)
       expect(noteDraftPending()).toBe(false)
-      expect(useLineageStore.getState().queue.length).toBe(1)
+      await act(async () => {
+        for (let i = 0; i < 24; i++) await Promise.resolve() // [batch7] 航段结算（提交异步——接纳段同步、submit 在微任务链后）
+      })
+      expect(forwardSubmits().slice(cmds0).map((c) => c.command)).toEqual(['floating-note-edit']) // 穿闸提交恰一 edit 真实派发
+      expect(dbNote(NOTE.id)?.content).toBe('轮2 收口输入') // 真协调器＋真库成功，非无桥假成功
     } finally {
+      lineagePageUnmounted()
       setQuitClosing(false)
       setNoteDraftPending(false)
       contentEl.remove()
@@ -139,6 +174,7 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
   })
 
   it('[轮2 W-r1-02·全链] closing=true 下 runQuitFlush ②.5 穿闸提交（quit-flush 包裹摘除即红——变异锚）', async () => {
+    await setupRealNotes()
     const contentEl = document.createElement('div')
     document.body.appendChild(contentEl)
     mountNotes(contentEl)
@@ -154,10 +190,6 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
       ta.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(noteDraftPending()).toBe(true)
-    mocks.lineageUpsertNote.mockImplementation(async (input: { id?: string; content: string }) => ({
-      ok: true as const,
-      data: { ...NOTE, id: input.id ?? NOTE.id, content: input.content }
-    }))
     try {
       setQuitClosing(true)
       const stillDirty = await runQuitFlush()
@@ -165,6 +197,8 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
       expect(useLineageStore.getState().queue).toEqual([])
       expect(noteDraftPending()).toBe(false)
       expect(stillDirty).toBe(false)
+      expect(forwardSubmits().map((c) => c.command)).toEqual(['floating-note-edit'])
+      expect(dbNote(NOTE.id)?.content).toBe('轮2 全链输入')
     } finally {
       setQuitClosing(false)
       setNoteDraftPending(false)
@@ -173,13 +207,19 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
   })
 
   it('[门二 P0-1·主控终裁承接] 批注草稿值入口（typing/undo/redo）：冻结期拒绝（值+栈+保存态不变）；closing 外正常迁移', async () => {
+    setupReaderWorld()
     let draft: ReturnType<typeof useAnnotationDraft> | null = null
     function Host(): null {
       // [B4-A R1 迁移] hook 签名改 TextTargetKey+opts（批注/总评共用文本控制器）
       draft = useAnnotationDraft(
         { paperId: 'paper-gate-64', kind: 'annotation-comment', annotationId: 'anno-typ-64' },
         'init',
-        { onAutosave: async () => true, onAutosaveRaw: async () => true }
+        {
+          // [W12-E2 02b] 裸写/反向写契约={ok,row} 结构化（布尔桩缺回显行→
+          // '补裸预写缺少回显'/'文本反向写缺少真实回显' 拒绝）
+          onAutosave: async () => true,
+          onAutosaveRaw: async () => ({ ok: true as const, row: { paperId: 'paper-gate-64', comment: 'stub' } })
+        }
       )
       return null
     }
@@ -247,6 +287,7 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
   })
 
   it('[轮2 W-r1-03] SelectionLayer 保存（create 链）：冻结期拒绝零 api+选区保持；closing 外落库', async () => {
+    setupReaderWorld()
     vi.useFakeTimers()
     let rangeStub: { restore(): void } | null = null
     const page1 = document.createElement('div')
@@ -261,6 +302,12 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
       rangeStub = stubRangeGBCR(() => ({ x: 10, y: 60, width: 200, height: 20 }))
       seedRegistry(1, mkText([mkItem('page one alpha beta', 72, 700)]))
       ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+      // [W12-E2 02b] 创建写需 tab 实例身份（writeNoteViaTopic 同源 fail-closed）
+      useReaderStore.setState({
+        tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-gate-64' }) },
+        order: ['p-1'],
+        activeId: 'p-1'
+      })
       host = document.createElement('div')
       document.body.appendChild(host)
       root = createRoot(host)
@@ -299,15 +346,15 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
         host.querySelector<HTMLElement>('[data-testid="selection-toolbar"]')
       ).not.toBeNull()
       setQuitClosing(false)
-      mocks.annoCreate.mockResolvedValueOnce({
-        ok: true as const,
-        data: { ...makeAnnotation(''), id: 'anno-created', page: 0 }
-      })
       await act(async () => {
         highlight().click()
         await vi.advanceTimersByTimeAsync(0)
       })
-      expect(mocks.annoCreate).toHaveBeenCalledTimes(1)
+      // [W12-E2 02b] 创建=恰一 annotation-create topic 提交落库（旧 saveAnnotation
+      // 零调用哨兵）
+      expect(mocks.annoCreate).not.toHaveBeenCalled()
+      expect(knobs?.submitCallsArr).toHaveLength(1)
+      expect(knobs?.submitCommandsArr).toContain('annotation-create')
     } finally {
       vi.useRealTimers()
       rangeStub?.restore()

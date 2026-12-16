@@ -22,15 +22,9 @@
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  configureReaderHistoryBackend,
-  resetReaderHistoryBackendForTests,
-  setReaderHistoryWorkspaceId
-} from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub } from '../../utils/api-client-mock'
-import { makeAnnotation } from '../../utils/factories'
+import { makeAnnotation, makeTab } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
-import type * as annotationUndoModule from '../../../src/renderer/features/reader/state/annotation-undo'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
 import { AnnotationPopups } from '../../../src/renderer/features/reader/view/AnnotationPopups'
 import { AnnotationEditor } from '../../../src/renderer/features/reader/view/AnnotationEditor'
@@ -38,60 +32,17 @@ import {
   saveAnnotationDraft,
   takeAnnotationDraft
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { setupW4IsolationFixture, teardownW4IsolationFixture, db, repos, type W4SubmitGate } from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
 
 const mocks = vi.hoisted(() => ({
+  // [W12-E2 02b] 旧普通正向写零调用哨兵（topic 路径不触 update/delete IPC）
   apiUpdate: vi.fn(),
-  apiDelete: vi.fn(),
-  storeUpdateAnnotation: vi.fn(),
-  storeMarkTabDirty: vi.fn(),
-  storeMarkTabUnfinalized: vi.fn(),
-  storeClearTabDirty: vi.fn(),
-  storeRemoveAnnotation: vi.fn(),
-  storeNotifyNoteHighlight: vi.fn(),
-  pushUndo: vi.fn()
+  apiDelete: vi.fn()
 }))
 makeApiStub({
   reader: { updateAnnotation: mocks.apiUpdate, deleteAnnotation: mocks.apiDelete }
-})
-
-vi.mock('../../../src/renderer/features/reader/state/reader.store', () => {
-  const storeState = { tabs: {}, activeId: null }
-  const storeActions = {
-    updateAnnotation: mocks.storeUpdateAnnotation,
-    markTabDirty: mocks.storeMarkTabDirty,
-    // [B4-A R2 fixture migration] U-axis write point (controller edit chain)
-    markTabUnfinalized: mocks.storeMarkTabUnfinalized,
-    clearTabDirty: mocks.storeClearTabDirty,
-    removeAnnotation: mocks.storeRemoveAnnotation,
-    notifyNoteHighlight: mocks.storeNotifyNoteHighlight
-  }
-  return {
-    useReaderStore: Object.assign(
-      (sel: (s: unknown) => unknown) => sel(storeState),
-      { getState: () => storeActions }
-    )
-  }
-})
-
-// [B4-A R1 迁移] annotation-undo 替身改展开型：合并会话记账（recordCommentEdit/
-// endCommentEditSession/touchCommentEditAfter）用真实现，pushUndo 保留调用 spy（透传）
-vi.mock('../../../src/renderer/features/reader/state/annotation-undo', async (importOriginal) => {
-  const real = await importOriginal<typeof annotationUndoModule>()
-  return {
-    ...real,
-    clearStack: vi.fn(),
-    pushUndo: (...args: Parameters<typeof real.pushUndo>) => {
-      mocks.pushUndo(...args)
-      return real.pushUndo(...args)
-    },
-    // 合并会话：会话内新条目入栈（栈深前进）才计入 pushUndo spy——同会话续写不新建条目
-    recordCommentEdit: (...args: Parameters<typeof real.recordCommentEdit>) => {
-      const depthBefore = real.stackDepth(args[0])
-      const entry = real.recordCommentEdit(...args)
-      if (real.stackDepth(args[0]) > depthBefore) mocks.pushUndo(args[0], entry)
-      return entry
-    }
-  }
 })
 
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
@@ -99,20 +50,83 @@ const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 
-beforeEach(() => {
-  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
-  setReaderHistoryWorkspaceId('ws-dual-mode')
+// [W12-E2 02b] 统一真桥世界旋钮＋桥 submit 观测（到达≠结算两种等待）——批注正向
+// 写唯一路由=annotation-comment-save/annotation-delete topic 提交
+const workspaceRef = { current: 'default' }
+let submitIds: number[] = []
+let settledSubmits = 0
+let failIds = new Set<number>()
+let holdGate: W4SubmitGate | null = null
+let gateArmed = false
+const armGate = (): void => { gateArmed = true }
+const releaseGate = (): void => { holdGate?.release(); holdGate = null; gateArmed = false }
+const drain = async (turns = 40): Promise<void> => { for (let i = 0; i < turns; i++) await Promise.resolve() }
+const idle = (): Promise<void> => act(async () => { await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS); await drain() })
+const waitForSubmits = async (n: number): Promise<void> => {
+  for (let i = 0; i < 5000 && submitIds.length < n; i++) await Promise.resolve()
+  await drain(200)
+}
+const waitForSettles = async (n: number): Promise<void> => {
+  for (let i = 0; i < 5000 && settledSubmits < n; i++) await Promise.resolve()
+  await drain(200)
+}
+/** 真实 DB 行（id 由 repo 生成——store 行/冻结载荷均持同一行对象） */
+const insertRealRow = (): Annotation => {
+  const pid = 'paper-1'
+  if (db.prepare('SELECT id FROM papers WHERE id = ?').get(pid) === undefined) seedPaper(db, pid)
+  return repos.annotations.insert(pid, {
+    page: 0,
+    kind: 'highlight',
+    color: 'yellow',
+    quoteText: '被标注的引文内容',
+    prefixText: '',
+    suffixText: '',
+    startOffset: 1,
+    endOffset: 10,
+    rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }],
+    comment: ''
+  })
+}
+/** 覆写 id 的标注（stub 通道用例——S2/S9 不触真实链，零 DB 依赖） */
+function annoOf(id: string, comment = ''): Annotation {
+  return { ...makeAnnotation(comment), id }
+}
 
+/** 篇 → 标注集 → tab 实例（dispatchCommentSave fail-closed 需 instanceId） */
+const seed = (a: Annotation, instance: string): void => useReaderStore.setState({
+  tabs: { [a.paperId]: makeTab(a.paperId, { annotations: [a], instanceId: instance }) },
+  order: [a.paperId], activeId: a.paperId
+})
+
+beforeEach(() => {
   vi.useFakeTimers()
   ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  submitIds = []; settledSubmits = 0; failIds = new Set(); holdGate = null; gateArmed = false
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
+  setupW4IsolationFixture({
+    workspaceRef,
+    submitCalls: () => [],
+    submitCommands: () => [],
+    submitGate: () => {
+      if (holdGate !== null) return holdGate
+      if (gateArmed && submitIds.length > 0) holdGate = { requestId: submitIds[submitIds.length - 1] ?? 0, release: () => undefined, armed: false }
+      return holdGate
+    },
+    failRequestIds: () => failIds
+  })
+  const bridge = window.apiHistoryIsolation!
+  const real = bridge.submit.bind(bridge)
+  bridge.submit = async (req) => {
+    submitIds.push(req.request.requestId)
+    try { return await real(req) } finally { settledSubmits += 1 }
+  }
 })
 
 afterEach(() => {
-  resetReaderHistoryBackendForTests()
-
+  workspaceRef.current = 'default'
   act(() => {
     root?.unmount()
   })
@@ -120,8 +134,10 @@ afterEach(() => {
   host?.remove()
   host = null
   document.body.innerHTML = ''
+  vi.clearAllTimers()
   vi.useRealTimers()
   vi.clearAllMocks()
+  teardownW4IsolationFixture()
 })
 
 /** textarea 输入（annotation-editor-ux 同款：native setter + input 事件） */
@@ -162,11 +178,6 @@ function buttonByLabel(label: string): HTMLButtonElement {
   const btn = [...host!.querySelectorAll('button')].find((b) => b.textContent === label)
   expect(btn, `按钮存在：${label}`).toBeDefined()
   return btn as HTMLButtonElement
-}
-
-/** 覆写 id 的标注（本件模块态隔离：用例间互异 id） */
-function annoOf(id: string, comment = ''): Annotation {
-  return { ...makeAnnotation(comment), id }
 }
 
 function renderEditor(
@@ -245,7 +256,7 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+    if (true) {
       expect((onAutosave.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ historyScope: expect.any(Object), operationUnitId: expect.any(String) })
     } else {
       expect(onAutosave).toHaveBeenLastCalledWith('x')
@@ -289,19 +300,12 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
   })
 
   it('S8（W-1 删除失败序列）：[B4-A R1 lane 顺序] 删除排在在途写之后——写在删除发起后落定即判废静默丢弃，删除失败后目标仍活新写 live 自愈', async () => {
-    const a = annoOf('f12r-d1')
+    // [W12-E2 02b] 真桥世界：首写提交门扣住=在途写；删除发起（代际自增）排在篇链
+    // 写任务之后；执行刻装配陈旧=写/删除双双真实失败（workspace-stale）——观察点
+    // =桥提交序列＋真实 store/DB；api.update/delete 作旧正向零调用哨兵
+    const a = insertRealRow()
+    seed(a, 'i-f12r-d1')
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const d1 = deferred<{ ok: boolean; data: Annotation }>()
-    const delD = deferred<unknown>()
-    let firstWrite = true
-    mocks.apiUpdate.mockImplementation(({ annotation }: { annotation: Annotation }) => {
-      if (firstWrite) {
-        firstWrite = false
-        return d1.promise
-      }
-      return Promise.resolve({ ok: true, data: annotation })
-    })
-    mocks.apiDelete.mockImplementation(() => delD.promise)
     const setEditingSpy = vi.fn()
     act(() => {
       root!.render(
@@ -317,56 +321,52 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       )
     })
     typeInto(textarea(), 'x')
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(1)
+    armGate()
+    await idle()
+    await waitForSubmits(1)                    // 首写提交在途（门扣住）
     act(() => {
       buttonByLabel('删除').click()
     })
-    // [B4-A R1 迁移] 同目标删除与在途写不并发：删除任务入 per-tab lane 排在该写
-    // 之后——写未落定前零删除派发
-    expect(mocks.apiDelete).not.toHaveBeenCalled()
-    await act(async () => {
-      d1.resolve({ ok: true, data: { ...a, comment: 'x' } })
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    // 删除发起后在途写落定：代际已变→判废静默丢弃（零 store 同步零复活）
-    expect(mocks.storeUpdateAnnotation).not.toHaveBeenCalled()
-    // 写落定后删除任务起步（API 已派发——delD 挂起）
-    expect(mocks.apiDelete).toHaveBeenCalledTimes(1)
-    await act(async () => {
-      delD.reject(new Error('delete failed'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.storeRemoveAnnotation).not.toHaveBeenCalled()
-    expect(mocks.storeMarkTabDirty).toHaveBeenCalledWith(a.paperId)
+    await drain()
+    // 同目标删除与在途写不并发：删除任务入 per-tab lane 排在该写之后——写未落定前零删除派发
+    expect(submitIds).toHaveLength(1)
+    // 删除发起→写代际自增；执行刻装配陈旧=写在删除发起后落定即判废静默丢弃
+    // （拒绝零回显——零 store 同步零复活）
+    workspaceRef.current = 'stale'
+    releaseGate()
+    await waitForSettles(2)
+    expect(useReaderStore.getState().tabs[a.paperId]?.annotations.find((x) => x.id === a.id)?.comment).toBe('')
+    expect(submitIds).toHaveLength(2)          // 写落定后删除任务起步（第二笔派发）
+    // 删除失败=行仍在（目标仍活）＋tab dirty＋零收层
+    expect(repos.annotations.findById(a.id)).not.toBeNull()
+    expect(useReaderStore.getState().tabs[a.paperId]?.dirty).toBe(true)
     expect(setEditingSpy).not.toHaveBeenCalled()
+    // 新写 live 自愈：装配恢复后真实写落库回显
+    workspaceRef.current = 'default'
     typeInto(textarea(), 'x2')
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
-    })
-    expect(mocks.apiUpdate).toHaveBeenCalledTimes(2)
-    expect(mocks.storeUpdateAnnotation).toHaveBeenCalledTimes(1)
-    expect(mocks.storeUpdateAnnotation.mock.calls[0]![0].comment).toBe('x2')
+    await idle()
+    await waitForSettles(3)
+    expect(useReaderStore.getState().tabs[a.paperId]?.annotations.find((x) => x.id === a.id)?.comment).toBe('x2')
     expect(savedFlag()?.textContent).toBe('已保存')
+    expect(mocks.apiUpdate).not.toHaveBeenCalled()
+    expect(mocks.apiDelete).not.toHaveBeenCalled()
     confirmSpy.mockRestore()
   })
 
   it('W（删除在途×Escape）：busy 分支重建条目→删除成功墓碑清+拒后续 save；删除失败条目留存重挂载恢复', async () => {
+    // [W12-E2 02b] 真桥世界：删除提交门扣住=删除在途；Escape 卸载收口补写意图排在
+    // 删除任务之后（成功=判废取消零提交，失败=同因拒绝）；观察点=真实 store/DB
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     // 主例：删除成功——Escape 于删除在途重建条目，成功后墓碑清+拒后续
-    const a1 = annoOf('f12r-w1')
-    const delD1 = deferred<{ ok: boolean; data: null }>()
-    mocks.apiDelete.mockImplementation(() => delD1.promise)
+    const a1 = insertRealRow()
+    seed(a1, 'i-f12r-w1')
+    armGate()
     const { setEditingSpy: setEditing1 } = await mountPopupsRace(a1)
     typeInto(textarea(), 'x')
     act(() => {
       buttonByLabel('删除').click()
     })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
+    await waitForSubmits(1)                    // 删除提交在途（门扣住）
     act(() => {
       textarea().dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
@@ -376,27 +376,23 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     const rebuilt = takeAnnotationDraft(a1.id)
     expect(rebuilt).toEqual({ comment: 'x', failed: false })
     saveAnnotationDraft(a1.id, rebuilt!.comment, rebuilt!.failed)
-    await act(async () => {
-      delD1.resolve({ ok: true, data: null })
-      await vi.advanceTimersByTimeAsync(0)
-    })
+    releaseGate()                              // 删除 committed→墓碑
+    await waitForSettles(1)
+    await drain()
+    expect(submitIds).toHaveLength(1)          // 排队收口写判废取消（零提交）
     expect(takeAnnotationDraft(a1.id)).toBeNull()
     saveAnnotationDraft(a1.id, 'late', true)
-    expect(takeAnnotationDraft(a1.id)).toBeNull()
-    // 姊妹子例：删除失败——条目留存（annotation 活→重挂载恢复=正确语义）；
-    // 先清主例残迹（removeAnnotation 已按 a1 合法调用——跨子例隔离）
-    mocks.storeRemoveAnnotation.mockClear()
-    const a2 = annoOf('f12r-w2')
-    const delD2 = deferred<{ ok: boolean; data: null }>()
-    mocks.apiDelete.mockImplementation(() => delD2.promise)
+    expect(takeAnnotationDraft(a1.id)).toBeNull()   // 墓碑拒入双保险
+    // 姊妹子例：删除失败——条目留存（annotation 活→重挂载恢复=正确语义）
+    const a2 = insertRealRow()
+    seed(a2, 'i-f12r-w2')
+    armGate()
     const { setEditingSpy: setEditing2 } = await mountPopupsRace(a2)
     typeInto(textarea(), 'y')
     act(() => {
       buttonByLabel('删除').click()
     })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
+    await waitForSubmits(2)                    // 删除提交在途（门扣住）
     act(() => {
       textarea().dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
@@ -405,11 +401,17 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     expect(setEditing2).toHaveBeenCalledWith(null)
     const kept = takeAnnotationDraft(a2.id)
     expect(kept).toEqual({ comment: 'y', failed: false })
-    await act(async () => {
-      delD2.reject(new Error('delete failed'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(mocks.storeRemoveAnnotation).not.toHaveBeenCalled()
+    // 删除执行刻装配陈旧=真实业务失败（workspace-stale）——排队收口写同因拒绝
+    workspaceRef.current = 'stale'
+    releaseGate()
+    await waitForSettles(2)
+    await drain()
+    expect(useReaderStore.getState().tabs[a2.paperId]?.annotations.some((x) => x.id === a2.id)).toBe(true)
+    // 排队收口写真实派发但同因拒绝（annotation 活→gen 未变→过判废检查→装配拒绝）
+    // ——条目留存（「y」未落库），重挂载恢复面完整
+    expect(submitIds).toHaveLength(3)
+    expect(useReaderStore.getState().tabs[a2.paperId]?.annotations.find((x) => x.id === a2.id)?.comment).toBe('')
+    workspaceRef.current = 'default'
     saveAnnotationDraft(a2.id, kept!.comment, kept!.failed)
     renderEditor(a2)
     expect(textarea().value).toBe('y')
@@ -442,7 +444,7 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    if (process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader') {
+    if (true) {
       expect((onAutosave.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ historyScope: expect.any(Object), operationUnitId: expect.any(String) })
     } else {
       expect(onAutosave).toHaveBeenLastCalledWith('sm2')
