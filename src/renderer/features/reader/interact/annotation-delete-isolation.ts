@@ -20,7 +20,9 @@ import { ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
-import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
+import { COMMENT_SAVE_PENDING, hasPendingCommentSave, peekCommentReceipt, verifyReceiptNoChangeEchoRow } from './annotation-comment-receipt'
+import { verifyCommentReceiptForDelete } from './annotation-comment-receipt-verify'
 import { cancelTopicHistoryRequest } from '../../../shared/history/topic-history-client'
 import { invalidateAnnotationText } from '../state/reader-history-commands'
 import { useReaderStore } from '../state/reader.store'
@@ -58,6 +60,19 @@ export function beforeSnapshot(a: Annotation): Annotation {
   return { ...a, comment: storeAnnotationComment(a) ?? a.comment }
 }
 
+async function verifyDeletePredecessor(annotation: Annotation): Promise<Annotation | null> {
+  const original = peekCommentReceipt(annotation.id)
+  if (original === null) return null
+  const result = await verifyCommentReceiptForDelete(annotation.id)
+  if (result.kind === 'committed') return result.row
+  if (result.kind === 'no-change') {
+    const echo = await verifyReceiptNoChangeEchoRow(original)
+    return echo.kind === 'found' ? echo.row : null
+  }
+  if (result.kind === 'uncommitted-cancelled' || result.kind === 'explicit-failure') return beforeSnapshot(annotation)
+  return null
+}
+
 export interface AnnotationDeleteFlowArgs {
   /** 菜单/编辑器弹层目标（用户命令入口）。 */
   annotation: Annotation
@@ -73,11 +88,33 @@ export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Prom
   const { annotation: a, busy, setBusy, closeEditing, closeMenu, onChanged } = args
   if (quitWriteBlocked() || tabWriteBlocked(a.paperId)) return
   if (busy || !window.confirm(DELETE_CONFIRM)) return
-  // ③出表前快照：api 失败分支回填恢复面（编辑器挂载期草稿在控制器自持→null 零回填面）
-  const snapshot = takeAnnotationDraft(a.id)
+  // 删除不负责补交未达的草稿。已有未决请求时，先取得真实前值，再作废该目标。
+  // 无原件的普通删除保持同步判废，不能让尚未起步的排队写抢先派发。
+  const tab = useReaderStore.getState().tabs?.[a.paperId]
   // delete 项载荷=删除前的标注现值（含本编辑会话已落库的批注——undo 重建不丢）；
   // 须先于 store 移除取（移除后 store 现值查无，会回退到挂载时的陈旧对象）
-  const deleted = beforeSnapshot(a)
+  let deleted = beforeSnapshot(a)
+  if (tab?.instanceId !== undefined && hasPendingCommentSave(a.paperId, a.id, tab.instanceId)) {
+    const epoch = currentReaderAuthorityEpoch()
+    const workspace = currentReaderHistoryWorkspaceId()
+    setBusy(true)
+    try {
+      const verified = await verifyDeletePredecessor(a)
+      const current = useReaderStore.getState().tabs[a.paperId]
+      if (current?.instanceId !== tab.instanceId || current.editRevision !== tab.editRevision ||
+          currentReaderAuthorityEpoch() !== epoch || currentReaderHistoryWorkspaceId() !== workspace ||
+          quitWriteBlocked() || tabWriteBlocked(a.paperId)) return
+      if (verified === null) {
+        showToast(COMMENT_SAVE_PENDING, 'error')
+        return
+      }
+      deleted = verified
+    } finally {
+      setBusy(false)
+    }
+  }
+  // ③出表前快照：api 失败分支回填恢复面（编辑器挂载期草稿在控制器自持→null 零回填面）
+  const snapshot = takeAnnotationDraft(a.id)
   // 删除发起即收口：草稿出注册表+写代际自增（此后到达的在途写判废）；
   // [W4] 隔离档同步清除修订终态记录（显式放弃释放高亮前置）
   // W12-E2 02b：选档门删除——删除发起一律收口（abandonCommentCloseout）

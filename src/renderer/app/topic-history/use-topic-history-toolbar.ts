@@ -14,13 +14,16 @@
  * - 反向在途不静默失联（锁定口径）：在途≠反向钮禁用——有反向顶或反向核账路径
  *   时保持可点，点击命中入场槽安全拒绝（零写、栈不动）；无反向顶且无核账路径
  *   时如实禁用。
+ * - 目标篇关闭相位（reader 顶，flushing/confirm/error）→ 该目标经共用选择器
+ *   视同无可用实例而禁用；缺席/none 可用，他篇与上方同向核账路径不受影响。
  * - 无顶/未绑定/非开放命令/无可见图（图顶）/错图（scopeId≠可见图）/无原 tab
- *   （reader 顶）→ 如实禁用。
+ *   或来源实例有值且不符（reader 顶）→ 如实禁用。
  *
  * 订阅面=投影变更（含边界清史：删除 evicted→refresh、定稿→refresh、换代→重
  * 绑/首绑的 applied 改写）＋入口在途＋quit/conflict 冻结事件＋reader/
- * lineage 域 store（原 tab/可见图读点随域变更沿重推导）。派发落定经入口在途清
- * 除沿重推导。W10 只读投影消费零改动（本件只读，不 push 不订阅结构事件）。
+ * lineage 域 store（原 tab 相位/可见图读点随域变更沿重推导；关闭相位变更与
+ * 复位都经 reader store）。派发落定经入口在途清除沿重推导。W10 只读投影消费
+ * 零改动（本件只读，不 push 不订阅结构事件）。
  */
 import { useSyncExternalStore } from 'react'
 import {
@@ -29,7 +32,7 @@ import {
 import { subscribeTopicHistoryProjectionChanges } from '../../shared/history/topic-history-projection'
 import { OPEN_REVERSE_COMMANDS } from '../../shared/history/topic-reverse-top'
 import { subscribeQuitFreezeChanged } from '../../shared/command-freeze-events'
-import { hasUnresolvedReaderDispatches } from '../../features/reader/state/topic-reader-reverse'
+import { hasUnresolvedReaderDispatches, reverseNeedsCommentReceipt } from '../../features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../features/reader/state/reader.store'
 import { useLineageStore } from '../../features/lineage/lineage.store'
 import { captureVisibleGraphIdentity } from '../../features/lineage/lineage-history-locate'
@@ -39,7 +42,8 @@ import { lineageGlobalHistoryPort } from '../../features/lineage/lineage-global-
 import {
   peekGlobalHistorySurfaceFlight,
   runGlobalHistorySurface,
-  subscribeGlobalHistorySurface
+  subscribeGlobalHistorySurface,
+  usableReaderInstance
 } from './global-history-surface'
 
 /** 工具栏撤销/重做接线（课题驱动面；active 恒真——02d 起无档位分支）。 */
@@ -102,7 +106,13 @@ function topicTopExecutable(direction: 'undo' | 'redo'): boolean {
     if (unit.scopeId.length !== 1) return false
     const paperId = unit.scopeId[0]
     if (paperId === undefined) return false
-    return useReaderStore.getState().tabs[paperId]?.instanceId !== undefined
+    // 共用选择器：无原 tab/无实例或关闭相位非 none 均无可用实例（同向核账路径
+    // 已在上方先行放行），与命令入口起步/分配号前判据同源。
+    const instance = usableReaderInstance(useReaderStore.getState().tabs[paperId])
+    if (instance === undefined) return false
+    // 来源实例可选：有值时须与当前可用实例相等（旧顶不因同篇重开而误开）。
+    if (unit.sourceInstance !== undefined && unit.sourceInstance !== instance) return false
+    return !reverseNeedsCommentReceipt(unit, instance)
   }
   if (unit.domain === 'lineage') {
     // 无可见图/错图=零写拒绝面——按钮态如实禁用（焦点不决定业务头，点击仍会

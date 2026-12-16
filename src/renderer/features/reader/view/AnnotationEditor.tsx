@@ -196,6 +196,7 @@ export function AnnotationEditor(props: {
       />
       <AnnotationEditorActions
         saveState={saveState}
+        verificationText={draft.verificationText}
         busy={busy}
         canUndo={draft.canUndo}
         canRedo={draft.canRedo}

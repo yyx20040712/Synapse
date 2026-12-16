@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
-import { installTopicGate, topicGateTrace, waitForTopicGateEvent } from './helpers/topic-submit-gate'
+import { installTopicGate, topicGateSnapshot, topicGateTrace, waitForTopicGateEvent } from './helpers/topic-submit-gate'
 
 /**
  * [F-CLOSERETRY-01→W12-E3 §4.2 #49／§5.6 D6 已裁] 关闭重试 e2e——触发面按 D6
@@ -179,10 +179,31 @@ test('目标缺席→拒绝呈报→缺席期零写→复原原行→重试经�
   await liveDbScript(userData, 'run', 'UPDATE annotations SET id = ? WHERE id = ?', [ANNO_A, ABSENT_ID])
   expect(withoutId(await dbRow(userData, ANNO_A)), '复原行逐列不变').toEqual(withoutId(frozen))
   await win.getByTestId('close-tab-retry').click()
-  // 重试成功→整篇复查通过→U=1 二选（待存正文已入库；确认关闭清史）
-  await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 15_000 })
+  // 重试成功→整篇复查通过→U=1 确认对话框（R08 真字；数据已先落库）
+  await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('close-tab-confirm-yes')).toBeVisible({ timeout: 15_000 })
+  const committedBeforeClose = await dbRow(userData, ANNO_A)
+  expect(committedBeforeClose?.comment, '关闭前 A 新文已落库').toBe(A_PENDING)
+  expect(committedBeforeClose?.color, '关闭前保现色').toBe('yellow')
+  expect((await dbRow(userData, ANNO_B))?.comment, '关闭前 B 原值不动').toBe(B_ORIGINAL)
+  // 关页前证明权威 P 含本次真实 committed 写单元；关后按同一精确 unitId 验无（防恒真）
+  const committedBeforeCloseEvents = (await topicGateTrace(app)).filter((e) => e.where === 'result' && e.op === 'annotation-comment-save' && e.status === 'committed')
+  expect(committedBeforeCloseEvents, '关页前真实 committed 恰一').toHaveLength(1)
+  const rawWrittenUnitId = committedBeforeCloseEvents[0]?.unit
+  expect(typeof rawWrittenUnitId).toBe('string')
+  if (rawWrittenUnitId === undefined) throw new Error('committed 回执缺实际写单元 id')
+  const writtenUnitId: string = rawWrittenUnitId
+  const hasWrittenUnit = async (side: 'p' | 'f'): Promise<boolean> => {
+    const sides = await topicGateSnapshot(app)
+    return sides[side].some(([unitId, command]) => unitId === writtenUnitId && command === 'annotation-comment-save')
+  }
+  expect(await hasWrittenUnit('p'), '关页前 P 含该实际写单元').toBe(true)
   await win.getByTestId('close-tab-confirm-yes').click()
   await expect(win.getByRole('tablist', { name: '打开的文献' }).getByRole('tab')).toHaveCount(0, { timeout: 10_000 })
+  // 关后旧实例单元从权威 P/F 两侧移除（旧单元不再可撤）；关后与重开均复用精确 unitId
+  await expect.poll(() => hasWrittenUnit('p'), { timeout: 10_000 }).toBe(false)
+  await expect.poll(() => hasWrittenUnit('f'), { timeout: 10_000 }).toBe(false)
   const results = (await topicGateTrace(app)).filter((e) => e.where === 'result' && e.op === 'annotation-comment-save')
   expect(results.filter((e) => e.status === 'committed'), '恢复后真实重试落库恰一次').toHaveLength(1)
   // 拒绝三点=实际链（r1 实测）：idle 首写＋关页首次 flush 对已入链写的收敛重发
@@ -198,6 +219,9 @@ test('目标缺席→拒绝呈报→缺席期零写→复原原行→重试经�
   await win.getByRole('button', { name: '文献库' }).click()
   await win.getByText(TITLE).first().dblclick()
   await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+  await expect(win.getByTestId('reader-toolbar-undo')).toBeDisabled({ timeout: 5_000 })
+  await expect.poll(() => hasWrittenUnit('p'), { timeout: 10_000 }).toBe(false)
+  await expect.poll(() => hasWrittenUnit('f'), { timeout: 10_000 }).toBe(false)
   await expect(win.getByTestId('annotation-rect')).toHaveCount(2, { timeout: 10_000 })
   await win.getByTestId('annotation-rect').nth(0).click()
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()

@@ -37,6 +37,7 @@ import type { TopicHistoryReverseApply } from '../../../shared/history/topic-rea
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { dispatchReaderHistoryLocate, readerHistoryLocateTarget } from '../anchors/topic-history-locate'
 import { useReaderStore } from './reader.store'
+import { hasPendingCommentSave } from '../interact/annotation-comment-receipt'
 
 interface ReverseEntry {
   prepared?: PreparedTopicHistoryReverse
@@ -57,6 +58,14 @@ interface ReverseEntry {
 }
 
 const pending = new Map<string, ReverseEntry>()
+
+/** 同一标注尚待核实时，不能先逆写再把原结算行当成当前行。其他标注不受影响。 */
+export function reverseNeedsCommentReceipt(unit: FrozenReverseTop['selected'], instanceId: string): boolean {
+  const paperId = unit.scopeId[0]
+  return paperId !== undefined && unit.entityDeps?.inverse.some((dep) =>
+    dep.kind === 'annotation' && hasPendingCommentSave(paperId, dep.id, instanceId)
+  ) === true
+}
 
 /**
  * [W10-F 返工2] 片段域 apply 判定：remove/upsert=批注数组回显域（补发片段失效）；
@@ -102,7 +111,7 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
     // 前绑定）；同号重试复用冻结信封（同号同载荷）。[W11-T] W2 指名入口退役：
     // 新执行只用已冻结 FromTop 顶——重领/核账从现有 prepared 起步；无新顶
     // 不读现顶、不占新号（fail-closed 零结算，即返回 false）。
-    if (frozenTop === undefined) return false
+    if (frozenTop === undefined || reverseNeedsCommentReceipt(frozenTop.selected, instanceId)) return false
     const prepared = await prepareTopicHistoryReverseFromTop({ workspaceId, top: frozenTop, originInstance: instanceId })
     if (!prepared.done) return false
     frozen = prepared.prepared
@@ -118,9 +127,12 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
     // W8/S4：执行体经 detailed 出口提交（真实 status/定位资格）——通知由本执
     // 行体发一次，等待者不各自 locate。
     if (entry.dispatched === true) return submitPreparedTopicHistoryReverseDetailed(request)
-    if (epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze) {
+    const stale = epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze
+    if (stale || reverseNeedsCommentReceipt(request.selected, instanceId)) {
       return cancelTopicHistoryRequest(request).then(
-        (): TopicHistoryReverseDetailedResult => ({ done: false as const, reason: 'stale' as const, detail: 'structure-epoch-stale' })
+        (): TopicHistoryReverseDetailedResult => ({
+          done: false, reason: 'stale', detail: stale ? 'structure-epoch-stale' : 'comment-result-pending'
+        })
       )
     }
     entry.dispatched = true
@@ -153,7 +165,12 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   //（新草稿在场只更新基线不覆盖输入）
   if (apply.type === 'note') {
     echoNoteReverseWrite(apply.note, direction)
+    // 总评真写逆写同样使目标篇 U/r 前进：总评回显只更新 notes 基线，不等于
+    // 用户新编辑，需在已核实 committed 且非零写（定位资格单源）、未被封口覆盖
+    // 时置位一次。零写 committed 只回显基线不置位；不以定位目标可派发或面板
+    // 是否挂载作为置位条件，不改变批注分支语义。
     if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
+      useReaderStore.getState().markTabUnfinalized(paperId)
       const target = readerHistoryLocateTarget(apply, frozen.selected)
       if (target !== null) dispatchReaderHistoryLocate(target)
     }

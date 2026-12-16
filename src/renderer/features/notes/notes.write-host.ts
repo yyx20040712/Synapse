@@ -26,6 +26,7 @@
  *   仅 type-only import（零运行时环）。
  */
 import { noteAuthority, noteAuthorityAtCurrentEpoch, noteAuthorityWriteBlocked, noteHistoryCommandContext, recordNoteAuthorityEcho } from './notes-authority'
+import { noteSaveAwaitingVerify } from './notes-topic-request'
 import { dispatchNoteTextReconcile } from './notes-topic-reconcile'
 import { installNoteReverseEchoPort, settleDetachedNoteResidual } from '../../shared/history/note-topic-ports'
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
@@ -71,8 +72,9 @@ export interface NotesWriteHost extends Pick<NotesStore, 'persistNow' | 'persist
   notesRawReady(paperId: string): boolean
   /** [F-NOTESRAW-01] 命令起步快照捕获（命令准入的同步段一次调用）：返回同一刻的
    *  待写正文与宿主编辑序号；null=未就绪。捕获时本地输入已回到已确认基线而 P 尚在
-   *  （同 G、无在途前驱、权威行确已等于草稿）则按已落库回显清该修订的 P（不推进
-   *  savedAt、不清 U、后续 idle/收口不再发等值写） */
+   *  （同 G、无在途前驱、无相符未决原件、权威行确已等于草稿）则按已落库回显清该
+   *  修订的 P（不推进 savedAt、不清 U、后续 idle/收口不再发等值写）；未决原件在场
+   *  时保留 P，由既有写口先核实原件 */
   captureRawWriteStart(paperId: string): RawWriteStartTicket | null
 }
 
@@ -202,15 +204,17 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       if (!loadedOnce.has(paperId) || loadFailed.has(paperId)) return null
       // 输入已回到已确认基线而 P 尚在：[回炉 B5] 仅当当前 G 的权威行确已等于草稿
       // （权威行带代际——旧 G 行不参与）且读中/失败写门未封锁、无普通/裸写在途前驱
-      // （可能改写基线）时，按已落库回显清该修订的 P（不推进 savedAt；后一轮
-      // idle/收口不再发等值写）
+      // （可能改写基线）、无相符未决原件（未决时权威行可能滞后于库内已提交值，
+      // 保留 P 让既有写口先核实原号）时，按已落库回显清该修订的 P（不推进
+      // savedAt；后一轮 idle/收口不再发等值写）
       const draft = get().noteByPaper[paperId]
       if (
         draft !== undefined &&
         pendingEdit.has(paperId) &&
         !noteAuthorityWriteBlocked(paperId) &&
         rawInflight.has(paperId) === false &&
-        persistence.inflightOf(paperId) === undefined
+        persistence.inflightOf(paperId) === undefined &&
+        !noteSaveAwaitingVerify(paperId)
       ) {
         const authority = noteAuthorityAtCurrentEpoch(paperId)
         if (authority !== null && authority.contentMd === draft.contentMd) {

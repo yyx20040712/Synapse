@@ -127,6 +127,11 @@ export class TextController {
     return this.lastSaved
   }
 
+  /** A→B 未收到回执后改回 A，库中可能已是 B。保留真实基线，不能据此短路。 */
+  needsWrite(): boolean {
+    return this.value !== this.lastSaved || this.ports.needsVerification?.() === true
+  }
+
   /** 本挂载是否为注册表恢复携带（卸载注册条件之一——恢复草稿经无编辑收开循环不丢失） */
   wasRestored(): boolean {
     return this.restored
@@ -176,7 +181,7 @@ export class TextController {
     // [B4-A R2 §2.5 #1] 新读者文本输入：立即 U=1（不等单元提交）
     this.ports.onUserEdit?.()
     this.ports.mirror?.(next, this.target, false)
-    this.state = next === this.lastSaved ? 'clean' : 'dirty'
+    this.state = this.needsWrite() ? 'dirty' : 'clean'
     this.emit()
   }
 
@@ -232,7 +237,7 @@ export class TextController {
       const settled = await inflight.catch(() => 'failed' as const)
       if (settled === 'failed' && options?.retryFailed === false) return this.reportFlush(this.state, options)
     }
-    if (this.value !== this.lastSaved) {
+    if (this.needsWrite()) {
       return this.reportFlush(await this.writeNow(options?.bypassStructureConflict, options?.round), options)
     }
     return this.reportFlush(this.state, options)
@@ -350,7 +355,7 @@ export class TextController {
    *  第四参透传，缺省时保持原三参调用形状。 */
   private writeNow(bypassStructureConflict?: boolean, round?: WriteRound): Promise<TextSaveState> {
     const value = this.value
-    if (value === this.lastSaved) return Promise.resolve(this.state)
+    if (!this.needsWrite()) return Promise.resolve(this.state)
     if (this.inflight !== null) {
       this.machine.schedule()
       return this.inflight
@@ -418,7 +423,7 @@ export class TextController {
     const generationAtStart = this.generation
     // pendingAtStart 是命令起步内容端态（[回炉 B1] 取准入刻快照；无快照时退轮到时
     // 状态），为后续补裸预写提供确证证据。
-    const pendingAtStart = start !== undefined ? start.pendingValue : (this.value !== this.lastSaved ? this.value : null)
+    const pendingAtStart = start !== undefined ? start.pendingValue : (this.needsWrite() ? this.value : null)
     const { pending, run } = captureTextPreflush(this.preflushSettle.preflushInput(this.preflushHost, commandContext, start))
     this.historyPending = pending
     this.historyBusy = true

@@ -205,7 +205,7 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
     expect(useReaderStore.getState().tabs['pc-u']?.closing?.phase).toBe('confirm')
     mountDialogHostProbe()
     // 冻结文案逐字锚（字面量——不引常量防同义反复；主控冻结 §10.2）
-    expect(dialogText()).toContain('当前文件未被标记为已保存，是否确认关闭？')
+    expect(dialogText()).toContain('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。')
     expect(dialogText()).toContain(CLOSE_TAB_CONFIRM_TEXT)
     // 否：留下（#28）——U/栈原样、tab 不移除语义由调用方承接（返回 false）
     chooseCloseTabDecision('pc-u', false)
@@ -340,7 +340,7 @@ describe('close-tab-flush —— 关 tab closing 状态机（B4-A R2 §2.5 #24-#
       await drain()
     })
     // 二选 Dialog 呈现（TabBar 内 CloseTabDialogHost；冻结文案逐字锚）
-    expect(dialogText()).toContain('当前文件未被标记为已保存，是否确认关闭？')
+    expect(dialogText()).toContain('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。')
     const yes = host?.querySelector<HTMLButtonElement>('[data-testid="close-tab-confirm-yes"]')
     expect(yes).not.toBeNull()
     await act(async () => {

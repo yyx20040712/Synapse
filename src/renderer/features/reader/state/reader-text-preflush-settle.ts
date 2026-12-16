@@ -44,6 +44,11 @@ export interface TextPreflushSettleHost {
   emit(): void
 }
 
+/** 只用于判定能否跳过预写。回执结算和离体交接仍读取真实的最后一次确认值。 */
+function confirmedBaseline(host: TextPreflushSettleHost): string | null {
+  return host.ports.needsVerification?.() === true ? null : host.getLastSaved()
+}
+
 export class TextPreflushSettleCoordinator {
   /** [回炉三 A] 操作层 history 命令在途时的预 flush 对象与兑现句柄（语义同
    *  控制器的文本层 historyPending/historyFlight；分字段持有——跨层交错时两层
@@ -59,7 +64,7 @@ export class TextPreflushSettleCoordinator {
    *  且有待存值时进入 saving（B8 blur 立存同刻语义）。 */
   holdBlurIntent(host: TextPreflushSettleHost, value: string, flight: Promise<unknown>): void {
     this.blurHeld = { value, flight }
-    if (host.inflight() === null && value !== host.getLastSaved()) {
+    if (host.inflight() === null && value !== confirmedBaseline(host)) {
       host.setState('saving')
       host.emit()
     }
@@ -142,7 +147,7 @@ export class TextPreflushSettleCoordinator {
       ticket: this.preflightTicket(host),
       // 裸写载荷证据：起步无在途且 value≠基线（在途已有普通写承载同值→载荷无——
       // 等值不叠发；其失败重试由 step 时点的空闲重排条件承接）
-      pendingValue: host.getValue() !== host.getLastSaved() && host.inflight() === null ? host.getValue() : null,
+      pendingValue: host.getValue() !== confirmedBaseline(host) && host.inflight() === null ? host.getValue() : null,
       inflight: host.inflight(),
       editSeqAtStart: host.editSeq(),
       valueAtStart: host.getValue()
@@ -162,7 +167,7 @@ export class TextPreflushSettleCoordinator {
     return buildTextPreflushInput({
       inflight: host.inflight(),
       value: host.getValue(),
-      lastSaved: host.getLastSaved(),
+      lastSaved: confirmedBaseline(host),
       start,
       reschedule: () => host.machine.schedule(),
       persistRaw: (value, runtimeContext, rawStart) => host.ports.persistRaw(value, runtimeContext, rawStart),

@@ -46,6 +46,8 @@ export interface TextFlushOptions {
 }
 
 export interface TextControllerPorts {
+  /** 当前目标有未核实的原请求时，显示值与旧基线相同也不能证明已落库。 */
+  needsVerification?(): boolean
   /** 落库写（单元/blur/flush 的普通写路径）：true=该值已在库。写体由宿主适配器
    *  经 per-tab lane 自行入链（控制器在链外调用）。[L3b-r3] 第四参=写入轮次起点
    *  （TextFlushOptions.round 透传；缺省不传） */

@@ -17,6 +17,7 @@ import type { EditorSaveState } from '../../../shared/save-status'
 
 export function AnnotationEditorActions(props: {
   saveState: EditorSaveState
+  verificationText?: string
   busy: boolean
   canUndo: boolean
   canRedo: boolean
@@ -58,11 +59,12 @@ export function AnnotationEditorActions(props: {
       {(saveState === 'saved' || saveState === 'failed') && (
         <span
           data-testid="annotation-saved-flag"
+          title={props.verificationText}
           className="ml-auto syn-status-icon"
           style={{ color: saveState === 'failed' ? 'var(--danger)' : 'var(--text-dim)' }}
         >
           {saveState === 'failed' ? ICON_RETRY : ICON_CHECK}
-          <span className="sr-only">{saveState === 'failed' ? '保存失败' : '已保存'}</span>
+          <span className="sr-only">{props.verificationText ?? (saveState === 'failed' ? '保存失败' : '已保存')}</span>
         </span>
       )}
       {!flagged && <span className="ml-auto" />}

@@ -216,7 +216,9 @@ export async function observeAndRefresh(session: ClientState, response: SubmitRe
   // 意图释放：响应携带实际终态且已观察即释放（result_unknown 只出现在取消
   // 响应，由 cancelTopicHistoryRequest 按核账结果判定释放时机——未获确认保留
   // 可核账路径）。确认（ack）失败的兜底=main 严格确认水位门拒绝定稿。
-  settleTopicFinalizeIntent(response.requestId)
+  // [Task5/BR1-S2] 释放前核会话绑定：观察/刷新等待窗内改绑（旧代响应迟到）时
+  // 本号属旧代——不释放新代同号意图（新代绑定已清旧代意图，跨代释放=误释）。
+  if (state === session) settleTopicFinalizeIntent(response.requestId)
 }
 
 /** 已观察终态的最大连续水位确认；缺口保留在既有账本等待补齐。 */

@@ -224,31 +224,37 @@ flowchart TB
 所在块、跨块越界投影回锚块——单栏页同样生效，页眉/页脚/段块净空不再被误卷。
 块分割与授权合同=INV-178；栏几何、闪烁/签名合同沿 INV-142/58 零改。
 
-阅读器命令入口收口（B6）：`ReaderToolbarCommands` 在目录开关与翻页组之间
-渲染工具栏保存、操作层撤销和重做；`ReaderToolbar` 外层改为单排原生横滚轨道。
-`useActiveTabCommandState` 通过 `reader-command-state` 的 per-tab 版本号订阅
-模块级命令态；订阅建立立即失效一次，避免首帧 layout effect 写点早于 passive
-订阅被丢弃。hook 再读 reader/notes store 的活动 tab、PDF、IO 与 U 状态。真相仍驻
-`annotation-undo`、`reader-save-coordinator`、`reader-history-commands` 和两个
-关闭/退出冻结门；按钮的全局冻结读 closing 只读投影，原命令入口保留
-internalDepth 豁免。订阅件不持第二份状态。批注动作行删除局部保存钮，面板保存
-钮退役，显式保存统一进入 tab 级 finalize；普通写在途的 saving 显示不当作保存
-命令禁用门（INV-106/194）。
-finalize 在挂载草稿后经 `reader-close-tab.flushNotesForTab` 复用
-`notes.flushNow`；工具栏按钮局部拦截 Space 冒泡，保留原生按钮激活。
-关 tab 编排（F-CLOSERETRY-01）：`requestCloseTab` 区分首次 flush 与对话框
-重试决策——首次收敛挂载句柄、总评与篇链后，逐篇复查
-`annotation-draft-retry` 的离体失败条目并呈报真实失败原因（优先于通用
-dirty 文字）；重试决策只投递，由原关闭流程在 flushing 内取本篇可执行身份
-快照（K={paperId, annotationId, draftId}，draftId=一次编辑器挂载绑定的
-不可复用身份，驻 annotation-draft-retry 叶子；正文快照仍驻草稿注册表），
-经批注已有写端 `dispatchCommentSave` 逐个收口，不包第二层篇链；
-每身份本轮至多消费一次、
-同身份在途共享该次结果，失效（删除墓碑/写代际/文本代际/课题/tab 实例/
-目标缺席）在离体交接、IPC 前与回执作用于 store 前三段核对，只回传身份与
-具体原因。重挂由新身份接管，旧身份迟到回执按身份比对忽略；reader.store
-的 closeOne/closeAll 同接缝按原实例释放重试身份。叶子不 import
-reader.store——tab 实例与标注在场的存活事实由关闭编排注入。
+`ReaderToolbarCommands` 在目录开关与翻页组之间显示保存、撤销和重做。工具栏
+单排横滚，按钮阻止 Space 冒泡但保留原生激活。撤销和重做通过 `useTopicToolbarHistory`
+取方向状态，和输入框外快捷键共用 `runGlobalHistorySurface`，不从当前篇的局部栈选目标。
+
+阅读器只有工具栏保存和 Ctrl+S 两个主动保存入口，均经 `finalizeActiveTab` 处理当前篇。
+`useActiveTabCommandState` 订阅 `reader-command-state` 按篇发布的版本号，订阅时立即
+刷新以覆盖首帧写入，再读 reader、notes 的活动篇、PDF、写入与未确认状态。订阅不复制
+业务状态。呈现层读取冻结状态，命令入口仍保留内部收口豁免。普通写在途只显示保存中，
+不阻止用户主动保存（INV-106、194）。收口挂载稿后，`flushNotesForTab` 复用
+`notes.flushNow`，等待篇链结束并核对结果。灰点只读该篇 `unfinalized`，自动保存、
+换篇和切换视图均不清除；主动确认只覆盖本次修订。
+
+`requestCloseTab` 先处理本篇挂载稿、总评和篇链。重复关闭返回同一个 Promise。
+批注和总评分开报告写入结果。明确失败时显示原因，结果不明时提示重试以核实原请求；
+两者均留页保稿。写入已确认后，若本篇尚有未主动确认的修改，提醒关闭会结束本次
+打开的撤销、重做。取消不移除标签或历史，主动确认且没有新编辑则不再询问。
+`TabBar` 在关闭许可回调中移除标签，再按原实例提交关页边界。
+
+批注编辑器卸载后，正文留在草稿注册表，`annotation-draft-retry` 以
+`{paperId, annotationId, draftId}` 记录失败身份（F-CLOSERETRY-01）。`draftId`
+只对应一次挂载。主动保存固定本篇起步时已有正文的失败身份。明确写入失败可重试；
+两次传输均无结果时，只能先用原请求号和冻结载荷核实。已提交则按原号取回结算单元，
+未达且已登记取消才可提交当前稿。核实后仍有新修订时，旧回执不能代替新稿的确认。
+核不清就保留原请求、正文和灰点；另一条批注的成功不改变该结果。已成功且无正文的
+旧身份不阻断保存。首次关闭只呈报离体错误，用户选择重试后重新取本篇身份快照。
+
+两条路径均复用 `dispatchCommentSave`，不套第二层篇链；同一身份本轮至多消费一次，
+在途共享，结束时整篇复查。在离体交接、IPC 前与回显前三次核对课题、实例、目标、
+墓碑、写代际与文本代际。失效身份不得重放，只能按原号核销未确认的请求（ADR-0034
+决策 12）。关闭编排提供实例与目标在场的事实，重试模块不反向引用 `reader.store`。
+重挂用新身份，`closeOne` 和 `closeAll` 按原实例释放。
 
 #### 统一课题历史与 reader 写入
 
@@ -268,10 +274,11 @@ reader.store——tab 实例与标注在场的存活事实由关闭编排注入�
 `TOPIC_HISTORY_CAPACITY` 限制（INV-202）。`HISTORY_DEPTH_MAX` 及按领域选择
 `redoOrder` 属于局部或低层历史，不能用图侧旧重做栈的尾部解释课题重做。
 命令在入链、准备和实际执行时核对栈顶、权威代际与领域门；事务成功才结算并发布，
-拒绝、失败或过期未派发不移栈。批注、批注评论与总评正向写冻结物理 expected 和来源 tab 实例，main
-在事务内实读并严格条件写；删除、重建和 redo 使用实际行与新实体身份同步改指，
-同值 no_change 不造历史项。普通回显只认领本次物理写对应的连续 unit，等待期
-新输入保持 pending，旧回执不得覆盖新草稿。
+拒绝、失败或过期未派发不移栈。批注和总评正向写绑定来源标签实例。批注正文保存时，
+main 在事务内核对课题、篇和标注身份，只替换当前行的正文，撤销前值取事务实读行；
+同值 `no_change` 不写库、不造历史项。删除和逆向写仍按严格前值校验，重建时按新实体
+身份同步改指。栈顶依赖的标注尚有未核实的正文请求时，不执行该顶，也不跳到更早的
+操作。普通回显只认领本次物理写对应的连续单元，旧回执不得覆盖等待期的新输入。
 
 folders/lineage 结构变化先推进权威代际，再按需重读已打开篇。结构和解不清
 历史；旧命令由栈顶、版本、条件写和代际门裁决。逆向必须匹配当前方向的
@@ -312,8 +319,9 @@ structure。接纳后先保护本笔；同笔 idle 续写、输入法组词和�
 永久保留乐观结果，也不得在恢复后偷偷补做删除。新建空笔记仍是独立实体并保留
 两步撤销；创建成功前不开放正文，失败留在原位置且不自动抢焦。
 
-局部定稿与课题定稿分开：逐篇/单图 finalize 只结算本范围，按 ADR-0032 清
-redo/U、保留 undo；课题全局定稿由图工具栏主保存钮和图页 Ctrl+S 共用
+保存本篇只结束本篇的批注合并、清本篇局部重做和相符修订的 U，保留撤销。
+保存动作本身不清课题历史两侧；提交新修改仍按既有规则使重做失效。单图收口
+只处理本图。课题定稿由图工具栏主保存钮和图页 Ctrl+S 共用
 `runTopicGlobalFinalize` 单飞入口。`src/renderer/app/topic-finalize/` 同步捕获
 workspace、main 代际、reader tab 实例、全 registry 图会话、悬浮草稿及各自
 修订和已派发写结果，随后收口总评、reader、全部图与草稿。每张图只结算本人，
@@ -414,8 +422,11 @@ Ctrl+Z、Ctrl+Shift+Z、Ctrl+Y 由 App 唯一 keymap 派发；输入框保留原
 reader/lineage 工具栏按钮与键面共用 `global-history-surface` 的同一上下文和
 入场槽。命令在第一次 await 前捕获 workspace、reader epoch、起步 tabs 与可见
 图身份并同步占槽：同向 running 领取共享执行，同向 unknown 由原域 owner 核账，
-反向遇未决安全拒绝，不读新顶、不另发写。reader 顶要求原 tab 实例仍在；
-lineage 顶要求当前可见同图同会话，离图或错图零写拒绝。
+反向遇未决安全拒绝，不读新顶、不另发写。新 reader 命令在起步和读顶后分别检查
+原标签是否仍可用。`flushing`、`confirm`、`error` 只冻结正在关闭的目标篇；
+读顶前已冻结的命令不会因等待时取消关页而恢复执行。两工具栏和执行入口都要求
+原实例仍在，且与历史记录携带的 `sourceInstance` 一致。lineage 顶要求当前可见
+同图同会话，离图或错图零写拒绝。
 
 逆向成功由 main 严格栈顶/版本与生命周期准入共同保证；拒绝时栈不动，不能
 借保存或定稿绕过原命令。仅 committed 且非零写的命令触发一次定位：reader 沿

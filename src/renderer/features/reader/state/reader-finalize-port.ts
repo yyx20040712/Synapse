@@ -38,24 +38,19 @@ import { waitForPaperCommentCloseouts } from '../interact/annotation-comment-iso
 import { hasRegisteredPaperCloseoutWaits, waitForPaperCloseoutWaits } from '../../../shared/history/note-topic-ports'
 import { papersFailedInRound, type WriteRound } from '../../../shared/history/write-round'
 import { laneDrain } from '../../../shared/tab-write-lane'
-import { flushNotesForTab, tabFlushError, tabNoteAwaitingVerify, tabNotePending } from './reader-close-tab'
+import { flushNotesForTab, noteCloseoutFailureReason, tabFlushError, tabNotePending } from './reader-close-tab'
 import { useReaderStore } from './reader.store'
 import type { TextFlushOptions } from './reader-text-controller-model'
 import type { TextTargetKey } from './reader-text-history'
+
+/** 总评收口失败面文字：判定下沉 reader-close-tab，再导出保持既有调用面。 */
+export { noteCloseoutFailureReason }
 
 /** 句柄收口（同步 throw/异步 rejection 归 'failed'——tab-dirty 复扫先例；返回值=句柄终态） */
 function runHandle(handle: AnnotationDraftFlush, options: TextFlushOptions): Promise<unknown> {
   return Promise.resolve()
     .then(() => handle(options))
     .catch(() => 'failed')
-}
-
-/**
- * 总评收口失败面文字（[L3b-r3]，课题定稿参与者收口共用）：有未决原请求=结果
- * 待确认（不得按失败重写）；否则=保存失败。
- */
-export function noteCloseoutFailureReason(paperId: string): string {
-  return tabNoteAwaitingVerify(paperId) ? '笔记保存结果待确认' : '笔记保存失败'
 }
 
 /**
@@ -111,7 +106,7 @@ export async function flushTabForFinalize(
   // 2. drain 该 tab 写链（排队任务全部落定）
   await laneDrain(paperId)
   // [B4-A R2 §2.5 #20/#23] drain 后复查该 tab 最新 IO（§4.3 #4：drain 兑现≠
-  // 落库成功）——IO 错误（标注写失败残留/总评保存失败）即失败；总评待写
+  // 落库成功）——IO 错误（标注写失败残留/总评保存失败或结果待确认）即失败；总评待写
   // 残留在保存期间无新编辑时同为未落库（revision 已前进=新编辑的待写，归
   // #22 后续调度，不作本次失败）。
   const newerEdits = revisionAtEnd() > revAtStart

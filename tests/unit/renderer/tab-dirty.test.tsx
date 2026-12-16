@@ -86,6 +86,10 @@ function dirtyDots(): HTMLElement[] {
   return [...(host?.querySelectorAll<HTMLElement>('[data-testid="tab-dirty-dot"]') ?? [])]
 }
 
+function dirtyDotOf(id: string): HTMLElement | null {
+  return host?.querySelector<HTMLElement>(`[data-tab-id="${id}"] [data-testid="tab-dirty-dot"]`) ?? null
+}
+
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
@@ -172,6 +176,32 @@ it('灰点渲染：U=1 即渲染（IO 双净或脏不参与）；U=0 无灰点�
     useReaderStore.getState().finalizeTabUnfinalized('p-2', 1)
   })
   expect(dirtyDots()).toHaveLength(0)
+})
+
+// ── R21 灰点提示：前后台灰点的 title/aria-label 独立字面锚 ──
+it('灰点提示：前台与后台灰点的 title、aria-label 均为「本篇有新修改，尚未主动确认。」且样式保留', () => {
+  mountWith({
+    tabs: { 'p-1': makeTab('p-1'), 'p-2': makeTab('p-2') },
+    order: ['p-1', 'p-2'],
+    activeId: 'p-1'
+  })
+  // 后台 tab（p-2）与前台 tab（p-1）同置 U=1：两属性独立字面锚（不引产品常量防同义反复）
+  act(() => {
+    useReaderStore.getState().markTabUnfinalized('p-2')
+    useReaderStore.getState().markTabUnfinalized('p-1')
+  })
+  const back = dirtyDotOf('p-2')
+  expect(back).not.toBeNull()
+  if (back === null) throw new Error('后台灰点缺失')
+  expect(back.getAttribute('title')).toBe('本篇有新修改，尚未主动确认。')
+  expect(back.getAttribute('aria-label')).toBe('本篇有新修改，尚未主动确认。')
+  expect(back.className).toContain('rdr-dirty-dot')
+  const front = dirtyDotOf('p-1')
+  expect(front).not.toBeNull()
+  if (front === null) throw new Error('前台灰点缺失')
+  expect(front.getAttribute('title')).toBe('本篇有新修改，尚未主动确认。')
+  expect(front.getAttribute('aria-label')).toBe('本篇有新修改，尚未主动确认。')
+  expect(front.className).toContain('rdr-dirty-dot')
 })
 
 // ── rail 阅读器角标输入（useTabUnfinalizedAggregate：后台 tab OR）──

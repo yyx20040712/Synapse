@@ -8,15 +8,17 @@
  * - 每个 tab 项：标题（title 优先——file_ref 为内容寻址哈希名不可读，2026-08-27
  *   用户视检缺陷②；fileName 去扩展名兜底，超长截断省略）、激活态高亮、
  *   loading 态 spinner、error 态红字、关闭叉（closeTab）
- * - [B4-A R2 §10.1] 灰点=tab.unfinalized（U 轴单源——「未定稿」非「未落库」；
- *   idle-flush 落库后灰点仍在，显式保存清）；旧 annoDirty||notesPending 双源
- *   灰点语义退役
+ * - [B4-A R2 §10.1→R21] 灰点=tab.unfinalized（U 轴单源——「未征得主动确认」
+ *   非「未落库」；idle-flush 落库后灰点仍在，显式保存清）；旧
+ *   annoDirty||notesPending 双源灰点语义退役；title/aria-label 共用同一 R21
+ *   提示常量
  * - 点击 tab 体 = activateTab(id)（换 tab 暂停非卸载——TABS-01 语义）
  * - 空态：无 tab（order 空）时整栏不渲染
  * - 键盘可达：容器 role="tablist"，tab 项 role="tab" + roving tabindex
  *   （ArrowLeft/Right 在项间循环移动焦点——TabBar 组件主语管理；焦点内按键
  *   属 DOM 语义非全局快捷键，不经 keymap）
- * - [B4-A R2 §10.2] 关闭二选/失败 Dialog 宿主=CloseTabDialogHost（自本件拆出）
+ * - [B4-A R2 §10.2→R08] 关闭确认/失败 Dialog 宿主=CloseTabDialogHost（自本件拆出，
+ *   常规业务常接）
  *
  * ── 接口层 ──
  * - export function TabBar(): JSX.Element | null（空态返回 null）
@@ -51,6 +53,9 @@ import {
 import { commitReaderScopeClosedInstance } from '../../../shared/history/topic-scope-boundary'
 import { CloseTabDialogHost } from './CloseTabDialogHost'
 import type { TabState } from '../state/reader.store'
+
+/** [R21] 灰点提示单源（title 与 aria-label 共用；只表示尚未主动确认，不表示未落库） */
+const TAB_UNFINALIZED_HINT = '本篇有新修改，尚未主动确认。'
 
 /** tab 项标题：title 优先（文献名——缺陷②）；空 title 兜底 fileName 去扩展名
  *  （防御位）；loading/error 态的占位文案 */
@@ -90,13 +95,13 @@ export function TabBar(): JSX.Element | null {
   }
 
   /** [W7d/R3→W12-E2 02d 常接] 关页收尾编排（requestCloseTab 的 onAccepted 回
-   *  调，恒注入）：取得关闭许可后在本回调内完成交接——读取原实例身份（回调同
+   *  调，常规业务常接）：取得关闭许可后在本回调内完成交接——读取原实例身份（回调同
    *  步段执行，无 await 空档）→closeTab（store 移除单点）→确认原实例已移除→
    *  按绑定代/原实例单相 commit 作用域边界（closedInstance=该 tab instanceId；
-   *  真关闭点=移除后的 commit）。留页（U=1「否」）、flush 失败留下、重试途中
+   *  真关闭点=移除后的 commit）。留页（U=1「取消」）、flush 失败留下、重试途中
    *  零调用；未绑定 W1 会话或无实例身份=不自建会话、零受控工作免请求（R3）；
-   *  边界提交失败不回滚关闭（R3.3 良性降级——客户端内部同号重试，耗尽置
-   *  historyFault 锁）。 */
+   *  边界提交失败不回滚关闭（R3.3 良性降级——客户端按原号续试，传输耗尽保留原号
+   *  原载荷、同范围下轮先续试且不置全局锁；主端 evict 异常另置 historyFault）。 */
   const scopeHandover = (): (paperId: string) => void => {
     return (paperId: string) => {
       const tab = useReaderStore.getState().tabs[paperId]
@@ -116,7 +121,7 @@ export function TabBar(): JSX.Element | null {
     }
   }
 
-  /** 关闭命令（关闭叉/Delete 键两位）：requestCloseTab 二选/失败状态机收口——
+  /** 关闭命令（关闭叉/Delete 键两位）：requestCloseTab 确认/失败状态机收口——
    *  true 才执行 closeTab（清史接缝在 store）。关闭流程在途期间的重复请求拿到的
    *  是同一 promise（§2.5 #24），多个等待方同获 true——tab 仍在才收口，store 接缝
    *  只执行一次。[W7d/R3] 隔离成功路径：onAccepted 回调已完成 store 移除，本守卫
@@ -160,7 +165,7 @@ export function TabBar(): JSX.Element | null {
               // 键盘激活（div[role=tab] 无内建行为）：Enter/Space 等价点击 tab 体；
               // Delete 关闭（关闭叉已退出 Tab 序——纯键盘用户的关闭替代路径）。
               // 激活两径经 switchTabFlushFirst（离场篇 flush-first 立存）；关闭经
-              // requestCloseTab（[B4-A R2] closing 状态机——二选/失败 Dialog）
+              // requestCloseTab（[B4-A R2→R08] closing 状态机——确认/失败 Dialog）
               if (ev.key === 'Enter' || ev.key === ' ') {
                 ev.preventDefault()
                 switchTabFlushFirst(id)
@@ -172,8 +177,8 @@ export function TabBar(): JSX.Element | null {
           >
             {unfinalized && (
               <span
-                title="未标记为已保存"
-                aria-label="未标记为已保存"
+                title={TAB_UNFINALIZED_HINT}
+                aria-label={TAB_UNFINALIZED_HINT}
                 data-testid="tab-dirty-dot"
                 // [T3-P4] 6px 圆灰点（.rdr-dirty-dot）
                 className="rdr-dirty-dot"
@@ -197,7 +202,7 @@ export function TabBar(): JSX.Element | null {
           </div>
         )
       })}
-      {/* [B4-A R2 §10.2] 关闭二选/失败 Dialog 宿主（fixed 定位——随本栏挂载，
+      {/* [B4-A R2 §10.2→R08] 关闭确认/失败 Dialog 宿主（fixed 定位——随本栏挂载，
           关闭中的 tab 恒在 order 内故空态 null 不吞对话框） */}
       <CloseTabDialogHost />
     </div>

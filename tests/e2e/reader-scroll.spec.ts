@@ -241,10 +241,11 @@ test.describe('reader-scroll —— F-04 收官', () => {
     const lastPage = await centerPageBox()
     expect(lastPage).toBeGreaterThanOrEqual(5)
     // [B4-A R2 §12.3 迁移] 高亮创建已置 unfinalized：关 tab 走自绘二选 Dialog
-    // （原生 window.confirm 退役）——点击「是」确认关闭
+    // （原生 window.confirm 退役）——点击「关闭」确认关闭
     const tabBar = win.getByRole('tablist', { name: '打开的文献' })
     await tabBar.getByRole('tab').first().getByRole('button').click()
-    await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 5_000 })
+    await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 5_000 })
+    await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
     await win.getByTestId('close-tab-confirm-yes').click()
     await expect(tabBar.getByRole('tab')).toHaveCount(0)
     await win.getByRole('button', { name: '文献库' }).click()

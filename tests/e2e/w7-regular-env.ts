@@ -3,7 +3,7 @@
  * 取证助手；快照旅程在 w7-snapshot-regular.spec 自持源卷构建）。[W12-E3 §6.1] 旧
  * 「零隔离桥」负证随唯一交付档死亡（批00 h-w7.log 首败实况），翻为完整桥与实际事件
  * 验证：桥恒常显七方法；删除独立观察 evicted 事件与目标单元消失（测量区分后续关
- * 页）；关页否→零边界、是→原实例恰一次边界。
+ * 页）；关页取消→零边界、关闭→原实例恰一次边界。
  * [Task 4 W7c] 恢复旅程随磁盘恢复副本退役（R23、R24）：旧槽不再被读取、替换或释放，
  * 旧件一律不处理。替代=混放旧根旅程——默认与显式 lineage 各一独立受控 profile，旧件由
  * Task 4-B 无链接样本预置（openMixedRootGuard：产品接线表仍含 recovery 域即抛错、零
@@ -233,7 +233,7 @@ export async function regularDeleteJourney(win: Page, userData: string): Promise
   await expectFullIsolationBridge(win)
 }
 
-/** W7d 常规关页旅程（否→零边界、是→原实例恰一次边界、重开保留行）。 */
+/** W7d 常规关页旅程（取消→零边界、关闭→原实例恰一次边界、重开保留行）。 */
 export async function regularCloseJourney(app: ElectronApplication, win: Page, userData: string): Promise<void> {
   await expectFullIsolationBridge(win)
   await win.getByText(TITLE_A).first().dblclick()
@@ -250,18 +250,19 @@ export async function regularCloseJourney(app: ElectronApplication, win: Page, u
   const boundaryReceives = async (): Promise<number> =>
     (await topicGateTrace(app)).filter((e) => e.ch === 'scope-boundary' && e.where === 'receive').length
   expect(await boundaryReceives(), '关页前零边界').toBe(0)
-  // 关页取消一次（「否」）：tab 仍在、行保留、零边界、历史不动
+  // 关页取消一次（「取消」）：tab 仍在、行保留、零边界、历史不动
   const tab = win.locator('.rdr-tab', { hasText: TITLE_A })
   await tab.scrollIntoViewIfNeeded()
   await tab.locator('.rdr-tab-close').click()
-  await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 5_000 })
-  await win.getByRole('button', { name: '否', exact: true }).click()
+  await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 5_000 })
+  await win.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
   await expect(tab).toBeVisible({ timeout: 5_000 })
   expect(await boundaryReceives(), '取消=零边界').toBe(0)
   const sidesAfterCancel = await topicSides(win)
   expect(sidesAfterCancel.past).toEqual(['annotation-create'])
-  // 真关页（「是」）：tab 移除；原实例恰一次边界；已提交批注行保留（关页不清库）
+  // 真关页（「关闭」）：tab 移除；原实例恰一次边界；已提交批注行保留（关页不清库）
   await tab.locator('.rdr-tab-close').click()
+  await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
   await expect(win.getByTestId('close-tab-confirm-yes')).toBeVisible({ timeout: 5_000 })
   await win.getByTestId('close-tab-confirm-yes').click()
   await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toHaveCount(0)

@@ -67,14 +67,15 @@ test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重
     await gotoLibrary(win)
     await highlightOnce(win, TITLE_A)
     expect(await readStackCounts(win)).toEqual({ past: 2, future: 0 })
-    // 先取消一次：A 关闭叉→确认窗→「否」——A 仍在且历史不变
+    // 先取消一次：A 关闭叉→确认窗→「取消」——A 仍在且历史不变
     await clickTabClose(win, TITLE_A)
-    await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 5_000 })
-    await win.getByRole('button', { name: '否', exact: true }).click()
+    await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 5_000 })
+    await win.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toBeVisible({ timeout: 5_000 })
     expect(await readStackCounts(win)).toEqual({ past: 2, future: 0 })
-    // 真关 A：确认窗→「是」→store 移除后单相 commit boundary
+    // 真关 A：确认窗→「关闭」→store 移除后单相 commit boundary
     await clickTabClose(win, TITLE_A)
+    await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
     await expect(win.getByTestId('close-tab-confirm-yes')).toBeVisible({ timeout: 5_000 })
     await win.getByTestId('close-tab-confirm-yes').click()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toHaveCount(0)
@@ -131,8 +132,9 @@ test('W7d 独立重启例：同库新进程业务行在、history 空、旧代�
       if (!started.ok) throw new Error(started.error.message)
       return started.data.snapshot.generation
     })
-    // 真关 A（确认窗→「是」）
+    // 真关 A（确认窗→「关闭」）
     await clickTabClose(win, TITLE_A)
+    await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
     await expect(win.getByTestId('close-tab-confirm-yes')).toBeVisible({ timeout: 5_000 })
     await win.getByTestId('close-tab-confirm-yes').click()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toHaveCount(0)

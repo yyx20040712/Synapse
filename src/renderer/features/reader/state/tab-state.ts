@@ -92,9 +92,10 @@ export interface TabState {
    *  「保存期间有新编辑」的判据（§2.5 #22 revision>finalizeRevision） */
   editRevision?: number
   /** [B4-A R2 §2.1/§2.5 #24-#29] 关闭子态（closing 轴）：none=常规；flushing=关
-   *  闭预写在途（提交该 tab 文本并 flush）；confirm=flush 成功且 U=1 的二选
-   *  待决（是/否）；error=flush 失败（error=真实失败原因——只提供重试/留下）。
-   *  重入只返回同一关闭流程（closingTabs 锁在 reader-close-tab）。 */
+   *  闭预写在途（提交该 tab 文本并 flush）；confirm=flush 成功且 U=1 的关闭后果
+   *  确认待决（UI 按 R08 呈现，确认/取消）；error=flush 失败（error=真实失败
+   *  原因——只提供重试/留下；总评待核实时携 noteAwaitingVerify 供 UI 显示核实
+   *  说明）。重入只返回同一关闭流程（closingTabs 锁在 reader-close-tab）。 */
   closing?: TabClosingState
   /** W2 隔离历史回显绑定实例；同 paperId 关闭重开必得新值。可选字段保持
    *  既有测试夹具零破坏，消费方只在隔离构建读取。 */
@@ -108,6 +109,11 @@ export type TabClosingPhase = 'none' | 'flushing' | 'confirm' | 'error'
 export interface TabClosingState {
   phase: TabClosingPhase
   error: string | null
+  /** error 相：总评保存结果待确认（原请求未决）——UI 据此显示核实说明；
+   *  仅该错误为 true，其余相位与错误不携带 */
+  noteAwaitingVerify?: true
+  /** 批注原请求未核实，不将传输中断判断为写入失败。 */
+  commentAwaitingVerify?: true
 }
 
 /** [B4-A R2 §10.1] tab 保存状态聚合的 IO 输入投影（U 另轴输入）：

@@ -26,11 +26,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { Annotation } from '@shared/models/annotation'
 import {
   beginDraftWriteAttempt,
+  markDraftEdited,
   settleDraftWriteAttempt,
   type AnnotationDraftKey,
   type DetachedDraftWrite,
   type DraftWriteAttempt
 } from './annotation-draft-retry'
+import { COMMENT_SAVE_PENDING, hasPendingCommentSave } from './annotation-comment-receipt'
 import { useTextDraftRegistryBinding } from './use-text-draft-registry-binding'
 import {
   TextController,
@@ -50,6 +52,7 @@ export type SaveState = TextSaveState
 export interface AnnotationDraft {
   comment: string
   saveState: SaveState
+  verificationText?: string
   canUndo: boolean
   canRedo: boolean
   applyEdit(next: string): void
@@ -143,6 +146,11 @@ const EMPTY_VIEW: TextView = { comment: '', saveState: 'clean', canUndo: false, 
  */
 export function useAnnotationDraft(target: TextTargetKey | null, initial: string, opts: TextDraftOptions): AnnotationDraft {
   const key = target === null ? '' : textTargetId(target)
+  const needsVerification = (): boolean => {
+    if (target?.kind !== 'annotation-comment') return false
+    const instance = useReaderStore.getState().tabs?.[target.paperId]?.instanceId
+    return instance !== undefined && hasPendingCommentSave(target.paperId, target.annotationId, instance)
+  }
   const optsRef = useRef(opts)
   optsRef.current = opts
   const pasteRef = useRef(false)
@@ -156,6 +164,7 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   // 控制器按 target 键创建（同键复用——实例驻 ref；换键随注册表绑定 effect 清理旧控制器）
   if (target !== null && (holderRef.current === null || holderRef.current.key !== key)) {
     const ctl: TextController = new TextController(target, initial, {
+      needsVerification,
       // [回炉 W-C·笔记草稿残留清除] 写通道出口：宿主回报 true=该值已在库（上方宿主适配契约）→清掉本目标
       // 在草稿注册表里的卸载残留条目（等值才清）。入表面是共享绑定 useTextDraftRegistryBinding（写在途时
       // 卸载即入表），离场后的写全部经这两个端口发出——在此清除对批注、总评两宿主一并成立（批注宿主在
@@ -214,7 +223,11 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       onSessionEnd: () => optsRef.current.onSessionEnd?.(ctl.target),
       // [B4-A R2 §2.5 #1/#16-#17] 文本输入/undo-redo 成功→该 tab U 置位
       // （批注 comment 与总评 contentMd 两 target 同一写点——宿主零接线差异）
-      onUserEdit: () => useReaderStore.getState().markTabUnfinalized(ctl.target.paperId),
+      onUserEdit: () => {
+        const key = retryKeyRef.current
+        if (ctl.target.kind === 'annotation-comment' && key?.annotationId === ctl.target.annotationId) markDraftEdited(key)
+        useReaderStore.getState().markTabUnfinalized(ctl.target.paperId)
+      },
       onChange: () => setView((prev) => {
         const next = ctl.view()
         return prev !== null && prev.key === key && sameView(prev.value, next) ? prev : { key, value: next }
@@ -237,6 +250,7 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     attach: () => ctl?.attach(),
     getComment: () => ctl?.view().comment ?? '',
     getLastSaved: () => ctl?.persistedValue() ?? null,
+    needsVerification,
     getState: () => ctl?.view().saveState ?? 'clean',
     applyRestore: (value, failed) => ctl?.restore(value, failed),
     wasRestored: () => ctl?.wasRestored() ?? false,
@@ -278,6 +292,7 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   return {
     comment: current.comment,
     saveState: current.saveState,
+    verificationText: current.saveState === 'failed' && needsVerification() ? COMMENT_SAVE_PENDING : undefined,
     canUndo: current.canUndo,
     canRedo: current.canRedo,
     applyEdit: (next) => {

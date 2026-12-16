@@ -17,15 +17,38 @@
 import { runGlobalHistory, type GlobalHistoryContext } from './global-history-command'
 import { runReaderReverseFromTop, reconcileUnresolvedReaderDispatches } from '../../features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../features/reader/state/reader.store'
+import { tabWriteBlocked } from '../../features/reader/state/tab-closing-gate'
+import type { TabState } from '../../features/reader/state/tab-state'
 import { lineageGlobalHistoryPort } from '../../features/lineage/lineage-global-history-port'
+
+/**
+ * [INV-50] tab → 可用实例纯选择器（命令起步快照、现时核对与两工具栏同源）：
+ * 关闭相位缺席或 none 可用；flushing/confirm/error 视同不可执行（返回
+ * undefined）；无 tab/无实例同样 undefined。只读既有相位，不另立状态。
+ */
+export function usableReaderInstance(
+  tab: Pick<TabState, 'instanceId' | 'closing'> | undefined
+): string | undefined {
+  if (tab?.instanceId === undefined) return undefined
+  const phase = tab.closing?.phase
+  if (phase !== undefined && phase !== 'none') return undefined
+  return tab.instanceId
+}
 
 /** 生产命令上下文（单源——键面与两工具栏同参；构造口径=global-history-shortcuts 原内联）。 */
 type ReaderTabs = ReturnType<typeof useReaderStore.getState>['tabs']
 export const globalHistoryContext: GlobalHistoryContext = {
   reader: {
     captureTabsRef: () => useReaderStore.getState().tabs,
-    instanceIn: (tabs: ReaderTabs, paperId: string) => tabs[paperId]?.instanceId,
-    currentInstance: (paperId: string) => useReaderStore.getState().tabs[paperId]?.instanceId,
+    // 起步拒绝：只认命令入口捕获的 tabs 快照中处于可用相位的原实例；起步快照
+    // 已关页/冻结（相位非 none）即无可用原实例，命令按既有「无原 tab」拒绝。
+    instanceIn: (tabs: ReaderTabs, paperId: string) => usableReaderInstance(tabs[paperId]),
+    // 分配号前拒绝：读现时相位，并在派发前按既有 tab-closing-gate 飞行表防守
+    // （相位复位后飞行表仍可能短暂在表）；冻结即无可用实例，与起步实例不符拒绝。
+    currentInstance: (paperId: string) => {
+      if (tabWriteBlocked(paperId)) return undefined
+      return usableReaderInstance(useReaderStore.getState().tabs[paperId])
+    },
     runFromTop: (top) => runReaderReverseFromTop(top),
     reconcileUnresolved: (direction) => reconcileUnresolvedReaderDispatches(direction)
   },

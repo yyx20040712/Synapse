@@ -1048,14 +1048,14 @@ test('A3 端到端：防抖窗内关脏 tab（flush-first 立存）→重开同�
   await expect(win.getByTestId('reader-toolbar-save')).toBeEnabled()
 
   // [F-VISFB-14 C-A3 翻案→B4-A R2 §2.5 #26 迁移] 关 tab=flush-first 立存；
-  // 输入已置 unfinalized——flush 成功后走自绘二选 Dialog（冻结文案），点「是」
+  // 输入已置 unfinalized——flush 成功后走自绘二选 Dialog（R08 文案），点「关闭」
   // 确认关闭（原生 window.confirm 退役；失败分支二选 Dialog 归 R2 用例与单元级
   // close-tab-flush 族承载）
   await win.getByRole('tablist', { name: '打开的文献' }).getByRole('tab').first().getByRole('button').click()
-  await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 5_000 })
-  await win.getByTestId('close-tab-confirm-yes').click()
+  await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 5_000 })
+  await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).and(win.getByTestId('close-tab-confirm-yes'))).toBeVisible({ timeout: 5_000 })
+  await win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).and(win.getByTestId('close-tab-confirm-yes')).click()
   await expect(win.getByRole('tablist', { name: '打开的文献' }).getByRole('tab')).toHaveCount(0)
-
   // 时序稳定等待（600s 防抖时代「跨防抖窗」语义已不成立〔门一 N-3 勘误〕：
   // flushNow 已清 timer 立存——等待仅证立存后无迟到写/代际干扰，非跨窗证明）
   await win.waitForTimeout(2200)
@@ -1333,8 +1333,8 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
 /** [B4-A R2 §10.1/§10.2/§15 R2 验证门] 灰点跨真实 idle 与关闭二选：
  *  - 输入→灰点立即出（U 轴）；1.5s 真实 idle 落库（Q0）后灰点仍在（idle-flush
  *    ≠定稿）；ctrl+s 显式保存→灰点清（#21）；
- *  - 关闭二选：再输入→关 tab→冻结文案 Dialog——「否」=留下（tab/灰点原样）、
- *    再关→「是」=关闭清史（#26-#28）。 */
+ *  - 关闭二选：再输入→关 tab→R08 确认 Dialog——「取消」=留下（tab/灰点原样）、
+ *    再关→「关闭」=关闭清史（#26-#28）。 */
 test('B4-A R2 灰点跨真实 idle：输入→idle 落库灰点仍在→显式保存灰点清+关闭二选（否/是）', async () => {
   skipIfPending(A3_DEPS)
   const title = '智慧水务 B4-A R2 灰点二选文献'
@@ -1360,10 +1360,10 @@ test('B4-A R2 灰点跨真实 idle：输入→idle 落库灰点仍在→显式�
   await expect(win.getByTestId('reader-toolbar-save')).toBeEnabled()
   await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(1)
 
-  // 关闭二选·否：输入已置 U——Dialog 冻结文案；「否」=留下（tab/灰点原样）
+  // 关闭二选·取消：输入已置 U——R08 确认 Dialog；「取消」=留下（tab/灰点原样）
   await tabBar.getByRole('tab').first().getByRole('button').click()
-  await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 5_000 })
-  await win.getByRole('button', { name: '否', exact: true }).click()
+  await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 5_000 })
+  await win.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
   await expect(tabBar.getByRole('tab')).toHaveCount(1)
   await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(1)
 
