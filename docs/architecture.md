@@ -623,15 +623,16 @@ reader/lineage 工具栏按钮与键面共用 `global-history-surface` 的同一
 ### 4.1 本地 verify 与 CI 的质量关卡
 
 本地 `npm run verify` 依次执行 quality → tickets → lint → typecheck → test →
-build，与 CI 的共有检查同口径，不含 e2e 和覆盖率。
+build，与 CI 的共有检查同口径，不含 e2e 和覆盖率。局部交付、阶段收口和集成的
+验证边界见[开发指南 §1](DEVELOPMENT.md#1-日常命令按场景选入口)。
 
 `test` 调用 Vitest 2.1.9。`vitest.config.ts` 以 `fileParallelism: Boolean(CI)`
 控制并发：非 CI 环境为 false，逐文件串行且保持文件隔离，以降低本地内存峰值；
 CI 环境为 true，启用 Vitest 文件并行，不另设第二份测试配置。
 
 - quality 多段：占位/乱码/跨域/行数分级（repo≤300·组件≤250·CSS 450·测试件
-  ≤500 物理行＋存量锁定清单 scripts/test-len-locks.json——F-TESTLEN-01，62 件
-  锁现值只许降不许升）/分层
+  ≤500 物理行＋存量锁定清单 [scripts/test-len-locks.json](../scripts/test-len-locks.json)，
+  锁现值只许降不许升，见 F-TESTLEN-01）/分层
   方向解析/同值双常量棘轮/CSS 字号+色值 token 负锚（AST inline 色规则驻
   eslint.config.js——quality 6b 段哨兵防回退）/CSS var() 语义锚/src 模型代号
   负锚/e2e 截图负锚/节点唯一来源负锚词表/src-main 冲突替换式删除负锚。
@@ -656,6 +657,11 @@ CI 环境为 true，启用 Vitest 文件并行，不另设第二份测试配置�
 
 ### 4.2 工单与骨架期机制
 
+`tickets/registry.ts` 既维护状态，也决定部分测试是否执行。`scripts/check-tickets.mjs`
+按行解析，核对入口文件、测试绑定和 `ROADMAP` 的裁决标题。缩短摘要不能改变这些字段、
+状态或守卫。是否需要建票、何时派工见[项目工作流](../AGENTS.md#工作流)及[完成定义](../AGENTS.md#完成定义)。
+下图只描述[领工单流程](DEVELOPMENT.md#2-领工单流程弱模型)，不是所有改动的必经步骤。
+
 ```mermaid
 flowchart TB
   subgraph LOOP["单人 + AI 领单循环"]
@@ -675,7 +681,7 @@ flowchart TB
   GATES -->|"红 = 返工，禁放宽断言"| IMPL
 ```
 
-- 每个文件头部五层规约（行为/接口/架构/生命周期/文化）=自包含任务书。
+- 该领单流程中，指定骨架文件的头部规约说明行为、接口、架构、生命周期与测试依据。
 - 未完成实现=占位桩（调用即抛，工单 done 即删）或 UI 占位（`data-ticket` 徽标）。
 - guardedDescribe 工单号必须与测试文件 import 的被测文件绑定（check-tickets
   第 5 关，防挂错块永久 skip）。

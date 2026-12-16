@@ -22,7 +22,7 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm run verify` | 提交前必跑：quality → tickets → lint → typecheck → test → build，不含 e2e |
+| `npm run verify` | 阶段收口及集成必跑：quality → tickets → lint → typecheck → test → build，不含 e2e；局部验证按[开发指南 §1](docs/DEVELOPMENT.md#1-日常命令按场景选入口) |
 | `npm run dev` | 启动开发（HMR） |
 | `npm run test` | 全量 Vitest，非 CI 默认按文件串行执行 |
 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | Linux 常规 Electron 真窗测试（私有 Xvfb 和 Openbox，自带 build，[环境要求](docs/DEV-SETUP.md#5-基线核对达到预期口径才算环境就绪)）；Windows 本机直接跑 `npm run test:e2e` |

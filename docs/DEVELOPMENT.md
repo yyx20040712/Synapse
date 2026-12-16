@@ -8,16 +8,21 @@
 | --- | --- | --- |
 | 定向测试：纯逻辑、IPC 契约、安全策略、repo/service、组件交互 | `npm test -- <实际测试文件路径...>`；类型另跑 `npm run typecheck` | 契约见 `tests/contracts/`，安全见 `tests/security/`，真实 SQLite 事务见 `tests/unit/services/folders-delete-domain.test.ts`；组件交互在 jsdom 测用户可读状态（如 `tests/unit/renderer/split-pane.test.tsx`） |
 | 全量 Vitest | `npm run test` | 非 CI 默认用 1 个 worker 串行执行测试文件，文件间仍相互隔离；CI 沿用 Vitest 默认并行度 |
-| 提交前 | `npm run verify` | quality → tickets → lint → typecheck → 全量 Vitest → build；不含真窗、覆盖率和依赖审计 |
+| 阶段收口、集成 | `npm run verify` | quality → tickets → lint → typecheck → 全量 Vitest → build；不含真窗、覆盖率和依赖审计 |
 | Linux 常规真窗：跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | 后台私有 1024×768 Xvfb 和 Openbox，独立 D-Bus 和私有 XDG/TMP，不占用户桌面。`test:e2e` 自带 build，只跑 `app`；跑后查 `test-results/round-summary-latest.json` 和 `test-results/first-failure-latest/`（下一有首败轮替换，见 §5「查首败与重试」） |
 | 专项：显式历史回归 | `node scripts/run-history-e2e.mjs --group w2`（w3…w8 单选同式）或 `--group all`（W2–W8 单一串行入口，Linux 内部逐 PW 调用自套 `run-e2e-1024` 包装）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计；入口排他建包根 `.e2e-history-builds/`（已存在即使为空即停、退出码 3，失败/中断留置按名人工处置），每格证据在 `test-results/history-e2e/<runId>/<组档>/`（判据见 §5「历史 e2e 串行入口」） |
-| CI e2e 证据取回（Windows CI 门，无需本地命令） | push/PR 自动跑 `.github/workflows/ci.yml`；取回=GitHub Actions run 页下载 artifact `e2e-evidence-verify-<run_id>-<attempt>`（保留 7 天） | artifact=已核证据包：reader/full/历史各轮经即时取件＋末位完整性检查后才上传（构建前失败无 PW 轮则不传）；包内含逐轮小摘要与首败指针（INV-200），成功轮仍可能有首败（retryPass 面——首败档绝不改写为通过） |
+| CI e2e 证据取回（Windows CI 门，无需本地命令） | 推送 `main` 或创建、更新 PR 时按 `.github/workflows/ci.yml` 运行；只推开发分支不触发。取回=GitHub Actions run 页下载 artifact `e2e-evidence-verify-<run_id>-<attempt>`（保留 7 天） | artifact=已核证据包：reader/full/历史各轮经即时取件＋末位完整性检查后才上传（构建前失败无 PW 轮则不传）；包内含逐轮小摘要与首败指针（INV-200），成功轮仍可能有首败（retryPass 面——首败档绝不改写为通过） |
 | 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
 
 开发模式（HMR）：`npm run dev`。
 
-先跑定向测试，核对实际执行的文件、用例名和数量，零执行不算通过。再跑全量；
-提交前跑 `npm run verify` 即可，不必另跑 `npm run test`。各轮（含真窗）串行。
+按交付范围选择验证，不给任务另建分级台账：
+
+- 只读调查说明依据与未验项。纯文档检查引用、机器标题、UTF-8 和差异；涉及工单、治理规则或计划时跑 `npm run quality:check`、`npm run tickets:check` 并核对受影响的机器输入。样式改动核真实渲染、文字与交互，不能以源码推断画面。
+- 局部实现先跑对应测试，按影响加类型、lint、相邻回归和真实入口验证；核心模块修前修后分别核对。新增测试须能识别目标错误。共享协议、存储、跨模块异步和数据保护还要覆盖真实调用者、失败路径及已有安全反例。计划点名的强制验证不因改动小而免除。
+- 上述结果支持授权范围内的本地分步提交。阶段指计划中约定的、可独立交验的行为集合，不等于每个中间提交。阶段收口或集成对同一终态跑一次 `npm run verify`，不叠跑全量 `npm run test`，再按计划验证专项和真窗。同版已验证的结果可以复用，改动后复核受影响面，不能拿不同版本拼成同版通过。
+
+各轮（含真窗）串行。核对实际执行文件、题名、数量和结果，零执行不算通过。
 
 将标准输出和标准错误写入日志，命令结束后立即把原始退出码记入日志。`verify`
 以日志中记录的退出码为准。只对已写完的日志用 `grep`、`head`，避免管道提前关闭
@@ -26,6 +31,17 @@
 Xvfb 只用于 Linux Electron 真窗，内层命令和外层会话都成功才算通过。Windows、
 `npm run verify` 和 Vitest 不套此包装：额外重定向 TMP 可能让 Vitest 中的 T1
 专项私有根路径超过 67 个 UTF-8 字节。
+
+### 受控真窗槽位的核验与释放
+
+G0 是 Linux 真窗执行轮占用的有限测试目录。**释放是把已完成的一轮移到仓外私有档案，使槽名可复用，不是删除证据。** 默认测试命令仍只签发、验活和记名留置。按 INV-199，由当前任务主控在每轮结束后核对并逐轮批准，仓外工具随后自动执行；不等槽满，不要求用户重复确认。仅限本项目能证明由本任务创建或用户明确点名接管的轮次。实现者、测试进程和其他会话不得代批。
+
+1. 启动前核实可用槽与磁盘预算。每轮使用新日志；下一轮覆盖摘要前，留存命令、退出码、轮摘要、用例审计、启动账本和必要的故障材料。历史组逐格对账，不把整组编号当槽位身份。
+2. 先只读检查。把项目、槽名、G0 `runId`、启动账本 `runId`、目录设备号和 inode、证据摘要与预期结果绑定到本轮。核对 `grant.json`、`retained.json`、所有者和实际目录；逐项比对用例、尝试、进程、正常退出及封账记录。无活跃使用者、打开句柄、映射、挂载或异常对象，凭据已失效，证据已保存，才可批准。仅有空闲、时间已过、日志显示通过或 PID 不在都不充分。
+3. 主控逐项核准上述身份和检查清单摘要，一次批准只适用该轮。保护入口内串行处置，执行前重验；同一文件系统、目标必须不存在，原子移存整槽且不得覆盖。保留原回执，不把档案当活动凭据。复核目标身份、内容清单、原槽释放和旁槽不变，留存批准及结果。失败不重放旧批准。
+4. 中断、异常退出、证据不齐、无法证明归属或目录变化时保留现场；业务测试失败先保存诊断，只有已核清故障及全部正常退出、证据满足同样条件后才可单独批准。没有安全处置入口时不得用普通递归清理代替。报告占用，继续不依赖该资源的工作。释放不改变原测试结论，也不回收磁盘空间。
+
+不得批量清空、按时间过期、认领未知轮次、解除预算或终止其他任务。上述授权不含历史建包根、显示包装目录、其他临时目录、旧恢复文件、用户数据库、PDF、快照、密钥或备份。各类目录仍按其本来规则处理。
 
 ## 2. 领工单流程（弱模型）
 

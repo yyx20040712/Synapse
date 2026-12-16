@@ -136,8 +136,9 @@ bash scripts/run-e2e-1024.sh npm run test:e2e
   pilot-unmeasured 首批建议值，非 Electron 实跑峰值）。消费侧三方对账
   （env↔回执↔实物↔owner 活 fd）每次关键使用重新验证；`retain` 写
   retained.json 使凭据失效。**准入预留不是内核 quota**——已启动进程可在两次
-  检查之间越界；所有真实轮一律记名留置，处置须按名人工核对＋另获授权，G0
-  无批量清空/自动过期/孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
+  检查之间越界。G0 每轮结束后仍记名留置；主控核准单轮身份后，由仓外工具按
+  [开发指南的释放规则](DEVELOPMENT.md#受控真窗槽位的核验与释放)自动移存。无批量清空、
+  自动过期或孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
   `src/main/controlled-identity.ts` 单一实现（旧 `tests/utils/g0-identity.ts`
   仅显式 re-export，值身份 `===` 断言与独立 Node 24 宿主导入验收在档）；默认
   入口语义不变（`scripts/run-test-round.mjs` 照旧），受控接线只在 Linux e2e
@@ -147,8 +148,8 @@ bash scripts/run-e2e-1024.sh npm run test:e2e
   每次真实 launch 经 `tests/utils/controlled-attempt.ts` 创建 attempt＋profile
   并 spawn 前二次核验；受控 main（Linux＋未打包＋显式凭据）在首次锁前绑定
   userData 并发布 armed/terminal 协议文件。Windows/打包/裸启不读 G0、不签发、
-  不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。所有真实轮
-  （含健康轮）照常记名留置，处置须按名人工核对＋另获授权。
+  不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。测试进程
+  本身不批准或处置留置，槽位释放也不改变该轮测试结果。
 - **历史 e2e 显式入口（F-TESTSYS-01 T4 ③-B，2026-12-05）**：`node
   scripts/run-history-e2e.mjs --group w5`（或 w2…w8 单选／`--group all`）是
   W2–W8 历史 e2e 的唯一入口，七个旧 `run-wN-isolation-e2e.mjs` 已撤。资源前提：
