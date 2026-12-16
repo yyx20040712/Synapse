@@ -32,6 +32,8 @@ export interface ViewHostProps {
   quitDirty: boolean
   guideHidden: boolean
   snapshotImportBlocked?: () => boolean
+  /** [F-FOLDERFLOW-01] App 提供的导航通知；独立挂载视图时没有外层导航。 */
+  onSwitchPending?: (pending: boolean) => void
 }
 
 export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Element {
@@ -49,6 +51,7 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
         {props.view === 'workspaces' && (
           <WorkspacesPage
             dirty={props.quitDirty}
+            onSwitchPending={props.onSwitchPending}
             prepare={prepareWorkspaceSwitch}
             // [F-UNDOHIST-02 W6→W12-E2 02d 常接] 定稿门与清史后移注入（C4——
             // prepare 注入零改动；afterSwitch 恒注入——仅异课题 switch 成功路径

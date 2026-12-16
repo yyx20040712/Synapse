@@ -28,8 +28,7 @@ export const noteForwardFailed = (write: ForwardWrite | null): boolean =>
 
 interface OpenRequest {
   noteId: string
-  text?: string
-  seq: number
+  text: string
   folderId: string
   sessionGeneration: number
   epoch: number
@@ -37,44 +36,41 @@ interface OpenRequest {
 
 export interface NoteWriteHandoff {
   /** true=已打开或已登记等待；false=失败门或目标缺席导致未接纳。 */
-  request(noteId: string, text?: string): boolean
+  request(noteId: string, text: string): boolean
   cancel(): void
   pending: boolean
 }
 
 export function useNoteWriteHandoff(open: (noteId: string, text: string) => void): NoteWriteHandoff {
-  const seq = useRef(0)
   const requestRef = useRef<OpenRequest | null>(null)
   const [pending, setPending] = useState(false)
 
   const cancel = useCallback((): void => {
-    seq.current += 1
     requestRef.current = null
     setPending(false)
   }, [])
 
-  const request = useCallback((noteId: string, text?: string): boolean => {
+  const request = useCallback((noteId: string, text: string): boolean => {
     const s = useLineageStore.getState()
     const write = noteForwardWrite(s)
     if (s.reverseUnknown || noteForwardFailed(write)) return false
     const req: OpenRequest = {
-      noteId, text, seq: ++seq.current, folderId: s.folderId,
+      noteId, text, folderId: s.folderId,
       sessionGeneration: s.sessionGeneration, epoch: s.invalidationEpoch
     }
     requestRef.current = req
     if (!s.flushing && write === null) {
-      const row = s.floatingNotes.find((n) => n.id === noteId)
-      if (row === undefined) {
+      if (!s.floatingNotes.some((n) => n.id === noteId)) {
         requestRef.current = null
         return false
       }
       requestRef.current = null
-      open(noteId, text ?? row.content)
+      open(noteId, text)
       return true
     }
     setPending(true)
     void s.awaitForwardWrite().then((ok) => {
-      if (requestRef.current !== req || seq.current !== req.seq) return
+      if (requestRef.current !== req) return
       requestRef.current = null
       setPending(false)
       const current = useLineageStore.getState()
@@ -84,9 +80,8 @@ export function useNoteWriteHandoff(open: (noteId: string, text: string) => void
       if (current.folderId !== req.folderId || current.sessionGeneration !== req.sessionGeneration ||
         current.invalidationEpoch !== req.epoch) return
       if (view.mode !== 'edit' || view.tool !== 'select') return
-      const row = current.floatingNotes.find((n) => n.id === req.noteId)
-      if (row === undefined) return
-      open(req.noteId, req.text ?? row.content)
+      if (!current.floatingNotes.some((n) => n.id === req.noteId)) return
+      open(req.noteId, req.text)
     }, () => {
       if (requestRef.current === req) cancel()
     })

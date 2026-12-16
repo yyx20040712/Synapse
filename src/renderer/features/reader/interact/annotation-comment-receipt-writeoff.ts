@@ -44,11 +44,6 @@ interface WriteOffEntry {
 }
 const writeOffQueue = new Map<number, WriteOffEntry>()
 
-/** 条目只属登记时的原会话：当前权威会话非登记会话即不入队（防新代同号误覆盖）。 */
-function boundToPreparedSession(prepared: PreparedTopicAnnotationCommentSave): boolean {
-  return peekTopicHistorySession() === prepared.session
-}
-
 /** 仅权威换代清旧：条目代际 ≠ 当前权威会话代际即出队（旧号不阻断新代同篇）。 */
 function purgeStaleWriteOffs(): void {
   const session = peekTopicHistorySession()
@@ -62,7 +57,8 @@ export function registerWriteOff(prepared: PreparedTopicAnnotationCommentSave, a
   const request = prepared.request.request
   if (!('unit' in request) || request.unit.command !== 'annotation-comment-save') return
   if (typeof request.originInstance !== 'string') return
-  if (!boundToPreparedSession(prepared)) return
+  // 条目只属登记时的原会话：当前权威会话非登记会话即不入队（防新代同号误覆盖）。
+  if (peekTopicHistorySession() !== prepared.session) return
   const change = readerAnnotationCommentSaveChangeSchema.safeParse(request.unit.forward)
   if (!change.success) return
   writeOffQueue.set(request.requestId, {
@@ -89,29 +85,25 @@ export async function cancelPreparedWithWriteOffFallback(prepared: PreparedTopic
       await unwrap(api().cancel(topicHistoryCancelReqSchema.parse(prepared.request)))
     )
   } catch {
-    if (boundToPreparedSession(prepared)) registerWriteOff(prepared, false)
+    registerWriteOff(prepared, false)
     return false
   }
+  // 绑定不符或取消无终态可信（unrecorded/unknown/result_unknown）：不结账——
+  // 按原信封登记仅核销，下一轮收口再核销。
   if (
     response.requestId !== prepared.request.request.requestId ||
     response.generation !== prepared.request.generation ||
-    response.currentGeneration !== prepared.session.generation
-  ) {
-    // 绑定不符：不结账——按原信封登记仅核销，下一轮收口再核销。
-    if (boundToPreparedSession(prepared)) registerWriteOff(prepared, false)
-    return false
-  }
-  if (
+    response.currentGeneration !== prepared.session.generation ||
     response.unrecorded === true ||
     response.status === 'unknown' ||
     response.status === 'result_unknown'
   ) {
-    if (boundToPreparedSession(prepared)) registerWriteOff(prepared, false)
+    registerWriteOff(prepared, false)
     return false
   }
   if (response.status === 'stale') return false
   const ackOk = await settleCancelTerminal(prepared.session, response)
-  if (!ackOk && boundToPreparedSession(prepared)) registerWriteOff(prepared, true)
+  if (!ackOk) registerWriteOff(prepared, true)
   return true
 }
 

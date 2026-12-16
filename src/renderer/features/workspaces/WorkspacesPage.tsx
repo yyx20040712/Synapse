@@ -4,7 +4,8 @@
  * 新建行=WorkspaceCreateRow——本件留页面骨架+切换/新建/改名编排）。
  *
  * ── 行为层 ──
- * - 列表/新建/改名经拆件呈现（纯受控）；点卡/创建即切走 switchTo(id,
+ * - 列表/新建/改名经拆件呈现（纯受控）；点卡（目标 id）/创建即切（目标 name）
+ *   走共用切换编排 runSwitch（页内 busy 锁+切换处理中通知宿主）→switchTo(id,
  *   {dirty, prepare, gate, afterSwitch})。[B4-A R2 §2.5 #38] prepare 全量收口，
  *   失败留本页重试；切换成功才由 afterSwitch 清史，随后 reload。
  * - 改名：行内编辑（确定→rename IPC+store items 即时改名；取消还原）；空名
@@ -45,6 +46,8 @@ const GUIDE_HINT = '尚未选择课题（待选择）——新建一个课题即
 
 export function WorkspacesPage(props: {
   dirty: boolean
+  /** [F-FOLDERFLOW-01] 通知 App 限制离页；页内 busy 还包括不限制离页的改名。 */
+  onSwitchPending?: (pending: boolean) => void
   /** [B4-A R2 §2.5 #38] 全量 flush 和落定后复查（App 注入 workspace-switch） */
   prepare?: () => Promise<boolean>
   /** [F-UNDOHIST-02 W6] 定稿门（true=拦——App 注入 blockTopicSwitchUnlessFinalized；
@@ -82,54 +85,42 @@ export function WorkspacesPage(props: {
     if (!guide) void load()
   }, [guide, load])
 
-  /** 点卡切换（幂等=当前课题直返零 IPC；失败=toast 留本页） */
-  async function pick(id: string): Promise<void> {
-    if (id === currentId) return
-    if (busy) return
+  /** [B4-A R2 / F-UNDOHIST-02 W6 C4] 两个入口共用 gate、全量 prepare 和 afterSwitch。
+   *  在第一次等待前限制离页，覆盖新建及清单刷新。取消、拦截或失败时留在原课题，
+   *  恢复导航；成功后由 store 重载，新页面接手导航。 */
+  async function runSwitch(target: { id: string } | { name: string }): Promise<void> {
+    if (busy || ('id' in target && target.id === currentId)) return
     setBusy(true)
+    props.onSwitchPending?.(true)
+    let switched = false
     try {
-      // 成功即 reload（store 内触发）；取消/flush 失败留在本页可换选或重试。
-      // [B4-A R2] prepare=全量 flush 编排（失败 false 留旧课题）；
-      // [F-UNDOHIST-02 W6] gate/afterSwitch 双向透传（C4——pick 与 submitCreate
-      // 两处 switchTo 均透传）
-      await switchTo(id, {
+      const id = 'id' in target ? target.id : await create(target.name)
+      switched = await switchTo(id, {
         dirty: props.dirty,
         prepare: props.prepare,
         gate: props.gate,
         afterSwitch: props.afterSwitch
       })
+      // 输入框清空时点不变：switchTo 完成（含门拒/取消）才清，抛错保留草稿
+      if ('name' in target) setNewName('')
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')
     } finally {
       setBusy(false)
+      if (!switched) props.onSwitchPending?.(false)
     }
   }
 
-  /** 新建=创建即切（IO dirty 确认在 store.switchTo 内；取消时清单已刷新可见） */
-  async function submitCreate(): Promise<void> {
+  /** 新建=创建即切（IO dirty 确认在 store.switchTo 内；取消时清单已刷新可见）。
+   *  [F-UNDOHIST-02 W6] 新建即切走同一 store 门位（C4 双透传）：被拦不删除
+   *  新课题（create 已成功、清单已刷新——本来无删除路径） */
+  function submitCreate(): void {
     const trimmed = newName.trim()
     if (trimmed === '') {
       showToast('请输入课题名称', 'info')
       return
     }
-    if (busy) return
-    setBusy(true)
-    try {
-      const id = await create(trimmed)
-      // [F-UNDOHIST-02 W6] 新建即切走同一 store 门位（C4 双透传）：被拦不删除
-      // 新课题（create 已成功、清单已刷新——本来无删除路径）
-      await switchTo(id, {
-        dirty: props.dirty,
-        prepare: props.prepare,
-        gate: props.gate,
-        afterSwitch: props.afterSwitch
-      })
-      setNewName('')
-    } catch (e) {
-      showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')
-    } finally {
-      setBusy(false)
-    }
+    void runSwitch({ name: trimmed })
   }
 
   /** 行内改名（value=子件 DOM 定案值；成功后 store items 即时改名） */
@@ -170,7 +161,7 @@ export function WorkspacesPage(props: {
           editingId={editingId}
           draft={draft}
           onDraftChange={setDraft}
-          onPick={(id) => void pick(id)}
+          onPick={(id) => void runSwitch({ id })}
           onOpenRename={openRename}
           onSubmitRename={(id, value) => void submitRename(id, value)}
           onCancelRename={() => setEditingId(null)}

@@ -18,8 +18,8 @@
  *   篇补失败凭据，不只看最新 pending。
  * - captureRoundIdentities（[L3b-r3] 同步快照）：课题定稿在本轮起点取值刻的涉及
  *   身份——打开 tab、在途与未打开的待写/失败总评篇；没有实例不编造身份。
- * - recaptureParticipants（checking 重枚举）：修订向量比对——任一参与者修订
- *   前进（含改回原值）或新增/消失未收口对象=changed；意图未终态=不得清。
+ * - participantsChangedSinceCapture（checking 重枚举）：修订向量比对——任一参与
+ *   者修订前进（含改回原值）或新增/消失未收口对象即返回 true；意图未终态=不得清。
  * - clearParticipantUnfinalized：定稿成功后按捕获身份清参与者 U（reader 面核
  *   对 workspace/paperId/instanceId/修订——审核 #9；revision 前进的新编辑不被
  *   旧回执误清）。
@@ -305,43 +305,34 @@ function lineageFailureMessage(reason: string | undefined): string {
   return '保存失败'
 }
 
-export interface RecaptureResult {
-  /** 新用户修订（含改回原值）或未收口对象增减——本轮不得清。 */
-  changed: boolean
-  /** 重枚举快照（checking 的当前修订向量——sealing 同步核对用）。 */
-  current: FinalizeCapture
-}
-
 /** checking 重枚举：修订/身份向量比对（不以最初 dirty 列表或 U 的 OR 为判据）。 */
-export function recaptureParticipants(capture: FinalizeCapture): RecaptureResult {
+export function participantsChangedSinceCapture(capture: FinalizeCapture): boolean {
   const current = captureParticipants(capture.workspaceId, capture.generation)
-  let changed = false
   const draftBefore = capture.noteDraft
   const draftAfter = current.noteDraft
   if (
     (draftBefore === null) !== (draftAfter === null) ||
     (draftBefore !== null && draftAfter !== null &&
       (draftBefore.noteId !== draftAfter.noteId || draftBefore.text !== draftAfter.text))
-  ) changed = true
+  ) return true
   // reader：修订前进、实例换代或集合增减
-  if (current.readerTabs.length !== capture.readerTabs.length) changed = true
+  if (current.readerTabs.length !== capture.readerTabs.length) return true
   for (const tab of current.readerTabs) {
     const before = capture.readerTabs.find((item) => item.paperId === tab.paperId)
     if (before === undefined || tab.editRevision !== before.editRevision || tab.instanceId !== before.instanceId) {
-      changed = true
+      return true
     }
   }
   // lineage：修订前进、换代或集合增减
-  if (current.lineageEntries.length !== capture.lineageEntries.length) changed = true
+  if (current.lineageEntries.length !== capture.lineageEntries.length) return true
   for (const entry of current.lineageEntries) {
     const before = capture.lineageEntries.find((item) => item.folderId === entry.folderId)
     if (before === undefined || entry.editRevision !== before.editRevision || entry.sessionGeneration !== before.sessionGeneration) {
-      changed = true
-    } else if (entry.forwardWrite != null && entry.forwardWrite !== before.forwardWrite) {
-      changed = true
+      return true
     }
+    if (entry.forwardWrite != null && entry.forwardWrite !== before.forwardWrite) return true
   }
-  return { changed, current }
+  return false
 }
 
 /** 定稿成功后按捕获身份清参与者 U（W5r1 审核 #9：reader 面核对 workspace/

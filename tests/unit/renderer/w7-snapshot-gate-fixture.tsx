@@ -74,7 +74,16 @@ export function resetGateCommonEnv(): void {
   stubApi.snapshot.getSyncKey.mockResolvedValue({ ok: true, data: { bundle: 'owner:k'.repeat(4), fingerprint: 'f'.repeat(64) } })
   stubApi.snapshot.listPeerKeys.mockResolvedValue({ ok: true, data: { peers: [] } })
   stubApi.settings.get.mockResolvedValue({ ok: true, data: { contactEmail: '', theme: 'light', uiScale: 'small' } })
-  stubApi.workspaces.list.mockResolvedValue({ ok: true, data: { items: [], currentId: null } })
+  // [F-FOLDERFLOW-01] 组合根在课题清单就绪前不挂业务面：空清单桩会让壳层停在
+  // 等待面、设置页无法挂载（clickImport 走 Rail→设置）——给足合法非引导态
+  // default 清单（schema 字段+正篇数，paperCount>0 即非引导）。
+  stubApi.workspaces.list.mockResolvedValue({
+    ok: true,
+    data: {
+      items: [{ id: 'default', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 1 }],
+      currentId: 'default'
+    }
+  })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
   stubApi.tags.list.mockResolvedValue({ ok: true, data: [] })
   stubApi.system.setQuitDirty.mockResolvedValue({ ok: true, data: { ok: true } })

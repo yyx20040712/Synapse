@@ -293,17 +293,30 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     「请先定稿课题，再切换」和 busy 共用的「定稿进行中，请稍候」。内部收口不
     消费门：删夹回退、folders.changed 选中夹消失回退、reconcile fallbackToMain、
     open-lineage/open-library 总线消费。
-    `prepareWorkspaceSwitch` 负责 notes、批注/总评、悬浮笔记、全 registry 图写和
-    reader tab 写链的收口与查态。普通 Q/F、已接纳 `forwardWrite`、未决逆向或草稿
-    任一未解决即留旧课题；等待只结算已派发写和权威重读，不自动重试失败稿。U、
-    普通历史拒绝和裸 error 不单独构成 IO dirty，但不能抹除真实未决写。准备与
-    定稿 flight 双向拒并发。确认取消、准备失败或门拦均不清史，可修正后重试。
-    清史单点是 `clearAllMemoryHistoryForSwitch`，由 ViewHost 经 `afterSwitch`
-    注入，在异课题 switch 成功后、reload 前同步执行。顺序为 prepare→switch→
-    afterSwitch→reload。store 以 try/finally 保证 reload 必达。assembleInto
-    抛出属于半程窗：旧库句柄可能已关、指针可能已写，afterSwitch 未执行所以内存
-    历史尚在，但历史保留不等于旧库句柄可用，不新增回滚机制。成功 reload 后旧代
-    随 main newSession 失效；再次切换仍经同门与空课题豁免。
+    `prepareWorkspaceSwitch` 等待总评、批注、悬浮笔记、全部图写与阅读器标签的
+    写链。普通 Q/F、已接纳 `forwardWrite`、未决逆向、草稿或权威重读尚未解决时
+    留在原课题，不自动重试失败稿。U、普通历史拒绝和裸 error 不单独构成 IO 脏。
+    准备不能重入，也不与定稿并行。定稿请求号已经确认时，权威快照仍可能读取失败。
+    因此先检查是否有待核实的定稿，再判定是否需要补确认。待核实时留在原课题，
+    提示用户从原定稿入口核实；切换不替定稿确认首次封口向量。
+
+    全量收口后，已绑定的原页面核对本页已分配末号 N 和本地已确认末号 L。
+    没有本页客户端或 L=N 时不新增确认通信。L<N 时，只有已观察的终态从 L+1
+    连续覆盖到 N 且没有未决意图，才向主进程补发同代 `acknowledge(N)`。收到
+    肯定回执后只读 `start`，核对原客户端、课题、活跃代际、分配末号和主进程
+    确认末号 H=N，全部相符才推进本地确认。确认已送达但回读失败时，允许下次
+    按同一末号幂等补确认。不能从栈空推断已确认，不能填补未送达的原请求。
+
+    需要补确认时，本次不执行 `switch`。核实失败或超时允许重试；成功也必须
+    提示用户重新选择目标，防止等待期间已离开的页面继续切换。新建成功的课题
+    保留，可直接选卡。下一次选择重新经过切换门。补确认不重交业务写、不清史，
+    也不把已提交的业务改判失败。这项检查只覆盖仍在原页面的客户端。
+
+    门拦、取消、准备或 `switch` 失败均不清内存历史。`switch` 成功后，ViewHost
+    注入的 `afterSwitch` 同步调用 `clearAllMemoryHistoryForSwitch`，store 用
+    `try/finally` 保证随后重载。若 `assembleInto` 抛错，旧连接可能已关、磁盘指针
+    可能已指向目标，保留历史不代表连接可用。主进程只在实际绑定的课题 ID 改变时
+    调用 `newSession`；装配失败后重新选择原课题，页面可以重载而历史代际不变。
 
 14. W9① 在统一课题历史中接线总评（全文笔记）的普通写正向与局部
     文本撤销和解。总评全部自动保存路径（1.5 秒空闲、blur/卸载收口、逐
@@ -657,10 +670,9 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
   renderer 侧：`paper-move.movePaperToFolder` 在任何 await/IPC 前经
   `structural-write-gate` 同步只读检（与 W7b 快照门使用同一 W6 verdict），被拦一次提示、零移动 IPC、不自动保存，显式定稿后重新发起；
   main 侧 lineagePending 互斥（INV-91）不动。
-- 课题切换按决策 13 执行：prepare 只收口和查态，清史统一在异课题 switch 成功后、
-  reload 前；确认取消、准备失败、门拦或 switch 抛错不失效旧历史。main 只在实际
-  切换到不同 workspaceId 后 newSession，同课题改名保留代次。课题切换、退出或
-  重启后内存历史消亡，崩溃后不恢复历史。
+- 课题切换的收口、连续确认和重载顺序见决策 13。主进程按实际课题 ID 换代，
+  同课题改名和同代重载不重置请求账本。换代或进程退出后旧会话历史消亡，崩溃后
+  不恢复历史。
 - 退出先完成窗口关闭握手，再关闭数据库。renderer `runQuitFlush` 收口 notes、
   批注/总评、悬浮笔记、全 registry 图写与 reader tab 写链，等待已派发正向写和
   必要重读但不自动重试 unknown/rollback/conflict；最终按最新 Q/F、forwardWrite、

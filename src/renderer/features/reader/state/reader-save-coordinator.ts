@@ -123,12 +123,10 @@ export async function finalizeTab(paperId: string): Promise<boolean> {
       (revisionAtEnd > revAtStart || !tabNotePending(paperId)) &&
       detachedDraftFailures(paperId, detachedDraftHost).length === 0 &&
       (retried === null || (retried.invalid === null && retried.remaining.length === 0))
+    if (!clean) return false
     // flush 只因离体失败遗留的篇 IO 错先返回失败，而固定快照重试全部成功且复查
     // 已净：本轮可成功收口；挂载句柄/总评/严格轮等原失败仍由 clean 与原结论把关。
-    const recoveredFlushError =
-      !outcome.ok && retried !== null && hadFlushError &&
-      retried.invalid === null && retried.remaining.length === 0
-    if (!clean || (!outcome.ok && !recoveredFlushError)) return false
+    if (!outcome.ok && (retried === null || !hadFlushError)) return false
     // 3. 成功清该 tab 所有文本 redo 与操作 redo；undo 均保留（§3 显式保存行）；
     //    显式保存结束批注编辑合并会话（定稿后的新输入开启新操作项，§4.2）
     endCommentEditSession(paperId)

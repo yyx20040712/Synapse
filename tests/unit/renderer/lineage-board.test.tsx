@@ -36,6 +36,8 @@ const stubApi = makeApiStub({
   },
   // [F-FOLDER-02·B] 图切换器静态参考数据面（App 级挂载经 LineagePage 消费）
   folders: { list: vi.fn() },
+  // [F-FOLDERFLOW-01] 组合根清单桩（缺省值见 beforeEach——清单未就绪不挂业务面）
+  workspaces: { list: vi.fn() },
   library: { list: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() }
 })
@@ -150,6 +152,7 @@ beforeEach(() => {
   // once 队列跨用例残留防御（clearAllMocks 不清 once）：逐 fn reset 后重设默认
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.library.list.mockReset()
+  stubApi.workspaces.list.mockReset()
   stubApi.system.setQuitDirty.mockReset()
   stubApi.system.windowControl.mockReset()
   // App.tsx 组合根直用 window.api.system（非 client 门面）——jsdom 下 stub
@@ -170,6 +173,15 @@ beforeEach(() => {
   stubApi.lineage.upsertEdge.mockResolvedValue({ ok: true, data: edge('ex', 'a', 'b') })
   stubApi.lineage.removeEdge.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
+  // [F-FOLDERFLOW-01] 合法非引导态 default 清单（schema 字段+正篇数）——清单
+  // 未就绪期间组合根不挂业务面，App 例需就绪后才能点真实脉络进图
+  stubApi.workspaces.list.mockResolvedValue({
+    ok: true,
+    data: {
+      items: [{ id: 'default', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 1 }],
+      currentId: 'default'
+    }
+  })
   stubApi.system.setQuitDirty.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.system.windowControl.mockResolvedValue({ ok: true, data: { ok: true, maximized: false } })
 })
@@ -260,15 +272,25 @@ describe('组合根 —— 退出拦截聚合扩面（INV-22：tab dirty ∪ lin
       ok: false,
       error: { code: 'DB_ERROR', message: '写入失败' }
     })
-    mount(<App />)
-    const nav = [...(host?.querySelectorAll('nav button') ?? [])].find(
-      (b) => b.textContent === '脉络'
-    ) as HTMLButtonElement | undefined
-    if (nav === undefined) throw new Error('脉络导航未渲染')
-    act(() => {
-      nav.click()
-    })
-    await flush()
+    // [F-FOLDERFLOW-01] 课题清单就绪前组合根不挂业务面：挂载/进图准备段开启
+    // React act 环境（异步清单更新入 act——不新增 act 环境噪声），finally 原样还原
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    try {
+      mount(<App />)
+      await flush()
+      const nav = [...(host?.querySelectorAll('nav button') ?? [])].find(
+        (b) => b.textContent === '脉络'
+      ) as HTMLButtonElement | undefined
+      if (nav === undefined) throw new Error('脉络导航未渲染')
+      if (nav.disabled) throw new Error('脉络导航未就绪（课题清单未完成）')
+      act(() => {
+        nav.click()
+      })
+      await flush()
+      expect(nodeEl('A').textContent).toContain('节点A')
+    } finally {
+      vi.unstubAllGlobals()
+    }
     // [T3-P6 主控裁决 a] drag 触发器→编辑 core_idea 写通道（断言意图不变）
     await writeViaNodePatch('A')
     await flush()

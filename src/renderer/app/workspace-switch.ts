@@ -19,14 +19,18 @@
  *   （无收口句柄）在 ③ 之后经内部 settle 写路径落库（lineage-note-draft-settle）——
  *   否则残留会让本段恒返回 false 而用户在课题页看不到任何提示。[B5 设计稿 §7 C2=B]
  *   Q0/F0 的既往 error 不单独把会话判脏；forwardWrite 只来自真实正向写状态。
- * - 全 IO clean → true（W12-E2 02d：prepare 不清史——清史单点=switch 成功后
- *   workspace.store afterSwitch 注入 clearAllMemoryHistoryForSwitch；失败窗三
- *   路径〔confirm 拒/prepare false/switch 抛错〕零失效动作）；随后调用方
- *   （workspace.store.switchTo）switch→afterSwitch→reload。
+ * - 全 IO clean 后经确认水位判定放行（[F-FOLDERFLOW-01] workspace-switch-ack）：
+ *   未绑定或本地已确认末号=已分配末号 → true（常态零新增 IPC）；欠确认（含未核
+ *   账定稿）本轮 false——补核成功也留原处提示「已核实保存结果，请再次选择目标
+ *   课题」（W12-E2 02d：prepare 不清史——清史单点=switch 成功后 workspace.store
+ *   afterSwitch 注入 clearAllMemoryHistoryForSwitch；失败窗三路径〔confirm 拒/
+ *   prepare false/switch 抛错〕零失效动作）；随后调用方（workspace.store.switchTo）
+ *   switch→afterSwitch→reload。
  *
  * ── 接口层 ──
  * - export async function prepareWorkspaceSwitch(): Promise<boolean>（唯一注入
- *   面——ViewHost prepare 注入零改动）
+ *   面——ViewHost prepare 注入零改动；[F-FOLDERFLOW-01] 定稿 flight 与自身在途
+ *   均拒重入）
  * - export function clearAllMemoryHistoryForSwitch(): void（[W6] 清史两行迁出
  *   ——ViewHost afterSwitch 恒注入消费）
  *
@@ -47,6 +51,7 @@ import { settleNoteDraftResidual } from '../features/lineage/lineage-note-draft-
 import { laneDrain } from '../shared/tab-write-lane'
 import { awaitLineageForwardWrites, lineageCommandOutstanding } from '../features/lineage/lineage-forward-exit'
 import { topicFinalizeBusy } from './topic-finalize/finalize-coordinator'
+import { confirmSwitchWriteConfirmations } from './workspace-switch-ack'
 
 /**
  * W5r1（审核 #6）：课题切换准备与 W5 定稿 flight 互斥——双向拒并发（切换准备
@@ -87,13 +92,15 @@ function allIoClean(): boolean {
 /**
  * 课题切换准备段（单一入口；W12-E2 02d：prepare 不清史——清史只经
  * clearAllMemoryHistoryForSwitch 在 switch 成功后由 workspace.store afterSwitch
- * 执行）：全量 flush 成功且全部 IO clean 即放行。返回 true=可以 switch
- * （switch→afterSwitch 清史→reload 由 workspace.store 接续）；false=
- * 留旧课题（零副作用——不 discard 不清史，用户可重试）。
+ * 执行）：全量 flush 成功且全部 IO clean 后按确认水位判定（[F-FOLDERFLOW-01]
+ * workspace-switch-ack）——常态放行；欠确认补核本轮返回 false 留旧课题
+ * （零副作用——不 discard 不清史，用户可重试）。
  */
 export async function prepareWorkspaceSwitch(): Promise<boolean> {
   // W5r1（审核 #6）：定稿 flight 在途——拒并发（留旧课题，用户可重试）。
   if (topicFinalizeBusy()) return false
+  // [F-FOLDERFLOW-01] 拒重入：补核分支等待窗内的再次点击不重跑 flush、不并发 ACK。
+  if (prepareInFlight) return false
   prepareInFlight = true
   try {
     return await runPrepare()
@@ -130,7 +137,11 @@ async function runPrepare(): Promise<boolean> {
   //    [W12-E2 02d] prepare 不清史：任何失败/取消路径旧栈/U/focusSet 全保——
   //    清史单点=afterSwitch（仅异课题 switch 成功后；reload 承接最终失效）
   if (!allIoClean()) return false
-  return true
+  // [F-FOLDERFLOW-01] IO 查净后的确认水位判定（同步面直达结论，见
+  // workspace-switch-ack）：未绑定或 L===N 常态零新增 IPC 直接 true；欠确认
+  // 才进入异步补核 Promise<false>——本轮总返回 false，成功也停在原处提示
+  // 「已核实保存结果，请再次选择目标课题」，不自动续切（下次走原门）。
+  return confirmSwitchWriteConfirmations()
 }
 
 /**

@@ -74,7 +74,7 @@ import {
 import {
   captureParticipants,
   captureRoundIdentities,
-  recaptureParticipants,
+  participantsChangedSinceCapture,
   settleParticipants,
   clearParticipantUnfinalized,
   finalizeCaptureVector,
@@ -171,6 +171,15 @@ export function isCurrentFinalized(): boolean {
     if (before === undefined || entry.editRevision !== before.editRevision) return false
   }
   return true
+}
+
+/**
+ * [F-FOLDERFLOW-01] 只读布尔事实：存在未完成核账的已发令定稿（丢回执/权威回显
+ * 未确认——含首次 ACK 已成功而权威核实读未过的形态）。切换补核判定输入：不代
+ * 确认，核账只走本件同号核账路径（runTopicGlobalFinalize）。
+ */
+export function hasTopicFinalizeUnknownFlight(): boolean {
+  return unknownFlight !== null
 }
 
 /** 测试隔离锚（生产代码不调用）：清凭证与冻结请求。 */
@@ -364,8 +373,7 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
     return { outcome: 'failed', message: '课题定稿：收口过程异常，请重试' }
   }
   phase = 'checking'
-  const recaptured = recaptureParticipants(capture)
-  if (recaptured.changed) {
+  if (participantsChangedSinceCapture(capture)) {
     return { outcome: 'changed', message: '保存期间有新修改，课题未定稿' }
   }
   if (!settled.ok) {
@@ -383,13 +391,9 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
   if (papersFailedInRound(round).size > 0) {
     return { outcome: 'failed', message: '课题未定稿：本轮有保存失败的修改，请重试' }
   }
-  // sealing：最后核对、取号冻结与请求组装在同一无 await 段完成（最后修订核对
-  // 与取号之间不 await——renderer→main 的最后窗口；发令前最后取消复核——#6）
+  // sealing：取号冻结与请求组装；最后修订核对在 checking 相位，与取号之间无
+  // await——renderer→main 的最后窗口；发令前最后取消复核——#6
   phase = 'sealing'
-  const finalCheck = recaptureParticipants(capture)
-  if (finalCheck.changed) {
-    return { outcome: 'changed', message: '保存期间有新修改，课题未定稿' }
-  }
   if (blockingGateHit()) {
     return { outcome: 'cancelled', message: '退出或课题切换进行中，定稿未执行' }
   }

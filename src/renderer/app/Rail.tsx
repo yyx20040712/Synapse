@@ -14,6 +14,9 @@
  *   =「待选择」（D2 批语——不显示默认课题字样）；课题钮以下五钮（下载/
  *   文献库/阅读器/脉络/设置）全禁用浅色（disabled+皮肤），课题钮恒可用=
  *   引导出路；升格三路（改名/导入计数/切非 default）任一打破即解禁显实名
+ * - [F-FOLDERFLOW-01] 首屏清单未就绪门：课题清单未就绪（Boolean(currentId)=
+ *   false，启动/重载 ready-to-show 不等首个异步清单）六钮全原生 disabled——
+ *   主区只有加载/内联错误面，无业务页可去；不新增门状态（判据与 App 组合根同源）
  * - 切课题联动语义=ADR-0018 reload：switchTo 成功即整页 reload，短名/状态
  *   条课题名 reload 后自新（跨格序列锁=app-shell.test 视图页+引导态 describe）
  *
@@ -115,8 +118,13 @@ export function Rail(props: {
 }): JSX.Element {
   const items = useWorkspaceStore((s) => s.items)
   const currentId = useWorkspaceStore((s) => s.currentId)
+  // [F-FOLDERFLOW-01] 清单未就绪判据（标量订阅，与 App 组合根同源）：未就绪
+  // 期间六钮原生 disabled
+  const ready = Boolean(currentId)
   // [F-WS-02] 引导态推导（INV-87 三条件——store 纯函数单源）
   const guide = isGuideState({ items, currentId })
+  // 业务视图钮锁定（引导态=课题钮引导出路，下方五钮禁用；清单未就绪=全封闭）
+  const viewLocked = guide || !ready
   // 显示名：引导态=待选择（D2）；否则当前实名；无当前课题空串→兜底「课题」
   const displayName = selectDisplayWsName({ items, currentId })
   const shortName = displayName !== '' ? shortNameOf(displayName) : '课题'
@@ -133,12 +141,14 @@ export function Rail(props: {
           <path d="M7.8 7.2 10.6 16M16.2 7.2 13.4 16M8.2 6h7.6" />
         </svg>
       </div>
-      {/* 课题项（[F-WS-02] 视图路由钮——管理页入口；引导态=唯一可用钮） */}
+      {/* 课题项（[F-WS-02] 视图路由钮——管理页入口；引导态=唯一可用钮；
+          [F-FOLDERFLOW-01] 清单未就绪同样禁用——管理页业务面也未就绪） */}
       <button
         type="button"
         className={`rail-item rail-ws${props.view === 'workspaces' ? ' active' : ''}`}
         aria-label="课题"
         aria-current={props.view === 'workspaces' ? 'page' : undefined}
+        disabled={!ready}
         onClick={() => props.onView('workspaces')}
       >
         {ICON_WS}
@@ -149,7 +159,7 @@ export function Rail(props: {
         className="rail-item"
         aria-label="下载"
         title="下载文献 PDF 到相应文件夹（规划中）"
-        disabled={guide}
+        disabled={viewLocked}
         onClick={() => showToast(DL_TOAST_TEXT, 'info')}
       >
         {ICON_DL}
@@ -162,7 +172,7 @@ export function Rail(props: {
           className={`rail-item${props.view === item.id ? ' active' : ''}`}
           aria-label={item.label}
           aria-current={props.view === item.id ? 'page' : undefined}
-          disabled={guide}
+          disabled={viewLocked}
           onClick={() => props.onView(item.id)}
         >
           {item.icon}
@@ -182,7 +192,7 @@ export function Rail(props: {
         className={`rail-item rail-foot${props.view === 'settings' ? ' active' : ''}`}
         aria-label="设置"
         aria-current={props.view === 'settings' ? 'page' : undefined}
-        disabled={guide}
+        disabled={viewLocked}
         onClick={() => props.onView('settings')}
       >
         {ICON_SETTINGS}

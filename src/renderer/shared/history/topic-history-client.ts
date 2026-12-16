@@ -230,6 +230,52 @@ export async function acknowledgeReady(session: ClientState): Promise<boolean> {
   return session.projection.acknowledgeThrough(requestId)
 }
 
+// ── [F-FOLDERFLOW-01] 切换前确认水位补核（同源确认逻辑；调用面=app/workspace-switch-ack）──
+
+/** 补确认有界等待（ms）：ACK 与只读 start 核实共用同一时限，过期按未完成处理。 */
+const TOPIC_HISTORY_CONFIRM_TIMEOUT_MS = 5000
+
+/**
+ * [F-FOLDERFLOW-01] 同源补确认（单出口 boolean）：发送真实 ACK(through)——与普通
+ * 确认同一传输调用源（api().acknowledge，普通 acknowledgeReady 语义不变）——严格
+ * 正回包后直接严格解析只读 start，同课题、active 同代、主端确认末号=through，
+ * 且会话与已分配末号未变才经 acknowledgeThrough 推进本地水位。有界等待：超时/
+ * 传输失败/错形统一 false（一次 catch 转可重试提示；主端重复确认幂等），过期晚
+ * 回执不推进（推进只在本函数末段同源路径），timer 随 finally 清理。
+ */
+export async function confirmTopicHistoryThroughStart(session: ClientState, through: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('课题历史确认等待超时')), TOPIC_HISTORY_CONFIRM_TIMEOUT_MS)
+    })
+    // ACK：传输失败与主端 not-ok 同判为未确认（同源调用折叠，防晚回执悬挂）；
+    // 超时经 deadline reject——晚回执结果被丢弃（不推进）
+    const ackOk = await Promise.race([
+      unwrap(api().acknowledge({ generation: session.generation, requestId: through })).then((ack) => ack.ok),
+      deadline
+    ])
+    if (!ackOk) return false
+    // 只读 start 严格核实（同一时限余量——超出即未完成，不推进）
+    const started = topicHistoryStartResSchema.parse(await Promise.race([unwrap(api().start()), deadline]))
+    if (
+      started.snapshot.status !== 'active' ||
+      started.snapshot.generation !== session.generation ||
+      started.workspaceId !== session.workspaceId ||
+      started.acknowledgedRequestId !== through
+    ) {
+      return false
+    }
+    // 等待窗内换代/新取号：不推进本地（下次补核按新事实判定）
+    if (peekTopicHistorySession() !== session || session.nextRequestId - 1 !== through) return false
+    return session.projection.acknowledgeThrough(through)
+  } catch {
+    return false
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /**
  * W4：已分配而不再提交的请求按原冻结载荷登记已取消终态（零业务写）。
  * W4-RR1：取消与 committed/no_change/rejected 同为终态——按请求 ID 观察实际终
