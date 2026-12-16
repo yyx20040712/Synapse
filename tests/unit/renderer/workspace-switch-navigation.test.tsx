@@ -9,9 +9,18 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastSpy } from '../../utils/api-client-mock'
 import { deferred } from '../../utils/reader-note-raw-gates'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 const api = makeApiStub({
-  workspaces: { list: vi.fn(), create: vi.fn(), switch: vi.fn(), rename: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    create: vi.fn(),
+    switch: vi.fn(),
+    rename: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：ready
+    // 只能由组合根真实核实链到达
+    folderContext: vi.fn()
+  },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
   settings: { get: vi.fn() },
   library: { list: vi.fn() },
@@ -103,6 +112,10 @@ beforeEach(async () => {
   for (const fn of Object.values(api.workspaces)) fn.mockReset()
   api.workspaces.list.mockResolvedValue(list)
   api.workspaces.switch.mockResolvedValue(ok({ ok: true }))
+  // mockReset 清空实现（本仓 vitest 语义）——桥桩按共享单点重挂
+  api.workspaces.folderContext.mockImplementation(
+    makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+  )
   api.settings.get.mockResolvedValue(ok({ contactEmail: '', theme: 'light', uiScale: 'small' }))
   api.system.setQuitDirty.mockResolvedValue(ok({ ok: true }))
   api.system.windowControl.mockResolvedValue(ok({ ok: true, maximized: false }))

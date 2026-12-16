@@ -7,68 +7,34 @@
  * - 目标≠当前 → setFolder(target)：离场会话 flush-first（不以 IO 状态阻切——「非 clean 时跳过
  *   目标 folder 同步」的 saving 禁切残留退役），目标会话取数裁决交 registry。
  * 既有同图跳过的互斥守卫见 lineage-b2-remount-refetch.test.tsx。always-active。
+ *
+ * [T6.1-B 迁移（graph-delta §B.1–B.4）] 挂载依据=已核 C（library.store ctx——选夹链
+ * publishTerminal 发布的唯一已核范围），页面不再读 query.folderScope、不设挂载期 W6b
+ * 门：跨夹准入=选夹链在 select 提交前判（「无凭证挂载被拦」的挂载门随显示同步退役，
+ * 拒绝观察点迁至真实入口点击后、提交前——负格经裸 NavGraphPicker 真实入口提交切夹
+ * 被拒）；「目标≠当前」场景改按真实链构造：真实定稿凭证→真实入口切夹（C=f-x）→
+ * 重挂按 C 单点同步。本件零手改 query 切图夹具（旧 scopeToTestFolder 退役）；已核 C
+ * 一律经 verifyCurrentFolder 走真实首核入口（局部桥=显式实夹+严格 expected CAS——
+ * 禁全局默认核成）；凭证经 establishCredential 真桥真实定稿建立（读者 tab 未定稿在
+ * 场——verdict 必须走凭证判，不靠空课题豁免放行）。
  */
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
-import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
-import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
-const stubApi = makeApiStub({
-  lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn() },
-  folders: { list: vi.fn() }
-})
-stubApiEvents({
-  onFoldersChanged: vi.fn(() => () => undefined)
-})
-
-import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
-import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
-import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
-  isCurrentFinalized,
-  resetTopicFinalizeCoordinatorForTests,
-  runTopicGlobalFinalize
-} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
-import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
-import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
+  F_X, FOLDER_GEN, MAIN, WS_ID, establishCredential, flush, graphCalls, host,
+  mount, openPickerMenu, pickGraph, resetLineageWorld, selectCalls, stubApi,
+  teardownLineageWorld, unmount, verifyCurrentFolder, waitFor
+} from './lineage-folder-scope-world'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 
-/** [W12-E3 批01b·D1=A 门族] 真桥（committed 随版本推进——lineage-switch-gate-world 同型）
- *  与凭证建立：目标图先物化（捕获集内——01a §7.2 边界）→真桥→定稿终态成功且
- *  isCurrentFinalized() 真。门后 dirty/saving 样本=夹具注入不改修订（F6 先例——
- *  非真实用户路径，真实编辑推进修订会使凭证失配被拦）。 */
-function installGateBridge(): void {
-  const generation = 'mount-flush-gate:1'
-  let version = 0
-  const snapOf = (v: number) =>
-    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
-    submit: async () => {
-      version += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
-async function establishCredential(): Promise<void> {
-  lineageRegistry.ensure('f-x')
-  installGateBridge()
-  configureReaderHistoryBackend('reader')
-  resetTopicHistoryClientForTests()
-  const outcome = await runTopicGlobalFinalize()
-  expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
-  expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
-}
-
-;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
+import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 
 function node(id: string, patch: Partial<Pick<LineageNode, 'year' | 'month' | 'slot' | 'x' | 'y' | 'paperId' | 'title' | 'folderId'>> = {}): LineageNode {
   return {
@@ -102,92 +68,31 @@ function chain(): { nodes: LineageNode[]; edges: LineageEdge[] } {
   }
 }
 
-let root: Root | null = null
-let host: HTMLDivElement | null = null
-
-function mount(): void {
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  root = createRoot(host)
-  act(() => {
-    root?.render(<LineagePage />)
-  })
-}
-function unmount(): void {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  host?.remove()
-  host = null
-}
-const flush = async (turns = 8): Promise<void> => {
-  for (let i = 0; i < turns; i += 1) {
-    await act(async () => {
-      await Promise.resolve()
-    })
-  }
-}
-const graphCalls = (): Array<{ folderId: string }> => stubApi.lineage.graph.mock.calls.map((c) => c[0] as { folderId: string })
 const state = () => useLineageStore.getState()
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  // 世界装配（store/registry/历史后端/桩复位）；本件写回执=节点级 echo（落库形状）
+  resetLineageWorld()
   stubApi.lineage.graph.mockReset()
   stubApi.lineage.patchNode.mockReset()
-  stubApi.folders.list.mockResolvedValue({
-    ok: true,
-    data: [
-      { id: '__main__', name: '主图', position: 0, paperCount: 0 },
-      { id: 'f-x', name: '测试图乙', position: 1, paperCount: 0 }
-    ]
-  })
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
-  // 模块级 store 跨用例存留：显式复位（lineage-timeline-page.test.tsx 配方同族）
-  resetLineageSessionsForTests()
-  useLineageStore.setState({
-    nodes: [],
-    edges: [],
-    floatingNotes: [],
-    status: 'loading',
-    error: null,
-    folderId: '__main__',
-    saveStatus: 'clean',
-    lastWriteError: null,
-    needsReload: false,
-    queue: [],
-    flushing: false,
-    inflight: null,
-    undoStack: [],
-    redoStack: []
-  })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
-  useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
-  toastStoreSpy.mockClear()
-  resetTopicFinalizeCoordinatorForTests()
-  resetTopicHistoryClientForTests()
-  resetLineageSessionsForTests()
 })
 
-afterEach(() => {
-  if (root !== null) unmount()
-  delete window.apiHistoryIsolation
-  resetLineageSessionsForTests()
-  resetTopicHistoryClientForTests()
-  resetTopicFinalizeCoordinatorForTests()
-  resetReaderHistoryBackendForTests()
+afterEach(async () => {
+  await teardownLineageWorld()
 })
 
 describe('目标=当前 ∧ ready ∧ needsReload=0：零 graph IPC（不论图是否为空）', () => {
   it('ready 空图（无节点无边无笔记）同图返回：零 graph IPC，画布照常渲染（[B5 §3.5] 空态文案已删——任务书 §11 漏列件，最小翻转）', async () => {
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
-    mount()
+    await verifyCurrentFolder(MAIN) // 已核 C 经真实首核入口安装（非默认核成）
+    await mount(<LineagePage />)
     await flush()
-    expect(stubApi.lineage.graph).toHaveBeenCalledTimes(1) // 前提自证：首次挂载取数一次
+    expect(stubApi.lineage.graph).toHaveBeenCalledTimes(1) // 前提自证：首次挂载按 C 取数一次
     expect(state().status).toBe('ready')
-    unmount()
+    await unmount()
     stubApi.lineage.graph.mockClear()
-    mount()
+    await mount(<LineagePage />)
     await flush()
     expect(graphCalls(), 'ready 空图=既有会话，返回不双取（§8.3）').toEqual([])
     expect(host?.querySelector('.tl-content'), '空图画布在场（「暂无脉络图」随 B5 §3.5 删除）').not.toBeNull()
@@ -199,13 +104,14 @@ describe('目标=当前 ∧ ready ∧ needsReload=0：零 graph IPC（不论图�
       ok: true,
       data: { nodes: [], edges: [], floatingNotes: [{ id: 'fn-only', folderId: '__main__', x: 100, y: 100, content: '空图幸存笔记', createdAt: 't0', updatedAt: 't0' }] }
     })
-    mount()
+    await verifyCurrentFolder(MAIN)
+    await mount(<LineagePage />)
     await flush()
     expect(stubApi.lineage.graph).toHaveBeenCalledTimes(1)
     expect(host?.textContent).toContain('空图幸存笔记')
-    unmount()
+    await unmount()
     stubApi.lineage.graph.mockClear()
-    mount()
+    await mount(<LineagePage />)
     await flush()
     expect(graphCalls(), '只有笔记的图也是 ready 会话——不双取').toEqual([])
     expect(host?.textContent).toContain('空图幸存笔记')
@@ -213,15 +119,16 @@ describe('目标=当前 ∧ ready ∧ needsReload=0：零 graph IPC（不论图�
 
   it('会话有未落定写（Q=1）且 ready ∧ needsReload=0：同图返回同样零 graph IPC，暂存写原样保留', async () => {
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: chain() })
-    mount()
+    await verifyCurrentFolder(MAIN)
+    await mount(<LineagePage />)
     await flush()
-    unmount()
+    await unmount()
     act(() => {
       state().moveNode('C', 5, 5)
     })
     expect(state().queue).toHaveLength(1) // 前提：IO 非 clean（dirty 会话）
     stubApi.lineage.graph.mockClear()
-    mount()
+    await mount(<LineagePage />)
     await flush()
     expect(graphCalls()).toEqual([])
     expect(state().queue).toHaveLength(1) // 暂存写不丢、不被挂载同步触发落库
@@ -233,54 +140,69 @@ describe('目标=当前 ∧ ready ∧ needsReload=0：零 graph IPC（不论图�
   })
 })
 
-describe('目标≠当前：setFolder(target)——离场 flush-first，不以 IO 状态阻切', () => {
-  function scopeToTestFolder(): void {
-    useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId: 'f-x' } } })
-  }
-
-  it('离场会话 dirty（Q=1）：无凭证挂载被拦（保原图与暂存、零目标读）；真凭证重挂即同步目标图——离场写 flush-first 发出、活动会话=目标', async () => {
+describe('目标≠当前：真实入口切夹后重挂按已核 C 单点同步——离场 flush-first，不以 IO 状态阻切', () => {
+  it('离场会话 dirty（Q=1）：无凭证真实入口切夹在 select 提交前被拒（保原图与暂存、零目标读）；真凭证切夹后重挂即同步目标图——离场写 flush-first 发出、活动会话=目标', async () => {
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: chain() })
-    mount()
+    await verifyCurrentFolder(MAIN)
+    await mount(<LineagePage />)
     await flush()
-    unmount()
+    await unmount()
     act(() => {
       state().moveNode('C', 5, 5)
     })
     expect(state().saveStatus).toBe('dirty')
-    // ── 无凭证负格：首次异图挂载先拒、原图/入口还在 ──
-    scopeToTestFolder()
-    const callsAtBlock = stubApi.lineage.graph.mock.calls.length
-    mount()
+    // ── 无凭证负格：准入落点=点击前——裸 picker 真实入口提交切夹，select 提交前
+    //    被拒（原「无凭证挂载被拦」的挂载门随显示同步退役；拒绝面迁至选夹链）──
+    await mount(<NavGraphPicker />)
     await flush()
-    expect(state().folderId, '门拦：setFolder 零调用').toBe('__main__')
+    const callsAtBlock = stubApi.lineage.graph.mock.calls.length
+    await openPickerMenu()
+    await pickGraph(F_X)
+    expect(state().folderId, '门拦：零 setFolder——投影留原图').toBe('__main__')
+    expect(selectCalls(), '拒绝在 select 提交前（准入落点=点击后、提交前）').toHaveLength(0)
     expect(graphCalls().slice(callsAtBlock), '零目标图读（目标图不取数）').toEqual([])
     expect(state().queue, '暂存写保留').toHaveLength(1)
-    expect(host?.textContent, '原图投影仍在').toContain('扩散模型起点')
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    unmount()
-    // ── 真凭证正格：重挂激活 ──
-    await establishCredential()
-    stubApi.lineage.graph.mockClear()
+    await unmount()
+    // ── 已核 C 未变，按实夹重挂：原图投影仍在（正文不出现在错夹）、零新增读 ──
+    await mount(<LineagePage />)
+    await flush()
+    expect(graphCalls().slice(callsAtBlock), '同图 ready 短路零 graph IPC').toEqual([])
+    expect(state().queue, '暂存写保留').toHaveLength(1)
+    expect(host?.textContent, '原图投影仍在').toContain('扩散模型起点')
+    await unmount()
+    // ── 真凭证正格：真实定稿（收口清 Q）→真实入口切夹（C=f-x）→重挂按 C 同步 ──
+    await establishCredential(F_X)
     stubApi.lineage.patchNode.mockClear() // 只计本次挂载触发的落库（定稿收口已清 Q）
     act(() => {
       lineageRegistry.update('__main__', { queue: [{ kind: 'patch-node', id: 'C', patch: { x: 5, y: 5 } }], saveStatus: 'dirty' }) // F6 夹具注入（不改修订——非用户路径）
     })
-    mount()
+    await mount(<NavGraphPicker />)
     await flush()
-    expect(state().folderId, '凭证放行——目标 folder 照常同步（§8.1 步骤 3/4）').toBe('f-x')
-    expect(graphCalls().at(-1)).toEqual({ folderId: 'f-x' })
+    await openPickerMenu()
+    await pickGraph(F_X)
+    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === F_X), '真实入口切夹换装已核 C').toBe(true)
+    expect(selectCalls()).toEqual([
+      { kind: 'select', expected: { workspaceId: WS_ID, generation: FOLDER_GEN, folderId: MAIN, folderEpoch: 0 }, targetFolderId: F_X }
+    ])
+    await unmount()
+    await mount(<LineagePage />)
+    await flush()
+    expect(state().folderId, '凭证放行——目标 folder 照常同步（§8.1 步骤 3/4）').toBe(F_X)
+    expect(graphCalls().at(-1)).toEqual({ folderId: F_X })
     expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1) // 离场会话 flush-first（§8.3）
     expect(stubApi.lineage.patchNode.mock.calls[0]![0]).toMatchObject({ id: 'C' })
     expect(lineageRegistry.entry('__main__')?.data.queue).toEqual([])
     expect(host?.textContent).toContain('扩散模型起点')
   })
 
-  it('离场会话 saving（写 IPC 在途）：无凭证挂载先拦；真凭证重挂即切到目标图（flush-first 挂起，不等回执）', async () => {
+  it('离场会话 saving（写 IPC 在途）：无凭证真实入口切夹先拒；真凭证切夹后重挂即切到目标图（flush-first 挂起，不等回执）', async () => {
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: chain() })
-    mount()
+    await verifyCurrentFolder(MAIN)
+    await mount(<LineagePage />)
     await flush()
-    unmount()
+    await unmount()
     let release!: (v: { ok: true; data: LineageNode }) => void
     stubApi.lineage.patchNode.mockImplementation(() => new Promise((r) => { release = r }))
     act(() => {
@@ -289,19 +211,28 @@ describe('目标≠当前：setFolder(target)——离场 flush-first，不以 I
     })
     await flush(2)
     expect(state().saveStatus).toBe('saving') // 前提：写 IPC 在途
-    // ── 无凭证负格 ──
-    scopeToTestFolder()
-    const callsAtBlock = stubApi.lineage.graph.mock.calls.length
-    mount()
+    // ── 无凭证负格：真实入口切夹在 select 提交前被拒 ──
+    await mount(<NavGraphPicker />)
     await flush()
+    const callsAtBlock = stubApi.lineage.graph.mock.calls.length
+    await openPickerMenu()
+    await pickGraph(F_X)
     expect(state().folderId, '门拦：留原图').toBe('__main__')
+    expect(selectCalls()).toHaveLength(0)
     expect(graphCalls().slice(callsAtBlock)).toEqual([])
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    unmount()
+    await unmount()
+    // ── 已核 C 未变，按实夹重挂：原图投影仍在、在途写保留（正文不出现在错夹）──
+    await mount(<LineagePage />)
+    await flush()
+    expect(graphCalls().slice(callsAtBlock)).toEqual([])
+    expect(state().saveStatus).toBe('saving')
+    expect(host?.textContent, '原图投影仍在').toContain('扩散模型起点')
+    await unmount()
     release({ ok: true, data: { ...node('C'), x: 5, y: 5, updatedAt: 'server' } }) // 用例自清：在途回执放行（不向定稿收口泄漏挂起）
     await flush()
     // ── 真凭证正格：独立扣放在途样本，门后先切、离场回执后到不串 ──
-    await establishCredential()
+    await establishCredential(F_X)
     stubApi.lineage.graph.mockClear()
     stubApi.lineage.patchNode.mockImplementation(() => new Promise((r) => { release = r })) // 重新扣放在途
     act(() => {
@@ -310,11 +241,16 @@ describe('目标≠当前：setFolder(target)——离场 flush-first，不以 I
     })
     await flush(2)
     expect(state().saveStatus).toBe('saving') // 前提：门后在途写扣住（F6 注入队列走真实写链）
-    scopeToTestFolder()
-    mount()
+    await mount(<NavGraphPicker />)
     await flush()
-    expect(state().folderId, '凭证放行——saving 不阻切（§2.5 #32「不由 saving 阻切」）').toBe('f-x')
-    expect(graphCalls().at(-1)).toEqual({ folderId: 'f-x' })
+    await openPickerMenu()
+    await pickGraph(F_X)
+    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === F_X), '真实入口切夹换装已核 C').toBe(true)
+    await unmount()
+    await mount(<LineagePage />)
+    await flush()
+    expect(state().folderId, '凭证放行——saving 不阻切（§2.5 #32「不由 saving 阻切」）').toBe(F_X)
+    expect(graphCalls().at(-1)).toEqual({ folderId: F_X })
     release({ ok: true, data: { ...node('C'), x: 5, y: 5, updatedAt: 'server' } })
     await flush()
     expect(lineageRegistry.entry('__main__')?.data.saveStatus).toBe('clean') // 离场回执后到只写挂起会话

@@ -55,6 +55,8 @@ function nextIndexForKey(key: string, currentIndex: number, lastIndex: number): 
 
 export function PaperList(props: {
   papers: PaperSummary[]
+  /** 等待核夹或列表加载时可保留原行，但不能再操作原结果。 */
+  disabled?: boolean
   offset?: number
   selectedId: string | null
   onSelect: (id: string) => void
@@ -103,9 +105,10 @@ export function PaperList(props: {
     <div
       role="listbox"
       aria-label="文献列表"
-      tabIndex={0}
+      aria-disabled={props.disabled || undefined}
+      tabIndex={props.disabled ? -1 : 0}
       className="lib-listbox"
-      onKeyDown={handleKeyDown}
+      onKeyDown={props.disabled ? undefined : handleKeyDown}
     >
       <div className="lib-list">
         <div className="lib-cols" aria-hidden="true">
@@ -128,6 +131,7 @@ export function PaperList(props: {
             >
               <PaperRow
                 paper={paper}
+                disabled={props.disabled}
                 ordinal={index + offset + 1}
                 selected={selected}
                 hit={props.hitPaperId === paper.id}

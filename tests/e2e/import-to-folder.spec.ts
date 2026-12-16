@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { MAIN_GRAPH } from './workspaces-l2-fixture'
 
 /**
  * [F-FOLDER-02·E/S2→F-UIRES-01 批 A U2] import-to-folder e2e —— 导入目标恒定
@@ -41,11 +42,17 @@ test('导入到当前文件夹：真实 PDF 导入→[F-ALIGN-01 D3] main 侧单
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
-  // 建文件夹并进入 folder 筛选态（导入目标的驱动面——FolderNav 导航行）
+  // 建文件夹并进入 folder 筛选态（导入目标的驱动面——FolderNav 导航行；
+  // [T6.1-B] 选夹按实夹 ID 定位并核唯一选中）
   await win.getByRole('button', { name: '新建文件夹', exact: true }).click()
   await win.getByLabel('新文件夹名').fill('调研计划')
   await win.getByLabel('新文件夹名').press('Enter')
-  await win.locator('.lib-fn-row').filter({ hasText: '调研计划' }).click()
+  const planRow = win.locator('.lib-fn-row').filter({ hasText: '调研计划' })
+  await planRow.click()
+  const planId = await planRow.getAttribute('data-folder-id')
+  if (planId === null || planId === MAIN_GRAPH.id) throw new Error('新建夹必须有真实非主图 ID')
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${planId}"]`)).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${planId}"]`).locator('.lib-fn-ct')).toHaveText('0')
 
   // 目标恒定（R2）：导入条恒显「导入到：调研计划」（poll：名解析异步落定）
   const target = win.locator('.lib-import-target')
@@ -64,9 +71,9 @@ test('导入到当前文件夹：真实 PDF 导入→[F-ALIGN-01 D3] main 侧单
   await expect(win.getByText('自动入图论文')).toBeVisible({ timeout: 30_000 })
 
   // [F-ALIGN-01 D3] 单跳落夹：夹计数 0→1 直达（folders.changed 广播——无中间
-  // moveFolder 挂接步；后挂接链删除的端到端可见面）
+  // moveFolder 挂接步；后挂接链删除的端到端可见面；[T6.1-B] 按实夹 ID 计数）
   await expect(
-    win.locator('.lib-fn-row').filter({ hasText: '调研计划' }).locator('.lib-fn-ct')
+    win.locator(`.lib-fn-row[data-folder-id="${planId}"]`).locator('.lib-fn-ct')
   ).toHaveText('1', { timeout: 10_000 })
 
   // 脉络页：该文件夹图含新节点（节点在 importOne 事务内建——main 侧单跳）
@@ -86,7 +93,9 @@ test('无筛选态：导入→主图落点（[F-ALIGN-01 D3] 目标恒定=主图
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
-  // 无 folder 筛选态：目标徽标=「导入到：主图」（R2 主图挂接口径——非零节点）
+  // 无 folder 筛选态：目标徽标=「导入到：主图」（R2 主图挂接口径——非零节点；
+  // [T6.1-B] 隐式全库/无筛选态已随「全部文献」虚拟行退役——导入目标=首启已核
+  // 主图；引导态导航行隐藏面（INV-87），主图行计数在导入升格后在场所见）
   const target = win.locator('.lib-import-target')
   await expect
     .poll(async () => target.evaluate((el) => el.textContent ?? ''), { timeout: 10_000 })
@@ -98,10 +107,13 @@ test('无筛选态：导入→主图落点（[F-ALIGN-01 D3] 目标恒定=主图
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
   await expect(win.getByText('主图挂接论文')).toBeVisible({ timeout: 30_000 })
 
-  // [F-ALIGN-01 D3] 单跳落主图：主图行计数 0→1 直达（folders.changed 广播）
-  await expect(
-    win.locator('.lib-fn-row').filter({ hasText: '主图' }).locator('.lib-fn-ct')
-  ).toHaveText('1', { timeout: 10_000 })
+  // [F-ALIGN-01 D3] 单跳落主图：主图行计数 0→1 直达（folders.changed 广播；
+  // [T6.1-B] 主图=真实夹 __main__——引导态升格（导入升格桥）后导航行在场，
+  // 已核主图唯一选中）
+  const mainRow = win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH.id}"]`)
+  await expect(mainRow.locator('.lib-fn-ct')).toHaveText('1', { timeout: 10_000 })
+  await expect(mainRow).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-fn-row[aria-current="true"]')).toHaveCount(1)
 
   // 脉络页缺省图（库页无文件夹筛选→主图）：主图含新节点（目标恒定语义）
   await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -132,17 +144,19 @@ test('S2：导入进行中禁切导航行与图（busy 全局信号→导航行/
   await arrangeDialogs(app, attemptDir, { open: paths })
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
 
-  // busy 窗口内：导航行禁切（导入中切换会被拒——S2）。跨页消费面
+  // busy 窗口内：导航行禁切（导入中切换会被拒——S2；[T6.1-B] 「全部文献」
+  // 虚拟行退役——busy 禁用面=当前主图行与异夹行）。跨页消费面
   // （脉络页图下拉同 busy 禁切）=单测承载（e2e 跨页导航与 busy 窗口存在
   // 结构性竞态，不锚不稳定断言）
   await expect(row).toBeDisabled({ timeout: 30_000 })
-  await expect(win.locator('.lib-fn-row').filter({ hasText: '全部文献' })).toBeDisabled()
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH.id}"]`)).toBeDisabled()
 
   // 终局：导入完成 toast 可见后 busy 复位（80 份全成功+导航行回可切）
   await expect(win.getByText('导入完成：成功 80', { exact: false })).toBeVisible({
     timeout: 120_000
   })
   await expect(row).toBeEnabled({ timeout: 30_000 })
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH.id}"]`)).toBeEnabled({ timeout: 30_000 })
 
   await app.close()
 })

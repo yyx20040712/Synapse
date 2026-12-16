@@ -29,9 +29,13 @@ import {
   L2_PAPER,
   L2_REVIEW,
   L2_FAILED_NOTE,
+  MAIN_GRAPH,
   createNote,
   createWorkspaceAndSwitch,
-  libraryTotal,
+  expectFolderView,
+  expectL2LibraryScope,
+  expectWsCardTotal,
+  folderRow,
   marker,
   openReaderNotesPanel,
   railWsName,
@@ -172,7 +176,11 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await expect(railWsName(win)).toHaveText('默认课题')
-  await expect(libraryTotal(win)).toHaveText('3')
+  // [T6.1-B] 「全部文献」虚拟行计数退役——先验库页（主图唯一选中实 ID/真名+
+  // 主图/甲/乙目录计数各 1+列表只含主图篇），再进管理页核当前卡实名「3 篇」
+  // （整课题单源，不以任一夹计数或行数代替）
+  await expectL2LibraryScope(win)
+  await expectWsCardTotal(win, '默认课题', '3 篇', '#69 首入')
   const confirms: string[] = []
   win.on('dialog', (d) => {
     confirms.push(d.message())
@@ -201,6 +209,13 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   // 回主图（乙物化再拦→S(乙图)）→reader 未落库写→末次 S 封口落库（capture 含打开篇）
   await expectGraphPickGated(win, '主图', '乙图文献')
   await finalizeTopicS(win)
+  // [T6.1-B] 乙图定稿后从库双击主图篇：库已核乙夹（虚拟行退役后普通列表只查
+  // 已核夹——主图篇不在乙列），先合法选主图再开篇；被门拦下的图 pick 零 setFolder，
+  // 库夹不随 picker 意图变
+  await win.getByRole('button', { name: '文献库', exact: true }).click()
+  await expectFolderView(win, L2_FOLDER_B.id, L2_FOLDER_B.name, ['乙图文献'])
+  await folderRow(win, MAIN_GRAPH.id).click()
+  await expectFolderView(win, MAIN_GRAPH.id, MAIN_GRAPH.name, [L2_PAPER.title])
   await typeReaderNote(win, L2_REVIEW)
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await finalizeTopicS(win)
@@ -231,7 +246,11 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   const page = win.locator('.ws-page')
   await page.locator('.ws-card', { hasText: '默认课题' }).click()
   await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
-  await expect(libraryTotal(win)).toHaveText('3') // 篇数=文献库「全部文献」计数（reload 后缺省视图=文献库——管理页卡不在场）
+  // 篇数=[T6.1-B] 整课题=管理页当前卡「3 篇」（「全部文献」虚拟行计数退役——
+  // reload 后缺省视图=文献库，先验库页（主图/甲/乙目录计数各 1）再进管理页；
+  // 开篇动作经 rail 文献库原入口从管理页回业务）
+  await expectL2LibraryScope(win)
+  await expectWsCardTotal(win, '默认课题', '3 篇', '#69 切回')
   const panel = await openReaderNotesPanel(win)
   await expect(panel.getByLabel('笔记正文')).toHaveValue(L2_REVIEW)
 
@@ -274,7 +293,10 @@ test('[B4 L2 §2.5 #38] 切换前写失败（乙图悬浮笔记课题链 fail-ea
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
-    await expect(libraryTotal(win)).toHaveText('3')
+    // [T6.1-B] 先验库页（主图唯一选中各夹计数 1）再进管理页核整课题「3 篇」
+    // （「全部文献」虚拟行计数退役）；门安装后下一动作经 rail 脉络原入口
+    await expectL2LibraryScope(win)
+    await expectWsCardTotal(win, '默认课题', '3 篇', '#70 首入')
     const messages: string[] = []
     win.on('dialog', (d) => {
       messages.push(d.message())

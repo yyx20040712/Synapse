@@ -17,12 +17,15 @@
  * - [F-FOLDERFLOW-01] 首屏清单未就绪门：课题清单未就绪（Boolean(currentId)=
  *   false，启动/重载 ready-to-show 不等首个异步清单）六钮全原生 disabled——
  *   主区只有加载/内联错误面，无业务页可去；不新增门状态（判据与 App 组合根同源）
+ * - [T6.1] 清单就绪后，核夹期间和核实失败时仍可进入课题管理回选。
+ *   业务页不开放；非引导态可从管理页前往不访问业务库的设置外壳再返回。
  * - 切课题联动语义=ADR-0018 reload：switchTo 成功即整页 reload，短名/状态
  *   条课题名 reload 后自新（跨格序列锁=app-shell.test 视图页+引导态 describe）
  *
  * ── 接口层 ──
  * - export function Rail(props: { view: ViewId; onView(v: ViewId): void;
- *     readerUnfinalized?: boolean; lineageUnfinalized?: boolean })
+ *     readerUnfinalized?: boolean; lineageUnfinalized?: boolean;
+ *     businessLocked?: boolean })
  *   （[F-WS-02] dirty 参数随弹层退役删除——管理页的 dirty 由 App 直注
  *   WorkspacesPage，Rail 零消费；[B4-A R2 §10.1] 两个 U 角标 props 经 App
  *   组合根 use-save-aggregates 注入——本件不引 reader/lineage 域 store）
@@ -115,6 +118,8 @@ export function Rail(props: {
   /** [B4-A R2 §10.1/§15] 脉络角标=全部 folder 会话 unfinalized OR（R2 阶段
    *  App 侧恒 false 占位——主控终裁 7；L1 换真值） */
   lineageUnfinalized?: boolean
+  /** 课题库或当前夹尚未核实，不允许进入业务页面。清单已有时仍可管理课题。 */
+  businessLocked?: boolean
 }): JSX.Element {
   const items = useWorkspaceStore((s) => s.items)
   const currentId = useWorkspaceStore((s) => s.currentId)
@@ -123,8 +128,9 @@ export function Rail(props: {
   const ready = Boolean(currentId)
   // [F-WS-02] 引导态推导（INV-87 三条件——store 纯函数单源）
   const guide = isGuideState({ items, currentId })
-  // 业务视图钮锁定（引导态=课题钮引导出路，下方五钮禁用；清单未就绪=全封闭）
-  const viewLocked = guide || !ready
+  // 业务视图钮锁定（引导态=课题钮引导出路，下方五钮禁用；清单未就绪=全封闭；
+  // [T6.1-B] 核夹未就绪同锁——业务页在已核范围就绪前不挂）
+  const viewLocked = guide || !ready || props.businessLocked === true
   // 显示名：引导态=待选择（D2）；否则当前实名；无当前课题空串→兜底「课题」
   const displayName = selectDisplayWsName({ items, currentId })
   const shortName = displayName !== '' ? shortNameOf(displayName) : '课题'
@@ -192,7 +198,7 @@ export function Rail(props: {
         className={`rail-item rail-foot${props.view === 'settings' ? ' active' : ''}`}
         aria-label="设置"
         aria-current={props.view === 'settings' ? 'page' : undefined}
-        disabled={viewLocked}
+        disabled={guide || !ready || (props.businessLocked === true && props.view !== 'workspaces')}
         onClick={() => props.onView('settings')}
       >
         {ICON_SETTINGS}

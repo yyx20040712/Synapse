@@ -42,7 +42,7 @@ import type { WriteAction } from '@shared/models/lineage-edit'
 import { useLineageViewStore } from './lineage-view.store'
 // [F-VISFB-65 单元二] GHOST_FOLDER 降级询问（§7）：三联判据命中→flush 挂起
 // 待决（conflictResolution 模块单例——ConflictDialog 决出）
-import { requestGhostFolderDecision } from './conflictResolution'
+import { notifyGhostFolderSettled, requestGhostFolderDecision } from './conflictResolution'
 import type { LineageInflight, LineageSaveStatus } from './lineage-session-model'
 import {
   applyOptimistic,
@@ -165,6 +165,9 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
   /** [回炉 W-B1·R-remap] 本次链内已决出的 ghost remap 目标（降级询问决出时置位）。会话键=data.folderId
    *  恒等——remap 不直置 data.folderId（改键=换新身份，发生在落库后）；色行名请求的 folderId 按它注入 */
   let remappedTo: string | null = null
+  // 每个队列只属于一张图。改存失败保留原夹身份，原操作重试成功才通知。
+  let ghostSource: string | null = null
+  let settledGhost: string | null = null
   /** 串行写链：链空闲时首任务**同步起步**（saving/编辑锁即刻可见——同 tick 的
    *  undo/编辑判定读到 flushing=true，INV-94 同步闸面）；其后任务排在前任务后 */
   let tail: Promise<void> = Promise.resolve()
@@ -247,6 +250,7 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
           if (conflictPolicyOf(action, e) === 'ghost-folder' && action.kind === 'upsert-floating-note') {
             deadFolderId = action.input.folderId
             const patch = ghostFolderPatch(await requestGhostFolderDecision(deadFolderId), deadFolderId)
+            ghostSource = deadFolderId
             if (patch.remapToMain) {
               // 保存到主图：队列中该 folderId 的全部 upsert remap 主图+乐观图态同行
               // remap；当前动作未出队——续发即 remapped 版本（一询全覆盖）
@@ -293,6 +297,10 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
       set(writeFailureCleared())
     }
     if (remappedTo !== null) deps.onRemapLanded?.(remappedTo) // [回炉 W-B1·R-remap] remap 落库：队列空、写全部落地→终态迁移
+    if (ghostSource !== null) {
+      settledGhost = ghostSource
+      ghostSource = null
+    }
     return { ok: true, conflictTouched, conflictMessage }
   }
 
@@ -307,6 +315,12 @@ export function createWriteQueue(deps: WriteQueueDeps): WriteQueue {
       } finally {
         set({ flushing: false, inflight: null }) // F=0；相位由任务体落定（clean/error）
         running = null
+        // 原图或改存目标的权威和解先完成，再让宿主按真实归属回退。
+        if (settledGhost !== null) {
+          const source = settledGhost
+          settledGhost = null
+          notifyGhostFolderSettled(source)
+        }
       }
     }
     queued += 1

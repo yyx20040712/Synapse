@@ -13,6 +13,7 @@
  */
 import { useEffect } from 'react'
 import { registerKeymap, unregisterKeymap, type KeyBinding } from '../../shared/keymap'
+import { folderCommandsBlocked } from '../folder-command-state'
 import { runGlobalHistorySurface } from './global-history-surface'
 
 /** 本件在 keymap 的注册 id（唯一来源——App 级单实例，注册/注销成对 INV-14）。 */
@@ -26,7 +27,7 @@ const KEYMAP_ID = 'topic-history-global'
 function runTopicDirection(direction: 'undo' | 'redo', ev: KeyboardEvent): void {
   if (ev.isComposing || ev.defaultPrevented) return
   ev.preventDefault()
-  void runGlobalHistorySurface(direction)
+  if (!folderCommandsBlocked()) void runGlobalHistorySurface(direction)
 }
 
 /** 挂载期一次注册（W12-E2 02d：档位判据删除——App 唯一注册三键，无档位分界）。 */

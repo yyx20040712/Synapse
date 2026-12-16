@@ -11,12 +11,12 @@
  * - 文案三常量（界面裁决原文；W6b 用户已在脉络图页，文案不指向当前页）：
  *   W6a/W6c 用 TOPIC_SWITCH_FINALIZE_REQUIRED、W6b 用
  *   TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH、busy 三面共用 TOPIC_SWITCH_FINALIZE_BUSY。
- * - 四守卫（每调用点一行；toast kind='info'——已决⑥）：wrapper 各持本切片
+ * - 三守卫（每调用点一行；toast kind='info'——已决⑥）：wrapper 各持本切片
  *   文案常量，经私有 gateBlocked(message) 机械出口统一 toast+return true
  *   〔裁决 4 追认形态——文案常量不跨切片穿透，verdict 保持纯谓词；第零级
  *   豁免与 busy 共用文案在出口内分流〕；值级豁免键先于门判定（同夹重选=
- *   sameFolderScope 值级同值、同图重选=同 id、右键进图=图变∨夹变组合键，
- *   原语义零触）。
+ *   sameFolderScope 值级同值、同图重选=同 id）。[F-FOLDERFLOW-01] 库和图
+ *   使用同一已核夹，右键进图按 W6a 判定；不再比较已离场的图投影（原裁决 12）。
  * - 内部收口不消费本门（豁免面=INV-197 W6 条款）：useFolderDelete/folders.changed
  *   选中夹消失回退、lineage-folder-reconcile fallbackToMain、open-lineage/open-library
  *   总线消费。
@@ -36,7 +36,6 @@ import { showToast } from '../../shared/ui/toast-store'
 import { isCurrentFinalized, topicFinalizeBusy } from './finalize-coordinator'
 import { hasNoFinalizableWork } from './topic-work-empty'
 import { sameFolderScope } from '../../features/library/library.store'
-import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
 
 /** W6a/W6c 门文案（界面裁决原文） */
 export const TOPIC_SWITCH_FINALIZE_REQUIRED = '请先到脉络图定稿课题，再切换'
@@ -84,23 +83,4 @@ export function blockFolderScopeSwitchUnlessFinalized(
 export function blockGraphSwitchUnlessFinalized(targetFolderId: string, currentFolderId: string): boolean {
   if (targetFolderId === currentFolderId) return false
   return gateBlocked(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH)
-}
-
-/**
- * [裁决 12] 右键进图组合预检（FolderNav.openInLineageGraph 消费——本次导航
- * 终态判两维度）：目标图≠当前活动图（graphWillChange）**或** folderScope 值
- * 级将变（scopeWillChange）任一变化＝进入门判定（非无条件拦——verdict=busy
- * 或 blocked 才拦；第零级空课题豁免命中、有效凭证放行均照常）；
- * 同图且同夹→豁免（原语义零触）。
- * 调用点守卫——不上总线；库页语境 toast=W6a 文案。activityFolder 读数在本
- * app 件内完成（feature 不跨域引 registry——组合根聚合先例）。
- */
-export function blockLineageOpenUnlessFinalized(
-  targetFolderId: string,
-  nextScope: Parameters<typeof sameFolderScope>[0],
-  currentScope: Parameters<typeof sameFolderScope>[1]
-): boolean {
-  const graphWillChange = targetFolderId !== lineageRegistry.activeFolder()
-  if (!graphWillChange && sameFolderScope(nextScope, currentScope)) return false
-  return gateBlocked(TOPIC_SWITCH_FINALIZE_REQUIRED)
 }

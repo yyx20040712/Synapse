@@ -15,6 +15,7 @@ import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import { makePeerRenameVolume } from './peer-rename-volume'
 import {
+  FOLDER_A,
   PAPER_A,
   TITLE_A,
   expectFullIsolationBridge,
@@ -40,7 +41,12 @@ async function regularSnapshotJourney(explicitLineage: boolean): Promise<void> {
       'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       [`peer_sync_key:${volume.owner}`, volume.syncKey])
     // ── 未定稿（高亮 U=1）点导入：门拦——提示一次、零打开框、零应用 ──
+    // [T6.1-B 等强对照] 普通列表无虚拟行（首启已核主图、篇在 FOLDER_A）：快照
+    // 旅程先经唯一选夹入口进入 FOLDER_A 再开 A（U/R 拒、S 后实导、noop、桥方法
+    // 与无盘/快照语义不改）
     await expectFullIsolationBridge(win)
+    await win.locator(`.lib-fn-row[data-folder-id="${FOLDER_A}"]`).click()
+    await expect(win.getByText(TITLE_A)).toBeVisible({ timeout: 10_000 })
     await win.getByText(TITLE_A).first().dblclick()
     const line = win.getByText(PDF_KNOWN_TEXT).first()
     await expect(line).toBeVisible({ timeout: 20_000 })

@@ -16,6 +16,16 @@
  * 迁驻 lineage-switch-gate-world；本件七个 describe 断言逐字未改。
  * [Task 4 T4] 恢复待令会话×库异图与恢复载入两格（原 L209/L231 的恢复特例）随磁盘
  * 恢复域退役删除；其余格与断言未动。
+ *
+ * [T6.1-B 迁移（graph-delta §B.1/§C——准入落点=点击后、select 提交前）] 图挂载
+ * 依据=已核 C（library.store ctx），原「W6b 挂载门」随显示同步退役：跨夹拒绝
+ * 观察点迁至选夹链（真实入口提交、select 提交前判 verdict），新增零 select 提交
+ * 等强观察；「挂载异图仍拦」两格的触发链（手改 query 制造切图）与新入口正面冲突，
+ * 退役改锁等强负例「沉睡缓存投影 G 不进判定（按 G 误拦即红）」与「failed 后挂载
+ * 仍按 C 呈现原图实字」。本件零手改 query 切图夹具（scopeTo 退役）；已核 C 一律
+ * 经 verifyCurrentFolder 走真实首核入口（局部桥=显式实夹+严格 expected 四键
+ * CAS——禁全局默认核成）。异夹侧板回库拒绝零广播负例保留；「正确归属成功一次」
+ * 真实按钮对照=active-folder-return.test.tsx（不重演副作用）。
  */
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,6 +50,7 @@ import {
   finalizeFailed,
   finalizeSuccessfully,
   flush,
+  GATE_GEN,
   graphCalls,
   host,
   mount,
@@ -47,11 +58,13 @@ import {
   openMenu,
   pickFolder,
   renderPicker,
-  scopeTo,
   setupWorld,
   stubApi,
   teardownWorld,
-  unmount
+  unmount,
+  verifyCurrentFolder,
+  selectCalls,
+  WS_ID
 } from './lineage-switch-gate-world'
 
 beforeEach(() => {
@@ -62,8 +75,17 @@ afterEach(async () => {
   await teardownWorld()
 })
 
+/** 有界轮转等待（世界件 flush 之上；不靠超时制造红例） */
+async function waitFor(pred: () => boolean, turns = 40): Promise<boolean> {
+  for (let i = 0; i < turns && !pred(); i += 1) {
+    await flush(1)
+  }
+  return pred()
+}
+
 describe('W6b picker 选异图被拦（验收 #1——无凭证）', () => {
-  it('store folderId 不变、registry 零 activate、零 graph IPC、toast=W6b 文案恰一次、菜单收起', async () => {
+  it('store folderId 不变、registry 零 activate、零 select 提交、零 graph IPC、toast=W6b 文案恰一次、菜单收起', async () => {
+    await verifyCurrentFolder('__main__') // 已核 C 经真实首核入口安装（非默认核成）
     useLineageStore.setState({ folderId: '__main__', status: 'ready' })
     await renderPicker()
     const activateSpy = vi.spyOn(lineageRegistry, 'activate')
@@ -71,6 +93,7 @@ describe('W6b picker 选异图被拦（验收 #1——无凭证）', () => {
     await pickFolder('f-x')
     expect(useLineageStore.getState().folderId, 'setFolder 零调用').toBe('__main__')
     expect(activateSpy).not.toHaveBeenCalled()
+    expect(selectCalls(), '拒绝在 select 提交前（准入落点=点击后、提交前）').toHaveLength(0)
     expect(graphCalls(), '零 graph IPC').toEqual([])
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
@@ -79,50 +102,71 @@ describe('W6b picker 选异图被拦（验收 #1——无凭证）', () => {
   })
 })
 
-describe('W6b 挂载效应 target≠current 未定稿被拦（验收 #2——F4/已决②）', () => {
-  it('无凭证挂载（scope 目标≠当前会话图）：toast=W6b+setFolder 零调用+当前图投影仍显示', async () => {
+describe('W6b 挂载效应 target≠current（验收 #2——原挂载门随已核 C 显示同步退役）', () => {
+  it('沉睡缓存投影 G=f-x 不进判定：无凭证挂载不因 G≠已核 C 误拦课题定稿，按 C 单点同步回原图实字（零 select/零目标读/零 toast）', async () => {
+    // 已核 C=__main__ 在装且原图投影就绪（真实链取数）
     stubApi.lineage.graph.mockResolvedValue(chainGraph())
+    await verifyCurrentFolder('__main__')
     await mount(<LineagePage />)
     await flush()
     expect(useLineageStore.getState().folderId).toBe('__main__')
     await unmount()
-    scopeTo('f-x')
+    // 构造沉睡缓存投影 G=f-x（上次图——非来源夹；G 只是旧投影，不进任何判定）
+    lineageRegistry.ensure('f-x')
+    lineageRegistry.update('f-x', { status: 'ready', folderId: 'f-x' })
+    lineageRegistry.activate('f-x')
+    expect(useLineageStore.getState().folderId, '前提：缓存投影 G=f-x').toBe('f-x')
     stubApi.lineage.graph.mockClear()
     await mount(<LineagePage />)
     await flush()
-    expect(useLineageStore.getState().folderId, 'setFolder 零调用——folderId 不变').toBe('__main__')
-    expect(graphCalls(), '零 graph IPC（目标图不取数）').toEqual([])
-    expect(host?.textContent, '当前图投影仍显示（非目标图空壳）').toContain('扩散模型起点')
-    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    expect(useLineageStore.getState().folderId, '挂载按已核 C 单点同步——G 不误拦不误显').toBe('__main__')
+    expect(graphCalls(), '原图=已核来源：零新增读（零目标图取数）').toEqual([])
+    expect(selectCalls(), '显示同步不是课题切换决定——零 select').toHaveLength(0)
+    expect(host?.textContent, '原图实字仍显示（正文不出现在错夹）').toContain('扩散模型起点')
+    expect(toastStoreSpy, '按 G 误拦即红（负例锚）').not.toHaveBeenCalled()
   })
 })
 
 describe('W6b failed 终态与 flight 在途（验收 #3/#4）', () => {
-  it('定稿 failed 后 picker 异图仍拦（凭证不建档）', async () => {
-    await finalizeFailed()
-    useLineageStore.setState({ folderId: '__main__', status: 'ready' })
-    await renderPicker()
+  it('定稿 failed 后 picker 异图仍拦（凭证不建档）——有工作时原图 false-pass 负例：原图投影不被顶掉', async () => {
+    stubApi.lineage.graph.mockResolvedValue(chainGraph())
+    await verifyCurrentFolder('__main__')
+    await mount(<LineagePage />)
+    await flush()
+    expect(host?.textContent, '前提：原图正文在场（有工作）').toContain('扩散模型起点')
+    await act(async () => { await finalizeFailed() })
+    const callsAtBlock = stubApi.lineage.graph.mock.calls.length
     await openMenu()
     await pickFolder('f-x')
     expect(useLineageStore.getState().folderId).toBe('__main__')
+    expect(selectCalls()).toHaveLength(0)
+    expect(graphCalls().slice(callsAtBlock), '零目标图读').toEqual([])
+    expect(host?.textContent, '原图 false-pass 负例：原图实字仍显示（不被未授权切换顶掉）').toContain('扩散模型起点')
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
   })
 
-  it('定稿 failed 后挂载异图仍拦', async () => {
+  it('定稿 failed 后挂载仍按已核 C 呈现原图实字（拒绝面在点击链——上一格；挂载零误拦零 toast）', async () => {
     stubApi.lineage.graph.mockResolvedValue(chainGraph())
+    await verifyCurrentFolder('__main__')
     await mount(<LineagePage />)
     await flush()
     await unmount()
-    await finalizeFailed()
-    scopeTo('f-x')
+    await act(async () => { await finalizeFailed() })
+    stubApi.lineage.graph.mockClear()
     await mount(<LineagePage />)
     await flush()
     expect(useLineageStore.getState().folderId).toBe('__main__')
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    expect(graphCalls(), '同图 ready 短路零新增读').toEqual([])
+    expect(host?.textContent, '原图实字仍显示').toContain('扩散模型起点')
+    expect(toastStoreSpy, '挂载零误拦（原挂载门随显示同步退役）').not.toHaveBeenCalled()
   })
 
-  it('flight 在途（真实写 IO 扣交付——[W11-T]）：picker 异图→busy 文案（busy 优先于 blocked）', async () => {
+  it('flight 在途（真实写 IO 扣交付——[W11-T]）：picker 异图→busy 文案（busy 优先于 blocked）——原图 false-pass 负例', async () => {
+    stubApi.lineage.graph.mockResolvedValue(chainGraph())
+    await verifyCurrentFolder('__main__')
+    await mount(<LineagePage />)
+    await flush()
+    expect(host?.textContent, '前提：原图正文在场（有工作）').toContain('扩散模型起点')
     // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界：写目标=真实库行种子，
     // 门扣在委托之前（release 后真实提交）
     const world = setupFinalizeIoWorld()
@@ -130,33 +174,44 @@ describe('W6b failed 终态与 flight 在途（验收 #3/#4）', () => {
     const gate = installCommentWriteGate({ holdReply: true })
     startRealCommentWrite('p-flight', 'W6b 在途批注正文')
     await waitForCommentWriteHeld(gate)
-    const flight = runTopicGlobalFinalize()
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    useLineageStore.setState({ folderId: '__main__', status: 'ready' })
-    await renderPicker()
+    let flight!: ReturnType<typeof runTopicGlobalFinalize>
+    await act(async () => {
+      flight = runTopicGlobalFinalize()
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    })
+    const callsAtBlock = stubApi.lineage.graph.mock.calls.length
     await openMenu()
     await pickFolder('f-x')
     expect(useLineageStore.getState().folderId).toBe('__main__')
+    expect(selectCalls()).toHaveLength(0)
+    expect(graphCalls().slice(callsAtBlock), '零目标图读').toEqual([])
+    expect(host?.textContent, '原图投影仍在（busy 拦截非空转——false-pass 负例）').toContain('扩散模型起点')
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
-    gate.release()
-    expect((await flight).outcome).toBe('success')
+    await act(async () => {
+      gate.release()
+      expect((await flight).outcome).toBe('success')
+    })
   })
 })
 
 describe('W6b 同目标豁免（验收 #5——F3 隔离档零 toast）', () => {
-  it('picker 选当前图（同值重选）：零 toast 零门、同值语义（folderId 不变+零新 graph IPC）', async () => {
-    useLineageStore.setState({ folderId: 'f-x', status: 'ready' })
+  it('picker 选主图（主图同值重选）：零 toast 零门零 select 零重取、同值语义（folderId 不变；离场 flush-first 正义务在 mount-flush-first 两正格保留）', async () => {
+    // 主图同值：已核 C=__main__ 即实夹当前值（同值重选判据=已核 C，非投影 G）
+    await verifyCurrentFolder('__main__')
+    useLineageStore.setState({ folderId: '__main__', status: 'ready' })
     await renderPicker()
     await openMenu()
-    await pickFolder('f-x')
-    expect(useLineageStore.getState().folderId).toBe('f-x')
+    await pickFolder('__main__')
+    expect(useLineageStore.getState().folderId).toBe('__main__')
+    expect(selectCalls(), '同值重选零提交').toHaveLength(0)
     expect(graphCalls(), '同值重选=既有会话不双取（§8.3）').toEqual([])
     expect(toastStoreSpy).not.toHaveBeenCalled()
     expect(host?.querySelector('[data-testid="lineage-nav-graph-menu"]')).toBeNull()
   })
 
-  it('同图挂载短路（无凭证）：零门零 toast 零 graph IPC（既有 §8.3 短路保持在前）', async () => {
+  it('同图挂载短路：零门零 toast 零 graph IPC（既有 §8.3 短路保持在前；判据=已核 C+会话态，与凭证无关——原「无凭证」框架随挂载门退役）', async () => {
     stubApi.lineage.graph.mockResolvedValue(chainGraph())
+    await verifyCurrentFolder('__main__')
     await mount(<LineagePage />)
     await flush()
     await unmount()
@@ -169,8 +224,9 @@ describe('W6b 同目标豁免（验收 #5——F3 隔离档零 toast）', () => 
 })
 
 describe('W6b 定稿后放行（验收 #6——真实凭证+F6 flushFirst 夹具案）', () => {
-  it('定稿成功后 picker 异图放行：setFolder 原语义（folderId 变+目标图取数+零 toast）；离场会话注入 pending 队列→flushFirst 执行', async () => {
+  it('定稿成功后 picker 异图放行：选夹链 select（严格 expected）→LineagePage 按 C 单点 setFolder 原语义（folderId 变+目标图取数+零 toast）；离场会话注入 pending 队列→flushFirst 执行', async () => {
     stubApi.lineage.graph.mockResolvedValue(chainGraph())
+    await verifyCurrentFolder('__main__')
     await mount(<LineagePage />)
     await flush()
     await unmount()
@@ -182,12 +238,19 @@ describe('W6b 定稿后放行（验收 #6——真实凭证+F6 flushFirst 夹具
     lineageRegistry.update('__main__', { queue: [{ kind: 'remove-edge', id: 'e-x' }], saveStatus: 'dirty' })
     const leavingLane = lineageRegistry.entry('__main__')!.lane
     const flushFirstSpy = vi.spyOn(leavingLane, 'flushFirst')
-    useLineageStore.setState({ folderId: '__main__', status: 'ready' })
-    await renderPicker()
+    await mount(<LineagePage />) // 重挂按已核 C=__main__：同图 ready 短路零读
+    await flush()
     await openMenu()
     await pickFolder('f-x')
-    expect(useLineageStore.getState().folderId, '门放行→setFolder 原语义执行').toBe('f-x')
+    expect(await waitFor(() => useLineageStore.getState().folderId === 'f-x'), '门放行→按 C 单点同步目标图').toBe(true)
     expect(graphCalls().at(-1)).toEqual({ folderId: 'f-x' })
+    expect(selectCalls()).toEqual([
+      {
+        kind: 'select',
+        expected: { workspaceId: WS_ID, generation: GATE_GEN, folderId: '__main__', folderEpoch: 0 },
+        targetFolderId: 'f-x'
+      }
+    ])
     // 既有原语义含立即 flushFirst+拖拽收口后的补发（§8.1 两处调用点）——断言「执行过」
     expect(flushFirstSpy.mock.calls.length, '离场会话 flush-first 执行（副作用链完整）').toBeGreaterThan(0)
     flushFirstSpy.mockRestore()
@@ -197,23 +260,27 @@ describe('W6b 定稿后放行（验收 #6——真实凭证+F6 flushFirst 夹具
 
 describe('W6b 内部收口不误拦（验收 #7——F3 隔离档零 toast）', () => {
   it('reconcile fallbackToMain（无凭证，picker 挂载路径）：回退主图零 toast 零拦截', async () => {
-    // f-x 会话 IO clean；folders.list 落定无 f-x→reconcile 清会话+回退主图
+    // 已核 C=__main__ 在清单→含 C 判定沿：f-x 会话 IO clean→#42/#40 清出→
+    // fallbackToMain（内部收口不消费门）
+    await verifyCurrentFolder('__main__')
     useLineageStore.setState({ folderId: 'f-x', status: 'ready' })
     const foldersNow = [{ id: '__main__', name: '主图', position: 0, paperCount: 0 }]
     stubApi.folders.list.mockImplementation(async () => ({ ok: true as const, data: foldersNow }))
     await renderPicker()
     await flush()
     expect(useLineageStore.getState().folderId, 'fallbackToMain 照常').toBe('__main__')
+    expect(selectCalls(), '内部收口零 select').toHaveLength(0)
     expect(toastStoreSpy, '内部收口不消费门').not.toHaveBeenCalled()
   })
 })
 
-describe('W6a 第四点：LineagePage「去文献库」挂载夹具被拦（N6/C2）', () => {
-  it('无凭证点「去文献库」：toast=W6a 文案恰一次、零 OPEN_LIBRARY_EVENT、library query/选中不变', async () => {
+describe('W6a 第四点：LineagePage「去文献库」异夹卡被拦（N6/C2——受控错属卡实际点侧板）', () => {
+  it('无凭证点「去文献库」：toast=W6a 文案恰一次、零 OPEN_LIBRARY_EVENT、library query/选中不变、零 select 提交', async () => {
     stubApi.lineage.graph.mockResolvedValue({
       ok: true as const,
       data: { nodes: [node('A', { title: '扩散模型起点', folderId: 'f-lib' })], edges: [] }
     })
+    await verifyCurrentFolder('__main__') // 主图回库要实夹——已核 C 经真实首核安装
     await mount(<LineagePage />)
     await flush()
     const cardA = host?.querySelector('[data-node-id="A"]')
@@ -238,10 +305,13 @@ describe('W6a 第四点：LineagePage「去文献库」挂载夹具被拦（N6/C
       expect(seen, 'open-library 总线不派发（零 requestOpenLibrary）').toEqual([])
       expect(useLibraryStore.getState().query, 'setQuery 零调用——query 等价').toEqual(queryBefore)
       expect(useLibraryStore.getState().selectedId, 'selectPaper 零调用').toBeNull()
+      expect(selectCalls(), '异夹意图在 select 提交前被拒').toHaveLength(0)
       expect(toastStoreSpy).toHaveBeenCalledTimes(1)
       expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
     } finally {
       window.removeEventListener(OPEN_LIBRARY_EVENT, listener)
     }
+    // 正确归属回库成功（真实按钮监听 OPEN_LIBRARY_EVENT 核 query/选中/后发一次）
+    // =active-folder-return.test.tsx（[MAIN,'p-m']——不重演副作用）
   })
 })

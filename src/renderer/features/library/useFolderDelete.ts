@@ -23,29 +23,22 @@
  *   （「上一次删除仍在进行」——INV-02 动作型反馈同族：菜单已关零反馈易
  *   误读已执行）+不执行（hook 级串行语义保留，不引入并发删除）；全部
  *   出口复位 null
- * - 成功收口 handleDeleted（FolderDeleteDialog onDone 同一语义：reload+
- *   被删文件夹=当前筛选态→回退全部+onMutated）；W2 回炉（门一）：判定不
- *   再用渲染期闭包 scope（在途窗内用户切筛选后落定，旧闭包会把新筛选误
- *   踢回「全部」）——经 getScope() 读**最新筛选态**（宿主 ref 同步注入），
- *   仅当仍指向被删文件夹才回退；两路径（静默/弹窗确认 onDone）同缝同修
- *
- * ── 接口层 ──
- * - export function useFolderDeleteFlow(props): {
- *     requestDelete(folder: Folder): Promise<void>
- *     handleDeleted(deletedId: string): void
- *   }
- * - props.getScope(): 现值筛选态读取器（FolderNav 侧 scopeRef 每渲染
- *   同步注入——受控 props 即 store 投影，见 FolderNav W2 注）
+ * - [W2] 静默删除与确认删除共用 handleDeleted：刷新目录并核实当前夹。
+ *   删除期间用户可能已选走，不能用点击时的文件夹决定现在回退到哪里。
  *
  * ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
- * - 写路径=api 直调（unwrap+toast——folders 域无 store 先例同族）；筛选
- *   态读取经回调注入（hook 不持 store 依赖，受控组件 props 单源）
+ * - 写路径=api 直调（unwrap+toast——folders 域无 store 先例同族）
+ * - [T6.1-B] 删除回执只触发活动夹重核（app/folder-navigation），不再按通知
+ *   自行回退筛选态（getScope/onChange 随「全部文献」回退语义退役）——被删夹
+ *   若为当前夹，主端结构回退裁决后由重核按实夹安装；删前预检（graph+limit:1
+ *   计数）与删除 IPC 保持原契约
  */
 import { useRef } from 'react'
 import type { Folder } from '@shared/models/folder'
-import type { LibraryQuery } from '@shared/models/paper'
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/Toast'
+import { requestActiveFolderRecheck } from '../../app/folder-navigation'
+import { useLibraryStore } from './library.store'
 
 /** 预检失败兜底（fail-closed——不删不弹，动作型告知） */
 const FOLDER_PRECHECK_FAILED = '无法确认文件夹脉络图，已取消删除'
@@ -56,8 +49,6 @@ const FOLDER_DELETE_FAILED = '删除文件夹失败'
 const FOLDER_DELETE_IN_FLIGHT = '上一次删除仍在进行，请稍候'
 
 export function useFolderDeleteFlow(props: {
-  getScope(): LibraryQuery['folderScope']
-  onChange(patch: Partial<LibraryQuery>): void
   onMutated(): void
   reload(): Promise<void>
   /** 有保护资产→宿主挂 FolderDeleteDialog */
@@ -67,19 +58,17 @@ export function useFolderDeleteFlow(props: {
    *  第二窗直出；preview 失败 fail-closed。设计 §1.6+N-4 诚实计数） */
   onSilentCascade(req: { scope: 'folder'; anchorId: string; onProceed(): Promise<void> }): Promise<void>
 }): { requestDelete(folder: Folder): Promise<void>; handleDeleted(deletedId: string): void } {
-  const { getScope, onChange, onMutated, reload, onHasAssets } = props
+  const { onMutated, reload, onHasAssets } = props
   /** 在途 folderId（null=空闲）——W1：区分同/异目标早退语义 */
   const deletingIdRef = useRef<string | null>(null)
 
   /** 删除成功收口（弹窗确认路径与静默路径同一语义） */
   function handleDeleted(deletedId: string): void {
     void reload()
-    // W2：现值判定（非渲染期闭包）——仅当最新筛选仍指向被删文件夹才回退
-    const scopeNow = getScope()
-    if (scopeNow?.kind === 'folder' && scopeNow.folderId === deletedId) {
-      onChange({ folderScope: undefined })
-    }
-    onMutated()
+    // 删除当前夹时，等主进程核实回退范围后再读一次，不先查询已经删除的夹。
+    const current = useLibraryStore.getState().ctx
+    void requestActiveFolderRecheck()
+    if (current && current.folderId !== deletedId) onMutated()
   }
 
   async function requestDelete(folder: Folder): Promise<void> {

@@ -1,6 +1,6 @@
 /**
  * reader 历史后端与当前课题注入（F-UNDOHIST-02 第二批）。
- * 领域模块不得读 URL 或环境；workspace.store 只经本共享件注入课题。
+ * 领域模块不得读 URL 或环境。workspace.store 首次核实装配后注入课题，刷新清单和选夹不改签。
  */
 import type { UndoRollout } from '@shared/undo-rollout'
 

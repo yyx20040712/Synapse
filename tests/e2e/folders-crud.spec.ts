@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { MAIN_GRAPH, expectFolderView, expectWsCardTotal, folderRow } from './workspaces-l2-fixture'
 
 /**
  * [F-FOLDER-02·A/C→F-UIRES-01 批 A] folders-crud e2e —— FolderNav 左栏全链
@@ -31,10 +32,16 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
   // 迁移 012 兜底行：主图导航行在场（含 mono 计数真文本）
   await expect(navRow('主图')).toBeVisible({ timeout: 10_000 })
 
-  // S1 锚：全部文献导航行真文本（§3.9——每幕≥2 真实文本/aria 锚）；
-  // [F-ALIGN-01 D5] 第三筛选行随域退役——零残留负锚
-  await expect(navRow('全部文献')).toBeVisible()
+  // S1 锚：首启已核主图唯一选中（实 ID+aria-current+真名+.lib-fn-ct 目录计数+
+  // 种子实字——[T6.1-B]「全部文献」虚拟行随退役删除：通用负锚=无 data-folder-id
+  // 的行；§3.9 每幕≥2 真实文本/aria 锚）；[F-ALIGN-01 D5] 第三筛选行随域退役——零残留负锚
+  await expect(folderRow(win, MAIN_GRAPH.id)).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-fn-row[aria-current="true"]')).toHaveCount(1)
+  await expect(folderRow(win, MAIN_GRAPH.id).locator('.lib-fn-nm')).toHaveText('主图')
+  await expect(win.locator('.lib-fn-row:not([data-folder-id])')).toHaveCount(0)
   await expect(navRow('未归档')).toHaveCount(0)
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['壳层种子文献'])
+  await expect(folderRow(win, MAIN_GRAPH.id).locator('.lib-fn-ct')).toHaveText('1')
 
   // T1 新建：底部「新建文件夹」常驻入口（svg 加号承载+语义——批 α 双加号修复）→ 内联输入 Enter → 导航行出现（×0 计数）
   await win.getByRole('button', { name: '新建文件夹', exact: true }).click()
@@ -42,6 +49,9 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
   await win.getByLabel('新文件夹名').press('Enter')
   await expect(navRow('调研计划')).toBeVisible({ timeout: 10_000 })
   await expect(navRow('调研计划')).toContainText('0')
+  // [T6.1-B] 新建夹真实 ID 锚（后续选夹/删除/回退按实 ID 定位——非主图 ID）
+  const renamedId = await navRow('调研计划').getAttribute('data-folder-id')
+  if (renamedId === null || renamedId === MAIN_GRAPH.id) throw new Error('新建夹必须有真实非主图 ID')
 
   // T2 重名：域错误中文原文 toast（CONFLICT folders.service 消息透传）+输入保留
   await win.getByRole('button', { name: '新建文件夹', exact: true }).click()
@@ -94,6 +104,12 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
 
   await win.getByRole('button', { name: '文献库' }).click()
 
+  // [T6.1-B] 删前令目标夹内种子在场：显式进入「改名后的图」（实 ID 选中+种子
+  // 实字在场——删当前夹回退证据的前提，未显式选中不把它当回退证据）
+  await folderRow(win, renamedId).click()
+  await expect(folderRow(win, renamedId)).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['壳层种子文献'])
+
   // T4a 静默直删（F-DELCONF-01①）：空图文件夹（0 节点 0 连线）→点删除即
   // 直删，不弹确认窗（保护资产=脉络图唯一，无资产则不跳）
   await win.getByRole('button', { name: '新建文件夹', exact: true }).click()
@@ -107,7 +123,7 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
 
   // T4b 有资产弹窗：确认弹窗 [F-ALIGN-01 D4] 域删级联文案逐字（计数=1 节点/
   // 0 连线/1 文献——资产=moveFolder 移入文献：节点+文献各 1）+危险色按钮执行
-  await navRow('改名后的图').click({ button: 'right' })
+  await folderRow(win, renamedId).click({ button: 'right' })
   await win.getByTestId('folder-menu').getByRole('menuitem', { name: '删除文件夹' }).click()
   const dialog = win.getByRole('dialog')
   await expect(dialog).toContainText('删除文件夹「改名后的图」？')
@@ -116,12 +132,16 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
   )
   await dialog.getByRole('button', { name: '删除文件夹' }).click()
   await expect(navRow('改名后的图')).toHaveCount(0, { timeout: 10_000 })
-  // [F-ALIGN-01 D4] 域删级联零残留：夹内文献（壳层种子）随域灭——库行消失+
-  // 全部文献计数归零（INV-NEW-3 真实渲染锚）
+  // [F-ALIGN-01 D4] 域删级联零残留：夹内文献（壳层种子）随域灭——库行消失
+  // （INV-NEW-3 真实渲染锚）
   await expect(win.locator('.lib-row', { hasText: '壳层种子文献' })).toHaveCount(0, {
     timeout: 10_000
   })
-  await expect(navRow('全部文献').locator('.lib-fn-ct')).toHaveText('0', { timeout: 10_000 })
+  // [T6.1-B] 删当前夹回退=主图唯一选中（实 ID/真名/目录计数 0）+真空态实字；
+  // 整课题归零=管理页当前卡实名「0 篇」（原「全部文献」计数位退役——先库后
+  // 管理页）
+  await expectFolderView(win, MAIN_GRAPH.id, MAIN_GRAPH.name, [])
+  await expectWsCardTotal(win, '默认课题', '0 篇')
 
   await app.close()
 })

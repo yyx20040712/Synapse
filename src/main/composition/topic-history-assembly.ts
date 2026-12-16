@@ -14,6 +14,7 @@
  */
 import type { DataLayerContainer } from '../data-layer.container'
 import type { HistoryDeleteEvictBinding } from '../services/history/history-delete-boundary'
+import { createActiveFolderScope, type ActiveFolderScope } from '../services/history/active-folder-scope'
 import { createLineageTopicAdapter } from '../services/history/lineage-topic-adapter'
 import { createReaderTopicAdapter } from '../services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../services/history/reader-text-reconcile-judge'
@@ -31,6 +32,12 @@ export interface TopicHistoryCapabilityInputs {
 export interface TopicHistoryCapability {
   /** [W7a] 删除入口清除绑定（每库经 bootstrap 以本绑定创建删除足迹端口） */
   readonly historyDeleteTarget: HistoryDeleteEvictBinding
+  /**
+   * [T6.1-A] 活动夹范围服务（构造一次随清单常驻）：workspaces.folderContext
+   * 的 main 侧实现，闭包活读绑定课题/当前代与协调器现成检查，repo 读口经
+   * 容器活取。范围不代表页面写权，也不是 D1 放行证明。
+   */
+  readonly activeFolderScope: ActiveFolderScope
   /** 首装装配后创建协调器并绑定首代（缺此步=后续使用失败向上抛） */
   attachCoordinator(): void
   /** 课题切换成功后的换代（课题未变=零行为） */
@@ -88,6 +95,22 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
     }
   }
 
+  // [T6.1-A] 活动夹范围服务（构造一次随清单常驻）：闭包活读上方 let（绑定
+  // 课题/当前代——TDZ 不可能触发：folderContext IPC 必然晚于 attachCoordinator
+  // 到达）；代活跃=复用协调器 getSnapshot 现成检查（不重建会话）；repo 读口经
+  // 容器活取（访问即取当前课题层——switch 热换后指向新库）。
+  const activeFolderScope: ActiveFolderScope = createActiveFolderScope({
+    currentWorkspaceId: inputs.currentWorkspaceId,
+    boundWorkspaceId: () => boundWorkspaceId,
+    generation: () => topicHistoryGeneration,
+    isGenerationActive: (generationValue) =>
+      topicHistoryCoordinator !== null &&
+      topicHistoryCoordinator.getSnapshot(generationValue).status === 'active',
+    isAssembled: () => inputs.container.isAssembled(),
+    findFolder: (folderId) => inputs.container.repos.folders.findById(folderId),
+    folderIdOfPaper: (paperId) => inputs.container.repos.papers.folderIdOf(paperId)
+  })
+
   function registerIpc(): void {
     if (topicHistoryCoordinator === null) throw new Error('课题历史协调器未装配，IPC 注册失败')
     const coordinator = topicHistoryCoordinator
@@ -122,6 +145,7 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
 
   return {
     historyDeleteTarget,
+    activeFolderScope,
     attachCoordinator,
     rotateGeneration,
     registerIpc

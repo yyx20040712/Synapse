@@ -1,134 +1,111 @@
 // @vitest-environment jsdom
 /**
  * [F-UIRES-03 C3·RR1-A] 「去文献库」编排分支单测（always-active 裸 describe
- * ——K3）。锁三面：
- * ①分支计划（gotoLibraryPlan——LineagePage 消费单源）：folderId=MAIN_GRAPH_ID
- *   （未归夹）→folderScope=undefined 全库降级（Partial 合并键覆盖——清旧夹
- *   过滤）；真夹→{kind:'folder'} 精确过滤；paperId 透传。计划喂真
- *   library.store.setQuery 断言终态=编排语义完整链（RR1-A 挂载面自裁——
- *   LineagePage 整件挂载 jsdom 超时根因未定不阻塞，分支计算+store 写效果
- *   +事件三环全锁）。
- * ②操作行钮 title 哨兵分支（双源统一锁；[F-UIRES-03 B5①] 两钮自卡面迁
- *   LineageSidePanel 头部操作行——哨兵判随迁）：title 判=MAIN_GRAPH_ID 常量
- *   （字面量双源消除——常量值或判式变异即红）。
- * ③事件后发序：requestOpenLibrary=先置数后广播（listener 单次收到）。
- * 变异红证在档（rr1a-mutation-{page,card}.raw）：Page 分支反转/Card title
- * 判错字面量两变异各红→cp 备份还原 diff 空。
+ * ——K3）。锁三面（原三格义务逐格保留；[T6.1-B 迁移] 见各格内注）：
+ * ①分支计划（gotoLibraryPlan——LineagePage 消费单源）：主图=真实文件夹
+ *   （MAIN_GRAPH_ID 常量），folderScope 恒为精确夹过滤 {kind:'folder',
+ *   folderId}——「未归夹→undefined 全库视图降级」旧哨兵分支随隐式全库回退
+ *   退役删除（负例锚保留：plan/查询出现 undefined 全库承诺即红）；paperId
+ *   透传（string=带篇定位；null=主题节点）。原「plan→setQuery 直写范围→
+ *   selectPaper→requestOpenLibrary 手发事件」消费链随 setQuery 剥除
+ *   folderScope 退役：范围改签唯一通道=已核 select 的 installActiveContext
+ *   （本格改锁 setQuery 拒绝范围改签的负例）；真实按钮→OPEN_LIBRARY_EVENT
+ *   监听核 query/选中/后发一次的等强对照=active-folder-return.test.tsx
+ *   （主图与真夹两向在案——本件不重演副作用）。
+ * ②操作行钮 title 哨兵（[B5①] 迁移面沿承）：原 MAIN_GRAPH_ID 常量判「全库
+ *   降级」双文案随未归夹承诺退役——两节点统一「所在夹定位」文案；负锚=不再
+ *   出现「未归文件夹/全库视图」承诺。
+ * ③非主夹偏移归零：消费面=已核换装（installActiveContext——真实 resolve
+ *   回执沿 offset:0），经 verifyCurrentFolder 实夹观察。
+ * 变异红证在档（rr1a-mutation-{page,card}.raw）：Page 分支反转/Card 判错字面
+ * 量两变异各红→cp 备份还原 diff 空（原实现时代证据；现实现分支已删，哨兵判
+ * 随 title 单文案迁移）。
  */
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub } from '../../utils/api-client-mock'
+
+import {
+  MAIN, flush, host, mount, ok, setFoldersNow, stubApi, teardownLineageWorld,
+  unmount, verifyCurrentFolder
+} from './lineage-folder-scope-world'
+
 import type { LineageNode } from '../../../src/shared/models/lineage'
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
-
-// 模块级桩注入（window.api 面——挂载 SidePanel 消费域；变量不直接读）
-const _stubApi = makeApiStub({
-  lineage: {
-    graph: vi.fn(),
-    patchNode: vi.fn(),
-    removeNode: vi.fn(),
-    upsertEdge: vi.fn(),
-    removeEdge: vi.fn(),
-    upsertLineTypes: vi.fn()
-  },
-  library: {
-    list: vi.fn(),
-    // [F-UIRES-04 批 3b 回炉 r1] SidePaperInfo M1 接缝面（主控裁 reject：error 态最小 DOM 增量，M2/pdfjs 链不进单测）
-    detail: vi.fn(() => Promise.reject(new Error('library.detail: b3b 接缝面未桩接')))
-  },
-  // [B5①] 哨兵分支例挂 SidePanel（迁移面）——三节取数通道随挂面补桩
-  ai_sensor: { listByPaper: vi.fn() },
-  notes: { get: vi.fn() },
-  reader: { listAnnotations: vi.fn() }
-})
-
-import { OPEN_LIBRARY_EVENT, requestOpenLibrary } from '../../../src/renderer/shared/open-library-bus'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import {
+  createWorkspaceStoreInitialState,
+  useWorkspaceStore
+} from '../../../src/renderer/features/workspaces/workspace.store'
 import { gotoLibraryPlan } from '../../../src/renderer/features/lineage/goto-library-plan'
 import { LineageSidePanel } from '../../../src/renderer/features/lineage/LineageSidePanel'
-
-;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 const folderNode = (id: string, folderId: string): LineageNode => ({
   id, paperId: `paper-${id}`, title: `节点${id}`, year: 2020, x: null, y: null,
   month: 5, slot: 0, folderId, createdAt: 't', updatedAt: 't'
 })
 
-let root: Root | null = null
-let host: HTMLDivElement | null = null
-
 beforeEach(() => {
   vi.clearAllMocks()
-  useLibraryStore.setState({
-    query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId: 'old-folder' } },
-    selectedId: null, papers: [], total: 0, loading: false, error: null
-  })
+  useWorkspaceStore.setState(createWorkspaceStoreInitialState())
 })
 
-afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  root = null
-  host?.remove()
-  host = null
-  vi.restoreAllMocks()
+afterEach(async () => {
+  await teardownLineageWorld()
 })
 
 describe('F-UIRES-03 C3·RR1-A「去文献库」编排分支（gotoLibraryPlan 单源）', () => {
-  it('__main__ 哨兵分支：folderScope 置 undefined（全库降级——键覆盖清旧夹）+selectPaper 执行+事件后发一次', () => {
-    // 前提锁：预置旧夹过滤（降级分支须清之——Partial 合并语义的判别前提）
-    expect(useLibraryStore.getState().query.folderScope).toEqual({ kind: 'folder', folderId: 'old-folder' })
+  it('主图分支：主图=真实文件夹（plan 精确 MAIN_GRAPH_ID，全库降级哨兵退役）；setQuery 拒绝范围改签；后发面经选夹链（active-folder-return 承接）', async () => {
+    // 主图回库要实夹：C 经真实 resolve 回执安装（局部桥显式实夹——非默认核成）
+    await verifyCurrentFolder(MAIN_GRAPH_ID)
+    // 前提锁：已核 C 派生 query.folderScope=主图精确真实 ID（精确夹过滤恒在）
+    expect(useLibraryStore.getState().query.folderScope).toEqual({ kind: 'folder', folderId: MAIN_GRAPH_ID })
     const plan = gotoLibraryPlan('paper-U', MAIN_GRAPH_ID)
-    expect(plan.folderScope).toBeUndefined()
+    // 负例锚（原 __main__ 哨兵分支退役）：folderScope 不得再出现 undefined 全库降级
+    expect(plan.folderScope).toEqual({ kind: 'folder', folderId: MAIN_GRAPH_ID })
+    expect(plan.folderScope).not.toBeUndefined()
     expect(plan.paperId).toBe('paper-U')
-    // 编排消费链（LineagePage.handleCardGotoLibrary 同式）：先置数
+    // 原消费链手发面退役：setQuery 剥除 folderScope 补丁——范围改签唯一通道=
+    // 已核 select 的 installActiveContext（借道绕过即红）
     useLibraryStore.getState().setQuery({ folderScope: plan.folderScope })
-    useLibraryStore.getState().selectPaper(plan.paperId)
-    expect(useLibraryStore.getState().query.folderScope).toBeUndefined()
-    expect(useLibraryStore.getState().selectedId).toBe('paper-U')
-    // 后广播（一次）
-    const heard: number[] = []
-    const onEv = (): void => {
-      heard.push(1)
-    }
-    window.addEventListener(OPEN_LIBRARY_EVENT, onEv)
-    requestOpenLibrary()
-    expect(heard).toEqual([1])
-    window.removeEventListener(OPEN_LIBRARY_EVENT, onEv)
+    expect(useLibraryStore.getState().query.folderScope).toEqual({ kind: 'folder', folderId: MAIN_GRAPH_ID })
+    // 真实按钮→监听 OPEN_LIBRARY_EVENT 核 query/选中/后发一次=active-folder-return
+    // .test.tsx（[MAIN,'p-m'] 与真夹两向在案——不重演副作用）
   })
 
-  it('真夹分支：folderScope={kind:folder} 精确过滤+offset 归零；主题节点 paperId=null 透传（Page 侧不置选中）', () => {
+  it('真夹分支：plan 精确夹 ID；非主夹偏移归零=已核换装消费面；主题节点 paperId=null 透传（Page 侧不置选中）', async () => {
     const plan = gotoLibraryPlan('paper-A', 'e2e-folder')
     expect(plan.folderScope).toEqual({ kind: 'folder', folderId: 'e2e-folder' })
-    useLibraryStore.getState().setQuery({ folderScope: plan.folderScope })
+    // 偏移归零的消费面（原 setQuery offset:0 链退役）：已核换装沿——实夹 e2e-folder
+    // 经真实 resolve 回执 installActiveContext（原子同批：folderScope 换签+offset:0）
+    setFoldersNow([
+      { id: MAIN, name: '主图', position: 0, paperCount: 0 },
+      { id: 'e2e-folder', name: 'E2E 夹', position: 1, paperCount: 0 }
+    ])
+    await verifyCurrentFolder('e2e-folder')
     expect(useLibraryStore.getState().query.folderScope).toEqual({ kind: 'folder', folderId: 'e2e-folder' })
     expect(useLibraryStore.getState().query.offset).toBe(0)
-    // 主题节点：paperId null 透传（消费侧 if 分支语义载体）
+    // 主题节点：paperId null 透传（消费侧 if 分支语义载体——带篇才置选中）
     expect(gotoLibraryPlan(null, 'e2e-folder').paperId).toBeNull()
   })
 
-  it('操作行钮 title 哨兵分支两文案（MAIN_GRAPH_ID 常量判——字面量双源消除回归锁；[B5①] 迁移面沿承）', () => {
-    // [B5①] SidePanel 三节取数通道预置（title 面同步渲染——预置防未决拒绝噪声）
-    _stubApi.ai_sensor.listByPaper.mockResolvedValue({ ok: true, data: [] })
-    _stubApi.notes.get.mockResolvedValue({ ok: true, data: null })
-    _stubApi.reader.listAnnotations.mockResolvedValue({ ok: true, data: [] })
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    root = createRoot(host)
+  it('操作行钮 title 哨兵（MAIN_GRAPH_ID 常量判的双文案随未归夹承诺退役）——两节点统一所在夹定位文案；无全库承诺', async () => {
+    // SidePanel 三节取数通道预置（title 面同步渲染——预置防未决拒绝噪声）
+    stubApi.ai_sensor.listByPaper.mockResolvedValue(ok([]))
+    stubApi.notes.get.mockResolvedValue(ok(null))
+    stubApi.reader.listAnnotations.mockResolvedValue(ok([]))
     const btnTitle = (): string => {
       const el = host?.querySelector('[data-testid="card-goto-library"]')
       if (!(el instanceof HTMLElement)) throw new Error('去文献库钮未渲染（操作行）')
       return el.title
     }
-    act(() => {
-      root?.render(<LineageSidePanel node={folderNode('A', 'e2e-folder')} onJumpToPaper={() => undefined} />)
-    })
+    await mount(<LineageSidePanel node={folderNode('A', 'e2e-folder')} onJumpToPaper={() => undefined} />)
+    await flush()
     expect(btnTitle(), '真夹节点=所在夹文案').toBe('在文献库打开所在文件夹并定位')
-    act(() => {
-      root?.render(<LineageSidePanel node={folderNode('U', MAIN_GRAPH_ID)} onJumpToPaper={() => undefined} />)
-    })
-    expect(btnTitle(), '未归夹节点=全库降级文案').toBe('在文献库打开（未归文件夹——全库视图）')
+    await unmount()
+    await mount(<LineageSidePanel node={folderNode('U', MAIN_GRAPH_ID)} onJumpToPaper={() => undefined} />)
+    await flush()
+    expect(btnTitle(), '主图节点=所在夹定位（主图=真实文件夹，无全库降级承诺）').toBe('在文献库打开所在文件夹并定位')
+    // 负例锚：全库承诺文案退役（在场即红）
+    expect(btnTitle()).not.toContain('全库')
+    expect(btnTitle()).not.toContain('未归')
   })
 })

@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { PaperSummary } from '../../../src/shared/models/paper'
 import { guardedDescribe } from '../../utils/guard'
+import { makeFolderContext } from './folder-scope-fixture'
 
 const summary: PaperSummary = {
   id: 'p-1',
@@ -19,6 +20,14 @@ const summary: PaperSummary = {
   addedAt: 't'
 }
 
+// [T6.1 局部夹具] 已核主图夹 C（显式课题/夹/代/序号——与 summary.folderId 同夹）。
+// 仅依赖 load 出站的用例经生产入口 installActiveContext 显式安装；install 会把
+// query.folderScope 对齐 C（换装单点），故「setQuery 合并查询」例在预置 offset=40
+// 之后安装以保留原查询基线。零调用/竞态/清选等其余合约零触碰。
+const HOST_CTX = makeFolderContext({
+  workspaceId: 'ws-store', generation: 'gen-store', folderId: '__main__', folderEpoch: 0
+})
+
 /** 动态导入 + 桩掉 window.api（store 经 api/client 引用 window） */
 async function loadStore(api: unknown) {
   vi.resetModules()
@@ -35,6 +44,7 @@ guardedDescribe('SR-LIB-07', 'library.store —— 列表/筛选/选中', () => 
   it('load：调用 api.library.list 并写入 papers/total；loading 正确翻转', async () => {
     const list = vi.fn(async () => ({ ok: true as const, data: { items: [summary], total: 1 } }))
     const useStore = await loadStore({ library: { list } })
+    useStore.getState().installActiveContext(HOST_CTX) // [T6.1 局部夹具] 已核 C 在装——出站门放行
     const loadingFlip: boolean[] = []
     const p = useStore.getState().load()
     loadingFlip.push(useStore.getState().loading)
@@ -49,6 +59,7 @@ guardedDescribe('SR-LIB-07', 'library.store —— 列表/筛选/选中', () => 
   it('load 失败：error 写入中文消息且不抛', async () => {
     const list = vi.fn(async () => ({ ok: false as const, error: { code: 'DB_ERROR', message: '数据库错误' } }))
     const useStore = await loadStore({ library: { list } })
+    useStore.getState().installActiveContext(HOST_CTX) // [T6.1 局部夹具] 已核 C 在装——出站门放行
     await useStore.getState().load()
     expect(useStore.getState().error).toBe('数据库错误')
     expect(useStore.getState().papers).toEqual([])
@@ -58,6 +69,7 @@ guardedDescribe('SR-LIB-07', 'library.store —— 列表/筛选/选中', () => 
     const list = vi.fn(async () => ({ ok: true as const, data: { items: [], total: 0 } }))
     const useStore = await loadStore({ library: { list } })
     useStore.setState({ query: { sort: 'added_desc', offset: 40, limit: 50 } })
+    useStore.getState().installActiveContext(HOST_CTX) // [T6.1 局部夹具] 安装在预置 offset 之后——保留原查询基线并对齐范围
     await useStore.getState().setQuery({ search: '水务', sort: 'year_desc' })
     const q = useStore.getState().query
     expect(q).toMatchObject({ search: '水务', sort: 'year_desc', offset: 0 })
@@ -83,6 +95,7 @@ guardedDescribe('SR-LIB-07', 'library.store —— 列表/筛选/选中', () => 
       .mockReturnValueOnce(slowOld)
       .mockReturnValueOnce(Promise.resolve({ ok: true as const, data: { items: [summary], total: 1 } }))
     const useStore = await loadStore({ library: { list } })
+    useStore.getState().installActiveContext(HOST_CTX) // [T6.1 局部夹具] 已核 C 在装——两笔读同范围，竞态守卫原判
     const p1 = useStore.getState().load() // 旧查询：慢
     const p2 = useStore.getState().load() // 新查询：先完成
     await p2

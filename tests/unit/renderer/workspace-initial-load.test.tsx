@@ -13,9 +13,18 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { deferred } from '../../utils/reader-note-raw-gates'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 const api = makeApiStub({
-  workspaces: { list: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：清单就绪
+    // 后组合根才走真实核实链，ready 不预先伪造——未就绪/失败格的零业务页/零库
+    // 读取断言原样保留
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
   settings: { get: vi.fn() },
   library: { list: vi.fn() },
@@ -28,6 +37,7 @@ stubApiEvents({
 
 import { App } from '../../../src/renderer/app/App'
 import { createWorkspaceStoreInitialState, useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
+import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { currentReaderHistoryWorkspaceId, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 
 const ok = <T,>(data: T) => ({ ok: true as const, data })
@@ -103,6 +113,10 @@ beforeEach(() => {
   vi.stubGlobal('api', { system: api.system })
   vi.stubGlobal('apiEvents', { onWindowState: () => () => undefined })
   useWorkspaceStore.setState(createWorkspaceStoreInitialState())
+  // [T6.1 局部夹具] 核夹态逐用例复位（store 模块级跨用例存留——上题留下的已核
+  // ctx 会让首屏核实入口空转，reader 工作区注入退回空 ID）：仍由首屏入口按真实
+  // 核实链到达 ready，本件不提前装 ready
+  useLibraryStore.setState(createLibraryStoreInitialState())
   resetReaderHistoryBackendForTests()
   firstReadWsId = null
   api.workspaces.list.mockReset()

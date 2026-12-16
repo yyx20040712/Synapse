@@ -24,10 +24,18 @@ stubApiEvents({
   onFoldersChanged: () => () => undefined
 })
 
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+// [T6.1 局部夹具] 直接 picker 真实宿主+本地多夹严格 CAS 桥：生产投影 hook 宿主
+// 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注）
+import {
+  PickerHost,
+  bindPickerHostBridge,
+  resyncContextToBoundGeneration,
+  verifyPickerHostFolder,
+  waitForActiveGraph
+} from './lineage-picker-host'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
   isCurrentFinalized,
@@ -44,28 +52,14 @@ const gateNode = (id: string): LineageNode =>
   ({ id, paperId: null, title: `节点${id}`, year: 2021, x: 1, y: 1, month: null, slot: null, folderId: '__main__', createdAt: 't', updatedAt: 't' })
 
 /** [D1=A] 真桥（committed 随版本推进——lineage-switch-gate-world installBridge 同型） */
-function installGateBridge(): void {
-  const generation = 'rr14-gate:1'
-  let version = 0
-  const snapOf = (v: number) =>
-    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
-    submit: async () => {
-      version += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
+import { installGateBridge } from './folder-gate-bridge'
+
 
 /** [D1=A] 凭证建立：目标图先物化（捕获集内）→真桥→runTopicGlobalFinalize 成功
  *  且 isCurrentFinalized() 真（分层验证——同代封口回显谓词锁进测试） */
 async function establishCredential(): Promise<void> {
   lineageRegistry.ensure('f-1')
-  installGateBridge()
+  installGateBridge('default', 'rr14-gate:1')
   configureReaderHistoryBackend('reader')
   resetTopicHistoryClientForTests()
   const outcome = await runTopicGlobalFinalize()
@@ -88,7 +82,7 @@ const settle = async (turns = 6): Promise<void> => {
 
 async function renderPicker(): Promise<void> {
   await act(async () => {
-    root?.render(<NavGraphPicker />)
+    root?.render(<PickerHost />) // [T6.1 局部夹具] 真实宿主（生产投影 hook+picker 提交选夹链）
   })
   await settle()
 }
@@ -116,7 +110,7 @@ const pickFolder = (id: string): void => {
   })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   toastStoreSpy.mockClear()
   resetTopicFinalizeCoordinatorForTests()
@@ -147,6 +141,11 @@ beforeEach(() => {
     redoStack: [],
     folderId: '__main__'
   })
+  // [T6.1 局部夹具] 已核主图夹只经真实首核回执安装（桥在册=本件两夹全集；
+  // C.folderId='__main__' 与本件活动会话/门格节点实际归属完全一致）——picker
+  // 切图点击走真实选夹链：无凭证负格=真实 W6b 拦截（toast/留守/零目标读照旧）
+  bindPickerHostBridge({ folders: ['__main__', 'f-1'], folderId: '__main__' })
+  await verifyPickerHostFolder('__main__')
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -189,12 +188,14 @@ describe('[B4 L2] saving×切图：RR14 窗口禁切退役——切换不等 flu
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     // ── 真凭证正格：重新操作 ──
-    await establishCredential()
+    await act(async () => { await establishCredential() })
+    await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
     expect(toastStoreSpy.mock.calls, '定稿链零门 toast').toHaveLength(1)
     act(() => {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true })) // 重新开菜单（拦截面菜单已收起）
     })
     pickFolder('f-1')
+    await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 的 flush 回执——生产投影沿）
     expect(useLineageStore.getState().folderId, '凭证放行：即切（不等 A 的 flush 回执）').toBe('f-1')
     await settle()
     expect(useLineageStore.getState().saveStatus).toBe('clean') // B 自身 IO 基线（A 的在飞写不外溢）
@@ -211,12 +212,14 @@ describe('[B4 L2] saving×切图：RR14 窗口禁切退役——切换不等 flu
     await settle()
     expect(useLineageStore.getState().folderId, '无凭证门拦').toBe('__main__')
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    await establishCredential()
+    await act(async () => { await establishCredential() })
+    await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
     act(() => {
       useLineageStore.setState({ saveStatus: 'saving', flushing: true, inflight: { kind: 'write' } }) // F6 夹具注入（不改修订——非用户路径）
     })
     openMenu()
     pickFolder('f-1')
+    await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 的 flush 回执——生产投影沿）
     expect(useLineageStore.getState().folderId).toBe('f-1')
     act(() => {
       lineageRegistry.update('__main__', { saveStatus: 'clean', flushing: false, inflight: null }) // A 的 flush 收尾（挂起会话）
@@ -253,10 +256,12 @@ describe('[B4 L2] saving×切图：RR14 窗口禁切退役——切换不等 flu
     expect(useLineageStore.getState().queue, '暂存写原样保留').toHaveLength(1)
     expect(stubApi.lineage.removeEdge, '拦截面零落库').not.toHaveBeenCalled()
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    await establishCredential()
+    await act(async () => { await establishCredential() })
+    await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
     openMenu()
     pickFolder('f-1')
     expect(q('[role="dialog"]')).toBeNull() // 「未保存的修改」确认框退役（§6.1 删除面）
+    await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
     expect(useLineageStore.getState().folderId).toBe('f-1')
     await settle()
     expect(stubApi.lineage.removeEdge).toHaveBeenCalledTimes(1) // flush-first：A 的暂存落库（非弃置）

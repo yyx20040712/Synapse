@@ -10,7 +10,7 @@
  *   三导出（报告/BibTeX/语料 md）+两复制共享 exporting——组件面只挂 disabled
  *
  * ── 接口层 ──
- * - export function DrActions(props: { detail: PaperDetail; enriching: boolean;
+ * - export function DrActions(props: { detail: PaperDetail; disabled: boolean; enriching: boolean;
  *     exporting: boolean; onEdit(): void;
  *     runAction(action: PaperDetailAction): void }): JSX.Element
  *
@@ -29,6 +29,7 @@ export function enrichStatusDone(status: PaperDetail['enrichStatus']): boolean {
 
 export function DrActions(props: {
   detail: PaperDetail
+  disabled: boolean
   enriching: boolean
   exporting: boolean
   onEdit: () => void
@@ -36,7 +37,7 @@ export function DrActions(props: {
 }): JSX.Element {
   const { detail, enriching, exporting } = props
   return (
-    <div className="lib-dr-actions">
+    <fieldset className="lib-dr-actions" disabled={props.disabled}>
       <button
         type="button"
         className="lib-dr-btn lib-dr-btn-primary"
@@ -104,6 +105,6 @@ export function DrActions(props: {
           打开 DOI 页
         </button>
       )}
-    </div>
+    </fieldset>
   )
 }

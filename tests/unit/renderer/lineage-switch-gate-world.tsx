@@ -5,6 +5,12 @@
  * 活绑定读面；写面只在 mount/unmount）。 HISTORY_ISOLATION_BUILD 的模块桩由
  * 各测试文件自持（vi.mock 文件本地作用域——vitest 提升到测试文件全部 import
  * 之前，本世界内组件加载同获该桩）。
+ *
+ * [T6.1-B 迁移扩面（graph-delta §C）] 新增 workspaces.folderContext 局部桥
+ * （显式实夹+严格 expected 四键 CAS——禁全局默认核成）与 verifyCurrentFolder
+ * 真实首核入口：已核 C 只经 resolve/select 回执换装（generation 与本世界真桥
+ * installBridge 同源——客户端 verifyContext 核回包代=已绑定历史代才能通过）。
+ * 旧 scopeTo（手改 query 制造切图）随范围收紧退役删除。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -13,6 +19,7 @@ import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-clien
 import { makeTab } from '../../utils/factories'
 
 export const stubApi = makeApiStub({
+  workspaces: { folderContext: vi.fn() },
   lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn() },
   folders: { list: vi.fn() },
   notes: { get: vi.fn() },
@@ -25,9 +32,11 @@ stubApiEvents({
 })
 
 import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
+import { ensureActiveFolderVerified } from '../../../src/renderer/app/folder-navigation'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { createWorkspaceStoreInitialState, useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
@@ -46,6 +55,9 @@ import type { LineageNode } from '../../../src/shared/models/lineage'
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 const generation = 'w6-lineage-gate:1'
+/** [T6.1-B] 实夹/真桥同代常量（folder-context 回包交叉核对=已绑定历史代——两处同源） */
+export const GATE_GEN = generation
+export const WS_ID = 'default'
 let bridgeVersion = 0
 
 function installBridge(): void {
@@ -65,6 +77,55 @@ function installBridge(): void {
     acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
     cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
   } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+}
+
+// ── [T6.1-B] workspaces.folderContext 局部桥（主端模拟：显式实夹+严格 expected）──
+// resolve=回当前实夹；select=目标实存（活夹清单）→expected 四键全等 CAS（错代/旧
+// 序号/异键拒绝零改）→真实不同夹才推进 folderEpoch。本世界活夹清单固定
+// [__main__, f-x, f-y]（与 folders.list 桩一致；主图恒在列）。
+let clampCtx: { workspaceId: string; generation: string; folderId: string; folderEpoch: number } = {
+  workspaceId: 'default', generation, folderId: '__main__', folderEpoch: 0
+}
+const ALIVE_FOLDER_IDS = ['__main__', 'f-x', 'f-y']
+
+export function setMainClamp(folderId: string): void {
+  clampCtx = { workspaceId: WS_ID, generation, folderId, folderEpoch: clampCtx.folderEpoch }
+}
+
+export const folderContext = stubApi.workspaces.folderContext
+const ctxCalls = (): Array<Record<string, unknown>> => folderContext.mock.calls.map((c) => c[0] as Record<string, unknown>)
+export const selectCalls = (): Array<{ kind: string; expected: Record<string, unknown>; targetFolderId: string }> =>
+  ctxCalls().filter((c) => c.kind === 'select') as Array<{ kind: string; expected: Record<string, unknown>; targetFolderId: string }>
+
+folderContext.mockImplementation(async (req: Record<string, unknown>): Promise<unknown> => {
+  const okData = (data: unknown): unknown => ({ ok: true as const, data })
+  const failData = (message: string): unknown => ({ ok: false as const, error: { code: 'DB_ERROR', message } })
+  if (req.kind === 'resolve') return okData({ ...clampCtx })
+  const target = String(req.targetFolderId)
+  if (!ALIVE_FOLDER_IDS.includes(target)) return failData('目标文件夹不存在')
+  const expected = req.expected as Record<string, unknown>
+  const same =
+    expected.workspaceId === clampCtx.workspaceId &&
+    expected.generation === clampCtx.generation &&
+    expected.folderId === clampCtx.folderId &&
+    expected.folderEpoch === clampCtx.folderEpoch
+  if (!same) return failData(`expected 与主端实夹不符：主端=${JSON.stringify(clampCtx)}`)
+  if (target !== clampCtx.folderId) {
+    clampCtx = { ...clampCtx, folderId: target, folderEpoch: clampCtx.folderEpoch + 1 }
+  }
+  return okData({ ...clampCtx })
+})
+
+/** [T6.1-B] 已核 C 唯一安装入口（显式实夹+真实 resolve 回执换装——禁全局默认核成） */
+export async function verifyCurrentFolder(folderId = '__main__'): Promise<void> {
+  setMainClamp(folderId)
+  useWorkspaceStore.setState({ ...createWorkspaceStoreInitialState(), currentId: WS_ID })
+  useLibraryStore.setState({ ...createLibraryStoreInitialState() })
+  await ensureActiveFolderVerified()
+  const ctx = useLibraryStore.getState().ctx
+  if (ctx === null || ctx.folderId !== folderId || ctx.workspaceId !== WS_ID) {
+    throw new Error(`已核 C 未按实夹安装（真实 resolve 回执沿）：期望 ${folderId}，实得 ${JSON.stringify(ctx)}`)
+  }
 }
 
 export function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
@@ -181,12 +242,6 @@ export async function pickFolder(id: string): Promise<void> {
   await flush(4)
 }
 
-export function scopeTo(folderId: string | undefined): void {
-  useLibraryStore.setState({
-    query: { sort: 'added_desc', offset: 0, limit: 50, ...(folderId !== undefined ? { folderScope: { kind: 'folder' as const, folderId } } : {}) }
-  })
-}
-
 /** 原 lineage-switch-gate.test.ts beforeEach 体（逐行保留）。 */
 export function setupWorld(): void {
   vi.clearAllMocks()
@@ -242,7 +297,11 @@ export function setupWorld(): void {
     redoStack: []
   })
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
-  useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  // [T6.1-B] 已核 C 域复位：ctxState=idle（C 只经 verifyCurrentFolder 真实首核
+  // 回执换装——禁全局默认核成；原 query 预置随 scopeTo 退役删除）
+  clampCtx = { workspaceId: WS_ID, generation, folderId: '__main__', folderEpoch: 0 }
+  useWorkspaceStore.setState({ ...createWorkspaceStoreInitialState(), currentId: WS_ID })
+  useLibraryStore.setState({ ...createLibraryStoreInitialState() })
   toastStoreSpy.mockClear()
 }
 

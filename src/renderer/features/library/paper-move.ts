@@ -10,9 +10,8 @@
  *   侧前置检查）。被拦=一次 info 提示「请先定稿保存，再移动文献」、零 IPC、
  *   零列表重载、零改选；不自动 flush/保存/定稿，不排队不记目标；用户经原入口
  *   显式定稿后须重新发起。main 侧 lineagePending 互斥（CONFLICT）独立兜底不动。
- * - 成功：await library.load() 重载后判收尾两分支——行离开当前视图→
- *   selectPaper(null)（选中清空+抽屉清空同源——抽屉由 selectedId 驱动）；
- *   仍在→保持选中
+ * - 成功：重载后仅当选中项仍是被移动的文献且该行已离开列表时，才清除
+ *   选中与同源详情。移动期间用户新选的旁篇不受旧回执影响。
  * - 失败：拒因中文 toast（ApiClientError.message 透传/意外兜底）非静默 no-op
  * - folders.changed 计数刷新=main 侧广播既有事件（FolderNav 订阅自愈，此处零耦合）
  *
@@ -49,7 +48,8 @@ export async function movePaperToFolder(paperId: string, toFolderId: string): Pr
   }
   // 成功：列表重载后判行去留（两分支收尾——§2.3）
   await useLibraryStore.getState().load()
-  if (!useLibraryStore.getState().papers.some((p) => p.id === paperId)) {
-    useLibraryStore.getState().selectPaper(null)
+  const current = useLibraryStore.getState()
+  if (current.selectedId === paperId && !current.papers.some((p) => p.id === paperId)) {
+    current.selectPaper(null)
   }
 }

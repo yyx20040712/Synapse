@@ -10,6 +10,7 @@
 // waitFor 观察真实状态（无固定延时猜）。reader 页默认未挂：定位尝试记 openPaperRequests；
 // setReaderPageMounted(true) 后记 locateAnchorCalls（anchor-locate spy）；清观察用 clearLocateObservations。
 // dispose 统一放行闸门、卸载 UI、复位模块态并关库；每次用例配一个 world，afterEach 调 dispose。
+import { installCommandFolder } from './folder-command-fixture'
 import { vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -281,6 +282,7 @@ export async function setupReaderScopeWorld() {
   let notesHandle: { root: Root; host: HTMLDivElement } | null = null
   let dragCounter = 0; let quoteCounter = 0
   const mountUi = (options: MountUiOptions = {}): ReaderScopeUi => {
+    installCommandFolder(WORKSPACE_ID, generation, FOLDER_ID)
     if (uiHandle !== null) throw new Error('UI 已挂载（先 unmount）')
     const handle = mountRoot(
       <div>

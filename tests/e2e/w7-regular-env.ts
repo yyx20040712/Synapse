@@ -11,6 +11,9 @@
  * disabled=定稿单飞 busy ∨ quit 冻结，IO saving 仅进 busy 指示（LineageSaveButton:52–56）；
  * 禁用只描述在途或冻结，不证明定稿已提交；改以结果行实字、finalize-topic 真实
  * committed 回执、库行与两侧实证为完成锚。断言一律真实文本＋真实库回读。
+ * [T6.1-B 等强对照] 普通列表无虚拟行（首启已核主图、篇在 FOLDER_A）：删页/关页
+ * 旅程各自先经唯一选夹入口进入 FOLDER_A 再开 A；共享 setup 不强选夹——同一造数
+ * 的旧根 W7c 旅程必须落空主图（无盘和快照语义不改）。
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
@@ -31,8 +34,8 @@ export const PAPER_A = 'w7r-paper-a'
 export const TITLE_A = 'W7R 甲文献'
 export const PAPER_B = 'w7r-paper-b'
 export const TITLE_B = 'W7R 乙文献'
-const FOLDER_A = 'w7r-folder-a'
-const FOLDER_A_NAME = 'W7R 甲夹'
+export const FOLDER_A = 'w7r-folder-a'
+export const FOLDER_A_NAME = 'W7R 甲夹'
 /** W7c 混放旧根旅程：主图真实新建的悬浮笔记正文（与旧槽正文无关） */
 const LEGACY_ROOT_NOTE = 'W7R 原图新建的悬浮笔记'
 
@@ -157,9 +160,13 @@ async function topicSides(win: Page): Promise<{ past: string[]; future: string[]
 }
 
 /** W7a 常规真删旅程（保护弹窗路径＋AI 级联门＋永久删除＋双播序＋幸存实字＋库端
- * 态＋evicted 事件与目标单元消失独立观察）。 */
+ * 态＋evicted 事件与目标单元消失独立观察）。[T6.1-B 等强对照] 普通列表无虚拟行
+ * （首启已核主图，篇在 FOLDER_A）：删页旅程先经唯一选夹入口进入 FOLDER_A 再开
+ * A——共享 setup 不强选夹（同造数旧根 W7c 必须落空主图）。 */
 export async function regularDeleteJourney(win: Page, userData: string): Promise<void> {
   await expectFullIsolationBridge(win)
+  await win.locator(`.lib-fn-row[data-folder-id="${FOLDER_A}"]`).click()
+  await expect(win.getByText(TITLE_A)).toBeVisible({ timeout: 10_000 })
   await win.getByText(TITLE_A).first().dblclick()
   const line = win.getByText(PDF_KNOWN_TEXT).first()
   await expect(line).toBeVisible({ timeout: 20_000 })
@@ -233,9 +240,12 @@ export async function regularDeleteJourney(win: Page, userData: string): Promise
   await expectFullIsolationBridge(win)
 }
 
-/** W7d 常规关页旅程（取消→零边界、关闭→原实例恰一次边界、重开保留行）。 */
+/** W7d 常规关页旅程（取消→零边界、关闭→原实例恰一次边界、重开保留行）。
+ *  [T6.1-B 等强对照] 同删页旅程：先经唯一选夹入口进入 FOLDER_A 再开 A。 */
 export async function regularCloseJourney(app: ElectronApplication, win: Page, userData: string): Promise<void> {
   await expectFullIsolationBridge(win)
+  await win.locator(`.lib-fn-row[data-folder-id="${FOLDER_A}"]`).click()
+  await expect(win.getByText(TITLE_A)).toBeVisible({ timeout: 10_000 })
   await win.getByText(TITLE_A).first().dblclick()
   const line = win.getByText(PDF_KNOWN_TEXT).first()
   await expect(line).toBeVisible({ timeout: 20_000 })

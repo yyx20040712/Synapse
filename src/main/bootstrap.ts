@@ -34,6 +34,7 @@ import {
   type App
 } from 'electron'
 import { MANAGED_FILES_DIR, DB_FILE_NAME } from '../shared/constants'
+import type { FolderContext, FolderContextRequest } from '../shared/history/folder-context'
 import { openDatabase } from './db/connection'
 import { migrate } from './db/migrate'
 import { createRepos } from './db/repos'
@@ -85,6 +86,22 @@ export interface BootstrapContext {
 }
 
 /**
+ * [T6.1-A] workspaces 域组合：workspaceService 管理面 + folderContext 活动夹
+ * 范围查询/选择（普通白名单桥——不扩 start() 或历史命令）。小组合函数非新建
+ * 装配路径；IpcAssemblyProbe 以本函数 ReturnType 闭合新方法（不手写宽类型），
+ * folderContext 服务来自课题历史能力清单（attachCoordinator 后闭包可用）。
+ */
+function composeWorkspacesHandlers(
+  workspaceService: ReturnType<typeof createWorkspaceService>,
+  activeFolderScope: ReturnType<typeof assembleTopicHistoryCapability>['activeFolderScope']
+) {
+  return {
+    ...workspaceService,
+    folderContext: (req: FolderContextRequest): Promise<FolderContext> => activeFolderScope.handle(req)
+  }
+}
+
+/**
  * IPC 装配完整性探针：bootstrap 组合注入 workspaces 域后的完整
  * 装配体类型——全推断零宽型标注（ReturnType 链，禁手工成员声明）。双层闭合
  * R1-WS1 代价申报（ApiHandlers 对 ComposedHandlerDomains 可选 = 漏组合不再
@@ -94,7 +111,7 @@ export interface BootstrapContext {
  * （纯 type 导出）。
  */
 export type IpcAssemblyProbe = ReturnType<typeof createIpcHandlers> & {
-  workspaces: ReturnType<typeof createWorkspaceService>
+  workspaces: ReturnType<typeof composeWorkspacesHandlers>
 }
 
 export async function bootstrap(app: App, controlled?: ControlledMainBinding): Promise<BootstrapContext> {
@@ -286,7 +303,8 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       // P7E-04：剪贴板写口（electron.clipboard 结构兼容 deps.clipboard 注入面）
       clipboard
     }),
-    workspaces: workspaceService
+    // [T6.1-A] workspaces 域组合注入（管理面+活动夹范围——见 composeWorkspacesHandlers）
+    workspaces: composeWorkspacesHandlers(workspaceService, topicHistoryCapability.activeFolderScope)
   }
   registerIpc(ipcHandlers)
   // [W11-A/W12-E1②] 隔离 IPC 注册由能力清单承载，先于窗口创建（scopeBoundary

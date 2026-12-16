@@ -40,7 +40,7 @@
  */
 import type { CSSProperties } from 'react'
 import type { Annotation } from '@shared/models/annotation'
-import { MAIN_GRAPH_ID, type LineageNode } from '@shared/models/lineage'
+import type { LineageNode } from '@shared/models/lineage'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
 import { SideBadges } from './SideBadges'
 import { SideCapRow } from './SideCapRow'
@@ -143,14 +143,15 @@ export function LineageSidePanel(props: {
         {node.paperId !== null && <TagsRow />}
         {/* [F-UIRES-03 B5① v1.15 第五轮②] 头部操作行（两钮自卡面迁移——徽章行
             下两钮并排文字钮形；常驻非 hover；testid 沿卡面版不改名=迁移面 e2e
-            改写最小。哨兵单源：title 判=MAIN_GRAPH_ID 常量——与 LineagePage
-            编排分支同源〔RR1-A 先例沿承〕） */}
+            改写最小。[T6.1-B] 原未归夹「全库视图」title 哨兵分支随隐式全库回退
+            退役删除：主图=真实文件夹，回库意图恒定位所在夹——编排=
+            LineagePage→选夹链（gotoLibraryPlan 单源），先核实后广播） */}
         <div className="side-jumps">
           <button
             type="button"
             className="s-jump"
             data-testid="card-goto-library"
-            title={node.folderId === MAIN_GRAPH_ID ? '在文献库打开（未归文件夹——全库视图）' : '在文献库打开所在文件夹并定位'}
+            title="在文献库打开所在文件夹并定位"
             onClick={() => {
               props.onGotoLibrary?.(node.paperId, node.folderId)
             }}

@@ -34,6 +34,8 @@ import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { bindStructureEvents } from '../../../src/renderer/app/structure-events'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { makeFolderContext } from './folder-scope-fixture'
 import { createRepos } from '../../../src/main/db/repos'
 import { createLibraryService } from '../../../src/main/services/library.service'
 import { readLineageGraph } from '../../../src/main/services/lineage/lineage-graph-read.service'
@@ -57,7 +59,21 @@ const entry = (folderId: string) => lineageRegistry.entry(folderId)
 const graphCalls = (folderId: string): number => graphStub.mock.calls.filter(([q]) => (q as { folderId: string }).folderId === folderId).length
 const cardText = (nodeId: string, sel: string): string | null | undefined => host?.querySelector(`[data-node-id="${nodeId}"]`)?.querySelector(sel)?.textContent
 const yearNums = (): Array<string | null | undefined> => [...(host?.querySelectorAll('.tl-year-num') ?? [])].map((e) => e.textContent)
-const switchFolder = async (folderId: string): Promise<void> => { await act(async () => { state().setFolder(folderId) }) }
+/** [T6.1 局部夹具] 切图夹具：投影 setFolder 原语义不变，同批经生产换装单点
+ *  installActiveContext 安装对应已核实夹（C.folderId=目标投影，真实切夹序号
+ *  +1）——直接组件单测显式跟随已核 C，LineagePage 投影一致门按真实对齐放行 */
+let switchEpoch = 0
+const switchFolder = async (folderId: string): Promise<void> => {
+  await act(async () => {
+    state().setFolder(folderId)
+    switchEpoch += 1
+    useLibraryStore.getState().installActiveContext(
+      makeFolderContext({
+        workspaceId: 'ws-suspend', generation: 'gen-suspend', folderId, folderEpoch: switchEpoch
+      })
+    )
+  })
+}
 const metaB = async (patch: { year: number; month: number }): Promise<void> => { await act(async () => { await lib.updateMeta({ paperId: 'pb', patch }) }) }
 const paperRow = (id: string): { title: string; year: number; folder_id: string } =>
   db.prepare('SELECT title, year, folder_id FROM papers WHERE id=?').get(id) as { title: string; year: number; folder_id: string }
@@ -126,6 +142,12 @@ beforeEach(async () => {
     nodes: [], edges: [], paperMetrics: {}, pubNos: {}, tagNames: {}, status: 'loading', error: null, folderId: '__main__', needsReload: false,
     queue: [], inflight: null, saveStatus: 'clean', lastWriteError: null, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0
   })
+  // [T6.1 局部夹具] 首屏已核夹=主图（真实切夹序号从 0 起算）——挂载同步效应按
+  // 已核 C 单点走 setFolder('__main__')，首次 graph 读/会话建立链路原样
+  switchEpoch = 0
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-suspend', generation: 'gen-suspend', folderId: '__main__', folderEpoch: 0 })
+  )
   offStructure = bindStructureEvents()
 })
 afterEach(async () => {

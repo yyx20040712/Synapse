@@ -105,11 +105,22 @@ export async function seedResidueWorld(prefix: string, folder?: ResidueFolder): 
   return userData
 }
 
-/** 等真实库页：库页根、锚文献行与侧栏「文献库」钮可见。观察器与进图都放在这之后。 */
+/** 等主图夹的真实列表。非主夹的锚文献只在选中其所属夹后出现。 */
 export async function libraryReady(j: ResidueWorld): Promise<void> {
-  await expect(j.win.locator('.lib-page')).toBeVisible({ timeout: 20_000 })
-  await expect(j.win.locator('.lib-row').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible()
-  await expect(j.win.getByRole('button', { name: '文献库' })).toBeVisible()
+  const { win } = j
+  await expect(win.locator('.lib-page')).toBeVisible({ timeout: 20_000 })
+  const selected = win.locator('.lib-fn-row[aria-current="true"]')
+  await expect(selected).toHaveCount(1)
+  await expect(selected).toHaveAttribute('data-folder-id', MAIN_GRAPH_ID)
+  await expect(selected.locator('.lib-fn-nm')).toHaveText('主图')
+  const paper = win.locator('.lib-row').filter({ hasText: JOURNEY_PAPER.title })
+  if (j.folderId === MAIN_GRAPH_ID) {
+    await expect(paper).toBeVisible()
+  } else {
+    await expect(win.getByText('暂无文献', { exact: true })).toBeVisible()
+    await expect(paper).toHaveCount(0)
+  }
+  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible()
 }
 
 /**
@@ -119,8 +130,8 @@ export async function libraryReady(j: ResidueWorld): Promise<void> {
 export async function visitMainGraphFirst(j: ResidueWorld): Promise<void> {
   const { win } = j
   await libraryReady(j)
-  // 前置＝库页可见状态即「从未选夹」：带选中态的文件夹行不存在（不以 API 预热或手灌状态达成）。
-  await expect(win.locator('.lib-fn-row[aria-current="true"][data-folder-id]')).toHaveCount(0)
+  // 首入未手动选夹：由 libraryReady 核实只有主图夹选中，不以 API 预热或手灌状态达成。
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${j.folderId}"]`)).not.toHaveAttribute('aria-current', 'true')
   const cursor = await mark(j, 'visit-main-first')
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   const reads = async (): Promise<TraceRow[]> => graphReadsOf(after(await trace(j), cursor), MAIN_GRAPH_ID)
@@ -157,6 +168,7 @@ export async function openResidueWorld(j: ResidueWorld, folder?: ResidueFolder):
     await expect(selected).toHaveCount(1)
     await expect(selected).toHaveAttribute('data-folder-id', folder.id)
     await expect(selected).toContainText(folder.name)
+    await expect(win.locator('.lib-row').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible()
   }
   const cursor = await mark(j, 'enter-graph', { folderId: j.folderId })
   await win.getByRole('button', { name: '脉络', exact: true }).click()

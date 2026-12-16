@@ -36,8 +36,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { EnrichStatus, PaperDetail } from '@shared/models/paper'
-import { api, unwrap } from '../../api/client'
-import { useAsync } from '../../shared/hooks/useAsync'
+import { useActivePaperDetail } from './use-active-paper-detail'
 import { ICON_X } from '../../shared/icons'
 import { RetryButton } from '../../shared/ui/RetryButton'
 import { TagEditor } from '../tags/TagEditor'
@@ -47,8 +46,7 @@ import { DrKeyVals } from './DrKeyVals'
 import { DrMetrics } from './DrMetrics'
 import { DrPaperInfo } from './DrPaperInfo'
 import { MetaEditDialog } from './MetaEditDialog'
-import { useFolderCatalog } from './folder-catalog.store'
-import { useLibraryStore } from './library.store'
+import { canUseLibraryRows, useLibraryStore } from './library.store'
 import { usePaperDetailActions } from './usePaperDetailActions'
 
 /** 入库状态点：enrich 态映射（文案/色档——manual 沿 done 的 ok 色档） */
@@ -70,8 +68,8 @@ export function PaperDetailPanel(props: {
   onCollapse?: () => void
 }): JSX.Element {
   const { paperId } = props
-  // 元数据/标签变更后 bump 触发重读（TagEditor onChanged 亦走这里）
-  const [reloadKey, setReloadKey] = useState(0)
+  const { detail, error, refresh } = useActivePaperDetail(paperId)
+  const ready = useLibraryStore(canUseLibraryRows)
   // [F-STRUCTGATE-01 ② 开窗基线] 编辑窗基线=开窗时详情（非布尔）：同篇编辑期
   // 弹窗 key/表单初值/diffPatch 比对对象均锚这份基线——外部结构事件重读不重挂
   // 弹窗、外部对未编辑字段的变更不被旧表单回写；抽屉标题仍显示最新权威详情。
@@ -82,34 +80,6 @@ export function PaperDetailPanel(props: {
   // library.store 刷新链——不造第二套 store 通道）
   const loadLibrary = useLibraryStore((s) => s.load)
 
-  const { data: fetched, error, run } = useAsync(
-    () => (paperId === null ? Promise.resolve(null) : unwrap(api.library.detail({ paperId }))),
-    [paperId, reloadKey]
-  )
-  // P7E-05 收口守卫：重读期不显示旧文献（stale detail 竞态根治——tag-lifecycle
-  // e2e 两现实录：切文献后 useAsync 返回前 detail 延续旧值，TagEditor 挂接点
-  // key=旧 id 不重挂，Enter 落进窗口即挂错文献；id 不匹配置 null 走既有
-  // loading 态，消费面（动作 hook/编辑框/TagEditor）一律拿不到 stale 数据）
-  const detail = fetched !== null && fetched.id === paperId ? fetched : null
-  // run 是恒稳定引用，paperId/reloadKey 变化必须在这里触发重取
-  // （useAsync 的 deps 只做快照不自动执行，漏列即详情永不更新）
-  useEffect(() => {
-    void run()
-  }, [run, paperId, reloadKey])
-
-  // [F-STRUCTGATE-01 ②] 外部结构事件接线：catalog 已把 folders.changed 收口为
-  // 失效沿计数（订阅单点在 store——不另挂 preload 监听、不订 lineage.changed、
-  // 不绑 library.load）。有选篇才订阅；计数差→bump reloadKey，详情沿既有
-  // [paperId, reloadKey]→useAsync 链重读权威。effect 早退前无条件声明（rules
-  // of hooks）；换篇/清选/卸载由 effect 清理成对退订。空选不订阅不重读——
-  // 以后展开/选篇仍走首拉，首拉不算事件消费
-  useEffect(() => {
-    if (paperId === null) return undefined
-    return useFolderCatalog.subscribe((next, prev) => {
-      if (next.invalidations !== prev.invalidations) setReloadKey((k) => k + 1)
-    })
-  }, [paperId])
-
   // 开窗基线只在同篇编辑期存活：换篇/清选即释放（并发同字段无优先级——patch
   // 只携带用户编辑字段，写序自然结果）
   useEffect(() => {
@@ -117,9 +87,7 @@ export function PaperDetailPanel(props: {
   }, [paperId])
 
   // P7E-04 拆件：动作逻辑（busy 门+invoke+toast）整体驻 hook，面板只保留按钮
-  const { enriching, exporting, runAction } = usePaperDetailActions(detail, () =>
-    setReloadKey((k) => k + 1)
-  )
+  const { enriching, exporting, runAction } = usePaperDetailActions(detail, refresh)
 
   if (paperId === null) {
     // T3-P3：DiamondRule 库域退役——简文案居中（文案逐字保留）
@@ -135,7 +103,7 @@ export function PaperDetailPanel(props: {
         >
           <span>{`加载详情失败：${error}`}</span>
           {/* [F-UIRES-02 批 B R2] 文字重试钮→共享 RetryButton */}
-          <RetryButton onClick={() => void run()} />
+          <RetryButton onClick={refresh} />
         </div>
       )
     }
@@ -167,7 +135,7 @@ export function PaperDetailPanel(props: {
         >
           <span>详情刷新失败，显示的是旧数据</span>
           {/* [F-UIRES-02 批 B R2] 文字重试钮→共享 RetryButton */}
-          <RetryButton onClick={() => void run()} />
+          <RetryButton onClick={refresh} />
         </div>
       )}
       <div className="lib-dr-head">
@@ -199,16 +167,18 @@ export function PaperDetailPanel(props: {
             延续旧实例会让 Enter 落进旧 detail 上下文窗口（tag-lifecycle e2e 实证）。
             F-LIBUI-01 ③：onChanged=重拉详情+library 列表刷新（表格标签列不滞旧）。
             [F-UIRES-04 批 3c] 标签节自 body 中部上移（§4.5 E 裁决——守卫/刷新链零改） */}
-        <TagEditor
-          key={detail.id}
-          paperId={detail.id}
-          folderId={detail.folderId}
-          tags={detail.tags}
-          onChanged={() => {
-            setReloadKey((k) => k + 1)
-            void loadLibrary()
-          }}
-        />
+        <fieldset className="contents" disabled={!ready}>
+          <TagEditor
+            key={detail.id}
+            paperId={detail.id}
+            folderId={detail.folderId}
+            tags={detail.tags}
+            onChanged={() => {
+              refresh()
+              void loadLibrary()
+            }}
+          />
+        </fieldset>
         {/* 论文元数据区（新）：DrPaperInfo 内嵌 PaperInfoSection（作者/摘要/
             strip/机构禁用位——M2 扇出归连接件，M1=宿主既有 detail 链） */}
         <DrPaperInfo detail={detail} />
@@ -220,6 +190,7 @@ export function PaperDetailPanel(props: {
         <DrCitation paperId={detail.id} />
       </div>
       <DrActions
+        disabled={!ready}
         detail={detail}
         enriching={enriching}
         exporting={exporting}
@@ -234,7 +205,7 @@ export function PaperDetailPanel(props: {
           onClose={() => setEditBaseline(null)}
           onSaved={() => {
             setEditBaseline(null)
-            setReloadKey((k) => k + 1)
+            refresh()
             // [F-FOLDER-02·D] F-LIBUI-01 备案缺口修：改题名/期刊等后表格滞旧——
             // onSaved 链统一走 library.list 失效重取（TagEditor onChanged 同一条
             // 刷新链，不造第二套通道）

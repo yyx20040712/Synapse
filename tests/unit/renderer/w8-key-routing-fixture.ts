@@ -11,6 +11,7 @@
  *   敏感性验收）；键面本身零 mock——计数只落在隔离桥与 store/actions 边界。
  * 顺序契约：测试文件必须先 import 本件、后 import 被测模块（api-client-mock 同款）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { vi } from 'vitest'
 import type * as finalizeModule from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import type * as noteDraftModule from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -193,6 +194,7 @@ export async function setupW8Keys(): Promise<void> {
   resetTabLanes()
   setReaderHistoryWorkspaceId('default')
   await window.apiHistoryIsolation.start()
+  installCommandFolder('default', generation, FOLDER_A)
   lineagePageMounted()
 }
 
@@ -233,6 +235,7 @@ export const dbEdge = (id: string): LineageEdge | null => repos.lineageHistory.g
 /** 激活 folder 并把该图当前库态植入为 ready 活动会话（w8-lineage-scope 同型；
  * 投影恒单卡 n-a 零边——见 seedSecondNode 头注的零扰动契约）。 */
 export function show(folderId: string): void {
+  installCommandFolder('default', generation, folderId)
   lineageRegistry.activate(folderId)
   useLineageStore.setState({
     nodes: [structuredClone(dbNode('n-a'))], edges: [], folderId, status: 'ready',
@@ -347,6 +350,7 @@ export function seedGraphFamily(): void {
 }
 /** 活动图整幅再水化（w9-edge-scope show 同型——nodes/edges/notes/names 全投影） */
 export function showGraph(folderId: string): void {
+  installCommandFolder('default', generation, folderId)
   lineageRegistry.activate(folderId)
   const nodes = repos.lineage.listGraph().nodes.filter((n) => n.folderId === folderId)
   useLineageStore.setState({

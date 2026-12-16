@@ -19,6 +19,7 @@
  * redo 灰；saving 期仍锁同会话编辑工具（INV-94），撤销/重做不禁用（#13d 排队）。
  * always-active 裸 describe（K3）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
@@ -93,6 +94,7 @@ const PANES: LineagePaneControls = {
 
 /** [B5 §3.1] 工具栏挂载——模式取 view.store（工具栏不再收 mode prop：三模式同一 DOM），挂载前置模式 */
 function mountToolbar(mode: 'edit' | 'browse' | 'focus' = 'edit'): void {
+  installCommandFolder('default', 'toolbar-session', '__main__')
   useLineageViewStore.setState({ mode })
   host = document.createElement('div')
   document.body.appendChild(host)

@@ -19,10 +19,18 @@ const stubApi = makeApiStub({
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+// [T6.1 局部夹具] 直接 picker 真实宿主+本地多夹严格 CAS 桥：生产投影 hook 宿主
+// 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注）
+import {
+  PickerHost,
+  bindPickerHostBridge,
+  resyncContextToBoundGeneration,
+  verifyPickerHostFolder,
+  waitForActiveGraph
+} from './lineage-picker-host'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
   isCurrentFinalized,
@@ -36,22 +44,8 @@ import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from
  *  分层验证：runTopicGlobalFinalize 终态成功且 isCurrentFinalized() 真锁进本格）。
  *  门后 dirty 样本=夹具注入不改修订（F6 先例——非真实用户路径：真实编辑推进修订
  *  会使凭证失配被拦）；队列动作走真实写链（B8 stub 落库观察点不变）。 */
-function installGateBridge(): void {
-  const generation = 'session-ui-gate:1'
-  let version = 0
-  const snapOf = (v: number) =>
-    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
-    submit: async () => {
-      version += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
+import { installGateBridge } from './folder-gate-bridge'
+
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -94,7 +88,7 @@ const click = (el: Element): void => {
   act(() => { ;(el as HTMLElement).click() })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   resetLineageSessionsForTests()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeCoordinatorForTests()
@@ -120,6 +114,11 @@ beforeEach(() => {
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
     queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
   })
+  // [T6.1 局部夹具] 已核主图夹只经真实首核回执安装（桥在册=本件两夹全集；
+  // C.folderId='__main__' 与本件活动会话/节点实际归属完全一致）——picker 切图
+  // 点击走真实选夹链：无凭证负格=真实 W6b 拦截；同值重选=同值豁免+先提交后复用
+  bindPickerHostBridge({ folders: ['__main__', 'f-x'], folderId: '__main__' })
+  await verifyPickerHostFolder('__main__')
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 
@@ -143,17 +142,17 @@ describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框
 
   it('[02d] 空课题豁免：clean 切图=直切（无确认弹层；第零级豁免不要求凭证与桥）', async () => {
     useLineageStore.setState({ nodes: [] }) // 课题面全空=第零级豁免前提（内容承载图需先定稿——W6 门语义）
-    mount(<NavGraphPicker />)
+    mount(<PickerHost />) // [T6.1 局部夹具] 真实宿主（生产投影 hook+picker 提交选夹链）
     await settle()
     pick('f-x')
     await settle()
-    expect(useLineageStore.getState().folderId).toBe('f-x')
+    expect(useLineageStore.getState().folderId).toBe('f-x') // 等回执后生产投影激活（选夹链终态沿）
     expect(q('[role="dialog"]')).toBeNull()
   })
 
   it('[B4 L2 断言翻转·D1=A 门族] dirty 切图=flush-first：无凭证先拦（保暂存/零落库/零 dialog）；真凭证后不弹弃改框——activeFolder 即切+原会话暂存落库；每图历史/U 驻留（返回恢复）', async () => {
     stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
-    mount(<NavGraphPicker />)
+    mount(<PickerHost />) // [T6.1 局部夹具] 真实宿主（生产投影 hook+picker 提交选夹链）
     await settle()
     // 真实待写（B8 队列径：移动编辑＋悬浮笔记——画线旧 B8 前提已随课题链唯一路由退役）
     useLineageStore.getState().moveNode('A', 11, 11)
@@ -171,12 +170,13 @@ describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框
     // ── 真凭证正格：重新操作 ──
     const { lineageRegistry } = await import('../../../src/renderer/features/lineage/lineage-session-registry')
     lineageRegistry.ensure('f-x')
-    installGateBridge()
+    installGateBridge('default', 'session-ui-gate:1')
     configureReaderHistoryBackend('reader')
     resetTopicHistoryClientForTests()
     const outcome = await runTopicGlobalFinalize()
     expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
     expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
+    await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
     stubApi.lineage.patchNode.mockClear()
     stubApi.lineage.upsertFloatingNote.mockClear()
     stubApi.lineage.graph.mockClear()
@@ -193,9 +193,8 @@ describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框
       })
     })
     pick('f-x')
-    // 同步段：不弹框+activeFolder 即切（不等回执）
     expect(q('[role="dialog"]')).toBeNull() // 「放弃修改」确认框退役（§6.1 删除面）
-    expect(useLineageStore.getState().folderId).toBe('f-x')
+    await act(async () => { await waitForActiveGraph('f-x') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 写——生产投影沿）
     await settle()
     // flush-first：原会话（__main__）暂存全部落库
     expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
@@ -214,7 +213,7 @@ describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框
 
   it('[B4 L2] dirty 同图重选=既有会话不双取（A2「同值重选=切图」原语义退役——§8.3）', async () => {
     stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
-    mount(<NavGraphPicker />)
+    mount(<PickerHost />) // [T6.1 局部夹具] 真实宿主（同值重选=reselect 先提交后复用）
     await settle()
     useLineageStore.getState().moveNode('A', 12, 12)
     const undoBefore = useLineageStore.getState().undoStack.length

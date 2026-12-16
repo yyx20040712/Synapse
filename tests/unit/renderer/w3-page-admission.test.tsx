@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -80,6 +81,7 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 async function mountPage(): Promise<void> {
+  installCommandFolder('default', generation, '__main__')
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

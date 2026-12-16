@@ -28,8 +28,8 @@
  * ── 接口层 ──
  * - export function ImportDropZone(props: { onImported(): void;
  *     targetFolderId: string }): JSX.Element
- * - targetFolderId=导入目标文件夹 id（folder 态=该夹；无筛选=主图 '__main__'
- *   ——投影单源在 LibraryPage，恒非空 INV-NEW-2）
+ * - targetFolderId=LibraryPage 传入的已核实文件夹 ID（INV-NEW-2）。
+ *   首次进入和结构回退也使用真实 ID，不在导入时另选主图。
  *
  * ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
  * - 路径合法来源=main 侧系统对话框 + 拖拽 File 经 preload webUtils 解析

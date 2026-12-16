@@ -5,17 +5,17 @@
  * [T3-P1] ErrorBoundary 随 ViewHost 拆件（视图边界迁驻）。
  * [B2 §3.1] 组合根只持值型/装配面：视图路由=ViewHost；nodes/edges 数组本体与
  * noteByPaper 对象本体不进 App 根，只由投影订阅（见 app-b2-host-isolation 探针）。
- * [F-FOLDERFLOW-01] 首屏清单未就绪门：启动/重载的 ready-to-show 不等首个异步
- * 课题清单——清单未就绪（Boolean(currentId)=false）只留壳层与后台桥，业务子
- * 装配（AppViews：视图桥/课题历史键/ViewHost）就绪才挂载；首载失败=主区内联
- * 错误+共享重试钮（重试仍走 store load），重试在途回加载态。
+ * [F-FOLDERFLOW-01] ready-to-show 不等待课题清单。清单和活动夹都核实后才挂载
+ * 业务正文、跨页事件与历史键。清单未到只留窗口壳与后台桥；失败时显示原因与重试。
+ * 清单已有时可进课题管理回选；实际换库失败不重挂原管理页，也不假设旧库仍可用。
  * [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原第三行 26px
  * 状态条及其数据宿主 AppStatusBarHost/StatusBar 整删；网格由三行翻两行；THEME_LABEL
  * 仍由设置页 ThemeChoices 消费（常量保留，本件不再传参）。
+ * 已有输入时重核失败，隐藏原业务页而不卸载，避免丢弃未完成的编辑。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { ConflictDialog } from '../features/lineage/ConflictDialog'
-import { showToast, ToastHost } from '../shared/ui/Toast'
+import { ToastHost } from '../shared/ui/Toast'
 import { RetryButton } from '../shared/ui/RetryButton'
 import { useSaveAggregates } from './use-save-aggregates'
 import { structuralWriteBlocked } from './structural-write-gate'
@@ -24,55 +24,39 @@ import { useFigureExtractionBridge } from '../shared/figures/useFigureExtraction
 import { useSettingsStore } from '../features/settings/settings.store'
 import { UI_SCALE, type AppSettings } from '@shared/ipc/schemas'
 import { isGuideState, useWorkspaceStore } from '../features/workspaces/workspace.store'
-import { registerKeymap, unregisterKeymap } from '../shared/keymap'
+import { useLibraryStore } from '../features/library/library.store'
+import { AppHeader } from './AppHeader'
 import { Rail, type ViewId } from './Rail'
-import { TitleBarControls } from './TitleBarControls'
 import { useViewBridges } from './useViewBridges'
-import { switchViewWithFlush } from './view-flush'
+import { useAppNavigation } from './useAppNavigation'
 import { bindStructureEvents } from './structure-events'
 import { useWsGuideImportBridge } from './useWsGuideImportBridge'
+import {
+  ensureActiveFolderVerified,
+  requestActiveFolderRecheck,
+  retryActiveFolderVerify
+} from './folder-navigation'
 import { useGlobalHistoryShortcuts } from './topic-history/global-history-shortcuts'
-import { ViewHost, type ViewHostProps } from './ViewHost'
+import { ViewHost } from './ViewHost'
 
 /** [T3-U1] dataset.theme 合法档校验（非法/缺省=undefined 走 ?? light 兜底；枚举同源 schema——B1 后两档） */
 function normalizeTheme(value: string | undefined): AppSettings['theme'] | undefined {
   return value === 'light' || value === 'sepia' ? value : undefined
 }
 
-/**
- * [F-FOLDERFLOW-01] 就绪子装配：视图桥/课题历史键/ViewHost 只在课题清单就绪后
- * 挂载。清单未就绪期间不挂任何业务页面、事件不排队；装配面与原组合根逐位等价
- * （ViewHostProps 原样复用，memo/lazy/引导态消费随 ViewHost 保留）。
- */
-function AppViews(props: ViewHostProps): JSX.Element {
+/** [F-FOLDERFLOW-01] 与页面宿主分开。切换失败时停止业务导航，不重挂管理页或丢失输入。 */
+function ViewBindings(props: { changeView(view: ViewId): void }): null {
   // 跨页事件桥订阅（拆件=useViewBridges——组件行数红线）：打开文献切阅读器/
   // 在脉络图中打开切脉络/去文献库切文献库（三桥明细见该 hook 头注）
   useViewBridges(props.changeView)
   // [F-UNDOHIST-02 W8/S1→W12-E2 02d] 课题历史唯一业务键面（topic-history-global
   // 唯一 keymap id——三键独占、全业务视图非编辑区 R12；装配与互斥语义见该 hook 头注）
   useGlobalHistoryShortcuts()
-  return <ViewHost {...props} />
+  return null
 }
 
 export function App(): JSX.Element {
-  const [view, setView] = useState<ViewId>('library')
-  // [F-FOLDERFLOW-01] 导航时同步读取切换状态，不因通知而重渲染 ViewHost。
-  const workspaceSwitchPending = useRef(false)
-  const onSwitchPending = useCallback((pending: boolean): void => {
-    workspaceSwitchPending.current = pending
-  }, [])
-  // [F-VISFB-15①面3/63] 视图切换包装：离场 'reader'/'lineage' 先立存（语义单源=view-flush.ts）。
-  // 离开课题页不会取消已发起的切换。拒绝这次导航，以免用户刚进入旧库就被重载打断。
-  const changeView = useCallback(
-    (next: ViewId): void => {
-      if (view === 'workspaces' && next !== 'workspaces' && workspaceSwitchPending.current) {
-        showToast('正在切换课题，请稍后再试', 'info')
-        return
-      }
-      switchViewWithFlush(view, next, setView)
-    },
-    [view]
-  )
+  const { view, changeView, onRailView, onSwitchPending } = useAppNavigation()
   // TABS-04→[B4-A R2 §10.1]：保存聚合分列单源=use-save-aggregates（IO quitDirty
   // /lineagePending/两域 U 角标）。quitDirty 只消费 IO（U 不入——INV-22/187：
   // 灰点不卡退出）；lineagePending=INV-91 结构写互斥输入。hook 内部多订阅
@@ -107,6 +91,15 @@ export function App(): JSX.Element {
   // 已有清单时的重拉/失败不进本门——页面不卸载、导航不拦。
   const wsReady = useWorkspaceStore((s) => Boolean(s.currentId))
   const wsBootError = useWorkspaceStore((s) => (!s.currentId ? s.error : null))
+  // 核夹从清单首次就绪时开始。普通清单刷新不重置业务页，首核重入由导航入口合并。
+  const ctxState = useLibraryStore((s) => s.ctxState)
+  const ctxError = useLibraryStore((s) => s.ctxError)
+  const ready = wsReady && ctxState === 'ready' && ctxError === null
+  const managing = wsReady && view === 'workspaces'
+  const keepInput = ctxState === 'ready' && ctxError !== null && view !== 'settings'
+  useEffect(() => {
+    if (wsReady) void ensureActiveFolderVerified()
+  }, [wsReady])
   // 引导态布尔投影（导入升格桥+ViewHost guideHidden 消费）——只订阅派生布尔，
   // 课题列表数组本体不进 App 根（§3.2 禁双层订阅；[B5 wave C] 原持有方 AppStatusBarHost
   // 随状态条整删退役）
@@ -150,55 +143,16 @@ export function App(): JSX.Element {
   }, [quitDirty, lineagePending])
 
   // [B4 L2 §2.6 #41] 后台结构事件→全 registry 失效（脉络页不在场时挂起会话同样
-  // 失效；App 级挂载一次——解绑成对）
+  // 失效；App 级挂载一次——解绑成对）。[T6.1-B] F-only 沿接活动夹重核（见该件）
   useEffect(() => bindStructureEvents(), [])
   // [F-WS-02] 导入升格桥（D2——[F-VISFB-65] 拆件 useWsGuideImportBridge：
   // 纯移动零语义改，App 行数红线；语义面见该件头注）
-  useWsGuideImportBridge(wsGuide)
-
-  // T3-P2 gsearch：全局 Ctrl+K 聚焦（keymap 单例注册——app-C3
-  // 归并〔D3=A 裁决〕：editable 避让（输入框内不抢焦点）+修饰精确匹配
-  // （Ctrl+Shift+K/Ctrl+Alt+K 不误触发）两语义随之生效；preventDefault 显式
-  // 声明防浏览器默认；注册/注销成对 INV-14。v1 展示性控件——可聚焦可输入，
-  // 无后端动作；提示语=受控空值显隐 span.ph（mockup .ph 语汇——票面
-  // 「提示语『全局搜索』」的落地形式）
-  const gsearchRef = useRef<HTMLInputElement>(null)
-  const [gsearchText, setGsearchText] = useState('')
-  useEffect(() => {
-    registerKeymap('app-gsearch', [
-      { key: 'k', ctrl: true, preventDefault: true, handler: () => gsearchRef.current?.focus() }
-    ])
-    return () => unregisterKeymap('app-gsearch')
-  }, [])
+  useWsGuideImportBridge(wsGuide && ready)
 
   return (
     <div className="app-shell">
-      {/* T3-P2 顶栏 38px（mockup .topbar 语汇，类名保留 .app-header——smoke/
-          window-control 选择器面最小伤害）：wordmark 签名+gsearch 居中+caption
-          三键；整条 drag，三键/wordmark/gsearch=no-drag（皮肤住 theme-shell.css） */}
-      <header className="app-header">
-        <span className="wordmark">Syn<i>a</i>pse</span>
-        <div className="gsearch">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <circle cx="10.5" cy="10.5" r="6.5" />
-            <path d="M15.5 15.5L21 21" />
-          </svg>
-          <input
-            ref={gsearchRef}
-            type="text"
-            aria-label="全局搜索"
-            value={gsearchText}
-            onChange={(e) => setGsearchText(e.target.value)}
-          />
-          {gsearchText === '' && (
-            <span className="ph" aria-hidden="true">全局搜索</span>
-          )}
-          <span className="k" aria-hidden="true">Ctrl K</span>
-        </div>
-        {/* R2-SH3：frameless 自绘 caption 三键（42/42/52px 皮肤化——close 悬停
-            --close-red；IPC 三动作不动） */}
-        <TitleBarControls />
-      </header>
+      {/* T3-P2 顶栏（wordmark+gsearch+caption 三键——[T6.1-B] 拆件 AppHeader） */}
+      <AppHeader />
       {/* min-height:0：内容行高度约束（文档永不滚不变量——滚动只发生在 main 容器）。
           R2-SET1：app-content-row=界面缩放挂载行（zoom 经 --ui-scale）——rail+main
           同入 zoom，topbar 行外结构性豁免（E5：caption 三键/顶栏保持系统观感；
@@ -210,10 +164,20 @@ export function App(): JSX.Element {
       <div className="app-content-zone">
       <div className="app-content-row">
         {/* T3-P2：72px 窄轨（课题钮=workspaces 视图路由——F-WS-02 弹层退役）；
-            [B4-A R2 §10.1] 两 U 角标经 props 注入（Rail 不引域 store） */}
-        <Rail view={view} onView={changeView} readerUnfinalized={readerUnfinalized} lineageUnfinalized={lineageUnfinalized} />
-        {wsReady ? (
-          <AppViews
+            [B4-A R2 §10.1] 两 U 角标经 props 注入（Rail 不引域 store）；
+            清单已有但当前夹核实失败时，保留课题管理回选入口。 */}
+        <Rail
+          view={view}
+          onView={onRailView}
+          readerUnfinalized={readerUnfinalized}
+          lineageUnfinalized={lineageUnfinalized}
+          businessLocked={!ready}
+        />
+        {ready && <ViewBindings changeView={changeView} />}
+        {(ready || managing || keepInput) && (
+          <ViewHost
+            hidden={!ready && !managing}
+            folderError={ctxError}
             view={view}
             changeView={changeView}
             quitDirty={quitDirty}
@@ -221,19 +185,36 @@ export function App(): JSX.Element {
             onSwitchPending={onSwitchPending}
             snapshotImportBlocked={view === 'settings' ? snapshotImportBlocked : undefined}
           />
-        ) : (
+        )}
+        {!ready && !managing && (
           <main className="app-main min-w-0 flex-1 overflow-auto">
-            {wsBootError !== null ? (
-              // 首载失败面：内联错误+共享重试钮（重试仍走 store load；在途回
-              // 下方等待面=重试中回加载态）
+            {!wsReady ? (
+              wsBootError !== null ? (
+                // 首载失败面：内联错误+共享重试钮（重试仍走 store load；在途回
+                // 下方等待面=重试中回加载态）
+                <div className="ws-error p-4" role="alert">
+                  <span>无法打开课题：{wsBootError}</span>
+                  <RetryButton className="ws-retry" onClick={() => void wsLoad()} />
+                </div>
+              ) : (
+                // 清单未就绪等待面（可访问状态文本）：业务子装配不挂——Rail 六钮
+                // 原生 disabled（见 Rail），壳层/窗控/Ctrl+K/后台桥照常
+                <p className="p-4" role="status">正在加载课题…</p>
+              )
+            ) : ctxError !== null ? (
+              // [T6.1-B] 首核失败面：显主端实字原因+重试（重试走同一编排——
+              // resolve 再核，核成才挂业务页；不猜主图不给默认身份）
               <div className="ws-error p-4" role="alert">
-                <span>无法打开课题：{wsBootError}</span>
-                <RetryButton className="ws-retry" onClick={() => void wsLoad()} />
+                <span>无法核实当前文件夹：{ctxError}</span>
+                <RetryButton className="ws-retry" onClick={() => {
+                  if (ctxState === 'ready') void requestActiveFolderRecheck()
+                  else void retryActiveFolderVerify()
+                }} />
               </div>
             ) : (
-              // 清单未就绪等待面（可访问状态文本）：业务子装配不挂——Rail 六钮
-              // 原生 disabled（见 Rail），壳层/窗控/Ctrl+K/后台桥照常
-              <p className="p-4" role="status">正在加载课题…</p>
+              // [T6.1-B] 核夹等待面：清单已就绪、活动夹核实中——零普通读/零
+              // 正文/零历史键（业务子装配未挂）
+              <p className="p-4" role="status">正在核实当前文件夹…</p>
             )}
           </main>
         )}

@@ -63,6 +63,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 // [W12-E3 §4.1 #29-41 迁移] J/S 观测面（写链核账+显式定稿锚——旧 disabled/旧 patch
 // 桩前提退役；真实拒绝/未落定队列承载失败与脏态语义）
 import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { enterCardGraph } from './helpers/lineage-library-entry'
 // [#29-r1] T3 调序回滚旅程：真实事务回滚＋原图读故障注入＋退出两态取证
 import { runT3RerouteRollbackJourney, T3_GATE_PLAN, T3_LEGACY_CHANNELS } from './helpers/lineage-t3-journey'
 import { DEFAULT_LEGACY_CHANNELS, installTopicGate, topicGateTrace, type TopicGateEvent } from './helpers/topic-submit-gate'
@@ -1543,10 +1544,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     // 归夹根节点不在主图（每图只显示自身）——先文献库选夹（folderScope 置夹，
     // FolderNav 行点击=既有产品路径）再进脉络（挂载缺省图=folderScope 同步）
-    await win.locator('.lib-fn-row').filter({ hasText: '水处理' }).click()
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await enterCardGraph(win, '水处理')
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    // [#32 §4.1] 异值 G：S 签发凭证（④清夹=folderScope 异值、返主图=异值切图——
+    // [#32 §4.1] 异值 G：S 签发凭证（④选主图夹=folderScope 异值、返主图=异值切图——
     // 两步的前置义务；同夹去库=同值豁免不触）
     await finalizeTopicS(win)
     const root = nodeG(win, '脉络根文献')
@@ -1581,10 +1581,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.locator('.lib-row', { hasText: '脉络根文献' })).toBeVisible({ timeout: 10_000 })
     await expect(win.locator('.lib-row', { hasText: '脉络甲文献' })).toHaveCount(0)
     await expect(win.locator('.lib-row', { hasText: '脉络根文献' })).toHaveAttribute('aria-current', 'true')
-    // ④去阅读器（甲卡——甲归主图）：清夹（「全部文献」导航行=folderScope 清，
-    // 既有产品路径）→返脉络（缺省图回主图——甲在场）→选中甲卡→面板钮→reader
-    await win.locator('.lib-fn-row').filter({ hasText: '全部文献' }).click()
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    // ④去阅读器（甲卡——甲归主图）：点击真实主图夹，先见甲且不混入根文献，
+    // 再返脉络（主图——甲在场）→选中甲卡→面板钮→reader
+    await enterCardGraph(win, '主图')
     const cardA = nodeG(win, '脉络甲文献')
     await expect(cardA).toBeVisible({ timeout: 10_000 })
     await cardA.click()

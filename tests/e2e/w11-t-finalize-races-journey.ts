@@ -14,8 +14,12 @@
  *   首笔失败终态断言「恰一笔首发匹配/一个原号终态/同号传输重试为零」后暂不
  *   解除，定稿 failed 断言后解除，窗内新号重试逐笔归属断言），
  *   **第二图**（乙图）的真实悬浮笔记写由真实手势产生、回执被扣为确定性在途，
- *   settle 消费后真实提交——两图各自核提交/失败互不遮蔽（乙图 SQL 确变、甲篇
+ *   settle 消费后真实提交——两支各自核提交/失败互不遮蔽（乙图 SQL 确变、甲篇
  *   失败项留稿、结果行归属甲篇失败），结果行 partial、零封口零清史。
+ *   [T6.1-B 等强对照] 两支并发改由同一真实夹（乙夹）的图与篇保持——篇放乙夹
+ *   保留乙图归属锚；原「悬浮笔记扣回执后旧库可开甲篇」的多夹同时编辑前提退役
+ *   且不改放回执、不先定稿再切，异夹反例=在途不能开甲篇（已核夹范围隔离＋选
+ *   夹被原门拒绝）＋甲夹对象全程零 UI 写的行级幸存（注入/partial 不误伤）。
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
@@ -52,7 +56,12 @@ const PARTIAL_FOLDER_B = 'w11t-partial-folder-b'
 const PARTIAL_GRAPH_B_NAME = 'W11-T partial 乙图'
 const PARTIAL_COMMENT = 'W11-T partial 失败批注正文'
 const PARTIAL_NOTE = 'W11-T partial 乙图悬浮笔记正文'
+/** [T6.1-B 等强对照] 异夹反例载体：甲夹篇全程零 UI 写——在途不可开（已核夹
+ *  范围隔离）＋注入/partial 结算不误伤异夹（行级幸存断言） */
+const PARTIAL_PAPER_MAIN = 'w11t-partial-paper-main'
+const PARTIAL_TITLE_MAIN = 'W11-T partial 异夹文献'
 const CHANGED_MESSAGE = '保存期间有新修改，课题未定稿'
+const GATE_FOLDER_TEXT = '请先到脉络图定稿课题，再切换'
 
 /** 旅程一夹具：同图两节点两篇（PDF 文本不同——papers.sha256 唯一约束）。 */
 export async function seedFinalizeRacesFixture(u: string): Promise<void> {
@@ -132,6 +141,10 @@ export async function runFinalizeRacesJourney(
   userData: string
 ): Promise<void> {
   // ── 基线：两篇各一段真实高亮（annotation-create 真实入链，不扣留） ──
+  // [T6.1-B 等强对照] 普通列表无虚拟行（双篇同属 RACES_FOLDER）：入夹一次再连续
+  // 开篇——唯一选夹入口进 RACES_FOLDER（空课题=零工作直入，不预定稿）
+  await win.locator(`.lib-fn-row[data-folder-id="${RACES_FOLDER}"]`).click()
+  await expect(win.getByText(RACES_TITLE_A)).toBeVisible({ timeout: 10_000 })
   await highlight(win, RACES_TITLE_A, `${PDF_KNOWN_TEXT} RA`)
   await win.getByRole('button', { name: '文献库', exact: true }).click()
   await highlight(win, RACES_TITLE_B, `${PDF_KNOWN_TEXT} RB`)
@@ -197,15 +210,21 @@ export async function runFinalizeRacesJourney(
   }
 }
 
-/** 旅程二夹具：甲篇单图＋第二图（partial 对照——失败 reader＋乙图实际提交）。 */
+/** 旅程二夹具：[T6.1-B 等强对照] 同一真实夹（乙夹）的图与篇保持两支并发——
+ *  失败 reader（乙夹篇）＋乙图实际提交（悬浮笔记）；原 `heldB.paper` 指定乙图
+ *  归属的锚随篇放乙夹保留。甲夹=异夹反例载体（甲图一节点，全程零 UI 写）。 */
 export async function seedFinalizePartialFixture(u: string): Promise<void> {
   await seedPaperPdf(u, PARTIAL_PAPER, PARTIAL_TITLE, `${PDF_KNOWN_TEXT} RP`)
+  await seedPaperPdf(u, PARTIAL_PAPER_MAIN, PARTIAL_TITLE_MAIN, `${PDF_KNOWN_TEXT} RM`)
   await seedGraph(u, {
     folders: [
       { id: PARTIAL_FOLDER, name: PARTIAL_GRAPH_NAME },
       { id: PARTIAL_FOLDER_B, name: PARTIAL_GRAPH_B_NAME }
     ],
-    nodes: [{ paperId: PARTIAL_PAPER, title: PARTIAL_TITLE, year: 2026, folderId: PARTIAL_FOLDER }]
+    nodes: [
+      { paperId: PARTIAL_PAPER, title: PARTIAL_TITLE, year: 2026, folderId: PARTIAL_FOLDER_B },
+      { paperId: PARTIAL_PAPER_MAIN, title: PARTIAL_TITLE_MAIN, year: 2026, folderId: PARTIAL_FOLDER }
+    ]
   })
 }
 
@@ -229,7 +248,8 @@ async function createSecondGraphNoteWrite(win: Page): Promise<void> {
   await content.click({ position: { x: 40, y: 40 } })
 }
 
-/** 旅程二：甲篇批注真实写一次被拒（目标行键）＋乙图真实手势在途写实际提交→partial 对照。 */
+/** 旅程二：甲篇批注真实写一次被拒（目标行键）＋乙图真实手势在途写实际提交→
+ *  partial 对照（[T6.1-B] 两支并发同落乙夹；异夹反例=在途不能开甲篇＋甲夹幸存）。 */
 export async function runFinalizePartialJourney(
   app: ElectronApplication,
   win: Page,
@@ -246,8 +266,19 @@ export async function runFinalizePartialJourney(
   expect(heldB.gen, '外层信封代际非空').toBeTruthy()
   expect(heldB.gen).toBe(await sessionGenerationOf(win))
   try {
-    // ── 甲篇真实高亮＋批注写窗：触发器限定甲篇目标行键──写尝试失败──定稿 failed 断言后解除 ──
+    // ── 核库（范围随已核换装=乙夹）：在途不能开甲篇——异夹篇不在已核夹列表、
+    // 异夹选夹被原门拒绝（旧「全库可开甲篇」前提随多夹同时编辑退役，不改放回
+    // 执、不先定稿再切；两支并发改由同一真实夹的图与篇保持）──
     await win.getByRole('button', { name: '文献库', exact: true }).click()
+    await expect(win.getByText(PARTIAL_TITLE), '乙夹篇在已核列表').toBeVisible({ timeout: 10_000 })
+    await expect(win.getByText(PARTIAL_TITLE_MAIN), '在途不能开甲篇：异夹篇不入已核夹列表').toHaveCount(0)
+    const mainFolderRow = win.locator(`.lib-fn-row[data-folder-id="${PARTIAL_FOLDER}"]`)
+    await mainFolderRow.scrollIntoViewIfNeeded()
+    await mainFolderRow.click()
+    await expect(win.getByText(GATE_FOLDER_TEXT), '异夹选夹被原门拒绝（在途有工作）').toBeVisible({ timeout: 5_000 })
+    await expect(win.locator(`.lib-fn-row[data-folder-id="${PARTIAL_FOLDER_B}"]`), '乙夹选中不变').toHaveAttribute('aria-current', 'true')
+    await expect(win.getByText(PARTIAL_TITLE)).toBeVisible()
+    // ── 甲篇真实高亮＋批注写窗：触发器限定甲篇目标行键──写尝试失败──定稿 failed 断言后解除 ──
     await highlight(win, PARTIAL_TITLE, `${PDF_KNOWN_TEXT} RP`)
     const failureTargetId = await annotationIdOf(userData, PARTIAL_PAPER)
     await armAnnotationWriteRejection(userData, { paperId: PARTIAL_PAPER, annotationId: failureTargetId })
@@ -264,7 +295,7 @@ export async function runFinalizePartialJourney(
     // 失败写零新增/零改：批注行 comment 保持库内旧值
     expect(await commentOf(userData, PARTIAL_PAPER)).toBe('')
 
-    // ── 回脉络（挂载目标=主图≠乙图当前→W6b 拦截但图面/主钮保持）→主钮收口 ──
+    // ── 回脉络（挂载按已核 C=乙图，失败窗不切图）→主钮收口 ──
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.getByTestId('lineage-nav-graph'), '仍在乙图（失败窗不切图）').toContainText(PARTIAL_GRAPH_B_NAME, { timeout: 10_000 })
     await win.getByTestId('lineage-save-btn').click()
@@ -275,11 +306,23 @@ export async function runFinalizePartialJourney(
     await expect(result).toContainText('已写入的修改已保留', { timeout: 5_000 })
     // 失败项归属甲篇（结果行含甲篇 id——不被乙图成功遮蔽）
     await expect(result).toContainText(PARTIAL_PAPER)
-    // 两图各自核提交/失败互不遮蔽：乙图 SQL 确变（第二图真提交）；甲篇失败项留稿
+    // 乙夹两支写入分别核验：图笔记真实提交，目标篇批注失败留稿。
     expect(
       (await liveDbScript(userData, 'all', 'SELECT content FROM floating_notes WHERE folder_id = ? AND content = ?', [PARTIAL_FOLDER_B, PARTIAL_NOTE])) as unknown[]
     ).toHaveLength(1)
     expect(await commentOf(userData, PARTIAL_PAPER)).toBe('')
+    // 异夹存活：触发器只拒绝乙夹目标行。核甲夹原篇、原节点及图页当前选中。
+    expect(
+      (await liveDbScript(userData, 'get', 'SELECT COUNT(*) c FROM papers WHERE folder_id = ?', [PARTIAL_FOLDER])) as { c: number }
+    ).toEqual({ c: 1 })
+    expect(
+      (await liveDbScript(userData, 'get', 'SELECT COUNT(*) c FROM lineage_nodes WHERE folder_id = ?', [PARTIAL_FOLDER])) as { c: number }
+    ).toEqual({ c: 1 })
+    await win.getByTestId('lineage-nav-graph').click()
+    const picker = win.getByTestId('lineage-nav-graph-menu')
+    await expect(picker.getByRole('option', { selected: true }), '乙夹仍唯一选中').toHaveText(PARTIAL_GRAPH_B_NAME)
+    await expect(picker.getByRole('option', { name: PARTIAL_GRAPH_NAME, exact: true })).toBeVisible()
+    await win.getByTestId('lineage-nav-graph').click()
     expect(await finalizeSealEvents(app), 'partial 不发封口').toHaveLength(0)
     const stacks = await snapshot(win)
     expect(stacks.past, '失败窗双侧保持（乙图悬浮笔记两笔真实正向＋甲篇高亮都在 past——零清史）').toEqual([

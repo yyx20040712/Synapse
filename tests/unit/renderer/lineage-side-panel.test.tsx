@@ -16,6 +16,7 @@
  * （open-paper-anchor）4 例=[RR1] 拆出 lineage-open-bus.test.tsx
  * （主件 500 行红线——B1 tag-dropdown 拆件先例）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -557,12 +558,11 @@ async function mountPage(): Promise<void> {
   stubApi.lineage.graph.mockResolvedValue({
     ok: true,
     data: {
-      nodes: [node('A'), node('T', { paperId: null })],
-      edges: []
+      nodes: [node('A'), node('T', { paperId: null })], edges: []
     }
   })
-  mount(<LineagePage />)
-  await flush()
+  installCommandFolder('default', 'side-panel', '__main__')
+  mount(<LineagePage />); await flush()
   const el = q('[data-node-id="A"]')
   if (el === null) throw new Error('节点 A 未渲染')
   clickNode(el)

@@ -1,309 +1,269 @@
 // @vitest-environment jsdom
 /**
- * [F-UNDOHIST-02 W6a] FolderNav 定稿门隔离档组件合约（复审条件 C2——既有
- * folder-nav.test.tsx 零改全绿；隔离档新用例一律新建独立文件，本文件文件级
- * vi.mock(isolation-build)=true＋桥桩＋backend=reader）。
+ * [F-UNDOHIST-02 W6a→T6.1-B 对照候选] FolderNav 三用户点过真实编排链的定稿门
+ * 对照（复审条件 C2——既有 folder-nav 面零改全绿史料的等强替代；隔离档新用例
+ * 一律本文件，文件级 vi.mock(isolation-build)=true＋桥桩＋backend=reader 不变）。
  *
- * 锁面（计划 §2 验收）：三个 FolderNav 用户点（行点击/「全部文献」/右键「在
- * 脉络图中打开」）无凭证被拦——toastStoreSpy 恰一次 W6a 文案、lastPatch null、
- * 零 IPC 零 OPEN_LINEAGE_EVENT；第四点（LineagePage handleCardGotoLibrary）
- * 归 lineage-switch-gate.test.tsx（N6——挂载面不同文件）。豁免与内部收口
- * 零拦（F3——豁免证词全部使用隔离档新用例）：同夹重选放行、useFolderDelete
- * 删夹回退与 folders.changed 选中夹消失回退零 toast。观测面=lastPatch+计数
- * （folder-nav 夹具不驱动 library.store——store 级断言归
- * library-store-switch-gate.test.tsx 真实 store 夹具，F5a）。
+ * [T6.1-B] onChange/lastPatch 观察点随范围收紧退役：行点击/右键进图改走
+ * requestFolderSelection 唯一请求入口（严格 folderContext CAS——局部桥按实夹
+ * 与 expected 核，非全局放行）。锁面（计划 §2 验收等强替代）：真实异夹→主图
+ * （T≠C）被拦——toastStoreSpy 恰一次 W6a 文案、零 select、零新普通读、整份
+ * query 与非空选中及已核 C 不变、三总线零广播、零目录重取；「全部文献」合计
+ * 虚拟行已退役——异值拦/同值直达的替代=真实异夹被拦与主图同夹重选零门
+ * （tests-map §导航行）。豁免与内部收口零拦（F3）：同夹重选放行（含 F-1 同夹
+ * 正例 T=C≠G 右键不误拦——按图缓存 G 误拦即红、零 select、不预定稿）、
+ * useFolderDelete 删当前夹回退与 folders.changed 选中夹消失回退=经
+ * requestActiveFolderRecheck 核实主图安装（resolve 核归属、补主夹），零 toast。
  */
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
-import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
-
-type Folder = { id: string; name: string; position: number; paperCount: number }
-const folder = (id: string, name: string, paperCount = 0): Folder => ({
-  id,
-  name,
-  position: 0,
-  paperCount
-})
-
-let foldersNow: Folder[] = [folder('__main__', '主图', 2), folder('f-1', '调研计划', 1), folder('f-2', '另一领域', 0)]
-const stubApi = makeApiStub({
-  library: { list: vi.fn() },
-  folders: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), delete: vi.fn() },
-  lineage: { graph: vi.fn() }
-})
-
-let fireFoldersChanged: () => void = () => undefined
-stubApiEvents({
-  onFoldersChanged: (cb: () => void) => {
-    fireFoldersChanged = () => cb()
-    return () => undefined
-  }
-})
-
+import { toastStoreSpy } from '../../utils/api-client-mock'
 import {
-  configureReaderHistoryBackend,
-  setReaderHistoryWorkspaceId
-} from '../../../src/renderer/shared/history/reader-history-backend'
-import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
-import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
-import { OPEN_LINEAGE_EVENT } from '../../../src/renderer/shared/open-lineage-bus'
-import { useImportBusyStore } from '../../../src/renderer/shared/import-busy.store'
-import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+  api,
+  bootToFolderCurrent,
+  busCount,
+  busTotal,
+  clickFolderRow,
+  clickMenuItem,
+  currentCtx,
+  fallbackToMain,
+  fireFoldersChanged,
+  firstDisplayRead,
+  folder,
+  folderScopeOf,
+  F_JIA,
+  F_YI,
+  host,
+  installWorld,
+  MAIN,
+  mountNav,
+  plainReadScopes,
+  resetBusCounts,
+  resetWorldStores,
+  rightClickRow,
+  selectCalls,
+  selectedFolderIds,
+  setCatalog,
+  setCur,
+  settle,
+  unmountNav,
+  verifyActiveFolder,
+  waitFor
+} from './folder-nav-world'
+import {
+  clearReaderTabs,
+  installHistoryIsolationStub,
+  prepareGateBackend,
+  resetGateInfra,
+  seedReaderTab
+} from './folder-nav-gate-world'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
-import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { makeTab } from '../../utils/factories'
-import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
-import type { LibraryQuery } from '../../../src/shared/models/paper'
-
-;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { topicFinalizeCredential } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { OPEN_LINEAGE_EVENT } from '../../../src/renderer/shared/open-lineage-bus'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 
 const W6A_TEXT = TOPIC_SWITCH_FINALIZE_REQUIRED
 
-let root: Root | null = null
-let host: HTMLDivElement | null = null
-let lastPatch: Partial<LibraryQuery> | null = null
-let mutatedCalls = 0
-
-const BASE_QUERY: LibraryQuery = { sort: 'added_desc', offset: 0, limit: 50 }
-
-async function render(query: LibraryQuery = BASE_QUERY): Promise<void> {
-  lastPatch = null
-  await act(async () => {
-    root?.render(
-      <FolderNav
-        query={query}
-        onChange={(patch) => {
-          lastPatch = patch
-        }}
-        onMutated={() => {
-          mutatedCalls += 1
-        }}
-      />
-    )
-  })
-  await settle()
-}
-
-async function settle(turns = 6): Promise<void> {
-  for (let i = 0; i < turns; i += 1) {
-    await act(async () => {
-      await Promise.resolve()
-    })
-  }
-}
-
-function navRow(label: string): HTMLButtonElement | undefined {
-  return [...(host?.querySelectorAll<HTMLButtonElement>('.lib-fn-row') ?? [])].find((b) =>
-    (b.textContent ?? '').startsWith(label)
-  )
-}
-
-function menuButton(label: string): HTMLButtonElement | undefined {
-  return [...(host?.querySelectorAll<HTMLButtonElement>('[data-testid="folder-menu"] button') ?? [])].find(
-    (b) => (b.textContent ?? '').includes(label)
-  )
-}
-
-async function click(el: HTMLElement | undefined): Promise<void> {
-  expect(el).toBeDefined()
-  await act(async () => {
-    el!.click()
-  })
-}
-
-function rightClick(el: HTMLElement | undefined): void {
-  expect(el).toBeDefined()
-  act(() => {
-    el!.dispatchEvent(
-      new MouseEvent('contextmenu', { clientX: 210, clientY: 160, bubbles: true, cancelable: true })
-    )
-  })
-}
-
 beforeEach(() => {
-  vi.clearAllMocks()
-  stubApi.library.list.mockReset()
-  stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 1 } })
-  stubApi.folders.list.mockReset()
-  stubApi.folders.delete.mockReset()
-  stubApi.lineage.graph.mockReset()
-  foldersNow = [folder('__main__', '主图', 2), folder('f-1', '调研计划', 1), folder('f-2', '另一领域', 0)]
-  stubApi.folders.list.mockImplementation(async () => ({ ok: true, data: foldersNow }))
-  stubApi.lineage.graph.mockResolvedValue({
-    ok: true,
-    data: { nodes: [], edges: [], paperMetrics: {}, lineTypes: [], pubNos: {} }
-  })
-  configureReaderHistoryBackend('reader')
-  setReaderHistoryWorkspaceId('default')
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: null as never } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+  installWorld()
+  resetWorldStores()
+  resetBusCounts()
+  prepareGateBackend()
+  installHistoryIsolationStub()
   // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab（空课题走豁免直 pass）
-  resetTabLanes()
-  useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, 'p-w6a-blk': makeTab('p-w6a-blk', { instanceId: 'i1', editRevision: 0 } as never) },
-    order: [...s.order, 'p-w6a-blk'],
-    activeId: 'p-w6a-blk'
-  }))
+  seedReaderTab('p-w6a-blk')
   toastStoreSpy.mockClear()
-  mutatedCalls = 0
-  useImportBusyStore.getState().setBusy(false)
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  root = createRoot(host)
 })
 
-afterEach(() => {
-  act(() => {
-    root?.unmount()
-  })
-  host?.remove()
-  root = null
-  host = null
+afterEach(async () => {
+  await unmountNav()
   resetLineageSessionsForTests()
-  resetTabLanes()
-  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
-  configureReaderHistoryBackend('off')
-  delete window.apiHistoryIsolation
+  clearReaderTabs()
+  resetGateInfra()
 })
 
-describe('W6a 隔离档三个 FolderNav 用户点被拦（无凭证——计划 §2 验收 #1）', () => {
-  it('点文件夹行：零 toast 文案恰一次、lastPatch null、零 folders/library IPC', async () => {
-    await render(BASE_QUERY)
-    const listCalls = stubApi.folders.list.mock.calls.length
-    await click(navRow('调研计划'))
-    expect(lastPatch).toBeNull()
+describe('W6a 隔离档真实链被拦面（T≠C——计划 §2 验收等强替代）', () => {
+  it('点真实异夹行（T≠C）：W6a toast 恰一次、零 select、零新普通读、整份 query 与非空选中及已核 C 不变、零广播零目录重取', async () => {
+    await bootToFolderCurrent(MAIN)
+    act(() => {
+      useLibraryStore.setState({
+        query: { ...useLibraryStore.getState().query, tagIds: ['t1'], offset: 20 },
+        selectedId: 'p-kept'
+      })
+    })
+    const queryBefore = useLibraryStore.getState().query
+    const catalogCalls = api.folders.list.mock.calls.length
+    await clickFolderRow(F_JIA)
+    await settle()
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(W6A_TEXT, 'info')
-    expect(stubApi.folders.list.mock.calls.length).toBe(listCalls)
-    expect(stubApi.library.list).not.toHaveBeenCalled()
+    expect(selectCalls()).toHaveLength(0)
+    expect(plainReadScopes(), '零目标读（boot 首读之外零新增）').toEqual([folderScopeOf(MAIN)])
+    expect(useLibraryStore.getState().query).toEqual(queryBefore)
+    expect(useLibraryStore.getState().selectedId, '非空选中保留').toBe('p-kept')
+    expect(currentCtx()?.folderId, '已核 C 不变').toBe(MAIN)
+    expect(selectedFolderIds()).toEqual([MAIN])
+    expect(api.folders.list.mock.calls.length).toBe(catalogCalls)
+    expect(busTotal(), '拒绝零广播（本链此前挣得的广播一并收回）').toBe(0)
   })
 
-  it('点「全部文献」（scope=f-1 异值）：lastPatch null+toast（同值豁免见豁免组）', async () => {
-    await render({ ...BASE_QUERY, folderScope: { kind: 'folder', folderId: 'f-1' } })
-    await click(navRow('全部文献'))
-    expect(lastPatch).toBeNull()
+  it('点主图行（T≠C 已核异夹）：同 W6a 拒绝面——「全部文献」虚拟行退役后异值拦=真实夹→主图（原查询与选中不变）', async () => {
+    setCur(F_JIA) // 主端记住的最近有效夹——resolve 直装，不经点击不经门
+    await mountNav()
+    await verifyActiveFolder()
+    await firstDisplayRead()
+    expect(useLibraryStore.getState().ctx?.folderId).toBe(F_JIA)
+    act(() => {
+      useLibraryStore.setState({
+        query: { ...useLibraryStore.getState().query, tagIds: ['t1'], offset: 7 },
+        selectedId: 'p-kept'
+      })
+    })
+    const queryBefore = useLibraryStore.getState().query
+    const catalogCalls = api.folders.list.mock.calls.length
+    await clickFolderRow(MAIN)
+    await settle()
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(W6A_TEXT, 'info')
+    expect(selectCalls()).toHaveLength(0)
+    expect(plainReadScopes(), '零目标读（首读之外零新增）').toEqual([folderScopeOf(F_JIA)])
+    expect(useLibraryStore.getState().query).toEqual(queryBefore)
+    expect(useLibraryStore.getState().selectedId).toBe('p-kept')
+    expect(selectedFolderIds()).toEqual([F_JIA])
+    expect(api.folders.list.mock.calls.length, '拒绝零目录重取').toBe(catalogCalls)
+    expect(busTotal()).toBe(0)
+  })
+
+  it('右键「在脉络图中打开」（T≠C）：菜单关闭保留（交互反馈非数据面）+零 select 零 OPEN_LINEAGE_EVENT+W6a', async () => {
+    await bootToFolderCurrent(MAIN)
+    const catalogCalls = api.folders.list.mock.calls.length
+    rightClickRow(F_JIA)
+    await clickMenuItem('在脉络图中打开')
+    await settle()
+    expect(host?.querySelector('[data-testid="folder-menu"]'), '菜单关闭=交互反馈保留').toBeNull()
+    expect(busCount(OPEN_LINEAGE_EVENT), 'open-lineage 总线不派发（零 requestOpenLineage）').toBe(0)
+    expect(selectCalls(), '零 select（选夹未提交主端）').toHaveLength(0)
+    expect(plainReadScopes(), '零目标读').toEqual([folderScopeOf(MAIN)])
+    expect(api.folders.list.mock.calls.length, '拒绝零目录重取').toBe(catalogCalls)
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(W6A_TEXT, 'info')
   })
+})
 
-  it('右键「在脉络图中打开」：菜单关闭保留（交互反馈非数据面）+零 onChange 零 OPEN_LINEAGE_EVENT', async () => {
-    const seen: string[] = []
-    const listener = (): void => {
-      seen.push('fired')
-    }
-    window.addEventListener(OPEN_LINEAGE_EVENT, listener)
-    try {
-      await render(BASE_QUERY)
-      rightClick(navRow('调研计划'))
-      await click(menuButton('在脉络图中打开'))
-      await settle()
-      expect(lastPatch).toBeNull()
-      expect(seen, 'open-lineage 总线不派发（零 requestOpenLineage）').toEqual([])
-      expect(host?.querySelector('[data-testid="folder-menu"]'), '菜单关闭=交互反馈保留').toBeNull()
-      expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-      expect(toastStoreSpy).toHaveBeenCalledWith(W6A_TEXT, 'info')
-    } finally {
-      window.removeEventListener(OPEN_LINEAGE_EVENT, listener)
-    }
+describe('W6a 同夹豁免与 F-1 同夹正例（T=C——不按图缓存 G 误拦）', () => {
+  it('裁决 12 组合预检退役→F-1 同夹正例（T=C≠G 右键放行）：按 G 误拦即红——零 toast、恰一次广播、零 select、不预定稿', async () => {
+    setCur(F_YI)
+    await mountNav()
+    await verifyActiveFolder()
+    await firstDisplayRead()
+    // 图与库分叉：旧投影 G=主图（picker 已切），已核 C=另一领域——旧组合键会误拦
+    await act(async () => {
+      lineageRegistry.ensure(MAIN)
+      lineageRegistry.activate(MAIN)
+    })
+    expect(lineageRegistry.activeFolder()).toBe(MAIN)
+    rightClickRow(F_YI)
+    await clickMenuItem('在脉络图中打开')
+    await settle()
+    expect(toastStoreSpy, '同夹意图不因 G≠C 误拦（按 G 判即红）').not.toHaveBeenCalled()
+    expect(busCount(OPEN_LINEAGE_EVENT), '同值豁免放行——requestOpenLineage 恰一次').toBe(1)
+    expect(selectCalls(), '同夹零 select（原语义零触）').toHaveLength(0)
+    expect(currentCtx()?.folderId).toBe(F_YI)
+    expect(useLibraryStore.getState().query.folderScope).toEqual(folderScopeOf(F_YI))
+    expect(plainReadScopes(), '同夹重选原义刷新恰一次（首读+重选）').toEqual([
+      folderScopeOf(F_YI),
+      folderScopeOf(F_YI)
+    ])
+    expect(topicFinalizeCredential(), '不预定稿：零定稿凭证（豁免不经门）').toBeNull()
   })
 
-  it('裁决 12 组合预检：同夹异图右键被拦（目标图≠当前活动图——scope 同值不豁免）', async () => {
-    const seen: string[] = []
-    const listener = (): void => {
-      seen.push('fired')
-    }
-    window.addEventListener(OPEN_LINEAGE_EVENT, listener)
-    try {
-      await render({ ...BASE_QUERY, folderScope: { kind: 'folder', folderId: 'f-1' } })
-      // 图与库 scope 分叉：当前活动图=f-2（picker 已切），库筛选=f-1——右键 f-1 行
-      // 的本次导航终态=同夹但换图（f-1≠f-2）→组合预检拦截（v2 纯值级键会误放行）
-      await act(async () => {
-        lineageRegistry.ensure('f-2')
-        lineageRegistry.activate('f-2')
-      })
-      rightClick(navRow('调研计划'))
-      await click(menuButton('在脉络图中打开'))
-      await settle()
-      expect(lastPatch, '零 onChange（不清选中不切 scope）').toBeNull()
-      expect(seen, '零 requestOpenLineage（零导航零视图切换）').toEqual([])
-      expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-      expect(toastStoreSpy).toHaveBeenCalledWith(W6A_TEXT, 'info')
-    } finally {
-      window.removeEventListener(OPEN_LINEAGE_EVENT, listener)
-    }
-  })
-
-  it('裁决 12 组合豁免：同图且同夹右键放行（两维度均同值→原语义零触）', async () => {
-    const seen: string[] = []
-    const listener = (): void => {
-      seen.push('fired')
-    }
-    window.addEventListener(OPEN_LINEAGE_EVENT, listener)
-    try {
-      // 前提：活动会话 f-2 ready+needsReload=0（同图短路态）——放行后挂载效应零门零 IPC
-      await act(async () => {
-        const entry = lineageRegistry.ensure('f-2')
-        entry.data.status = 'ready'
-        entry.data.needsReload = false
-        lineageRegistry.activate('f-2')
-      })
-      await render({ ...BASE_QUERY, folderScope: { kind: 'folder', folderId: 'f-2' } })
-      rightClick(navRow('另一领域'))
-      await click(menuButton('在脉络图中打开'))
-      await settle()
-      expect(lastPatch).toEqual({ folderScope: { kind: 'folder', folderId: 'f-2' } })
-      expect(seen.length, '同图同夹→放行（requestOpenLineage 照常）').toBe(1)
-      expect(toastStoreSpy).not.toHaveBeenCalled()
-    } finally {
-      window.removeEventListener(OPEN_LINEAGE_EVENT, listener)
-    }
+  it('裁决 12 组合豁免保留（同图且同夹右键放行）：两维度均同值→原语义零触——零 toast+一次广播+零 select', async () => {
+    setCur(F_YI)
+    await mountNav()
+    await verifyActiveFolder()
+    await firstDisplayRead()
+    await act(async () => {
+      lineageRegistry.ensure(F_YI)
+      lineageRegistry.activate(F_YI)
+    })
+    rightClickRow(F_YI)
+    await clickMenuItem('在脉络图中打开')
+    await settle()
+    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(busCount(OPEN_LINEAGE_EVENT), '同图同夹→放行（requestOpenLineage 照常）').toBe(1)
+    expect(selectCalls()).toHaveLength(0)
+    expect(plainReadScopes()).toEqual([folderScopeOf(F_YI), folderScopeOf(F_YI)])
   })
 })
 
 describe('W6a 隔离档豁免与内部收口零拦（F3——隔离档零 toast 用例）', () => {
-  it('同夹重选（验收 #5）：零 toast 零拦截，onChange 原语义执行（lastPatch=folderScope 同值）', async () => {
-    await render({ ...BASE_QUERY, folderScope: { kind: 'folder', folderId: 'f-1' } })
-    await click(navRow('调研计划'))
-    expect(lastPatch).toEqual({ folderScope: { kind: 'folder', folderId: 'f-1' } })
+  it('同夹重选（验收 #5）：零 toast 零 select，同值豁免原义执行——归零偏移、清选中、标签保留、刷新恰一次', async () => {
+    await bootToFolderCurrent(MAIN)
+    act(() => {
+      useLibraryStore.setState({
+        query: { ...useLibraryStore.getState().query, tagIds: ['t1'], offset: 7 },
+        selectedId: 'p-kept'
+      })
+    })
+    await clickFolderRow(MAIN)
+    await settle()
+    const q = useLibraryStore.getState().query
+    expect(q.folderScope).toEqual(folderScopeOf(MAIN))
+    expect(q.tagIds, '同值不判变更——标签保留（原语义）').toEqual(['t1'])
+    expect(q.offset, '同值重选原义归零偏移').toBe(0)
+    expect(useLibraryStore.getState().selectedId, '同值重选清选中（原语义）').toBeNull()
+    expect(plainReadScopes(), '同值仍走原刷新恰一次（首读+重选）').toEqual([
+      folderScopeOf(MAIN),
+      folderScopeOf(MAIN)
+    ])
+    expect(selectCalls()).toHaveLength(0)
     expect(toastStoreSpy).not.toHaveBeenCalled()
   })
 
-  it('useFolderDelete 删当前选中夹回退（内部收口——验收 #7）：零 toast、onChange 照常回退全部文献', async () => {
-    foldersNow = [folder('__main__', '主图', 2), folder('f-1', '调研计划', 0)]
-    await render({ ...BASE_QUERY, folderScope: { kind: 'folder', folderId: 'f-1' } })
-    stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
-    stubApi.folders.delete.mockResolvedValue({ ok: true, data: { ok: true } })
-    foldersNow = [folder('__main__', '主图', 2)]
-    rightClick(navRow('调研计划'))
-    await click(menuButton('删除文件夹'))
+  it('主图同夹重选零门（验收 #7——「全部文献」退役后主图直达）：零 toast、零 select、原义刷新恰一次', async () => {
+    await bootToFolderCurrent(MAIN)
+    await clickFolderRow(MAIN)
     await settle()
-    expect(stubApi.folders.delete).toHaveBeenCalledWith({ id: 'f-1' })
-    expect(lastPatch).toEqual({ folderScope: undefined })
-    expect(toastStoreSpy, '内部收口回退不消费门').not.toHaveBeenCalled()
+    expect(useLibraryStore.getState().query.folderScope).toEqual(folderScopeOf(MAIN))
+    expect(plainReadScopes()).toEqual([folderScopeOf(MAIN), folderScopeOf(MAIN)])
+    expect(selectCalls()).toHaveLength(0)
+    expect(toastStoreSpy).not.toHaveBeenCalled()
   })
 
-  it('folders.changed 选中夹消失回退（内部收口——验收 #7）：零 toast、onChange 照常', async () => {
-    await render({ ...BASE_QUERY, folderScope: { kind: 'folder', folderId: 'f-1' } })
-    foldersNow = [folder('__main__', '主图', 2)]
+  it('useFolderDelete 删当前选中夹回退（内部收口——验收 #7）：零 toast、经重核 resolve 核归属回主图+恰一次主图读', async () => {
+    setCur(F_JIA)
+    await mountNav()
+    await verifyActiveFolder()
+    await firstDisplayRead()
+    fallbackToMain() // 主端结构回退裁决：删当前夹后实夹=主图 epoch+1
+    setCatalog([folder(MAIN, '主图', 2)])
+    api.folders.delete.mockResolvedValue({ ok: true, data: { ok: true } })
+    rightClickRow(F_JIA)
+    await clickMenuItem('删除文件夹')
+    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === MAIN), '重核回主图未落定').toBe(true)
+    expect(api.folders.delete).toHaveBeenCalledWith({ id: F_JIA })
+    expect(toastStoreSpy, '内部收口回退不消费门').not.toHaveBeenCalled()
+    expect(useLibraryStore.getState().query.folderScope).toEqual(folderScopeOf(MAIN))
+    expect(plainReadScopes(), '回退恰一次主图读').toEqual([folderScopeOf(F_JIA), folderScopeOf(MAIN)])
+  })
+
+  it('folders.changed 选中夹消失回退（内部收口——验收 #7）：零 toast、经重核核主图、范围明确', async () => {
+    setCur(F_JIA)
+    await mountNav()
+    await verifyActiveFolder()
+    await firstDisplayRead()
+    fallbackToMain()
+    setCatalog([folder(MAIN, '主图', 2)])
     await act(async () => {
       fireFoldersChanged()
     })
-    await settle()
-    expect(lastPatch).toEqual({ folderScope: undefined })
-    expect(mutatedCalls, '回退照常联动 onMutated（内部收口语义零触）').toBeGreaterThan(0)
+    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === MAIN), '重核回主图未落定').toBe(true)
     expect(toastStoreSpy, '消失回退不消费门').not.toHaveBeenCalled()
-  })
-
-  it('全部文献同值重选零门（验收 #7——onChange 直达；真实搜索路径=library-store-switch-gate FilterBar 例）', async () => {
-    await render(BASE_QUERY)
-    // FolderNav 自身只发 folderScope patch；本例锁 folderScope undefined→undefined
-    // 同值重选走同值豁免——门零触、onChange 原语义直达
-    await click(navRow('全部文献'))
-    expect(lastPatch).toEqual({ folderScope: undefined })
-    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(useLibraryStore.getState().query.folderScope).toEqual(folderScopeOf(MAIN))
+    expect(plainReadScopes(), '回退恰一次主图读').toEqual([folderScopeOf(F_JIA), folderScopeOf(MAIN)])
   })
 })

@@ -9,13 +9,21 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastSpy, toastStoreSpy } from '../../utils/api-client-mock'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 /** 文案 spy 转出口（两档测试断言面与夹具内清零引用同一 spy 实例）。 */
 export { toastSpy, toastStoreSpy }
 
 export const stubApi = makeApiStub({
   settings: { get: vi.fn(), set: vi.fn() },
-  workspaces: { list: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：组合根
+    // ready 只能由真实核实链到达——设置页（Rail→设置→数据与网络）照旧可挂载
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   library: { list: vi.fn() },
   tags: { list: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },

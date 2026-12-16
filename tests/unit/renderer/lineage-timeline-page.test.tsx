@@ -24,6 +24,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+// [T6.1 局部夹具] 已核夹造数单点（folder-scope-fixture——不另设默认值）
+import { makeFolderContext } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn() },
@@ -122,6 +124,14 @@ beforeEach(() => {
   })
   // [R2/R6] 库页上下文复位（缺省图同步消费面——跨用例污染防御）
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  // [T6.1 局部夹具] 已核主图夹安装（生产换装单点；显式 makeFolderContext，
+  // C.folderId='__main__' 与 beforeEach 植入投影/取数载荷实际归属完全一致，
+  // 「未选=主图」缺省语义=本安装的 C 本身）——LineagePage 首帧渲染门按已核 C
+  // 判读；取数三态/重挂/错误重试等原有观察点照旧断言；[R2] 独立单测切夹时
+  // 在该例内同步换装 f-x（见该例夹具注释）
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-tl', generation: 'gen-tl', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(() => {
@@ -277,6 +287,11 @@ describe('LineagePage —— 取数三态（lineage.store 数据单源）', () =
     useLibraryStore.setState({
       query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId: 'f-x' } }
     })
+    // [T6.1 局部夹具] 独立单测切夹同步：本例图归属=f-x——已核 C 同批换装
+    // （图挂载依据=ctx.folderId 单点，挂载即开该图的载荷/图名断言与 C 一致）
+    useLibraryStore.getState().installActiveContext(
+      makeFolderContext({ workspaceId: 'ws-tl', generation: 'gen-tl', folderId: 'f-x', folderEpoch: 0 })
+    )
     mount(<LineagePage />)
     await flush()
     expect(stubApi.lineage.graph).toHaveBeenLastCalledWith({ folderId: 'f-x' }) // 库页上下文同步
@@ -293,9 +308,13 @@ describe('LineagePage —— 取数三态（lineage.store 数据单源）', () =
     expect(host?.textContent).not.toContain('该文件夹无脉络图')
     expect(host?.textContent).not.toContain('暂无脉络图')
     expect(host?.querySelector('.tl-content'), '主图空：画布在场').not.toBeNull()
-    // 子图空：挂载后经导航窗格切图（挂载同步不覆盖用户/切图选择）
+    // 子图空：挂载后经已核范围换装切图（[T6.1 局部夹具] 切图判据=已核 C 单点——
+    // 原直调 setFolder 造投影≠C 的等待面已随首帧渲染门退役；经 installActiveContext
+    // 换装走生产投影同步沿，等价「用户切图后图随已核范围」）
     act(() => {
-      useLineageStore.getState().setFolder('f-x')
+      useLibraryStore.getState().installActiveContext(
+        makeFolderContext({ workspaceId: 'ws-tl', generation: 'gen-tl', folderId: 'f-x', folderEpoch: 0 })
+      )
     })
     await flush()
     expect(useLineageStore.getState().folderId).toBe('f-x')

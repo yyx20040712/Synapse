@@ -5,7 +5,9 @@
  * profile、两次启动同参数、不向应用漏旧参数。锁面：先造非空真实参与者（真实
  * 高亮）分别锁夹/图/卡异值拒绝（门文案、零读写/未切）、同值豁免零提示作负控，
  * 真实图主钮 S 后重新点击放行（过滤前后实字、卡题、课题 reload 回切）。
- * 断言一律真实文本。
+ * [T6.1-B 等强对照] 普通列表无虚拟行：来源/目标断言锚=实夹行 aria-current 与
+ * 本夹列表实字；放行段改异值真切（夹 A→夹 B）保持「切前只见来源、切后只见目
+ * 标，前后唯一选中互换」。断言一律真实文本。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
@@ -104,28 +106,30 @@ async function runW6RegularJourney(app: ElectronApplication, win: Page): Promise
   await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
   await expect(win.getByText('标注 1 条')).toBeVisible({ timeout: 10_000 })
   // ── 入口一（选夹）异值拒绝：拦截文案一次＋选中态未变＋列表零写 ──
+  // [T6.1-B 等强对照] 来源=已核 C（预物化后的夹 A 行）——「全部文献」虚拟行随
+  // 退役删除，选中/列表断言锚=实夹行；拒绝=零 select、零目标读、零广播
   await win.getByRole('button', { name: '文献库', exact: true }).click()
   await expect(win.getByText(TITLE)).toBeVisible()
+  const folderRowA = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
   const folderRowB = win.locator('.lib-fn-row', { hasText: FOLDER_B_NAME })
   await folderRowB.scrollIntoViewIfNeeded()
   await folderRowB.click()
   await expect(win.getByText(GATE_FOLDER_TEXT)).toBeVisible()
-  await expect(win.locator('.lib-fn-row', { hasText: '全部文献' })).toHaveAttribute('aria-current', 'true')
+  await expect(folderRowA).toHaveAttribute('aria-current', 'true')
   await expect(folderRowB).not.toHaveAttribute('aria-current', 'true')
   await expect(win.getByText(TITLE), '列表旧文本仍在（零 store 写）').toBeVisible()
-  // 同值豁免负控：首现拦截提示消失后重击当前选中行（全部文献）——零新提示
+  // 同值豁免负控：首现拦截提示消失后重击当前选中行（夹 A）——零新提示
   //（同图/同夹/同课题先同值豁免——脏态下同值不拦）
   await expect(win.getByText(GATE_FOLDER_TEXT)).toBeHidden({ timeout: 10_000 })
-  const allRow = win.locator('.lib-fn-row', { hasText: '全部文献' })
-  await allRow.scrollIntoViewIfNeeded()
-  await allRow.click()
+  await folderRowA.scrollIntoViewIfNeeded()
+  await folderRowA.click()
   await expect(win.getByText(GATE_FOLDER_TEXT)).not.toBeVisible()
-  // ── 入口二（选图）异值拒绝：预物化夹 A 后脏态挂载目标主图被拦（W6b 文案、
-  // 留在夹 A——挂载效应面）＋picker 点异夹图（夹 B）被拦（文案＋图名不变＋菜单
-  // 收起：零 setFolder）──
+  // ── 入口二（选图）异值拒绝：脉络按已核 C 挂预物化夹 A 图（图挂载依据=已核
+  // C——原「脏态挂载 target≠current 被拦」随 T6.1-B 改签退役，观察面=图名）
+  // ＋picker 点异夹图（夹 B）被拦（文案＋图名不变＋菜单收起：零 setFolder）──
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   const pickerButton = win.getByTestId('lineage-nav-graph')
-  await expect(pickerButton, '脏态挂载被拦——留在预物化夹 A').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await expect(pickerButton, '挂载按已核 C=预物化夹 A').toContainText(FOLDER_NAME, { timeout: 10_000 })
   await pickerButton.click()
   const item = win.locator('[data-testid="lineage-nav-graph-menu"] [data-folder-id]').filter({ hasText: FOLDER_B_NAME })
   await expect(item).toBeVisible({ timeout: 5_000 })
@@ -141,31 +145,38 @@ async function runW6RegularJourney(app: ElectronApplication, win: Page): Promise
   await expect(win.getByText(GATE_FOLDER_TEXT)).toBeVisible()
   await expect(win.locator('.ws-card', { hasText: 'W6 常规乙课题' }), '新建被拒不删——卡在清单').toBeVisible()
   await expect(win.locator('.ws-card.on', { hasText: '默认课题' }), '留旧课题').toBeVisible()
-  // ── 真实图主钮 S（清两侧）→ 重新点击放行（S 前脏态挂载目标主图仍拦——封口
-  // 就在预物化夹 A 图上执行；捕获={主图,夹 A}＋甲篇 tab）──
+  // ── 真实图主钮 S（清两侧）→ 重新点击放行（封口就在预物化夹 A 图上执行；
+  // 捕获={主图,夹 A}＋甲篇 tab）──
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await expect(win.getByTestId('lineage-nav-graph'), 'S 前挂载仍拦——留在夹 A').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await expect(win.getByTestId('lineage-nav-graph'), '挂载按已核 C=夹 A').toContainText(FOLDER_NAME, { timeout: 10_000 })
   const graphSave = win.getByTestId('lineage-save-btn')
   await expect(graphSave).toBeVisible({ timeout: 10_000 })
   await graphSave.scrollIntoViewIfNeeded()
   await graphSave.click()
   await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
-  // 放行一（选夹）：过滤前后实字（夹 A 行——当前 scope 全部文献下两篇都在列）
+  // 放行一（选夹）：异值真放行（不能以点击已选甲替代异值放行）——切前只见来源
+  // （夹 A 行唯一选中、只见甲篇）、切后只见目标（夹 B 行唯一选中、只见乙篇），
+  // 前后唯一选中互换、过滤实字两向可区分
   await win.getByRole('button', { name: '文献库', exact: true }).click()
-  await expect(win.getByText(TITLE)).toBeVisible()
-  await expect(win.getByText(TITLE_B)).toBeVisible()
-  const folderRowA = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
-  await folderRowA.scrollIntoViewIfNeeded()
+  await expect(folderRowA).toHaveAttribute('aria-current', 'true')
+  await expect(win.getByText(TITLE), '切前只见来源篇').toBeVisible()
+  await expect(win.getByText(TITLE_B), '切前目标篇不在来源夹列表').toHaveCount(0)
+  await folderRowB.scrollIntoViewIfNeeded()
+  await folderRowB.click()
+  await expect(folderRowA, '放行=原夹退出选中').not.toHaveAttribute('aria-current', 'true')
+  await expect(folderRowB).toHaveAttribute('aria-current', 'true')
+  await expect(win.getByText(TITLE_B), '切后只见目标篇（列表真实刷新）').toBeVisible()
+  await expect(win.getByText(TITLE), '来源篇被过滤').toHaveCount(0)
+  // 放行二（选图）：先从库返回甲夹，再重挂已物化的甲图，异值切到主图。
+  // 这里不新建乙图会话；新会话会改变上一轮定稿时捕获的参与者集合。
   await folderRowA.click()
   await expect(folderRowA).toHaveAttribute('aria-current', 'true')
-  await expect(win.getByText(TITLE), '夹 A 列表新文本在').toBeVisible()
-  await expect(win.getByText(TITLE_B), '夹 B 文本被过滤（列表真实刷新）').toHaveCount(0)
-  // 放行二（选图）：挂载夹 A 图（scope 跟随放行一，同值不拦）→S 后异值切换回
-  // 主图（已物化集内——凭证有效放行；未物化夹 B 需重新查凭证=D1=A 面）——图名
-  // 跟随＋甲卡随图域切换消失
+  await expect(win.getByText(TITLE)).toBeVisible()
+  await expect(win.getByText(TITLE_B)).toHaveCount(0)
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   const picker2 = win.getByTestId('lineage-nav-graph')
-  await expect(picker2, '挂载夹 A 图（同值放行）').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await expect(picker2, '回甲放行——已物化甲图重挂').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE }), '甲卡随甲图重挂真实回挂').toBeVisible({ timeout: 10_000 })
   await picker2.click()
   const itemMain = win.locator('[data-testid="lineage-nav-graph-menu"] [data-folder-id]').filter({ hasText: '主图' })
   await expect(itemMain).toBeVisible({ timeout: 5_000 })

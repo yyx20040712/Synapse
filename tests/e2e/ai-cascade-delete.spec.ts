@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { bootstrapMigrations, launch, seedPaperRow, seedLineageGraph } from './e2e-env'
 import { seedAiSession, seedAiMessage, seedAiMemory, seedAiTask, seedAiAuditRow, readAiAuditCount } from './ai-seed'
+import { MAIN_GRAPH, folderRow } from './workspaces-l2-fixture'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 
 /**
@@ -23,6 +24,21 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 
 async function readyLibrary(win: Page): Promise<void> {
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+}
+
+/**
+ * [T6.1-B] 先明确选种子实夹再右键（非主夹行删——「全部文献」虚拟行退役后普通
+ * 列表只查已核夹，首启主图看不到种子行，不选夹会被「行不存在」假阴性掩盖）：
+ * 选中=实夹 ID 行 aria-current 唯一+目录计数精确，列表恰含种子题名。
+ */
+async function selectSeedFolder(win: Page, folderId: string, titles: readonly string[]): Promise<void> {
+  const row = folderRow(win, folderId)
+  await expect(row, '种子夹行在场').toBeVisible({ timeout: 10_000 })
+  await row.click()
+  await expect(row).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-fn-row[aria-current="true"]')).toHaveCount(1)
+  await expect(row.locator('.lib-fn-ct')).toHaveText(String(titles.length))
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText([...titles])
 }
 
 /** 占位文献行（破引导态——fake fileRef 不落 PDF 文件；不打开的文献专用） */
@@ -75,6 +91,9 @@ test('E5 场景一 paper 删：第一窗→第二窗四计数+审计保留提示
   const app = await launch(userData)
   const win = await app.firstWindow()
   await readyLibrary(win)
+  // [T6.1-B] 先明确选种子实夹再右键（首启主图零篇）；题名实序=默认 added_desc
+  // 排序+种子固定 added_at——rowid DESC 决胜，后插的先出现
+  await selectSeedFolder(win, 'f-e5a', ['E5 场景一邻接', 'E5 场景一文献'])
   const row = win.locator('.lib-row', { hasText: 'E5 场景一文献' })
   await expect(row).toBeVisible({ timeout: 10_000 })
 
@@ -83,6 +102,7 @@ test('E5 场景一 paper 删：第一窗→第二窗四计数+审计保留提示
   await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '删除文献' }).click()
   const firstDialog = win.locator('[role="dialog"]', { hasText: '删除文献？' })
   await expect(firstDialog).toBeVisible({ timeout: 10_000 })
+  await expect(firstDialog, '连线预告（图边驱动第一窗）').toContainText('有 1 条连线')
   await firstDialog.getByRole('button', { name: '删除文献' }).click()
   const second = win.locator('[role="dialog"]', { hasText: '将同时删除' })
   await expect(second).toBeVisible({ timeout: 10_000 })
@@ -114,6 +134,9 @@ test('E5 场景一 paper 删：第一窗→第二窗四计数+审计保留提示
   await expect(secondAgain).toBeVisible({ timeout: 10_000 })
   await secondAgain.getByRole('button', { name: '确认删除' }).click()
   await expect(win.locator('.lib-row', { hasText: 'E5 场景一文献' }), '双确认后级联删').toHaveCount(0, { timeout: 10_000 })
+  // [T6.1-B] 邻篇存活+夹目录计数 2→1（不只看来源列表——夹行计数独立核）
+  await expect(win.locator('.lib-row', { hasText: 'E5 场景一邻接' }), '邻篇存活').toBeVisible()
+  await expect(folderRow(win, 'f-e5a').locator('.lib-fn-ct'), '夹目录计数 2→1').toHaveText('1', { timeout: 10_000 })
   await app.close()
 
   expect(await readAiAuditCount(userData, taskId), '审计恒存').toBe(2)
@@ -136,6 +159,8 @@ test('E5 场景二 零计数：有图边无 AI 资源——仅第一窗无第二
   const app = await launch(userData)
   const win = await app.firstWindow()
   await readyLibrary(win)
+  // [T6.1-B] 先明确选种子实夹再右键（首启主图零篇）；题名实序=后插在前（同上）
+  await selectSeedFolder(win, 'f-e5b', ['E5 场景二邻接', 'E5 场景二文献'])
   const row = win.locator('.lib-row', { hasText: 'E5 场景二文献' })
   await expect(row).toBeVisible({ timeout: 10_000 })
 
@@ -143,10 +168,14 @@ test('E5 场景二 零计数：有图边无 AI 资源——仅第一窗无第二
   await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '删除文献' }).click()
   const dialog = win.locator('[role="dialog"]', { hasText: '删除文献？' })
   await expect(dialog).toBeVisible({ timeout: 10_000 })
+  await expect(dialog, '连线预告（有图边）').toContainText('有 1 条连线')
   await dialog.getByRole('button', { name: '删除文献' }).click()
   // 零计数：第二窗不出现（旧单确认流外部行为不变）+直接删除
   await expect(win.locator('.lib-row', { hasText: 'E5 场景二文献' })).toHaveCount(0, { timeout: 10_000 })
   await expect(win.getByText('将同时删除'), '第二窗负锚').toHaveCount(0)
+  // [T6.1-B] 邻篇存活+夹目录计数 2→1
+  await expect(win.locator('.lib-row', { hasText: 'E5 场景二邻接' })).toBeVisible()
+  await expect(folderRow(win, 'f-e5b').locator('.lib-fn-ct')).toHaveText('1', { timeout: 10_000 })
   await app.close()
 })
 
@@ -184,14 +213,20 @@ test('E5 场景三 folder 删：paper 档+lineage 档（锚=collections.id）双
   const app = await launch(userData)
   const win = await app.firstWindow()
   await readyLibrary(win)
-  const folderRow = win.locator('.lib-fn-row', { hasText: 'E5 级联夹' })
-  await expect(folderRow).toBeVisible({ timeout: 10_000 })
+  const cascadeRow = folderRow(win, 'e5c-folder')
+  await expect(cascadeRow).toBeVisible({ timeout: 10_000 })
+  // [T6.1-B] 先显式进入目标夹核夹内文献在场（删当前夹回退证据的前提——
+  // 「不选夹也会行不存在」假阴性防：先见行、删后另核原件已灭及回退）
+  await cascadeRow.click()
+  await expect(cascadeRow).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['E5 夹内文献'])
 
   // 删夹→第一窗（域删预告——paperCount=1 保护）→确认→第二窗双面合计
-  await folderRow.click({ button: 'right' })
+  await cascadeRow.click({ button: 'right' })
   await win.getByTestId('folder-menu').getByRole('menuitem', { name: '删除文件夹' }).click()
   const firstDialog = win.locator('[role="dialog"]', { hasText: '删除文件夹' })
   await expect(firstDialog).toBeVisible({ timeout: 10_000 })
+  await expect(firstDialog).toContainText('将永久删除该文件夹内的 1 篇文献')
   await firstDialog.getByRole('button', { name: '删除文件夹' }).click()
   const second = win.locator('[role="dialog"]', { hasText: '将同时删除' })
   await expect(second).toBeVisible({ timeout: 10_000 })
@@ -202,8 +237,13 @@ test('E5 场景三 folder 删：paper 档+lineage 档（锚=collections.id）双
   await second.getByRole('button', { name: '确认删除' }).click()
 
   // 夹灭（夹行+夹内文献行俱灭）
-  await expect(win.locator('.lib-fn-row', { hasText: 'E5 级联夹' })).toHaveCount(0, { timeout: 10_000 })
+  await expect(cascadeRow).toHaveCount(0, { timeout: 10_000 })
   await expect(win.locator('.lib-row', { hasText: 'E5 夹内文献' })).toHaveCount(0, { timeout: 10_000 })
+  // [T6.1-B] 删当前夹回退=主图唯一选中（实 ID）+真空态实字（原件已灭——已核
+  // 主图列表零残留）
+  await expect(folderRow(win, MAIN_GRAPH.id)).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-fn-row[aria-current="true"]')).toHaveCount(1)
+  await expect(win.getByText('暂无文献', { exact: true })).toBeVisible({ timeout: 10_000 })
 
   // 两档资源俱灭：设置页记忆 Tab 两档空态（scope 级全列——本库零残留）
   await win.getByRole('button', { name: '设置', exact: true }).click()

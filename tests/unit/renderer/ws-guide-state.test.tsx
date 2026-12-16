@@ -25,13 +25,22 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn() },
   library: { list: vi.fn() },
   settings: { get: vi.fn(), set: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
-  workspaces: { list: vi.fn(), switch: vi.fn() }
+  workspaces: {
+    list: vi.fn(),
+    switch: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：ready
+    // 只能由组合根真实核实链到达——INV-87 引导态三条件与升格三路仍独立于本桩
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'w1', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  }
 })
 stubApiEvents({
   onExportCorpus: vi.fn(() => () => undefined),

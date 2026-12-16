@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { MAIN_GRAPH } from './workspaces-l2-fixture'
 
 /**
  * [F-UIRES-VFIX-01] ui-scale 放大档壳层视口完整性回归锁。
@@ -85,9 +86,11 @@ async function assertShellWithinViewport(win: Page, label: string): Promise<void
 /** 公共前置：种子破引导态+宽标题文献→launch→进文献库→表行在场 */
 async function prepareLibrary(win: Page): Promise<void> {
   await win.getByRole('button', { name: '文献库' }).click({ timeout: 20_000 })
-  await expect(
-    win.locator('.lib-fn-row').filter({ hasText: '全部文献' })
-  ).toBeVisible({ timeout: 10_000 })
+  // [T6.1-B] 「全部文献」虚拟行退役——就绪锚=实主图行真名+唯一选中（已核主图）
+  const mainRow = win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH.id}"]`)
+  await expect(mainRow).toBeVisible({ timeout: 10_000 })
+  await expect(mainRow.locator('.lib-fn-nm')).toHaveText('主图')
+  await expect(mainRow).toHaveAttribute('aria-current', 'true')
   await expect(
     win.locator('.lib-row', { hasText: '视口完整性宽标题种子' })
   ).toBeVisible({ timeout: 10_000 })

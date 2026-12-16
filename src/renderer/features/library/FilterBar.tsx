@@ -25,13 +25,14 @@
  * ── 架构层 ──
  * - 受控组件；文件夹/标签参考数据由子组件自取（useAsync 静态参考数据先例），
  *   其余数据全部来自 props/store
+ * - [T6.1-B] 标签域=已核夹（ctx.folderId 单源——不在组件猜主图；页面在已核
+ *   C 后挂载，null 分支仅为类型收口的防御面）
  *
  * ── 生命周期层 ── / ── 文化层 ──
  * - 搜索首帧不回写（初值即 query.search，防挂载重复 load）；空选项值 '' 统一映射 undefined
  */
 import { useEffect, useState } from 'react'
 import type { LibraryQuery, LibrarySort } from '@shared/models/paper'
-import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import { useDebounce } from '../../shared/hooks/useDebounce'
 import { useLibraryStore } from './library.store'
 import { TagDropdown } from '../tags/TagDropdown'
@@ -57,6 +58,8 @@ export function FilterBar(props: {
   const { query, onChange } = props
   const papers = useLibraryStore((s) => s.papers)
   const loadLibrary = useLibraryStore((s) => s.load)
+  // [T6.1-B] 标签域=已核夹单源读数
+  const ctxFolderId = useLibraryStore((s) => (s.ctx !== null ? s.ctx.folderId : null))
   const [text, setText] = useState(query.search ?? '')
   const debounced = useDebounce(text, 300)
 
@@ -117,12 +120,10 @@ export function FilterBar(props: {
       </select>
       {/* [批 α 2026-10-03] 标签钮=排序钮右邻（自行尾移位——逻辑零改仅列序）； */}
       {/* 弹性空档吸收余宽（窄窗 flex-wrap 换行——library.css 既有行为） */}
-      {/* [F-TAGS-02/DB-1 U4] 标签域=当前文件夹（folder 解析式=LibraryPage 导入 */}
-      {/* 目标同式：folderScope 命中取其 folderId，否则主图） */}
+      {/* [F-TAGS-02/DB-1 U4→T6.1-B] 标签域=已核夹（ctx.folderId 单源—— */}
+      {/* 不在组件猜主图） */}
       <TagDropdown
-        folderId={
-          query.folderScope?.kind === 'folder' ? query.folderScope.folderId : MAIN_GRAPH_ID
-        }
+        folderId={ctxFolderId ?? ''}
         selectedTagIds={query.tagIds ?? []}
         onFilterChange={(ids) => onChange({ tagIds: ids.length > 0 ? ids : undefined })}
         onMutated={() => void loadLibrary()}

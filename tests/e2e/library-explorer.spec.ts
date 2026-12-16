@@ -3,12 +3,14 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { MAIN_GRAPH, expectFolderView } from './workspaces-l2-fixture'
 
 /**
  * [F-UIRES-01 批 A→批 B] 库页资源管理器形态 e2e —— §3.9 锚清单补幕（每幕≥2
  * 真实文本/aria 锚）：
- * - S1：左栏「全部文献」导航行文本+选中行 aria-current（[F-ALIGN-01 D5]
- *   第三筛选行随域退役——零残留负锚）；
+ * - S1：左栏实夹导航行两态（首启已核主图唯一选中→另一实夹→回主图的唯一
+ *   aria 与内外文献消长；[T6.1-B]「全部文献」虚拟行随退役删除——通用负锚=
+ *   无 data-folder-id 的行，[F-ALIGN-01 D5] 第三筛选行零残留负锚）；
  * - S4：drop 徽标文本「移入」+导入条「导入到：〈名〉」（合成内部拖拽经
  *   dispatchEvent——HTML5 DnD 手势 e2e 不可原生模拟，合成事件驱动 React
  *   合成 onDragStart/onDragOver/onDrop 同链）；
@@ -33,21 +35,37 @@ test('S1：左栏两态导航行+aria-current 选中锚+主图行零特判（[F-
   for (const p of PAPERS) {
     await seedPaperRow(userData, 'a.pdf', p.sha, p.title, p.id)
   }
+  // [T6.1-B] 「全部文献」虚拟行已退役——两态=首启已核主图与另一实夹；增另一
+  // 实夹（对照夹+夹内文献）核内外文献消长
+  await seedPaperRow(userData, 'a.pdf', 'c'.repeat(64), '资源管理器丙文献', 'e2e-uix-c')
+  await seedLineageGraph(userData, {
+    folders: [{ id: 'f-uix-s1', name: '消长对照夹' }],
+    nodes: [{ paperId: 'e2e-uix-c', title: '资源管理器丙文献', year: 2023, folderId: 'f-uix-s1' }]
+  })
   const app = await launch(userData)
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
-  // 默认态：全部文献行选中（aria-current 锚——S1）
-  await expect(navRow(win, '全部文献')).toBeVisible({ timeout: 10_000 })
+  // 首启态：主图行唯一选中（aria-current 锚——S1；主图=真实夹 __main__）；
+  // 虚拟行通用负锚=无 data-folder-id 的行；[F-ALIGN-01 D5] 未归档零残留负锚
+  const mainRow = win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH.id}"]`)
+  const otherRow = win.locator('.lib-fn-row[data-folder-id="f-uix-s1"]')
+  await expect(navRow(win, '主图')).toBeVisible({ timeout: 10_000 }) // folders.list 如实渲染（零特判）
+  // 列表实序：默认 added_desc 排序+种子固定 added_at——rowid DESC 决胜，后插的先出现
+  await expectFolderView(win, MAIN_GRAPH.id, MAIN_GRAPH.name, [PAPERS[1].title, PAPERS[0].title])
   await expect(navRow(win, '未归档')).toHaveCount(0) // [F-ALIGN-01 D5] 零残留负锚
-  await expect(navRow(win, '主图')).toBeVisible() // folders.list 如实渲染（零特判）
-  await expect(navRow(win, '全部文献')).toHaveAttribute('aria-current', 'true')
-  await expect(navRow(win, '主图')).not.toHaveAttribute('aria-current', 'true')
+  await expect(mainRow.locator('.lib-fn-ct')).toHaveText('2')
 
-  // 切文件夹：选中态迁移（aria-current 随 folderScope）
-  await navRow(win, '主图').click()
-  await expect(navRow(win, '主图')).toHaveAttribute('aria-current', 'true')
-  await expect(navRow(win, '全部文献')).not.toHaveAttribute('aria-current', 'true')
+  // 切实夹：选中态迁移（aria-current 随 folderScope）；外：对照夹只显自己篇
+  await otherRow.click()
+  await expectFolderView(win, 'f-uix-s1', '消长对照夹', ['资源管理器丙文献'])
+  await expect(mainRow).not.toHaveAttribute('aria-current', 'true')
+  await expect(otherRow.locator('.lib-fn-ct')).toHaveText('1')
+
+  // 切回主图：唯一选中回迁，主图两篇复现（内外文献消长；实序=后插在前）
+  await mainRow.click()
+  await expectFolderView(win, MAIN_GRAPH.id, MAIN_GRAPH.name, [PAPERS[1].title, PAPERS[0].title])
+  await expect(otherRow).not.toHaveAttribute('aria-current', 'true')
 
   await app.close()
 })
@@ -167,6 +185,13 @@ test('S5b-1：删除文献保护分支——有连线弹窗三要素+确认级�
   // 夹计数 2（两文献已归夹；[RR1-4] 计数锚=对 mono 计数格 .lib-fn-ct 精确
   // toHaveText——行定位=hasText 全文锚，禁在 filter has 内引行外根链）
   await expect(navRow(win, '删除保护夹').locator('.lib-fn-ct')).toHaveText('2', { timeout: 10_000 })
+  // [T6.1-B] 先明确选种子实夹再右键（首启主图零篇——不选夹行不可见，防
+  // 「行不存在」假阴性）；选中=实夹 ID+aria-current，列表恰两篇
+  const guardRow = win.locator('.lib-fn-row[data-folder-id="f-s5b"]')
+  await guardRow.click()
+  await expect(guardRow).toHaveAttribute('aria-current', 'true')
+  // 实序：默认 added_desc 排序+种子固定 added_at——rowid DESC 决胜，后插的先出现
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['保护邻接文献', '保护分支文献'])
   const row = win.locator('.lib-row', { hasText: '保护分支文献' })
   await expect(row).toBeVisible({ timeout: 10_000 })
 

@@ -33,6 +33,7 @@
 import { useState } from 'react'
 import type { LineageNode } from '@shared/models/lineage'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
+import { useFolderCommandsBlocked } from '../../app/folder-command-state'
 import { LineageAiPanel } from '../ai/LineageAiPanel'
 import { LineageSidePanel } from './LineageSidePanel'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, type SidebarPane } from './use-sidebar-pane'
@@ -68,6 +69,7 @@ export interface LineageAsideHostProps {
 
 export function LineageAsideHost(props: LineageAsideHostProps): JSX.Element | null {
   const sidebar = props.sidebar
+  const blocked = useFolderCommandsBlocked()
   const [tab, setTab] = useState<AsidePaneTab>('details')
 
   // [B5 §3.4] 收起=零 DOM（不占空 rail；页签态随恒挂载的组件实例保留）
@@ -78,6 +80,7 @@ export function LineageAsideHost(props: LineageAsideHostProps): JSX.Element | nu
     //（+U3 页签行/内容分区=flex 列）
     <aside
       data-testid="lineage-sidebar"
+      {...(blocked ? { inert: '' } : {})}
       className="relative flex shrink-0 flex-col overflow-hidden"
       style={{ width: `${sidebar.width}px` }}
     >

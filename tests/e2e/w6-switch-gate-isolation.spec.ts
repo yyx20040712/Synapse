@@ -1,10 +1,17 @@
 /**
  * W6 切换定稿门隔离验收（F-UNDOHIST-02 W6；显式隔离构建+临时课题目录，逐阶段
- * setup）。真实 UI 驱动三入口门：库页选夹/右键进图/去文献库（W6a 文案）、图页
- * picker 与挂载效应（W6b 文案）、课题卡与新建即切（W6a/W6c 文案）、busy 三面
- * 共用文案、定稿后放行全链、全新空课题豁免（裁决 13）。异图被拦分支由 jsdom
+ * setup）。真实 UI 驱动三入口门：库页选夹/右键进图（W6a 文案）、图页 picker
+ * （W6b 文案）、课题卡与新建即切（W6a/W6c 文案）、busy 三面共用文案、定稿后
+ * 放行全链、全新空课题豁免（裁决 13）。异图被拦分支由 jsdom
  * lineage-switch-gate.test.tsx 承接（已决④）。断言一律真实文本（1024×768 滚动
  * 锚定）。常规 reader/off 负向在 w6-switch-gate-regular.spec.ts（同一轮常规产物）。
+ * [T6.1-B 等强对照] 普通列表无虚拟行（「全部文献」随退役删除）：门例种子一律
+ * nodeFolderId='__main__' 把来源篇置主图（选中/列表断言锚=实主图行）；带另一
+ * 实夹作异值目标。原「去文献库被拦（图≠库 scope）」链随图挂载依据改签退役，
+ * 按已审 graph-delta 单列复审改为最早 Rail 保护例：裸 Rail 恢复已有活动篇经
+ * 同夹 select(expected=C,targetFolderId=C.folderId,paperId=activeId) 核属——
+ * 错属不进旧篇、不增第二标注、不重放；同夹实篇正常恢复；乙夹选中与列表不变
+ * （受控错属卡点侧板的零广播/零改选反例在 U lineage-switch-gate.test.tsx）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
@@ -70,50 +77,27 @@ async function setupStage(
   return { app, win, userData }
 }
 
-/** 种子：论文（落入夹内——seed-lineage 镜像语义）+图（node.folderId 决定图归属） */
-async function seedPaperAndGraph(
-  userData: string,
-  opts: { nodeFolderId?: string; folders?: Array<{ id: string; name: string }> } = {}
-): Promise<void> {
-  const bytes = createTinyPdf()
-  const sha = createHash('sha256').update(bytes).digest('hex')
-  const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
-  const abs = join(userData, 'files', ...fileRef.split('/'))
-  mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(abs, bytes)
-  await seedPaperRow(userData, fileRef, sha, TITLE, PAPER_ID)
-  await seedLineageGraph(userData, {
-    folders: opts.folders ?? [{ id: FOLDER_ID, name: FOLDER_NAME }],
-    nodes: [
-      {
-        paperId: PAPER_ID,
-        title: opts.nodeFolderId === undefined ? TITLE : 'W6 主图节点',
-        year: 2026,
-        folderId: opts.nodeFolderId ?? FOLDER_ID
-      }
-    ]
-  })
-}
-
-/** [F2] 两夹各归一篇（放行例列表刷新真实证据——切前后旧新文本可区分） */
-async function seedTwoFolderPapers(userData: string): Promise<void> {
-  const entries: Array<[string, string, string, string, string]> = [
-    [PAPER_ID, TITLE, FOLDER_ID, FOLDER_NAME, PDF_KNOWN_TEXT],
-    [PAPER_B_ID, TITLE_B, 'w6-folder-b', FOLDER_B_NAME, `${PDF_KNOWN_TEXT} B`]
-  ]
-  for (const [paperId, title, folderId, folderName, pdfText] of entries) {
-    const bytes = createTinyPdf(pdfText)
+/** 门例：来源篇在主图，目标为非主夹；F2 再给目标夹放一篇，区分切换前后的实字。 */
+async function seedPaperAndGraph(userData: string, source = '__main__', withTarget = false): Promise<void> {
+  const entries = [{ id: PAPER_ID, title: TITLE, folderId: source, pdf: PDF_KNOWN_TEXT }]
+  if (withTarget) entries.push({ id: PAPER_B_ID, title: TITLE_B, folderId: 'w6-folder-b', pdf: `${PDF_KNOWN_TEXT} B` })
+  for (const { id, title, pdf } of entries) {
+    const bytes = createTinyPdf(pdf)
     const sha = createHash('sha256').update(bytes).digest('hex')
     const fileRef = `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`
     const abs = join(userData, 'files', ...fileRef.split('/'))
     mkdirSync(dirname(abs), { recursive: true })
     writeFileSync(abs, bytes)
-    await seedPaperRow(userData, fileRef, sha, title, paperId)
-    await seedLineageGraph(userData, {
-      folders: [{ id: folderId, name: folderName }],
-      nodes: [{ paperId, title, year: 2026, folderId }]
-    })
+    await seedPaperRow(userData, fileRef, sha, title, id)
   }
+  const folders = [{ id: FOLDER_ID, name: FOLDER_NAME }]
+  if (withTarget) folders.push({ id: 'w6-folder-b', name: FOLDER_B_NAME })
+  await seedLineageGraph(userData, {
+    folders,
+    nodes: entries.map(({ id, title, folderId }) => ({
+      paperId: id, title: folderId === '__main__' ? 'W6 主图节点' : title, folderId, year: 2026
+    }))
+  })
 }
 
 /** 真实画高亮一次（未定稿修订源——自动保存落库；title 可指定目标篇） */
@@ -165,7 +149,8 @@ async function editAnnotationComment(win: Page, text: string): Promise<void> {
 
 test('W6a 隔离档库页点异夹被拦：选中态未变+列表旧文本仍在+toast=W6a 文案', async () => {
   guardHistoryCase()
-  const { app, win, userData } = await setupStage((u) => seedPaperAndGraph(u))
+  // [T6.1-B] 来源篇落主图（普通列表无虚拟行——门例锚=实主图行）
+  const { app, win, userData } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     // [F4] 真实落库证据：标注行已持久化（独立查态）后才进入门步骤
@@ -173,10 +158,11 @@ test('W6a 隔离档库页点异夹被拦：选中态未变+列表旧文本仍在
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     await expect(win.getByText(TITLE)).toBeVisible()
     const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
+    const mainRow = win.locator('.lib-fn-row[data-folder-id="__main__"]')
     await folderRow.scrollIntoViewIfNeeded()
     await folderRow.click()
     await expectGateToast(win, REQUIRED_TEXT)
-    await expect(win.locator('.lib-fn-row', { hasText: '全部文献' })).toHaveAttribute('aria-current', 'true')
+    await expect(mainRow, '主图行选中态未变（来源=已核 C，零 select）').toHaveAttribute('aria-current', 'true')
     await expect(folderRow, '夹选中态未变').not.toHaveAttribute('aria-current', 'true')
     await expect(win.getByText(TITLE), '列表旧文本仍在（零 store 写）').toBeVisible()
   } finally {
@@ -186,22 +172,29 @@ test('W6a 隔离档库页点异夹被拦：选中态未变+列表旧文本仍在
 
 test('W6a 隔离档定稿后重点夹放行：结果行 success+列表真实刷新（F2——旧文本消失新文本出现）', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedTwoFolderPapers(u))
+  const { app, win } = await setupStage((u) => seedPaperAndGraph(u, FOLDER_ID, true))
   try {
+    // [T6.1-B 等强对照] 隔离档从来源夹高亮（普通列表无虚拟行——先经唯一选夹入口
+    // 进 FOLDER_A，零工作=空课题豁免放行）、定稿、切乙夹：切前只见来源、切后只
+    // 见目标，前后唯一选中互换（F2 旧文本消失新文本出现锚不变）
+    const folderRowA = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
+    await folderRowA.scrollIntoViewIfNeeded()
+    await folderRowA.click()
+    await expect(folderRowA).toHaveAttribute('aria-current', 'true', { timeout: 5_000 })
     await highlightOnce(win, TITLE)
     await gotoFinalizeAndClick(win)
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '文献库', exact: true }).click()
-    // 放行前：全部文献 scope——两篇都在列
+    // 放行前：来源夹 scope——只见来源篇（切前唯一选中=夹 A）
     await expect(win.getByText(TITLE)).toBeVisible()
-    await expect(win.getByText(TITLE_B)).toBeVisible()
-    const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
-    await folderRow.scrollIntoViewIfNeeded()
-    await folderRow.click()
-    await expect(win.locator('.lib-fn-row', { hasText: '全部文献' })).not.toHaveAttribute('aria-current', 'true')
-    await expect(folderRow, '放行=夹选中态转移').toHaveAttribute('aria-current', 'true')
-    await expect(win.getByText(TITLE), '夹 A 新文本在').toBeVisible()
-    await expect(win.getByText(TITLE_B), '夹 B 文本被过滤（列表真实刷新）').toHaveCount(0)
+    await expect(win.getByText(TITLE_B)).toHaveCount(0)
+    const folderRowB = win.locator('.lib-fn-row', { hasText: FOLDER_B_NAME })
+    await folderRowB.scrollIntoViewIfNeeded()
+    await folderRowB.click()
+    await expect(folderRowA, '放行=夹选中态转移（原夹退出选中）').not.toHaveAttribute('aria-current', 'true')
+    await expect(folderRowB, '目标夹唯一选中').toHaveAttribute('aria-current', 'true')
+    await expect(win.getByText(TITLE_B), '夹 B 新文本在').toBeVisible()
+    await expect(win.getByText(TITLE), '夹 A 文本被过滤（列表真实刷新）').toHaveCount(0)
     await expect(win.getByText(REQUIRED_TEXT)).toHaveCount(0)
   } finally {
     await app.close()
@@ -210,7 +203,7 @@ test('W6a 隔离档定稿后重点夹放行：结果行 success+列表真实刷�
 
 test('W6c 隔离档新建课题即切被拦：新课题卡仍在清单（不删）+toast 文案', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     await win.getByRole('button', { name: '课题', exact: true }).click()
@@ -228,7 +221,7 @@ test('W6c 隔离档新建课题即切被拦：新课题卡仍在清单（不删�
 
 test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题（页面实字）', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     await gotoFinalizeAndClick(win)
@@ -248,7 +241,7 @@ test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题
 
 test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍候」（[W11-T] 扣交付）', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     // [W11-T] 真实写在途：D 门武装→批注正文 blur→委托提交后扣回执交付
@@ -278,7 +271,7 @@ test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍
 
 test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案——[W11-T] 真实写一次被拒）', async () => {
   guardHistoryCase()
-  const { app, win, userData } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win, userData } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     // [W11-T 回炉 B2] 真实失败：触发器**限定目标批注行键**中止真实写事务→真实
@@ -312,7 +305,7 @@ test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案——[W11-T]
 
 test('W6a 隔离档右键「在脉络图中打开」被拦：视图未切+列表未刷新+toast', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     await win.getByRole('button', { name: '文献库', exact: true }).click()
@@ -324,53 +317,48 @@ test('W6a 隔离档右键「在脉络图中打开」被拦：视图未切+列表
     await expectGateToast(win, REQUIRED_TEXT)
     await expect(win.getByText(TITLE), '视图未切（库页列表仍在）').toBeVisible()
     await expect(win.locator('.tl-content'), '脉络画布未挂载').toHaveCount(0)
-    await expect(win.locator('.lib-fn-row', { hasText: '全部文献' })).toHaveAttribute('aria-current', 'true')
+    // [T6.1-B] 来源=已核 C（主图行）——零 select、零广播、选中与列表不变
+    await expect(win.locator('.lib-fn-row[data-folder-id="__main__"]')).toHaveAttribute('aria-current', 'true')
   } finally {
     await app.close()
   }
 })
 
-test('W6a 隔离档「去文献库」被拦（图≠库 scope）：视图未切+回库页断言 scope/列表未变', async () => {
+test('W6a 隔离档裸 Rail 恢复错属旧篇被拒：不进旧篇、不增第二标注、不重放；同夹实篇正常恢复（乙夹选中与列表不变）', async () => {
   guardHistoryCase()
-  const OTHER_FOLDER = { id: 'w6-folder-b', name: 'W6 乙夹' }
-  const { app, win } = await setupStage((u) =>
-    seedPaperAndGraph(u, { nodeFolderId: '__main__', folders: [OTHER_FOLDER] })
-  )
+  const { app, win, userData } = await setupStage((u) => seedPaperAndGraph(u, '__main__', true))
   try {
-    // 构造图≠库 scope（N4c）：定稿→库页切乙夹（放行）→新编辑（凭证失效）→图页
+    // 定稿→切乙夹（放行）：已核 C=乙夹；主图旧篇 tab 仍在（裸 Rail 恢复载体）
     await highlightOnce(win)
     await gotoFinalizeAndClick(win)
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '文献库', exact: true }).click()
-    const otherRow = win.locator('.lib-fn-row', { hasText: OTHER_FOLDER.name })
+    // 同夹正控：先从库复显同一活动实例，不增加标注，再用同一按钮验证异夹拒绝。
+    await win.getByRole('button', { name: '阅读器', exact: true }).click()
+    await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+    await expect(win.getByText('标注 1 条'), '同夹恢复成功且不增第二标注').toBeVisible({ timeout: 10_000 })
+    await win.getByRole('button', { name: '文献库', exact: true }).click()
+    const otherRow = win.locator('.lib-fn-row', { hasText: FOLDER_B_NAME })
     await otherRow.scrollIntoViewIfNeeded()
     await otherRow.click()
     await expect(otherRow).toHaveAttribute('aria-current', 'true', { timeout: 5_000 })
+    await expect(win.getByText(TITLE_B), '乙夹列表在').toBeVisible()
+    // 错属：裸 Rail 恢复已有活动篇——同夹 select(expected=乙夹, paperId=旧篇)
+    // 核属被拒（main 核 papers.folderIdOf=主图≠乙夹）：不进旧篇、零广播
     await win.getByRole('button', { name: '阅读器', exact: true }).click()
-    const line = win.getByText(PDF_KNOWN_TEXT).first()
-    await expect(line).toBeVisible({ timeout: 20_000 })
-    await line.scrollIntoViewIfNeeded()
-    await line.selectText()
-    await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
-    await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
-    await expect(win.getByText(/标注 2 条/)).toBeVisible({ timeout: 10_000 })
-    // 脉络页挂载效应 target≠current 被拦（W6b）——留在主图（节点卡可见）
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
-    await expectGateToast(win, REQUIRED_GRAPH_TEXT)
-    const card = win.locator('.tl-card[data-node-id]').filter({ hasText: 'W6 主图节点' })
-    await expect(card).toBeVisible({ timeout: 10_000 })
-    // 点卡→侧栏「去文献库」被拦（W6a：plan=主图→全库 ≠ 当前乙夹）
-    await card.click()
-    const gotoLib = win.getByTestId('card-goto-library')
-    await expect(gotoLib).toBeVisible({ timeout: 10_000 })
-    await gotoLib.scrollIntoViewIfNeeded()
-    await gotoLib.click()
-    await expectGateToast(win, REQUIRED_TEXT)
-    await expect(card, '视图未切（图页 DOM 仍在）').toBeVisible()
-    // 回库页断言：scope/列表未变（N4d——库列表断言移到回库页后）
-    await win.getByRole('button', { name: '文献库', exact: true }).click()
+    await expect(win.getByText('文献不在目标文件夹中'), '错属拒绝原因实字').toBeVisible({ timeout: 5_000 })
+    await expect(win.getByRole('tablist', { name: '打开的文献' }), '视图未切（不进旧篇）').toHaveCount(0)
+    await expect(win.getByText(PDF_KNOWN_TEXT), '旧篇正文未呈现').toHaveCount(0)
+    // 乙夹选中与列表不变（零改选、零目标读）
     await expect(otherRow).toHaveAttribute('aria-current', 'true')
-    await expect(win.locator('.lib-fn-row', { hasText: '全部文献' })).not.toHaveAttribute('aria-current', 'true')
+    await expect(win.getByText(TITLE_B)).toBeVisible()
+    // 不增第二标注（拒绝沿零写——独立查态）
+    expect(await annotationRowsPersisted(userData), '错属恢复不新增标注').toBe(1)
+    // 不重放：脉络按已核 C 挂乙图（乙夹卡真实呈现、主图旧篇卡不重现），乙夹身份不被旧篇顶走
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_B }), '乙图已核正文在').toBeVisible({ timeout: 10_000 })
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: 'W6 主图节点' }), '主图旧篇卡不重现').toHaveCount(0)
+    await expect(win.getByText('文献不在目标文件夹中')).toBeHidden({ timeout: 10_000 })
   } finally {
     await app.close()
   }
@@ -378,7 +366,7 @@ test('W6a 隔离档「去文献库」被拦（图≠库 scope）：视图未切+
 
 test('W6b 隔离档图页 picker 选异图被拦：当前图名不变+toast=W6b 文案', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage((u) => seedPaperAndGraph(u))
+  const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     await win.getByRole('button', { name: '脉络', exact: true }).click()

@@ -10,6 +10,7 @@
  * 渲染（idle/busy 不渲染）、W5 薄钮退役不渲染。backend off 不再产生旧语义
  * （第二 describe 以 off 世界锁唯一语义）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -111,6 +112,7 @@ beforeEach(() => {
   resetTopicFinalizeViewForTests()
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
+  installCommandFolder('default', generation, '__main__')
   installBridge()
   resetLineageSessionsForTests()
   host = document.createElement('div')
@@ -295,6 +297,7 @@ describe('W12-E2 02d：off 世界同唯一语义（档位不再分域）', () =>
       id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0,
       folderId: 'graph-save', x: 1, y: 0, createdAt: '', updatedAt: ''
     }]
+    installCommandFolder('default', generation, 'graph-save')
     registry.activate('graph-save')
     const drainOrder: string[] = []
     mocks.patchNode.mockImplementation(async () => {

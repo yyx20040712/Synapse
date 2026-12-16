@@ -19,6 +19,8 @@ import type { FloatingNote, LineageNode } from '../../../src/shared/models/linea
 import type { WriteAction } from '@shared/models/lineage-edit'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+// [T6.1 局部夹具] 已核夹造数单点（folder-scope-fixture——不另设默认值）
+import { makeFolderContext } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn() },
@@ -156,6 +158,13 @@ beforeEach(() => {
   })
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  // [T6.1 局部夹具] 已核主图夹安装（生产换装单点；显式 makeFolderContext，
+  // C.folderId='__main__' 与本件植入会话/节点/笔记实际归属完全一致）——
+  // LineagePage 首帧渲染门按已核 C 判读；挂载零 keyed 读、needsReload 单飞
+  // 和解等原有观察点全部照旧断言（本件无未核拒绝负例，无被遮蔽保护面）
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-restore', generation: 'gen-restore', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(() => {

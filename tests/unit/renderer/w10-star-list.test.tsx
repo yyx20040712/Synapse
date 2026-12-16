@@ -18,6 +18,7 @@ import { createTestDb } from '../../utils/fixtures'
 import { setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import type { LibraryQuery, PaperSummary } from '../../../src/shared/models/paper'
 import { defaultLineTypeNames, type LineageNode } from '../../../src/shared/models/lineage'
+import { makeFolderContext } from './folder-scope-fixture'
 const stubApi = makeApiStub({
   papers: { setStarred: vi.fn() },
   library: { detail: vi.fn(), list: vi.fn() },
@@ -110,6 +111,12 @@ beforeEach(() => {
   stubApi.library.detail.mockReset(); stubApi.library.detail.mockImplementation(env(async (r: { paperId: string }) => libSvc.detail(r)))
   stubApi.folders.list.mockReset(); stubApi.folders.list.mockImplementation(async () => ({ ok: true as const, data: [{ id: MAIN, name: '主图', position: 0, paperCount: 0 }] }))
   stubApi.tags.list.mockReset(); stubApi.tags.list.mockImplementation(async () => ({ ok: true as const, data: [] }))
+  // [T6.1 局部夹具] 显式安装已核实主图夹（生产换装单点；C.folderId=种子行实际
+  // folder_id 缺省 '__main__'）——LibraryPage 挂载 load 出站门放行，扣旧读/投影
+  // 合并/零重载/菜单文案合约原样保留
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-star', generation: 'gen-star', folderId: MAIN, folderEpoch: 0 })
+  )
   setPapers([])
   setReaderHistoryWorkspaceId('')
   Element.prototype.scrollIntoView = () => undefined

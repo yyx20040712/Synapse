@@ -107,6 +107,10 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
   const win = await app.firstWindow()
   try {
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+    // [T6.1-B 等强对照] 普通列表无虚拟行（首启已核主图、真实篇在 w5-folder）：
+    // 隔离档先经唯一选夹入口进入该夹再双击开篇（空课题=零工作直入，不预定稿）
+    await win.locator('.lib-fn-row[data-folder-id="w5-folder"]').click()
+    await expect(win.getByText('W5 隔离定稿文献')).toBeVisible({ timeout: 10_000 })
     // 打开文章：真实画高亮（W1 正向）
     await win.getByText('W5 隔离定稿文献').first().dblclick()
     const line = win.getByText(PDF_KNOWN_TEXT).first()
@@ -342,8 +346,11 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     expect(emptySides.future).toHaveLength(0)
     expect(await annotationRows(userData)).toHaveLength(0)
     // 真高亮/实字与 DB（唯一交付档正向成员真实入链）——零工作定稿先于开篇，
-    // 阅读器无页签：回文献库真实双击开篇
+    // 阅读器无页签：回文献库经唯一选夹入口进 w5-folder 后真实双击开篇
+    // [T6.1-B 等强对照：普通列表无虚拟行——常规两种启动空工作对照后先入夹再双击]
     await win.getByRole('button', { name: '文献库' }).click()
+    await win.locator('.lib-fn-row[data-folder-id="w5-folder"]').click()
+    await expect(win.getByText('W5 隔离定稿文献')).toBeVisible({ timeout: 10_000 })
     await win.getByText('W5 隔离定稿文献').first().dblclick()
     const line = win.getByText(PDF_KNOWN_TEXT).first()
     await expect(line).toBeVisible({ timeout: 20_000 })

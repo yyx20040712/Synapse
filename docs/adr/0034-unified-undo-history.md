@@ -282,12 +282,12 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     启动期物化的零内容 `__main__` 会话不算），且 W1 投影两侧零有效单元时直接
     pass、不要求凭证；此后 flight 在途=busy、定稿凭证失配或缺失=blocked，优先序
     为第零级→busy→blocked。W1 past 或 future 任一单侧非空即不豁免。
-    三类挂点各自薄守卫：库页选夹与去文献库共用
-    `blockFolderScopeSwitchUnlessFinalized`（值级键 `sameFolderScope` 同值豁免）；
-    右键进图经 `blockLineageOpenUnlessFinalized` 做组合预检（目标图变化或
-    folderScope 值级将变才进入门判定，同图且同夹豁免）；图页 picker 与挂载效应
-    共用 `blockGraphSwitchUnlessFinalized`（同图重选豁免，满足读条件时同图挂载
-    不重复取图）；课题卡与新建即切经
+    经 [ADR-0036](0036-active-folder-scope.md#主进程决定当前文件夹) 部分替代：
+    库页选夹、右键进图和图回库共用 `blockFolderScopeSwitchUnlessFinalized`，
+    图选择器使用 `blockGraphSwitchUnlessFinalized`。都按主进程已核实的来源夹判断，
+    不再同时比较库筛选和缓存图，图挂载只同步已核夹。此前右键组合预检和挂载时
+    再判断的做法退役。同夹重选不要求定稿，同图挂载满足复用条件时不重取。
+    课题卡与新建即切经
     `workspace.store.switchTo` 的可选 `gate` 注入，在幂等之后、dirty 确认之前，
     被拦返回 false 且零副作用零 IPC。文案为「请先到脉络图定稿课题，再切换」、
     「请先定稿课题，再切换」和 busy 共用的「定稿进行中，请稍候」。内部收口不

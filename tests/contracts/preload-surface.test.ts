@@ -76,6 +76,16 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
     }
   })
 
+  // [T6.1-A 2026-12-16] 新通道具名透传专项锚（泛用例之外的具名点检——通道名/载荷
+  // 原样转发一次实测，防泛化遍历静默漏项）。
+  it('workspaces.folderContext 具名透传：按接线表通道转发且请求原样透传', () => {
+    const fn = exposedApi().workspaces?.folderContext
+    if (typeof fn !== 'function') throw new Error('api.workspaces.folderContext 不是函数')
+    const probe = { kind: 'resolve', workspaceId: 'default' }
+    void fn(probe)
+    expect(mocks.invoke).toHaveBeenLastCalledWith('workspaces/folder-context', probe)
+  })
+
   it('apiDrag 形状：仅 importDropped 单方法（拖拽桥单口——File→路径解析唯一途径）', () => {
     const drag = exposed.get('apiDrag')
     if (typeof drag !== 'object' || drag === null) throw new Error('window.apiDrag 未暴露')

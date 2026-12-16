@@ -38,6 +38,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { makeFolderBridge } from './folder-scope-fixture'
 import type * as LibraryPageModule from '../../../src/renderer/features/library/LibraryPage'
 
 const renderCounts = vi.hoisted(() => ({ page: 0 }))
@@ -65,7 +66,15 @@ const stubApi = makeApiStub({
   library: { list: vi.fn() },
   settings: { get: vi.fn(), set: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
-  workspaces: { list: vi.fn(), switch: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    switch: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点——按请求
+    // 课题/expected 核验后回当前实夹）：ready 只能由组合根真实核实链到达
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'w1', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   folders: { list: vi.fn() }
 })
 stubApiEvents({

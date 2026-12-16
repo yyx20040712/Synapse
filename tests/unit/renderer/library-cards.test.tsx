@@ -40,6 +40,7 @@ import { PaperList } from '../../../src/renderer/features/library/PaperList'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { FilterBar } from '../../../src/renderer/features/library/FilterBar'
 import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { makeFolderContext } from './folder-scope-fixture'
 
 // act() 环境声明（selection-layer/page-column 同口径——免 React 警告刷屏）
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -110,6 +111,12 @@ beforeEach(() => {
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [makeSummary('p1')], total: 1 } })
   stubApi.library.collections.mockResolvedValue({ ok: true, data: [] })
   stubApi.tags.list.mockResolvedValue({ ok: true, data: [] })
+  // [T6.1 局部夹具] 显式安装已核实主图夹（生产换装单点；C.folderId=列表桩行
+  // 实际 folderId '__main__'）——LibraryPage 组装面挂载 load 出站门放行，布局
+  // 构图断言走真实已发布行；空列表态（stub 置空）原语义保留
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-cards', generation: 'gen-cards', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(async () => {

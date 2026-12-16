@@ -18,6 +18,7 @@
  * 加载错误充红。夹具首 import=lineage-remap-test-fixture（remap 对照段复用；顺序契约随其成立）。
  * always-active 裸 describe（K3）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import {
   DOOM, MAIN, cleanupRemapFixture, enterGhostConflict, ghostStubs, mainSessions, node, registry, resetRemapFixture, settle, state, stubApi, useLineageStore
 } from './lineage-remap-test-fixture'
@@ -354,6 +355,7 @@ describe('失活重建 / activate / rekey / resetWorkspace 写点（§5.2）', (
 })
 
 describe('重挂两例（§5.3-8）', () => {
+  beforeEach(() => installCommandFolder('default', 'focus-remount', MAIN))
   it('① 合法 F 在同图 ready 重挂前后同值同引用，graph IPC 增量=0', async () => {
     const set = ['A']
     useLineageViewStore.setState({ mode: 'focus', focusSet: set })

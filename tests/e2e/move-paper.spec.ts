@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
+import { MAIN_GRAPH, folderRow } from './workspaces-l2-fixture'
 import { finalizeTopicS } from './helpers/lineage-finalize-s'
 
 /**
@@ -164,8 +165,19 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
   const g2AfterNull = await graphOf(win, f2)
   expect(g2AfterNull.nodes.map((n) => n.paperId).sort()).toEqual(['e2e-mp-b', 'e2e-mp-c'])
   expect(g2AfterNull.edges).toHaveLength(0)
-  // 库页 UI 零入口：左栏无第三筛选行+右键菜单移动子面无「移出」尾项
+  // 库页 UI 零入口：左栏无第三筛选行+右键菜单移动子面无「移出」尾项。
+  // [T6.1-B] 回库先核库确为图二（范围跟随所选图——实际夹 ID 唯一选中+列表
+  // 实字+主图行目录计数；必要入口已合法在目标夹，不以行数代替）
   await win.getByRole('button', { name: '文献库' }).click()
+  const f2Row = folderRow(win, f2)
+  await expect(f2Row).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-fn-row[aria-current="true"]')).toHaveCount(1)
+  // 实序：默认 added_desc 排序+种子固定 added_at——rowid DESC 决胜，后插的先出现
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['移动丙文献', '移动乙文献'])
+  await expect(folderRow(win, f1).locator('.lib-fn-ct')).toHaveText('1')
+  await expect(f2Row.locator('.lib-fn-ct')).toHaveText('2')
+  await expect(folderRow(win, MAIN_GRAPH.id).locator('.lib-fn-ct')).toHaveText('0')
+  await expect(win.locator('.lib-fn-row:not([data-folder-id])')).toHaveCount(0)
   await expect(win.locator('.lib-fn-row').filter({ hasText: '未归档' })).toHaveCount(0)
   const rowB = win.locator('.lib-row', { hasText: '移动乙文献' })
   await rowB.click({ button: 'right' })
@@ -253,7 +265,11 @@ test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程�
   await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
   await expect(win.getByText('请先定稿保存，再移动文献')).toHaveCount(0)
   expect(await folderOf()).toBe(f2)
-  await win.locator('.lib-fn-row', { hasText: '门后目标夹' }).click()
+  // [T6.1-B] 已显式选目标夹读回：实夹 ID 唯一选中+列表恰含移入篇
+  const targetRow = folderRow(win, f2)
+  await targetRow.click()
+  await expect(targetRow).toHaveAttribute('aria-current', 'true')
+  await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['移动门旅程文献'])
   await expect(win.locator('.lib-row', { hasText: '移动门旅程文献' })).toBeVisible({ timeout: 10_000 })
   await app.close()
 })

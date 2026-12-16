@@ -25,6 +25,8 @@ import { seedLineage } from '../../utils/factories'
 // B8 IPC 桩调用→dbEdge/dbNode 实读=按 id 的载荷身份面）
 import { dbEdge, dbNode, seedEdgeExact, seedShownNodes, setupEdgeScope, show, teardownEdgeScope } from './w9-edge-scope-fixture'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+// [T6.1 局部夹具] 已核夹造数/桥桩单点（folder-scope-fixture——不另设默认值）
+import { makeFolderBridge, makeFolderContext } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: {
@@ -36,8 +38,16 @@ const stubApi = makeApiStub({
   },
   // [F-FOLDER-02·B] 图切换器静态参考数据面（App 级挂载经 LineagePage 消费）
   folders: { list: vi.fn() },
-  // [F-FOLDERFLOW-01] 组合根清单桩（缺省值见 beforeEach——清单未就绪不挂业务面）
-  workspaces: { list: vi.fn() },
+  // [F-FOLDERFLOW-01] 组合根清单桩（缺省值见 beforeEach——清单未就绪不挂业务面）。
+  // [T6.1 局部夹具] 具名 folderContext 桥桩：App 换视图沿 cancelFolderNavigation 的
+  // 重核与首核走真实 resolve 链（seed workspaceId=清单桩 currentId 'default'）——
+  // 无桥时重核失败会置 ctxError 隐藏业务页，INV-22 用例的脉络导航即被遮
+  workspaces: {
+    list: vi.fn(),
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   library: { list: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() }
 })
@@ -53,6 +63,7 @@ import { LineageBoard } from '../../../src/renderer/features/lineage/LineageBoar
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { App } from '../../../src/renderer/app/App'
 
 function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
@@ -184,6 +195,13 @@ beforeEach(() => {
   })
   stubApi.system.setQuitDirty.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.system.windowControl.mockResolvedValue({ ok: true, data: { ok: true, maximized: false } })
+  // [T6.1 局部夹具] 已核主图夹安装（生产换装单点；显式 makeFolderContext，
+  // C.folderId='__main__' 与 seedLineage 植入会话/节点 folderId 一致）——
+  // LineagePage 挂载（保存态告警宿主例）与 App 组合根就绪门（INV-22 例）按
+  // 已核 C 判读；App 换视图沿的重核经上方具名桥桩真实 resolve
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'default', generation: 'gen-board', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(() => {

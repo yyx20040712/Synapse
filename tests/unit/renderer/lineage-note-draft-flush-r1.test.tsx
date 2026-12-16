@@ -31,9 +31,19 @@ import {
   seedFolderRow,
   seedNote,
   setupEdgeScope,
+  snap,
   show,
   teardownEdgeScope
 } from './w9-edge-scope-fixture'
+// [T6.1 局部夹具] 直接 picker 真实宿主+本地多夹严格 CAS 桥：生产投影 hook 宿主
+// 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注；代=w9 世界
+// 当前实际会话代——经桥回包与已绑定历史核对同源）
+import {
+  bindPickerHostBridge,
+  verifyPickerHostFolder,
+  waitForActiveGraph
+} from './lineage-picker-host'
+import { host, mountPickerWithNotes, mountPicker, mountNotes, editDraft, noteElOf, openPickerMenu, pickFolder, unmountNotes } from './lineage-note-draft-host'
 
 const stubApi = makeApiStub({
   folders: { list: vi.fn() }
@@ -48,7 +58,6 @@ stubApiEvents({
 })
 
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
 import { switchViewWithFlush } from '../../../src/renderer/app/view-flush'
@@ -60,8 +69,6 @@ import {
   setNoteDraftPending,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
-import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
@@ -91,57 +98,6 @@ async function seedAndShow(id: string, content: string, folderId = MAIN): Promis
   await act(async () => { show() })
 }
 
-let root: Root | null = null
-let host: HTMLDivElement | null = null
-let contentEl: HTMLDivElement | null = null
-
-function seedContentEl(): void {
-  contentEl = document.createElement('div')
-  contentEl.className = 'tl-content'
-  host!.appendChild(contentEl)
-  contentEl.getBoundingClientRect = () =>
-    ({ left: 40, top: 20, right: 1040, bottom: 820, width: 1000, height: 800, x: 40, y: 20 }) as DOMRect
-  Object.defineProperty(contentEl, 'offsetWidth', { value: 1000, configurable: true })
-  Object.defineProperty(contentEl, 'offsetHeight', { value: 800, configurable: true })
-}
-
-/** picker+笔记层共挂（folders 含 __main__ → 无 S4 回退重 load——种子不被冲） */
-function mountPickerWithNotes(): void {
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  seedContentEl()
-  root = createRoot(host)
-  act(() => {
-    root?.render(
-      <>
-        <NavGraphPicker />
-        <LineageFloatingNotes contentRef={{ current: contentEl }} />
-      </>
-    )
-  })
-}
-
-/** picker 单挂（S2——无笔记层=手动句柄不被桥覆盖） */
-function mountPicker(): void {
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  root = createRoot(host)
-  act(() => {
-    root?.render(<NavGraphPicker />)
-  })
-}
-
-/** 直挂组件面（R6①——无 picker 域） */
-function mountNotes(): void {
-  host = document.createElement('div')
-  document.body.appendChild(host)
-  seedContentEl()
-  root = createRoot(host)
-  act(() => {
-    root?.render(<LineageFloatingNotes contentRef={{ current: contentEl }} />)
-  })
-}
-
 const state = () => useLineageStore.getState()
 const settle = async (turns = 6): Promise<void> => {
   for (let i = 0; i < turns; i += 1) {
@@ -149,36 +105,6 @@ const settle = async (turns = 6): Promise<void> => {
       await Promise.resolve()
     })
   }
-}
-const noteElOf = (id: string): HTMLElement | null => document.querySelector(`.tl-note[data-note-id="${id}"]`)
-const pdown = (el: Element, clientX: number, clientY: number): void => {
-  el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX, clientY }))
-}
-const typeInto = (ta: HTMLTextAreaElement, value: string): void => {
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-  setter.call(ta, value)
-  ta.dispatchEvent(new Event('input', { bubbles: true }))
-}
-/** 进编辑态并输入草稿（pdown 笔记本体 → textarea 打字） */
-const editDraft = (id: string, text: string): void => {
-  act(() => {
-    pdown(noteElOf(id)!, 150, 150)
-  })
-  act(() => {
-    typeInto(noteElOf(id)!.querySelector('textarea')! as HTMLTextAreaElement, text)
-  })
-}
-const openPickerMenu = (): void => {
-  act(() => {
-    host!.querySelector('[data-testid="lineage-nav-graph"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-}
-const pickFolder = (id: string): void => {
-  act(() => {
-    host!
-      .querySelector(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
 }
 const upsQueue = () => forwardSubmits().filter((c) => c.command === 'floating-note-edit' || c.command === 'floating-note-add')
 /** folders 两拉序（Once 队列——每次新数组引用驱动 [folders] effect） */
@@ -199,7 +125,10 @@ beforeEach(async () => {
     ok: true,
     data: [
       { id: '__main__', name: '主图', position: 0, paperCount: 0 },
-      { id: 'f-2', name: '切换目标图', position: 1, paperCount: 0 }
+      { id: 'f-2', name: '切换目标图', position: 1, paperCount: 0 },
+      // [T6.1 局部夹具] 已核 C 在册（清单含当前夹——picker 清单落定判据=已核 C；
+      // 缺失=过期清单沿只触发重核，S4 的 #42/#40 处置沿需要活夹清单含 FOLDER）
+      { id: FOLDER, name: '边族图', position: 2, paperCount: 0 }
     ]
   })
   // 图权威读：各夹 folder 的行集（repo 行按 folderId 过滤——f-gone 等夹具图走同一口）
@@ -216,6 +145,12 @@ beforeEach(async () => {
     }
   }))
   show()
+  // [T6.1 局部夹具] 已核夹只经真实首核回执安装：C.folderId=FOLDER 与 w9 桥世界
+  // 会话/笔记实际归属完全一致（picker 清单桩已含 FOLDER——清单缺当前夹沿=只触发
+  // 重核，不处置会话）；桥回包代=w9 世界当前实际会话代（与已绑定历史一致）。
+  // 安装后 picker 切图点击走真实选夹链 W6b 拦截（无凭证 toast 负例照旧成立）
+  bindPickerHostBridge({ folders: ['__main__', 'f-2', FOLDER], folderId: FOLDER, generation: snap().currentGeneration })
+  await verifyPickerHostFolder(FOLDER)
   useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
   unregisterNoteDraftFlush()
   setNoteDraftPending(false)
@@ -224,13 +159,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await act(async () => {
-    root?.unmount()
-  })
-  root = null
-  host?.remove()
-  host = null
-  contentEl = null
+  await unmountNotes()
   unregisterNoteDraftFlush()
   setNoteDraftPending(false)
   teardownEdgeScope()
@@ -253,7 +182,7 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     // ── 真凭证正格：重新操作 ──
-    await establishCredential()
+    await act(async () => { await establishCredential() })
     toastStoreSpy.mockClear()
     editDraft('fn-p', '打断草稿')
     openPickerMenu()
@@ -267,6 +196,7 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(state().folderId).toBe(MAIN) // 不自动续办
     openPickerMenu()
     pickFolder('f-2')
+    await act(async () => { await waitForActiveGraph('f-2') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
     await settle()
     // 原会话课题链提交一次，载荷=草稿真值。
     expect(upsQueue()).toHaveLength(1)
@@ -274,7 +204,7 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(f.noteId).toBe('fn-p')
     expect(f.content).toBe('打断草稿')
     expect(host!.querySelector('[role="dialog"]')).toBeNull() // 弃改框退役
-    expect(state().folderId).toBe('f-2') // activeFolder 即切（不等回执）
+    expect(state().folderId).toBe('f-2') // 等回执后生产投影激活（草稿提交不弃）
     await settle()
     expect(dbNote('fn-p')).toMatchObject({ content: '打断草稿' }) // 提交落库原会话（真库）
     expect(state().queue).toHaveLength(0) // 新会话自身队列空
@@ -301,7 +231,7 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(noteDraftPending(), '草稿保真').toBe(true)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     // ── 真凭证正格：重新操作（重开草稿——真实用户路径） ──
-    await establishCredential()
+    await act(async () => { await establishCredential() })
     toastStoreSpy.mockClear()
     editDraft('fn-d', 'R6② 终稿')
     openPickerMenu()
@@ -317,6 +247,7 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(state().folderId).toBe(MAIN)
     openPickerMenu()
     pickFolder('f-2')
+    await act(async () => { await waitForActiveGraph('f-2') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
     await settle()
     expect(state().folderId).toBe('f-2')
     expect(dbNote('fn-d')).toMatchObject({ content: 'R6② 终稿' }) // 提交落库（非弃置）
@@ -355,14 +286,18 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
   })
 
   it('[R1②→B4 L2 §2.6 #42/#40] S4 后台删夹：未决写（草稿/Q）=kept 不回退不静默清；落库 clean 后→清会话+回退主图', async () => {
+    // [T6.1 局部夹具] 两拉清单均含已核 FOLDER（已核 C 在册=活夹清单有效沿，
+    // 删夹处置按 #42/#40 对 f-gone 判——不误触过期清单重核分支）
     seedFoldersTwoPulls(
       [
         { id: 'f-gone', name: '将删图' },
-        { id: 'f-2', name: '切换目标图' }
+        { id: 'f-2', name: '切换目标图' },
+        { id: FOLDER, name: '边族图' }
       ],
       [
         { id: '__main__', name: '主图' },
-        { id: 'f-2', name: '切换目标图' }
+        { id: 'f-2', name: '切换目标图' },
+        { id: FOLDER, name: '边族图' }
       ]
     )
     seedFolderRow('f-gone', '将删图')

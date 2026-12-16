@@ -21,6 +21,7 @@
  * ── 生命周期层 ── / ── 文化层 ──
  * - 测试：tests/unit/renderer/library-detail-collapse.test.tsx（规则 1-4 逐条）
  */
+import { useLayoutEffect } from 'react'
 import { useLibraryStore } from './library.store'
 
 /** 响应式默认阈（视口 CSS px ≤ 此值=首进默认收起——v2 稿 @media 1320 断点） */
@@ -39,10 +40,11 @@ function defaultByViewport(): boolean {
 export function useDetailOpen(): DetailOpenControl {
   const raw = useLibraryStore((s) => s.detailOpen)
   const setDetailOpen = useLibraryStore((s) => s.setDetailOpen)
-  // 挂载沿默认推导（null 仅会话首挂出现；render 期直写+本帧按同判据取值
-  // ——无错误态闪帧；StrictMode 双渲染幂等）
-  if (raw === null) setDetailOpen(defaultByViewport())
-  const open = raw === null ? defaultByViewport() : raw
+  // 首帧直接使用视口默认值。提交后再记录，避免渲染子页时通知同一 store 的 App 订阅者。
+  const open = raw ?? defaultByViewport()
+  useLayoutEffect(() => {
+    if (raw === null && useLibraryStore.getState().detailOpen === null) setDetailOpen(open)
+  }, [open, raw, setDetailOpen])
   return {
     open,
     toggle: () => setDetailOpen(!open),

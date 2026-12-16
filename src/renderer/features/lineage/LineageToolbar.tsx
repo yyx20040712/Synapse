@@ -50,6 +50,7 @@ import { useLineageCommandState } from './use-lineage-command-state'
 import { runTopicGlobalFinalize } from '../../app/topic-finalize/finalize-coordinator'
 import { useTopicFinalizeView } from '../../app/topic-finalize/result-store'
 import { quitWriteBlocked } from '../../app/quit-closing-gate'
+import { folderCommandsBlocked, useFolderCommandsBlocked } from '../../app/folder-command-state'
 import { useTopicToolbarHistory } from '../../app/topic-history/use-topic-history-toolbar'
 import type { LineagePaneControls } from './use-lineage-pane-controls'
 
@@ -61,8 +62,9 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
   // 主保存钮=全课题定稿单飞（busy 投影同源=定稿结果 store，与结果行同一状态机呈现）。
   const finalizeBusy = useTopicFinalizeView().kind === 'busy'
   const panes = props.panes
+  const blocked = useFolderCommandsBlocked()
   return (
-    <div className="lg-toolbar-shell" data-testid="lineage-toolbar-shell">
+    <div className="lg-toolbar-shell" data-testid="lineage-toolbar-shell" {...(blocked ? { inert: '' } : {})}>
       {/* 滚动容器可键盘聚焦（tabIndex=0）：按钮聚焦时浏览器原生 scroll-into-view 保证可达，零 JS 滚动状态机 */}
       <div className="lg-toolbar-scroll" role="toolbar" aria-label="脉络工具栏" tabIndex={0}>
         <div className="lg-toolbar" data-testid="lineage-toolbar">
@@ -72,9 +74,9 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
           <LineageSaveButton
             state={command.saveState}
             canSave={command.canSave}
-            finalize={{ busy: finalizeBusy, frozen: quitWriteBlocked() }}
+            finalize={{ busy: finalizeBusy, frozen: blocked || quitWriteBlocked() }}
             onSave={() => {
-              void runTopicGlobalFinalize()
+              if (!folderCommandsBlocked()) void runTopicGlobalFinalize()
             }}
           />
           <LineageHistoryButtons

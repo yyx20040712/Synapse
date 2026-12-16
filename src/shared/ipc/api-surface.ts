@@ -23,6 +23,7 @@ import {
   lineTypeNamesSchema
 } from '../models/lineage'
 import { folderSchema } from '../models/folder'
+import { folderContextRequestSchema, folderContextSchema } from '../history/folder-context'
 import * as S from './schemas'
 import * as AI from './ai-schemas'
 import { lineageHistoryUnitReqSchema, lineageHistoryUnitResSchema } from './lineage-history.schemas'
@@ -172,13 +173,21 @@ export const API_SURFACE = {
     // [F-VISFB-14] 退出握手 flush 回执（renderer→main；请求沿=quitFlush 事件通道）
     reportQuitFlush: { channel: 'system/report-quit-flush', Req: S.quitFlushReportReqSchema, Res: S.trueAckSchema }
   },
-  // workspaces 域（R1-WS1，ADR-0018 课题隔离）：四通道。switch 返回后 renderer
-  // reload 归 R1-WS2——本域 handlers 由 bootstrap 组合注入（见 ComposedHandlerDomains）
+  // workspaces 域（R1-WS1，ADR-0018 课题隔离）：switch 返回后 renderer
+  // reload 归 R1-WS2——本域 handlers 由 bootstrap 组合注入（见 ComposedHandlerDomains）。
+  // [T6.1-A] +folderContext（workspaces/folder-context）：活动夹范围查询与选择
+  //（普通白名单桥——不扩 start() 或历史命令；契约=shared/history/folder-context，
+  // 严格判别联合 resolve/select，成功数据严格为 C；服务返回前与客户端解包后均再解析）
   workspaces: {
     list: { channel: 'workspaces/list', Req: S.voidReqSchema, Res: S.workspaceListResSchema },
     create: { channel: 'workspaces/create', Req: S.workspaceCreateReqSchema, Res: S.workspaceCreateResSchema },
     rename: { channel: 'workspaces/rename', Req: S.workspaceRenameReqSchema, Res: S.trueAckSchema },
-    switch: { channel: 'workspaces/switch', Req: S.workspaceSwitchReqSchema, Res: S.trueAckSchema }
+    switch: { channel: 'workspaces/switch', Req: S.workspaceSwitchReqSchema, Res: S.trueAckSchema },
+    folderContext: {
+      channel: 'workspaces/folder-context',
+      Req: folderContextRequestSchema,
+      Res: folderContextSchema
+    }
   },
   // folders 域（[F-FOLDER-01] 文件夹×脉络图绑定——design-final §2.1）：四通道。
   // kebab-case 命名门先例=tags/set-color；CRUD 编排+事件广播在 folders.service

@@ -9,6 +9,12 @@
  * （paperId=null 透传——沿 C3 态）/空选中态零钮/载荷透传（签名沿卡面版）；
  * （B5② Page 接线）：手柄 tabIndex=0+ArrowRight 后 aria-valuenow 252→268
  * 随动（APG separator——步进/钳制/收起态全域=use-sidebar-pane.test.tsx 承载）。
+ *
+ * [T6.1-B 迁移] B5① 组件级三格零改动（SidePanel 直挂夹具——编排归 Page，
+ * 组件面只锁渲染与载荷透传）；B5② Page 编排级挂载改按已核 C（LineagePage
+ * 投影一致前不装正文——C 未核=零取数零挂旧投影）：经 verifyCurrentFolder
+ * 走真实首核入口安装 C（局部桥=显式实夹+严格 expected CAS——禁全局默认核成），
+ * 挂载后按 C 单点同步取数，卡面真实渲染后再测手柄键盘接线。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -47,6 +53,7 @@ vi.mock('../../../src/renderer/shared/open-paper-bus', () => ({
   takePendingOpenPaper: vi.fn(() => null)
 }))
 
+import { verifyCurrentFolder } from './lineage-folder-scope-world'
 import { LineageSidePanel } from '../../../src/renderer/features/lineage/LineageSidePanel'
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -195,7 +202,9 @@ it('B5① 空选中态：操作行零渲染（node=null 早退面——按钮属
 
 // ── B5② Page 手柄键盘接线（编排级） ──────────────────────────────────
 
-it('B5② Page 手柄键盘接线：ArrowRight → aria-valuenow 252→268 随动（APG separator——tabIndex 可达）', async () => {
+it('B5② Page 手柄键盘接线：按已核 C 挂载（投影一致后正文真实渲染）→ArrowRight → aria-valuenow 252→268 随动（APG separator——tabIndex 可达）', async () => {
+  // [T6.1-B] 已核 C 经真实首核入口安装（投影一致前 Page 零正文——先核后挂）
+  await verifyCurrentFolder('__main__')
   stubApi.lineage.graph.mockResolvedValue({
     ok: true,
     data: { nodes: [node('A'), node('T', { paperId: null })], edges: [] }

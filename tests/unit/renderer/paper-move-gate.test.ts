@@ -34,6 +34,7 @@ import { configureReaderHistoryBackend } from '../../../src/renderer/shared/hist
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { makeTab } from '../../utils/factories'
+import { makeFolderContext } from './folder-scope-fixture'
 
 const MSG = '请先定稿保存，再移动文献'
 const LIST_ROW = { ok: true, data: { items: [{ id: 'p1', folderId: 'f-1' }], total: 1 } }
@@ -57,6 +58,12 @@ beforeEach(() => {
   useNotesStore.setState({ noteByPaper: {} })
   useNotesStore.getState().resetEditStateForTests()
   useLibraryStore.setState({ selectedId: null })
+  // [T6.1 局部夹具] 显式安装已核实夹（生产换装单点；C.folderId=LIST_ROW 行实际
+  // folderId 'f-1'，install 同步对齐 query.folderScope）——放行格成功收尾的列表
+  // 重载出站门按真实范围通过；B8/W6 拦截矩阵不读 C，零 IPC/零重载断言原样
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-move', generation: 'gen-move', folderId: 'f-1', folderEpoch: 0 })
+  )
   resetLineageSessionsForTests()
   resetTabLanes()
   toastSpy.mockClear()

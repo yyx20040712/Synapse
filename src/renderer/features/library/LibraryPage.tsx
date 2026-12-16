@@ -28,10 +28,10 @@
  */
 import { useEffect, useState } from 'react'
 import type { PaperSummary } from '@shared/models/paper'
-import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { useImportBusyStore } from '../../shared/import-busy.store'
 import { RetryButton } from '../../shared/ui/RetryButton'
+import { requestActiveFolderRecheck } from '../../app/folder-navigation'
 import { FilterBar } from './FilterBar'
 import { FolderNav } from './FolderNav'
 import { ImportDropZone } from './ImportDropZone'
@@ -42,7 +42,7 @@ import { PaneSeparator } from './PaneSeparator'
 import { PaperList } from './PaperList'
 import { PaperRowMenu } from './PaperRowMenu'
 import { useLibraryDnd } from './library-dnd.store'
-import { useLibraryStore } from './library.store'
+import { canUseLibraryRows, useLibraryStore } from './library.store'
 import { useDetailOpen } from './use-detail-open'
 import { movePaperToFolder } from './paper-move'
 import { togglePaperStar } from './paper-star'
@@ -70,6 +70,13 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
   const setQuery = useLibraryStore((s) => s.setQuery)
   const selectPaper = useLibraryStore((s) => s.selectPaper)
   const openPaper = useLibraryStore((s) => s.openPaper)
+  // [T6.1-B] 已核 C 派生读数：导入目标/标签域按已核夹（不在组件猜主图——
+  // 未核窗口页面本就不挂载，null 分支仅为类型收口的防御面）
+  const ctxFolderId = useLibraryStore((s) => (s.ctx !== null ? s.ctx.folderId : null))
+  const ctxError = useLibraryStore((s) => s.ctxError)
+  // [T6.1-B] 旧行只读准入（canUseLibraryRows 单一谓词——行只读显示+行菜单
+  // 准入；在途选夹/读未落定/失败窗内旧行仅展示，写权随行发布恢复）
+  const rowsReady = useLibraryStore(canUseLibraryRows)
   // [F-TAGS-01] 标签颜色映射（tags 域数据经 TagDropdown→FilterBar 上抛——
   // 跨域白名单墙下的合规通道；下发 PaperRow 徽标着色，INV-86 三面之三）
   const [tagColorByName, setTagColorByName] = useState<ReadonlyMap<string, string | null>>(
@@ -80,6 +87,9 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
     paper: PaperSummary
     anchor: { x: number; y: number }
   } | null>(null)
+  // [T6.1-B] 行菜单锚定行：只挂当前已发布行（快照兜底退役——原行失效即关菜单）
+  const menuPaper =
+    rowMenu !== null ? (papers.find((p) => p.id === rowMenu.paper.id) ?? null) : null
   // [F-UIRES-01 批 B] 删除流（预检分流 hook+保护弹窗态——FolderNav 挂
   // FolderDeleteDialog 宿主模式同型）；[F-DBCAMP-01 U6] 级联两次确认=弹窗
   // 路径 onGate（第一窗确认后预览）+静默路径 onSilentCascade（直删前预览），
@@ -97,13 +107,21 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
     void run()
   }, [run])
 
-  // [F-UIRES-01 U4] busy 上升沿取消进行中拖拽（§2.5 N-2：高亮/ghost 即清）
+  // [F-UIRES-01 U4 §2.5 N-2] 导入忙或原列表失效时清除拖影和高亮，不能等已撤下的行发 dragend。
   const importBusy = useImportBusyStore((s) => s.busy)
   useEffect(() => {
-    if (importBusy && useLibraryDnd.getState().drag !== null) {
-      useLibraryDnd.getState().end()
-    }
+    if (importBusy) useLibraryDnd.getState().end()
   }, [importBusy])
+  // 同夹目录刷新需保留目标消失的提示；真正离开来源范围才取消拖拽。
+  useEffect(() => () => useLibraryDnd.getState().end(), [ctxFolderId])
+
+  // [T6.1-B] 行菜单生命周期：原行失效（换装清行/筛选/删除后不在已发布行内）
+  // 或行窗只读（canUseLibraryRows=false）即关菜单——不保留撤下的行快照，菜单
+  // 呈现与回调（开/移/删/星标）同以本判定准入
+  useEffect(() => {
+    if (rowMenu === null) return
+    if (!rowsReady || !papers.some((p) => p.id === rowMenu.paper.id)) setRowMenu(null)
+  }, [rowsReady, papers, rowMenu])
 
   // [F-VISFB-41] 双侧栏拖宽会话（宽=页根 CSS 变量载体；拖拽期直写零 setState）
   const panes = useLibPaneWidths()
@@ -116,7 +134,6 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
           主区并列纵贯（顶带=导入条同高）；导入条/筛选行只横跨主区（右列内） */}
       <FolderNav
         query={query}
-        onChange={setQuery}
         onMutated={() => void load()}
         guideHidden={props.guideHidden ?? false}
       />
@@ -130,14 +147,9 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
         onReset={() => panes.onReset('fnav')}
       />
       <div className="lib-main">
-        {/* [F-UIRES-01 R2→F-ALIGN-01 D3] 导入目标恒定：folder 态=该夹；无筛选
-            =主图（MAIN_GRAPH_ID——folders.list 真实行，main 侧单跳落夹建节点） */}
-        <ImportDropZone
-          onImported={() => void load()}
-          targetFolderId={
-            query.folderScope?.kind === 'folder' ? query.folderScope.folderId : MAIN_GRAPH_ID
-          }
-        />
+        {/* [F-UIRES-01 R2→F-ALIGN-01 D3] 导入目标恒定=已核夹（[T6.1-B] 单跳
+            落夹建节点；页面在已核 C 后挂载，folderId 恒非空） */}
+        <ImportDropZone onImported={() => void load()} targetFolderId={ctxFolderId ?? ''} />
         <FilterBar
           query={query}
           onChange={setQuery}
@@ -145,6 +157,18 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
           detailOpen={detail.open}
           onDetailToggle={detail.toggle}
         />
+        {/* [T6.1-B] 重核失败横幅（首核失败走组合根失败面；本横幅=已核后的
+            重核失败——显原因+重试，页面与输入保留不卸载） */}
+        {ctxError !== null && (
+          <div
+            className="mx-[18px] mb-2 flex items-center justify-between rounded border px-3 py-2 text-xs"
+            style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+            role="alert"
+          >
+            <span>当前文件夹核实异常：{ctxError}</span>
+            <RetryButton onClick={() => void requestActiveFolderRecheck()} />
+          </div>
+        )}
         {error !== null && (
           <div
             className="mx-[18px] mb-2 flex items-center justify-between rounded border px-3 py-2 text-xs"
@@ -172,6 +196,7 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
               tagColorByName={tagColorByName}
               hitPaperId={rowMenu?.paper.id ?? null}
               onRowContextMenu={(paper, pos) => setRowMenu({ paper, anchor: pos })}
+              disabled={!rowsReady}
             />
           </div>
           {detail.open && (
@@ -192,11 +217,11 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
           )}
         </div>
       </div>
-      {rowMenu !== null && (
+      {/* [T6.1-B] 菜单只挂当前已发布行（原行失效即关——上方 effect 收口；
+          不保留撤下的行快照；呈现准入=canUseLibraryRows） */}
+      {rowMenu !== null && rowsReady && menuPaper !== null && (
         <PaperRowMenu
-          /* [W10-SL] 菜单按 id 派生当前行：按下快照在打开期间该键被更新（星标结算
-              命中已加载行）会失真——文案/再点目标须跟随 DB 现值；行已不在=保留快照 */
-          paper={papers.find((p) => p.id === rowMenu.paper.id) ?? rowMenu.paper}
+          paper={menuPaper}
           anchor={rowMenu.anchor}
           onClose={() => setRowMenu(null)}
           onOpen={openPaper}

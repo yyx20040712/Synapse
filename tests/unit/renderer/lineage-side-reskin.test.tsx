@@ -11,6 +11,7 @@
  * - 侧栏收起开关迁工具栏（Page 组合层＋受控 AsideHost）：SidePanel 不再收 onCollapse、SideCapRow
  *   无收起钮；工具栏右栏开关点击使 aside 实际闭合/展开（svg＋可访问名「收起/展开详情面板」）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -201,6 +202,7 @@ describe('[T3-P8] 检查面板重皮肤（mockup .lg-inspector 族 L675-694）',
   })
 
   it('[B5 §3.4/§11.4 断言翻转] 侧栏开关迁工具栏（Page 组合层＋受控 AsideHost）：点击使 aside 实际闭合→展开；原窗格内旧按钮零在场', async () => {
+    installCommandFolder('default', 'side-reskin', '__main__')
     mount(<LineagePage />)
     await flush(8)
     expect(q('[data-testid="lineage-sidebar"]'), '右栏缺省展开').not.toBeNull()

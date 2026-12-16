@@ -14,6 +14,7 @@
  * - 缩放控件 LineageZoomControls（§3.1）：zoom-badge 迁百分比复位钮（纯 N%）、−/+ 边界禁用、图非 ready 禁用。
  * - 稳定外壳（§2.3 loading/error 追加门）：图非 ready 时保存/撤销/重做/清空聚焦禁用，模式钮与左右栏开关可用。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,6 +61,7 @@ const PANES: LineagePaneControls = {
 
 /** 工具栏挂载——模式取 view.store（工具栏不再收 mode prop：三模式同一 DOM），挂载前置模式 */
 function mountToolbar(mode: 'edit' | 'browse' | 'focus' = 'edit'): void {
+  installCommandFolder('default', 'toolbar-controls', '__main__')
   useLineageViewStore.setState({ mode })
   host = document.createElement('div')
   document.body.appendChild(host)

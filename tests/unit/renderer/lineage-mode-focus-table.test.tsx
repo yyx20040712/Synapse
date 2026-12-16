@@ -44,7 +44,7 @@ import * as ModeBarModule from '../../../src/renderer/features/lineage/LineageMo
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { useLineageViewStore, type LineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { writeNavPrefs } from '../../../src/renderer/features/lineage/nav-pane-prefs' // [主控裁决①] #2 夹具种 per-folder nav prefs
 import { prepareWorkspaceSwitch } from '../../../src/renderer/app/workspace-switch'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
@@ -52,74 +52,34 @@ import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { rebuildLineageEntry } from './lineage-entry-rebuild'
+// [T6.1 局部夹具] 直接 picker 真实宿主+本地多夹严格 CAS 桥：生产投影 hook 宿主
+// 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注）
+import {
+  PickerHost,
+  bindPickerHostBridge,
+  resyncContextToBoundGeneration,
+  verifyPickerHostFolder,
+  waitForActiveGraph
+} from './lineage-picker-host'
 // [batch6] 删卡=课题链正向（isolatedRemoveNode 唯一路由，无桥=拒绝零写）——#19 迁桥世界
 import { dbNode, seedShownNodes, setupEdgeScope, teardownEdgeScope } from './w9-edge-scope-fixture'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
-import { defaultLineTypeNames, LINE_TYPE_COLORS, type LineageNode } from '../../../src/shared/models/lineage'
+import { defaultLineTypeNames, LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
   isCurrentFinalized,
-  resetTopicFinalizeCoordinatorForTests,
-  runTopicGlobalFinalize
+  resetTopicFinalizeCoordinatorForTests
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
-import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
+import { resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 
-/** [W12-E3 批01b·D1=A 门族] 真桥＋凭证建立（目标图先物化——01a §7.2 捕获集边界；
- *  分层验证：runTopicGlobalFinalize 终态成功且 isCurrentFinalized() 真锁进本格） */
-function installGateBridge(): void {
-  const generation = 'mode-focus-gate:1'
-  let version = 0
-  const snapOf = (v: number) =>
-    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
-    submit: async () => {
-      version += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
-async function establishCredential(): Promise<void> {
-  installGateBridge()
-  configureReaderHistoryBackend('reader')
-  resetTopicHistoryClientForTests()
-  const outcome = await runTopicGlobalFinalize()
-  expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
-  expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
-}
-
-/** 目标 API 的最小类型说明（B5 未实现——实现波以真实类型替换；本件只经这一层访问未落地成员） */
-type ViewStoreTarget = LineageViewStore & {
-  /** §2.2 #26、§5.2：课题切换复位——清全部集合并归 browse（不复用 resetForMount） */
-  resetForWorkspace(): void
-}
-type ModeBarModuleTarget = typeof ModeBarModule & {
-  /** §3.1：LineageModeBar 同文件导出清空聚焦子件（父工具栏在规定槽位渲染） */
-  LineageFocusClearButton?: () => JSX.Element
-}
+import { B, MAIN, establishCredential, findClear, focusClearButton, graphOf, node, settle, view } from './lineage-mode-focus-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-const MAIN = '__main__'
-const B = 'f-b'
-
-function node(id: string, folderId: string = MAIN): LineageNode {
-  return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: 1, y: 1, month: 9, slot: 0, folderId, createdAt: 't', updatedAt: 't' }
-}
-const graphOf = (nodes: LineageNode[]): LineageGraphRes =>
-  ({ nodes, edges: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: defaultLineTypeNames(), floatingNotes: [] })
-const settle = async (turns = 10): Promise<void> => {
-  for (let i = 0; i < turns; i++) await Promise.resolve()
-}
-
 const state = () => useLineageStore.getState()
-const view = () => useLineageViewStore.getState() as ViewStoreTarget
 const graphs: Record<string, () => Promise<{ ok: true; data: LineageGraphRes } | { ok: false; error: { code: string; message: string } }>> = {}
 
 let root: Root | null = null
@@ -135,23 +95,36 @@ async function mountPage(): Promise<void> {
   })
 }
 const q = (sel: string): Element | null => host?.querySelector(sel) ?? null
-/** 清空聚焦子件（§3.1：LineageModeBar 同文件导出）——导出在场是断言面，缺失即红 */
-const focusClearButton = (): (() => JSX.Element) => {
-  const Clear = (ModeBarModule as ModeBarModuleTarget).LineageFocusClearButton
-  expect(Clear, 'LineageModeBar 应导出清空聚焦子件 LineageFocusClearButton（§3.1）').toBeTypeOf('function')
-  return Clear as unknown as () => JSX.Element
+// [T6.1 局部夹具] #3 迁真实切夹入口后本件不再手改 query（原 scopeTo 把手随
+// 「query 改挂载异值判据」退役删除——真实入口见下方 mountHost/pickHostFolder）
+// ── [T6.1 局部夹具] #3 真实切夹宿主面（生产投影 hook 单装——不与 LineagePage 双装）──
+async function mountHost(): Promise<void> {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(<PickerHost />)
+    await settle()
+  })
 }
-/** 清空聚焦钮（设计稿未指定 testid——按可访问名「清空聚焦」定位：文本或 aria-label 任一命中） */
-const CLEAR_NAME = '清空聚焦'
-const findClear = (): HTMLButtonElement | null =>
-  Array.from(host?.querySelectorAll('button') ?? []).find(
-    (b) => b.textContent?.trim() === CLEAR_NAME || b.getAttribute('aria-label') === CLEAR_NAME
-  ) ?? null
-const scopeTo = (folderId: string): void => {
-  useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId } } })
+function openHostMenu(): void {
+  act(() => {
+    host!.querySelector('[data-testid="lineage-nav-graph"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+}
+function pickHostFolder(id: string): void {
+  act(() => {
+    host!
+      .querySelector(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+}
+async function settleHostSwitch(folderId: string): Promise<void> {
+  await waitForActiveGraph(folderId)
+  await settle()
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   graphs[MAIN] = async () => ({ ok: true, data: graphOf([node('A1')]) })
@@ -180,6 +153,12 @@ beforeEach(() => {
     tool: 'select', paletteFor: null, zoom: 1, currentLineColor: { solid: LINE_TYPE_COLORS[0]!, dashed: LINE_TYPE_COLORS[0]! }
   })
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  // [T6.1 局部夹具] 已核主图夹只经真实首核回执安装（桥在册=MAIN/B/f-c 全集，
+  // C.folderId=MAIN 与本件活动会话/节点实际归属一致）——挂载面（#2/#3/#23）
+  // 首帧按已核 C 判读：同图 ready 重挂走 syncActiveSession 分支的既有断言照旧；
+  // #3 无凭证拦截负格经真实切夹入口（picker）走选夹链 W6b 拦截
+  bindPickerHostBridge({ folders: [MAIN, B, 'f-c'], folderId: MAIN })
+  await verifyPickerHostFolder(MAIN)
   toastStoreSpy.mockClear()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeCoordinatorForTests()
@@ -235,14 +214,14 @@ describe('#9–#13 toggle 与清空聚焦', () => {
       )
     })
     expect(q('[data-testid="lineage-focus-count"]')?.textContent).toBe('聚焦 1') // 前提
-    expect(findClear()?.disabled, 'focus 且集合非空=可用').toBe(false)
+    expect(findClear(host)?.disabled, 'focus 且集合非空=可用').toBe(false)
     await act(async () => {
-      findClear()!.click()
+      findClear(host)!.click()
     })
     expect(view().mode, '清空后停留 focus').toBe('focus')
     expect(view().focusSet).toEqual([])
     expect(q('[data-testid="lineage-focus-count"]'), '计数消失').toBeNull()
-    expect(findClear()?.disabled, '清空后钮禁用').toBe(true)
+    expect(findClear(host)?.disabled, '清空后钮禁用').toBe(true)
   })
 
   it.each([
@@ -266,7 +245,7 @@ describe('#9–#13 toggle 与清空聚焦', () => {
         </>
       )
     })
-    expect(findClear()?.disabled, '非可用条件=禁用').toBe(true)
+    expect(findClear(host)?.disabled, '非可用条件=禁用').toBe(true)
   })
 
   it('#13 程序直接调用 clearFocus 不带模式语义：非 focus 下清空不切模式；只清当前图', () => {
@@ -304,22 +283,34 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
   })
 
   it('#3 库页目标=B（D1=A 门族）：无凭证挂载不激活 B（A 内容在场不空图过门）；真凭证重挂——mode 保持、A 集合挂起、B 恢复并剪死 id；捕获集内切换后凭证仍真（物化边界正证）', async () => {
+    // [T6.1 局部夹具·判据迁移] 原「scopeTo 改 query 的挂载异值拦截」随图挂载依据
+    // 改签 ctx 退役：拦截面迁到真正切夹前（picker→选夹链 select 提交前的原 W6 门），
+    // 宿主=真实生产投影（useActiveGraphProjection 单装）；凭证/旧图不动、零目标读、
+    // 真实换夹激活、失效再拦与 focus 全部正负义务逐条保留（见各段夹具注）
     useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1', 'A-dead'] })
     lineageRegistry.ensure(B)
     lineageRegistry.update(B, { nodes: [node('B1', B)], status: 'ready' })
     lineageRegistry.entry(B)!.data.focusSet = ['B1', 'B-dead'] // 预置既有死 id（绕过写路径——模拟遗留态）
-    // ── 无凭证负格：挂载被拦（A 内容在场——第零级豁免不适用） ──
-    scopeTo(B)
-    await mountPage()
+    // ── 无凭证负格：真实切夹入口先拦（A 内容在场——第零级豁免不适用） ──
+    await mountHost()
+    // 挂载面恒等防御剪枝照旧发生（#2 同图 ready 义务——零取数）；B 零激活
     expect(state().folderId, '门拦：setFolder 零调用').toBe(MAIN)
+    expect(view().mode).toBe('focus')
+    expect(view().focusSet, '挂载剪枝后保持 A 集合（A-dead 移除=挂载面既有义务；A-dead 不复活、B 集合零混入）').toEqual(['A1'])
+    openHostMenu()
+    pickHostFolder(B)
+    await settleHostSwitch(MAIN)
     expect(stubApi.lineage.graph.mock.calls.filter((c) => (c[0] as { folderId: string }).folderId === B), '零目标图读').toEqual([])
     expect(view().mode).toBe('focus')
-    expect(view().focusSet).toEqual(['A1', 'A-dead'])
+    expect(view().focusSet, '被拦不激活 B 集合（focus 负义务）').toEqual(['A1'])
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    // ── 真凭证正格：重挂激活 ──
-    await establishCredential()
-    await mountPage()
+    // ── 真凭证正格：真实换夹激活（原「重挂激活」的凭证+激活义务保留） ──
+    await act(async () => { await establishCredential() })
+    await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
+    openHostMenu()
+    pickHostFolder(B)
+    await settleHostSwitch(B)
     expect(state().folderId).toBe(B)
     expect(view().mode).toBe('focus')
     expect(view().focusSet, 'B 的集合按 B.nodes 剪').toEqual(['B1'])
@@ -337,15 +328,19 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
     await act(async () => {
       root?.unmount()
     })
-    scopeTo('f-c')
-    await mountPage()
+    await mountHost()
+    openHostMenu()
+    pickHostFolder('f-c')
+    await settleHostSwitch('f-c')
     expect(state().folderId, '未物化图首次切换放行（gate 判定时点其会话不在册）').toBe('f-c')
     expect(isCurrentFinalized(), '任一新 entry 即失配（participants 捕获集）').toBe(false)
     await act(async () => {
       root?.unmount()
     })
-    scopeTo(MAIN)
-    await mountPage()
+    await mountHost()
+    openHostMenu()
+    pickHostFolder(MAIN)
+    await settle()
     expect(state().folderId, '凭证失配后再切被拦').toBe('f-c')
     expect(toastStoreSpy).toHaveBeenLastCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
   })

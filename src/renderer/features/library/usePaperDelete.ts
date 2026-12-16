@@ -41,7 +41,7 @@
 import { useRef } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { showToast } from '../../shared/ui/Toast'
-import { useLibraryStore } from './library.store'
+import { canUseLibraryRows, useLibraryStore } from './library.store'
 
 /** 预检失败兜底（fail-closed——不删不弹，动作型告知） */
 const PAPER_PRECHECK_FAILED = '无法确认该文献的脉络图状态，已取消删除'
@@ -98,12 +98,30 @@ export function usePaperDeleteFlow(props: {
       }
       return
     }
+    // 预检期间用户仍可选夹。只有最初那次进入的列表还能继续确认或发起删除；
+    // 已发出的写不撤回。换走再回来即使夹 ID 相同，也不是原来的范围实例。
+    const source = useLibraryStore.getState().ctx
+    function stillCurrent(): boolean {
+      const s = useLibraryStore.getState()
+      if (s.ctx === source && canUseLibraryRows(s) && s.papers.some((p) => p.id === paperId)) return true
+      showToast('文献列表已变化，已取消本次删除', 'info')
+      return false
+    }
     deletingIdRef.current = paperId
     let detail
     try {
       detail = await unwrap(api.library.detail({ paperId }))
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : PAPER_PRECHECK_FAILED, 'error')
+      deletingIdRef.current = null
+      return
+    }
+    if (!stillCurrent()) {
+      deletingIdRef.current = null
+      return
+    }
+    if (detail.id !== paperId || detail.folderId !== source?.folderId) {
+      showToast(PAPER_PRECHECK_FAILED, 'error')
       deletingIdRef.current = null
       return
     }
@@ -126,6 +144,7 @@ export function usePaperDeleteFlow(props: {
       //（prechecking 相位连续）；confirming 期不设流级 ref=主控裁定（Dialog
       // 模态遮罩拦列表交互+弹窗本地 busy 守卫已足）
       deletingIdRef.current = null
+      if (!stillCurrent()) return
       onProtect({ paperId, graphName, edgeCount: detail.lineage?.edgeCount ?? 0 })
       return
     }
@@ -137,6 +156,7 @@ export function usePaperDeleteFlow(props: {
         scope: 'paper',
         anchorId: paperId,
         onProceed: async () => {
+          if (!stillCurrent()) return
           try {
             await unwrap(api.papers.delete({ paperId }))
           } catch (e) {

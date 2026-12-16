@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { makeFolderContext } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn() },
@@ -130,6 +131,13 @@ beforeEach(() => {
     activeFrameKey: null
   })
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  // [T6.1 局部夹具] 已核主图夹安装（生产换装单点 installActiveContext；显式
+  // makeFolderContext，C.folderId='__main__' 与本件 lineage 投影/节点实际归属
+  // 完全一致）——LineagePage 首帧渲染门按已核 C 判读，挂载/重挂取数语义仍由
+  // 下方断言照旧核（不全局默认放行；未核场景负例不在本件）
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-b2', generation: 'gen-b2', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(() => {
@@ -161,6 +169,11 @@ describe('[B2] LineagePage 返回既有 ready 同图——挂载同步重取跳�
     useLibraryStore.setState({
       query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId: 'f-x' } }
     })
+    // [T6.1 局部夹具] 独立单测切夹同步：本例图归属=f-x——已核 C 同批换装（图
+    // 挂载依据=ctx.folderId 单点，与投影/取数载荷一致）
+    useLibraryStore.getState().installActiveContext(
+      makeFolderContext({ workspaceId: 'ws-b2', generation: 'gen-b2', folderId: 'f-x', folderEpoch: 0 })
+    )
     mount(<LineagePage />)
     await flush()
     expect(stubApi.lineage.graph).toHaveBeenCalledTimes(1)

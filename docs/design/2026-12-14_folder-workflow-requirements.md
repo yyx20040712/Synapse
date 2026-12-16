@@ -158,7 +158,7 @@
 
 | 现行依据 | 差异与保留项 |
 | --- | --- |
-| [架构：数据与流程](../architecture.md)、[文件夹归属](../adr/0021-folder-single-ownership-graph-binding.md) | 保留课题分库和图夹对应；区分主图与混合列表，补齐按实际归属的进入规则。 |
+| [架构：数据与流程](../architecture.md)、[文件夹归属](../adr/0021-folder-single-ownership-graph-binding.md) | 课题分库和图夹对应不变。普通列表已限定为当前夹，主图回库只显示主图夹；旧标签、定位和完整写入链仍需统一按实际归属判定。 |
 | [统一课题历史](../adr/0034-unified-undo-history.md)、[保存与撤销](../adr/0032-save-undo-two-domain-core.md)、[不变量](../invariants.md) | 现有最终定稿会清课题双侧，打开标签和存量图可影响切换。目标改为文件夹范围，保留统一顺序、单篇保存、关页按实例移除和结果核实。 |
 | [关闭握手](../adr/0026-quit-close-unconditional-handshake.md)、[恢复副本](../adr/0027-recovery-copy-unified-management.md) | 保留正常关闭保护；取消磁盘副本及其专用交互。重读数据库和处理失败输入仍是必要行为。 |
 | [备份现状](../adr/0013-backup-restore-posture.md)、[网络安全](../security.md) | 手动快照不是完整备份；真实同步和独立历史备份需要另行决策、设计与授权。 |

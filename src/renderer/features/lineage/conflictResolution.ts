@@ -61,6 +61,18 @@ export function subscribeConflictState(cb: () => void): () => void {
   }
 }
 
+/** [F-FOLDERFLOW-01] 用户选择不代表改存成功。写队列完成处置后再通知组合根核实来源夹。 */
+const settled = new Set<(folderId: string) => void>()
+
+export function subscribeGhostFolderSettled(cb: (folderId: string) => void): () => void {
+  settled.add(cb)
+  return () => { settled.delete(cb) }
+}
+
+export function notifyGhostFolderSettled(folderId: string): void {
+  for (const cb of settled) cb(folderId)
+}
+
 /** 复位（测试/装配期；幂等——挂起 resolver 吞弃由调用方语境承接） */
 export function resetConflictResolution(): void {
   resolvePending = null

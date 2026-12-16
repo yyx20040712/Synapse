@@ -10,6 +10,7 @@
  * 后 U/r 不前进红；误置位→拒绝/零写/封口/换实例 r 多走或凭证失效红；漏抑定位→
  * open-paper 事件多出红；覆盖新稿/基线缺失→草稿、库或下次保存红。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -56,6 +57,7 @@ let lastFlight: Promise<boolean> | undefined
 const releases: Array<() => void> = []
 function KeymapProbe(): null { useGlobalHistoryShortcuts(); return null }
 function mountGlobalKeys(): void {
+  installCommandFolder('default', generation, '__main__')
   if (keyRoot !== null) return
   const host = document.body.appendChild(document.createElement('div'))
   keyRoot = createRoot(host); keyHost = host

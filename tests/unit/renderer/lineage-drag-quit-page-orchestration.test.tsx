@@ -17,6 +17,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { stubRowFollowFlow } from '../../utils/live-frame'
+// [T6.1 局部夹具] App 宿主具名 folderContext 桥桩单点（makeFolderBridge——
+// 本件 generation 取拖族真桥世界当前实际会话代，见 beforeEach）
+import { makeFolderBridge } from './folder-scope-fixture'
 
 let flushCb: ((e: { requestId: string }) => void) | null = null
 let abortCb: ((e: { requestId: string }) => void) | null = null
@@ -36,7 +39,9 @@ const stubApi = makeApiStub({
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn(), reportQuitFlush: vi.fn() },
   library: { list: vi.fn() },
   settings: { get: vi.fn(), set: vi.fn() },
-  workspaces: { list: vi.fn(), switch: vi.fn() },
+  // [T6.1 局部夹具] 具名 folderContext 桥（seed 在 beforeEach 按拖族世界实际
+  // 会话代装配——App 首核与换视图沿重核走真实 resolve 链）
+  workspaces: { list: vi.fn(), switch: vi.fn(), folderContext: vi.fn() },
   folders: { list: vi.fn() }
 })
 stubApiEvents({
@@ -58,7 +63,7 @@ stubApiEvents({
 })
 
 import {
-  dbNode, forwardSubmits, seedDragNode, setupDragTopicWorld, teardownDragTopicWorld
+  dbNode, forwardSubmits, seedDragNode, setupDragTopicWorld, snap, teardownDragTopicWorld
 } from './lineage-drag-topic-world'
 import { installQuitFlushBridge } from '../../../src/renderer/app/quit-flush-bridge'
 import { quitWriteBlocked, setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
@@ -172,13 +177,21 @@ beforeEach(async () => {
   stubApi.system.windowControl.mockResolvedValue({ ok: true, data: { ok: true, maximized: false } })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
   stubApi.folders.list.mockResolvedValue({ ok: true, data: [{ id: MAIN, name: '主图', position: 0, paperCount: 0 }] })
-  useWorkspaceStore.setState({ items: [{ id: 'w1', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 3 }], currentId: 'w1', loading: false, error: null })
+  useWorkspaceStore.setState({ items: [{ id: 'default', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 3 }], currentId: 'default', loading: false, error: null })
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   setQuitClosing(false)
   // [W12-E2 02c] 真桥世界（落位=课题链 slot-reroute）——先于投影植入（其会话复
   // 位不破坏下方 projection；真 DB 行=冻结 expectedSlots 核对面）
   await setupDragTopicWorld({ folder: MAIN })
+  // [T6.1 局部夹具] App 宿主 folderContext 桥按真实装配装配（逐用例重挂——
+  // mockReset 清实现）：workspaceId=本件清单种子 currentId 'default'；generation=
+  // 拖族世界当前实际会话代（resolve/select 回执与已绑定历史代核对一致——不
+  // 伪造历史代）；folderId=MAIN 与拖族图/投影实际归属完全一致。App 首核经此
+  // 桥进入 ready，换视图沿重核同桥核成（不置失败横幅遮蔽业务页）
+  stubApi.workspaces.folderContext.mockImplementation(
+    makeFolderBridge({ workspaceId: 'default', generation: snap().currentGeneration, folderId: MAIN, folderEpoch: 0 })
+  )
   seedDragNode('A', 0, 1, 1)
   seedDragNode('B', 1, 1, 1)
   seedDragNode('C', 2, 1, 1)

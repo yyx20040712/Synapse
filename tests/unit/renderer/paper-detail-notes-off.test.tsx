@@ -21,6 +21,7 @@ const stubApi = makeApiStub({
 })
 
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
+import { installCommandFolder } from './folder-command-fixture'
 import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
 
 let root: Root | null = null
@@ -36,6 +37,7 @@ function mountPanel(): void {
 }
 
 beforeEach(() => {
+  installCommandFolder('default', 'detail:1', '__main__')
   vi.clearAllMocks()
   stubApi.library.detail.mockResolvedValue({ ok: true, data: makeDetail() })
 })

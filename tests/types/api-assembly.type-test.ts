@@ -23,7 +23,8 @@ import type { createIpcHandlers } from '../../src/main/ipc'
 
 // 正向证：装配体（19 静态域 + workspaces 组合注入）满足 Required<ApiHandlers>
 // 全量——探针类型全推断（ReturnType<typeof createIpcHandlers> & { workspaces:
-// ReturnType<typeof createWorkspaceService> }），无手工成员声明。
+// ReturnType<typeof composeWorkspacesHandlers>（[T6.1-A] 起含 folderContext）），
+// 无手工成员声明。
 // [F-DBCAMP-01 DB-2 U2] 静态域 13→19（+AI 六域；ReturnType 链自动覆盖新域，
 // 本件仅同步计数注——原「11」系 F-FOLDER-01 加 folders/papers 两域后失准）。
 const _full: Required<ApiHandlers> = null as unknown as IpcAssemblyProbe
@@ -32,3 +33,10 @@ const _full: Required<ApiHandlers> = null as unknown as IpcAssemblyProbe
 // createIpcHandlers 返回形态）不可赋 Required——类型系统真拦。
 // @ts-expect-error 缺 workspaces 域不可赋 Required——类型系统真拦（负向证）
 const _missing: Required<ApiHandlers> = null as unknown as ReturnType<typeof createIpcHandlers>
+
+// [T6.1-A 2026-12-16] 负向证：workspaces 域缺 folderContext（旧四方法形态，
+// Omit 移除新成员）不可赋 Required——新方法为必选成员；bootstrap 组合函数漏接
+// folderContext = 本证编译红（正向探针的 workspaces 形状随之变宽）。
+type WorkspacesWithoutFolderContext = Omit<NonNullable<ApiHandlers['workspaces']>, 'folderContext'>
+// @ts-expect-error 缺 folderContext 的 workspaces 形态不可赋 Required——类型系统真拦（负向证）
+const _noFolderContext: NonNullable<ApiHandlers['workspaces']> = null as unknown as WorkspacesWithoutFolderContext

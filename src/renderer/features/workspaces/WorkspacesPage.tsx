@@ -56,6 +56,8 @@ export function WorkspacesPage(props: {
   /** [F-UNDOHIST-02 W6] App 注入 clearAllMemoryHistoryForSwitch，
    *  仅在 switch 成功后、reload 前清史。 */
   afterSwitch?: () => void
+  onSwitchFailed?: () => Promise<void>
+  folderError?: string | null
 }): JSX.Element {
   const items = useWorkspaceStore((s) => s.items)
   const currentId = useWorkspaceStore((s) => s.currentId)
@@ -99,7 +101,8 @@ export function WorkspacesPage(props: {
         dirty: props.dirty,
         prepare: props.prepare,
         gate: props.gate,
-        afterSwitch: props.afterSwitch
+        afterSwitch: props.afterSwitch,
+        onSwitchFailed: props.onSwitchFailed
       })
       // 输入框清空时点不变：switchTo 完成（含门拒/取消）才清，抛错保留草稿
       if ('name' in target) setNewName('')
@@ -148,6 +151,12 @@ export function WorkspacesPage(props: {
       {/* [B4-A R2 §2.5 #38] 弃改语义退役——切换前先保存全部修改（失败留旧课题） */}
       <p className="ws-sub">每个课题拥有独立的文献库与发展脉络；切换即整体切换，切换前将先保存全部修改。</p>
       {guide && <p className="ws-guide">{GUIDE_HINT}</p>}
+      {props.folderError && (
+        <div className="ws-error" role="alert">
+          <span>{props.folderError}。请刷新清单后重新选择课题。</span>
+          <button type="button" className="ws-retry" disabled={busy} onClick={() => void load()}>刷新课题清单</button>
+        </div>
+      )}
       {error !== null ? (
         // 失败面：store error 契约的壳层兑现点
         <div className="ws-error" role="alert">

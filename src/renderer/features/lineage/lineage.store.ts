@@ -16,10 +16,9 @@
  * LineageSidePanel 一律经本 store 分发消费——**03/04 禁双取**（不得另行直连 window.api.lineage.graph 建第二取数点）。
  * 数据缓存：nodes/edges 驻 store（视图切换卸载不丢，03/04 消费面免二次取数）。
  * （[B4 L2] 数据面驻 registry 会话、本件为活动投影——缓存驻留语义不变）
- * 缺省图（[F-LGRAPH-01①U4] 编排重构）
- *  =库页文件夹上下文同步（接缝双向锚定：本头注+library.store 头注
- *  ——LineagePage 挂载时读 library.store query.folderScope：kind='folder'
- * 用其 folderId，否则主图）。
+ * [F-LGRAPH-01①U4] 图与库的文件夹归属同源（另见 library.store）。
+ * LineagePage 经 useActiveGraphProjection 同步主进程核实的当前夹；
+ * 未核实时不按查询条件或缓存图猜测目标。
  *
  * ── 读面状态（门一 N6）──
  * loading/ready/error 三态每会话独立；keyed 读身份（folderId+sessionGeneration+

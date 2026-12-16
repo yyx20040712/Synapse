@@ -20,6 +20,12 @@
  * - 编排（LG-03 接入）：selectedNodeId 驻本件 state——Board 的 onSelectNode 上抛落此（04 侧板
  *   LineageSidePanel 消费）。
  *
+ * ── [T6.1-B] 图快捷键接线随外壳驻本件（自 LineagePage 迁入，注释随逻辑迁移）
+ * ─── [B4 L1 §10.3] Ctrl+S（显式保存→[W12-E2 02d] 课题定稿单飞）三模式统一生
+ * 效（拆件内含 editable 分层）；[F-UIRES-03 C1] Esc 分层退出键盘接线（delta-W3a
+ * ——拆件 use-lineage-esc）。本件由 LineagePage 在投影与已核 C 一致后渲染——
+ * 投影一致前两键盘面不挂（不装旧图快捷键）。
+ *
  * ── F-LGRAPH-01①U4 编排重构（顶栏并集切换器退役行 1）──
  * - 顶部=单排工具栏 LineageToolbar（[B5 §3.1] 内含模式栏子件；图名=父栏槽位——folders 单源经
  *   NavGraphPicker 上抛派生，folders 未落定期=主图兜底；真实图名属保留的数据文案）；
@@ -33,9 +39,12 @@
  *   头注锚定〔LineagePage+LineageSidePanel+open-paper-bus〕仍指 LineagePage，不随本件迁移）
  */
 import { useEffect, useState } from 'react'
+import { useFolderCommandsBlocked } from '../../app/folder-command-state'
 import { RetryButton } from '../../shared/ui/RetryButton'
 import { useLineageStore } from './lineage.store'
 import { setLineageHistorySelectSink } from './lineage-history-locate'
+import { useLineageEscapeKey } from './use-lineage-esc'
+import { useLineageHistoryShortcuts } from './use-lineage-history-shortcuts'
 import { LineageAsideHost, type LineageAsideHostProps } from './LineageAsideHost'
 import { LineageBoard } from './LineageBoard'
 import { LineageNavPane } from './LineageNavPane'
@@ -53,6 +62,8 @@ export type LineagePageBodyProps = Pick<
 const DEFAULT_GRAPH_NAME = '主图'
 
 export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
+  // React 18 通过空字符串传递 inert。只隔离原图操作区，保留编辑节点和选图入口。
+  const readOnly = useFolderCommandsBlocked() ? { inert: '' } : {}
   const status = useLineageStore((s) => s.status)
   const error = useLineageStore((s) => s.error)
   const load = useLineageStore((s) => s.load)
@@ -82,6 +93,13 @@ export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
     return () => setLineageHistorySelectSink(null)
   }, [])
 
+  // [B4 L1 §10.3→W12-E2 02d] Ctrl+S=课题定稿单飞（撤销/重做三键唯一拥有者=
+  // App keymap topic-history-global，本页零注册零拦截——三模式统一生效注释随
+  // 拆件头注）；[F-UIRES-03 C1] Esc 分层退出键盘接线。接线随外壳驻本件——投
+  // 影一致前不挂（[T6.1-B] 不装旧图快捷键）
+  useLineageHistoryShortcuts()
+  useLineageEscapeKey()
+
   return (
     // min-w-0：外层页面不设最小宽度——工具栏横滚只发生在 .lg-toolbar-scroll（§3.2），不撑宽 body/画布/侧栏
     <div className="flex h-full min-w-0 flex-col">
@@ -89,7 +107,7 @@ export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
       <LineageToolbar graphName={graphName} panes={panes} />
       <div className="flex min-h-0 min-w-0 flex-1 gap-1 p-1">
         <LineageNavPane onFoldersChange={setFolders} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1" {...readOnly}>
           {status === 'loading' ? (
             // [B5 §3.3] loading：画布占位宿主（aria-busy＋sr-only），无可见教学式 loading 文案
             <div className="flex h-full items-center justify-center" data-testid="lineage-timeline" aria-busy="true">

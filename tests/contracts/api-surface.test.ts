@@ -69,8 +69,12 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
     void _types
   })
 
-  it('workspaces 域（R1-WS1 扩容）：四通道在表 + create 名长 1-40 边界 + Res 形状', () => {
-    expect(Object.keys(API_SURFACE.workspaces).sort()).toEqual(['create', 'list', 'rename', 'switch'])
+  // [T6.1-A 2026-12-16] workspaces 域 +folderContext（活动夹范围查询/选择，普通
+  // 白名单桥——不扩 start() 或历史命令）。方法集 pin 由四扩五，既有四通道断言
+  // 原样保留（只按批准项扩展不弱化）。
+  it('workspaces 域（R1-WS1 扩容；[T6.1-A] +folderContext）：五通道在表 + create 名长 1-40 边界 + Res 形状', () => {
+    expect(Object.keys(API_SURFACE.workspaces).sort())
+      .toEqual(['create', 'folderContext', 'list', 'rename', 'switch'])
     const create = API_SURFACE.workspaces.create.Req.safeParse({ name: '课'.repeat(40) })
     expect(create.success).toBe(true) // 40 字=上限含端
     expect(API_SURFACE.workspaces.create.Req.safeParse({ name: '课'.repeat(41) }).success).toBe(false)
@@ -86,6 +90,54 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
     expect(API_SURFACE.workspaces.list.Res.safeParse({ items: [], currentId: '' }).success).toBe(false)
     expect(API_SURFACE.workspaces.switch.Res.safeParse({ ok: true }).success).toBe(true)
     expect(API_SURFACE.workspaces.rename.Res.safeParse({ ok: true }).success).toBe(true)
+  })
+
+  // [T6.1-A] folderContext 通道形状：请求=严格判别联合（resolve{workspaceId} /
+  // select{expected,targetFolderId,paperId?}，显式 kind），成功数据严格为 C。
+  // 通道=workspaces/folder-context（命名规范由上方通用性质用例覆盖）。
+  it('workspaces.folderContext（[T6.1-A]）：Req 严格判别联合 + Res 严格 C 正反例', () => {
+    const ep = API_SURFACE.workspaces.folderContext
+    const c = (folderId: string, folderEpoch = 0) => ({
+      workspaceId: 'default',
+      generation: 'epoch:1',
+      folderId,
+      folderEpoch
+    })
+    // 正例：resolve；select 不带篇/带篇
+    expect(ep.Req.safeParse({ kind: 'resolve', workspaceId: 'default' }).success).toBe(true)
+    expect(ep.Req.safeParse({ kind: 'select', expected: c('f-a'), targetFolderId: 'f-b' }).success).toBe(true)
+    expect(
+      ep.Req.safeParse({ kind: 'select', expected: c('f-a'), targetFolderId: 'f-b', paperId: 'p-1' }).success
+    ).toBe(true)
+    // Res：严格 C——四字段全在才过
+    expect(ep.Res.safeParse(c('f-a')).success).toBe(true)
+    expect(ep.Res.safeParse({ ...c('f-a'), extra: 1 }).success).toBe(false)
+    // 负例：缺字段
+    expect(ep.Req.safeParse({ kind: 'resolve' }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', expected: c('f-a') }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', targetFolderId: 'f-b' }).success).toBe(false)
+    // 负例：空 ID（标识非空）
+    expect(ep.Req.safeParse({ kind: 'resolve', workspaceId: '' }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', expected: c(''), targetFolderId: 'f-b' }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', expected: c('f-a'), targetFolderId: '' }).success).toBe(false)
+    // 负例：额外键（逐层 strict——信封与 expected 内层都拒）
+    expect(ep.Req.safeParse({ kind: 'resolve', workspaceId: 'w', extra: 1 }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', expected: { ...c('f-a'), extra: 1 }, targetFolderId: 'f-b' }).success)
+      .toBe(false)
+    // 负例：负/小数/不安全序号（序号=非负安全整数）
+    expect(ep.Req.safeParse({ kind: 'select', expected: c('f-a', -1), targetFolderId: 'f-b' }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', expected: c('f-a', 1.5), targetFolderId: 'f-b' }).success).toBe(false)
+    expect(
+      ep.Req.safeParse({ kind: 'select', expected: c('f-a', Number.MAX_SAFE_INTEGER + 1), targetFolderId: 'f-b' })
+        .success
+    ).toBe(false)
+    // 负例：伪造操作混形（resolve 带字段 / select 缺内层 / 未知 kind）
+    expect(ep.Req.safeParse({ kind: 'resolve', workspaceId: 'w', targetFolderId: 'f-b' }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'select', workspaceId: 'w' }).success).toBe(false)
+    expect(ep.Req.safeParse({ kind: 'other', workspaceId: 'w' }).success).toBe(false)
+    // Res 负例：负序号 / 缺字段
+    expect(ep.Res.safeParse({ ...c('f-a'), folderEpoch: -1 }).success).toBe(false)
+    expect(ep.Res.safeParse({ workspaceId: 'default', generation: 'g', folderId: 'f-a' }).success).toBe(false)
   })
 
   it('所有模型 schema fixture 往返：合法通过/非法拒绝（抽样关键端点）', () => {

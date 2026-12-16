@@ -26,7 +26,9 @@ const stubApi = makeApiStub({
 import { MetaEditDialog } from '../../../src/renderer/features/library/MetaEditDialog'
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
 import { makeDetail } from '../../utils/factories'
+import { makeFolderContext } from './folder-scope-fixture'
 import type { PaperDetail } from '../../../src/shared/models/paper'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,6 +40,11 @@ beforeEach(() => {
   stubApi.library.detail.mockReset()
   stubApi.library.list.mockReset()
   toastSpy.mockClear()
+  // [T6.1 局部夹具] 显式安装已核实主图夹（生产换装单点；C.folderId=makeDetail
+  // 行实际 folderId '__main__'）——面板保存链 library.list 失效重取的出站门放行
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-meta-d', generation: 'gen-meta-d', folderId: '__main__', folderEpoch: 0 })
+  )
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

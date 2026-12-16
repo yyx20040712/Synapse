@@ -32,6 +32,7 @@ import {
   FOLDERS, ListProbe, PID, QUERY, dbRow, env, fireFoldersChanged, foldersChangedCbs,
   lineageChangedCbs, resetEnv, seedPaper, stubApi, wireLibraryStubs
 } from './library-meta-reload-fixture'
+import { makeFolderContext } from './folder-scope-fixture'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { makeTab } from '../../utils/factories'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
@@ -100,7 +101,7 @@ async function mountSurface(surface: 'library' | 'lineage'): Promise<void> {
   root = createRoot(host)
   const library = (
     <>
-      <FolderNav query={QUERY} onChange={() => undefined} onMutated={() => { void useLibraryStore.getState().load() }} />
+      <FolderNav query={QUERY} onMutated={() => { void useLibraryStore.getState().load() }} />
       <ListProbe />
       <PaperDetailPanel paperId={PID} />
     </>
@@ -195,6 +196,12 @@ beforeEach(async () => {
   listAnnoStub.mockImplementation((req: { paperId: string }) => gatedWith(readerSvc.listAnnotations(req).then((d) => ({ ok: true as const, data: d })), listGate))
   getGate = mkGate(); listGate = mkGate()
   useLibraryStore.setState(useLibraryStore.getInitialState())
+  // [T6.1 局部夹具] 显式安装已核实主图夹（C.folderId=种子行与节点同夹 '__main__'）：
+  // 库面 load 出站门与图面（LineagePage 按已核 C 挂载）由此放行；workspaceId 与
+  // notesSvc/reader 侧 'ws-meta' 一致，reader 历史注入面零冲突
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-meta', generation: 'gen-meta', folderId: '__main__', folderEpoch: 0 })
+  )
   // 活动投影复位（植入建同键新会话；status=loading 强制挂载走 reload——防同图 ready 缓存分支吃旧投影）
   useLineageStore.setState({
     nodes: [], edges: [], paperMetrics: {}, pubNos: {}, tagNames: {}, status: 'loading', error: null,

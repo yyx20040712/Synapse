@@ -23,6 +23,7 @@ const stubApi = makeApiStub({
 })
 
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
+import { installCommandFolder } from './folder-command-fixture'
 import { usePaperDetailActions } from '../../../src/renderer/features/library/usePaperDetailActions'
 
 let root: Root | null = null
@@ -71,6 +72,7 @@ async function click(label: string): Promise<void> {
 }
 
 beforeEach(() => {
+  installCommandFolder('default', 'detail:1', '__main__')
   vi.clearAllMocks()
 })
 

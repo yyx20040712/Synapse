@@ -498,7 +498,7 @@ export const TICKETS: readonly Ticket[] = [
   { id: 'F-G0MEASURE-01', file: 'tests/utils/controlled-attempt.ts', area: 'infra', owner: 'strong', status: 'open', summary: '受控 Linux 首窗成本复核 measurement-unknown 跨用例再现，见 flake-ledger。错误来自 sampleG0Cost 的准入复核，现有异常未带底层 detail，尚不能区分目录扫描、替换、盘状态等原因。下一步保留首败分类与成本证据，复核采样时序；不放宽门槛、不在轮内清理。' },
   { id: 'F-G0BUDGET-01', file: 'tests/utils/g0-budget.ts', area: 'infra', owner: 'strong', status: 'open', summary: '受控 Linux 完整真窗轮的自槽峰值复核（D8）。运行 1fa053a0 收口自槽 537493504 字节，高于 512 MiB；本轮没有 budget-exhausted 断言，不把其他失败归因为配额。另审私有 profile 复用终点、可再生缓存的归属与留证策略，确认前不放宽门槛、不在轮内删除。' },
   { id: 'F-QUITHAND-02', file: 'tests/utils/quit-intercept.ts', area: 'infra', owner: 'strong', status: 'done', summary: 'T3 首帧观察超时：测试助手在首次关窗前等待 renderer 完成 quit-flush 和 abort 两项订阅，注册失败不关窗。保留逐项 10 秒等待和 F-QUITHAND-01 的同号取消检查。延迟注册对照及原真窗两态通过，真实脏回执、取消留窗与确认销毁见 flake-ledger。' },
-  { id: 'F-FOLDERFLOW-01', file: 'src/main/services/history/lineage-topic-adapter.ts', area: 'lineage', owner: 'strong', status: 'open', summary: '文件夹工作流：图历史命令在主进程事务内核实文件夹和实际业务行，归属不符时不写入、不推进历史。课题清单首次加载成功后才开放业务页面和课题历史快捷键，首次失败可重试，后续刷新保留当前页面和输入。选卡切换和创建即切期间拒绝离开课题管理页，不延后重放导航。原页面仅对已观察到的连续终态补确认，核实后提示重新选卡，不自动续切。仍须处理首次绑定与原页面丢失，统一活动文件夹、定稿和导航，防止跨夹历史，再处理未读主图因结构通知阻断定稿的问题。' },
+  { id: 'F-FOLDERFLOW-01', file: 'src/main/services/history/lineage-topic-adapter.ts', area: 'lineage', owner: 'strong', status: 'open', summary: '文件夹工作流：图历史命令在事务内核实文件夹和业务行。启动先取课题清单并核实当前夹，普通列表和图只显示该夹；同次运行按课题恢复，失效回退及连续选夹见 INV-204、205。选卡与创建即切期间禁止离页，原页面补确认后留页重选，不自动续切。仍须统一旧标签、定位与写入准入，处理首次绑定与原页面丢失，按来源夹定稿并核验未读主图误拦。' },
 ] as const
 
 export const TICKET_MAP: ReadonlyMap<string, Ticket> = new Map(TICKETS.map((t) => [t.id, t]))

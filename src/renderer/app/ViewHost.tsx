@@ -22,12 +22,15 @@ import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
 import { ErrorBoundary } from './ErrorBoundary'
 import { clearAllMemoryHistoryForSwitch, prepareWorkspaceSwitch } from './workspace-switch'
 import { blockTopicSwitchUnlessFinalized } from './topic-finalize/switch-gate'
+import { checkWorkspaceAfterFailure } from './useAppNavigation'
 import type { ViewId } from './Rail'
 
 const ReaderPage = lazy(() => import('../features/reader/view/ReaderPage').then((module) => ({ default: module.ReaderPage })))
 
 export interface ViewHostProps {
   view: ViewId
+  hidden?: boolean
+  folderError?: string | null
   changeView: (next: ViewId) => void
   quitDirty: boolean
   guideHidden: boolean
@@ -38,7 +41,7 @@ export interface ViewHostProps {
 
 export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Element {
   return (
-    <main className="app-main min-w-0 flex-1 overflow-auto">
+    <main hidden={props.hidden} className="app-main min-w-0 flex-1 overflow-auto">
       <ErrorBoundary>
         {props.view === 'library' && <LibraryPage guideHidden={props.guideHidden} />}
         {props.view === 'reader' && (
@@ -58,6 +61,8 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
             // 执行，清史单点在成功后、reload 前）
             gate={blockTopicSwitchUnlessFinalized}
             afterSwitch={clearAllMemoryHistoryForSwitch}
+            onSwitchFailed={checkWorkspaceAfterFailure}
+            folderError={props.folderError}
           />
         )}
       </ErrorBoundary>

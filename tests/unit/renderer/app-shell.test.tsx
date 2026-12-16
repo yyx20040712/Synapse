@@ -23,13 +23,22 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn() },
   library: { list: vi.fn() },
   settings: { get: vi.fn(), set: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
-  workspaces: { list: vi.fn(), switch: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    switch: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：ready
+    // 只能由组合根真实核实链到达（首屏核前不预伪造）
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'w1', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   // [F-FOLDER-02·A/B→F-UIRES-01 批 A] FolderNav（文献库页）+图切换器（脉络页）文件夹域面
   folders: { list: vi.fn() },
   papers: { moveFolder: vi.fn() }
@@ -55,22 +64,8 @@ import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 
 /** [W12-E3 批01b·D1=A 门族] 真桥（committed 随版本推进——lineage-switch-gate-world 同型） */
-function installGateBridge(): void {
-  const generation = 'app-shell-gate:1'
-  let version = 0
-  const snapOf = (v: number) =>
-    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
-    submit: async () => {
-      version += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
+import { installGateBridge } from './folder-gate-bridge'
+
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -333,7 +328,7 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
     await act(async () => {
       useLineageStore.setState({ saveStatus: 'clean', queue: [] })
     })
-    installGateBridge()
+    installGateBridge('default', 'app-shell-gate:1')
     configureReaderHistoryBackend('reader')
     setReaderHistoryWorkspaceId('default')
     resetTopicHistoryClientForTests()

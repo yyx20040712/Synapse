@@ -37,9 +37,10 @@
  */
 import { create } from 'zustand'
 import { api, ApiClientError, unwrap } from '../../api/client'
+import { setReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import type { FolderContext } from '@shared/history/folder-context'
 import type { WorkspaceItem } from '@shared/ipc/schemas'
 import { DEFAULT_WS_ID, DEFAULT_WS_NAME } from '@shared/constants'
-import { setReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 
 /** dirty 确认文案（[B4-A R2 §2.5 #38]「先保存全部修改再切换」——弃改语义退役） */
 export const SWITCH_DIRTY_TEXT = '有未落库修改，切换前将先保存全部修改。确认切换？'
@@ -53,6 +54,8 @@ export interface WorkspaceStore {
   loading: boolean
   error: string | null
   load(): Promise<void>
+  /** 首次核实装配后绑定历史身份；清单已变则不接收旧回执。 */
+  bindVerifiedWorkspace(ctx: FolderContext): boolean
   /** 动作型：失败上抛；返回新课题 id */
   create(name: string): Promise<string>
   /** 动作型：失败上抛；成功后 items 即时改名 */
@@ -76,6 +79,7 @@ export interface WorkspaceStore {
       prepare?: () => Promise<boolean>
       gate?: () => boolean
       afterSwitch?: () => void
+      onSwitchFailed?: () => Promise<void>
     }
   ): Promise<boolean>
 }
@@ -126,7 +130,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       try {
         const { items, currentId } = await unwrap(api.workspaces.list({}))
         if (seq !== loadSeq) return
-        setReaderHistoryWorkspaceId(currentId)
+        // 清单读到的是磁盘指针，装配失败后它可能与当前历史会话不同。
         set({ items, currentId, loading: false })
       } catch (e) {
         if (seq !== loadSeq) return
@@ -135,6 +139,11 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
           error: e instanceof ApiClientError ? e.message : WS_LIST_FAILED
         })
       }
+    },
+    bindVerifiedWorkspace: (ctx) => {
+      if (get().currentId !== ctx.workspaceId) return false
+      setReaderHistoryWorkspaceId(ctx.workspaceId)
+      return true
     },
     create: async (name) => {
       const { id } = await unwrap(api.workspaces.create({ name }))
@@ -146,7 +155,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       await unwrap(api.workspaces.rename({ id, name }))
       set({ items: get().items.map((w) => (w.id === id ? { ...w, name } : w)) })
     },
-    switchTo: async (id, { dirty, prepare, gate, afterSwitch }) => {
+    switchTo: async (id, { dirty, prepare, gate, afterSwitch, onSwitchFailed }) => {
       if (id === get().currentId) return false
       // [F-UNDOHIST-02 W6] 定稿门（App 注入；幂等后、confirm 前——裁决书已决
       // 门位）：true=拦（false 返回零副作用——confirm 弹窗不出现）
@@ -157,7 +166,12 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       // 全量 prepare（App 注入）：flush 失败=留旧课题（不 discard 不清史——
       // 用户重试保存后再切换；零副作用）
       if (prepare !== undefined && !(await prepare())) return false
-      await unwrap(api.workspaces.switch({ id }))
+      try {
+        await unwrap(api.workspaces.switch({ id }))
+      } catch (error) {
+        await onSwitchFailed?.()
+        throw error
+      }
       // [F-UNDOHIST-02 W6] afterSwitch=清史后移（仅成功路径执行——
       // switch 抛错时本段与 reload 均不达=失败窗历史未清的机器边界）。
       // [裁决 10/N8 防御] try/finally：afterSwitch 抛错不得吞掉 reload——

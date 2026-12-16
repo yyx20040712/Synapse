@@ -21,7 +21,6 @@
     "tests/unit/renderer/annotation-editor-ux.test.tsx": 541,
     "tests/unit/renderer/app-shell.test.tsx": 544,
     "tests/unit/renderer/close-tab-flush.test.tsx": 547,
-    "tests/unit/renderer/folder-nav.test.tsx": 552,
     "tests/unit/renderer/lib-pane-widths.test.tsx": 593,
     "tests/unit/renderer/lineage-b3-frame.test.tsx": 556,
     "tests/unit/renderer/lineage-card-drag.test.tsx": 626,

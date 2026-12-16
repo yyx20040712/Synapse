@@ -6,6 +6,7 @@
  * 并发共享一次执行、丢响应同号重试不按新代 cancel、W4/W2 不退化；真实 SQLite
  * 与真实 W1 协调器经隔离桥桩，夹具=w4-isolation-fixture 单源。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import type * as GlobalHistorySurfaceModule from '../../../src/renderer/app/topic-history/global-history-surface'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
@@ -342,6 +343,7 @@ it('③ 两次同意图与真钮＋真键并发共享一次执行', async () => 
   await createOn(topPaper, 'tab-q')
   // [W11-T] W2 受控对象退役：并发对改真钮＋真键（同场挂载证明接线；两入口
   // 共用同一 surface 在途槽/共享执行体——只一次 SQL/号，两入口同结算）。
+  installCommandFolder('default', generation, '__main__')
   const controls: TopicHistoryControls = mountTopicHistoryControls()
   try {
     await vi.waitFor(() => expect(controls.undoButton().disabled).toBe(false))

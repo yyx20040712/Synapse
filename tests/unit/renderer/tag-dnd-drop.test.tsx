@@ -30,6 +30,7 @@ import { PaperList } from '../../../src/renderer/features/library/PaperList'
 import { PAPER_DRAG_MIME } from '../../../src/renderer/features/library/library-dnd.store'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useImportBusyStore } from '../../../src/renderer/shared/import-busy.store'
+import { makeFolderContext } from './folder-scope-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -96,12 +97,18 @@ beforeEach(() => {
   stubApi.library.list.mockClear()
   stubApi.tags.attach.mockImplementation(async () => ({ ok: true as const, data: { ok: true } }))
   useImportBusyStore.getState().setBusy(false)
+  // [T6.1 局部夹具] 显式安装已核实夹（生产换装单点；C.folderId=行实际 folderId
+  // 'f-a'，install 同步对齐 query.folderScope）——drop 成功链 library load 的
+  // 出站门放行；域预检/busy 拒收等负例判定不读 C，合约零触碰
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-tag', generation: 'gen-tag', folderId: 'f-a', folderEpoch: 0 })
+  )
   useLibraryStore.setState({
     papers: [makeSummary('p-1', 'f-a')],
     total: 1,
     loading: false,
     error: null,
-    query: { sort: 'added_desc', offset: 0, limit: 50 }
+    query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId: 'f-a' } }
   })
 })
 

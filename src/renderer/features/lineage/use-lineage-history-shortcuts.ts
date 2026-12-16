@@ -18,6 +18,7 @@
  */
 import { useEffect } from 'react'
 import { runTopicGlobalFinalize } from '../../app/topic-finalize/finalize-coordinator'
+import { folderCommandsBlocked } from '../../app/folder-command-state'
 
 export function useLineageHistoryShortcuts(): void {
   useEffect(() => {
@@ -25,7 +26,7 @@ export function useLineageHistoryShortcuts(): void {
       if (!e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return
       if (e.key.toLowerCase() !== 's') return
       e.preventDefault()
-      void runTopicGlobalFinalize()
+      if (!folderCommandsBlocked()) void runTopicGlobalFinalize()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
