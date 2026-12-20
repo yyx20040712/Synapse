@@ -193,17 +193,31 @@ test.describe('创建回执越过用户边界', () => {
       await editor.blur()
       await expect(win.getByTestId('lineage-save-error')).toContainText('退出前编辑未送达')
       await uninstallNoteWriteGate(app)
-      await arrange(1)
-      const frames = win.evaluate(() => new Promise<[string, string]>((resolve) => {
+      // F-QUITHAND-03：拿到句柄才表示两项订阅就绪。取消时立即固定首帧，迟到的请求不能补齐。
+      const observer = await win.evaluateHandle(() => {
         let sent = ''
+        let complete!: (pair: [string, string]) => void
+        const frames = new Promise<[string, string]>((resolve) => { complete = resolve })
         const offRequest = window.apiEvents.onQuitFlush((e) => { sent = e.requestId; offRequest() })
-        const offAbort = window.apiEvents.onQuitFlushAbort((e) => { offAbort(); resolve([sent, e.requestId]) })
-      }))
-      // app.quit 先发 before-quit；只触发 BrowserWindow.close 无法覆盖这个顺序。
-      await app.evaluate(({ app: electron }) => electron.quit())
-      const [sent, aborted] = await frames
-      expect(sent).toBeTruthy()
-      expect(aborted).toBe(sent)
+        try {
+          const offAbort = window.apiEvents.onQuitFlushAbort((e) => { offAbort(); complete([sent, e.requestId]) })
+          return { frames, cleanup: () => { offRequest(); offAbort() } }
+        } catch (error) {
+          offRequest()
+          throw error
+        }
+      })
+      try {
+        await arrange(1)
+        // app.quit 先发 before-quit；只触发 BrowserWindow.close 无法覆盖这个顺序。
+        await app.evaluate(({ app: electron }) => electron.quit())
+        const [sent, aborted] = await observer.evaluate((o) => o.frames)
+        expect(sent).toBeTruthy()
+        expect(aborted).toBe(sent)
+      } finally {
+        await observer.evaluate((o) => o.cleanup()).catch(error => console.warn('退订退出观察失败', error))
+        await observer.dispose().catch(error => console.warn('释放退出观察句柄失败', error))
+      }
       await expect(row.locator('.tl-note-text')).toHaveText('保留退出前正文')
       await win.getByTestId('lineage-save-retry').click()
       await expect.poll(() => readRow(userData, id)).toEqual({ id, content: '保留退出前正文' })

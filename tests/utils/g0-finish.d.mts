@@ -1,3 +1,5 @@
+import type { DisplayResult, RoundContext } from './g0-evidence.mjs'
+
 export interface Check {
   passed: boolean
   complete: boolean
@@ -8,3 +10,8 @@ export interface Check {
 }
 
 export function decide(check: Check): 'retain' | 'quarantine' | 'reclaim'
+export function finishRound(context: RoundContext, outcome: { wrapper: DisplayResult } | {
+  childStatus: number | null; signal: string | null; judge: 'not_run' | 'pass' | 'red'; result: { ok: boolean }
+}): {
+  dir: string; check: Check; action: ReturnType<typeof decide>; gaps: string[]; errors: string[]; unsafeToContinue: boolean
+}

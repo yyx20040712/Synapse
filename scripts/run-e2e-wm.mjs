@@ -174,7 +174,16 @@ function runCommand() {
       say(`命令无法启动：${error.message}`)
       record(error.code === 'ENOENT' ? 127 : 126) // 与 shell 的「找不到」「不可执行」同码
     })
-    child.once('exit', (code, signal) => record(signal === null ? code : 128 + constants.signals[signal]))
+    child.once('exit', (code, signal) => {
+      if (signal !== null) {
+        try {
+          writeFileSync(join(privateDir, 'inner-signal'), `${signal}\n`, { flag: 'wx', mode: 0o600 })
+        } catch (error) {
+          say(`内层退出信号留证失败：${error.message}`)
+        }
+      }
+      record(signal === null ? code : 128 + constants.signals[signal])
+    })
   })
 }
 

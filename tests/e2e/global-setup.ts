@@ -32,7 +32,8 @@ import {
   scanLedgerLaunches,
   summarizeRound
 } from '../utils/e2e-launch-log.mjs'
-import { issueG0Owner } from '../utils/g0-owner'
+import { issueG0Owner, type G0OwnerHandle } from '../utils/g0-owner'
+import { linkIssued } from '../utils/g0-evidence.mjs'
 import { totalG0SlotsCost, measureG0DirBytes, checkG0DiskGates } from '../utils/g0-budget'
 
 export default async function globalSetup(): Promise<void> {
@@ -51,6 +52,16 @@ export default async function globalSetup(): Promise<void> {
   // 取得活 grant——重入（完整字段）只验证/复用，无字段才签发，部分/错误字段硬拒
   //（--list 收集模式不执行本函数=不发凭据）。失败不被 T2 warn 吞掉：Linux 禁止
   // 回落到 legacy，直接抛（globalSetup 红）；win32/非 Linux 不读 G0、不签发。
+  let owner: G0OwnerHandle | undefined
+  let reportExit: ReturnType<typeof linkIssued>
+  function associate(t2: { runId(): string; dir: string } | null): void {
+    if (!owner) return
+    try {
+      reportExit = linkIssued(owner, t2 ? { runId: t2.runId(), dir: t2.dir } : null)
+    } catch (err) {
+      console.warn('[G0] 签发关联失败，原轮保留', err)
+    }
+  }
   if (process.platform === 'linux') {
     const issued = issueG0Owner()
     if (!issued.ok) {
@@ -58,40 +69,50 @@ export default async function globalSetup(): Promise<void> {
     }
     Object.assign(process.env, issued.value.envPatch)
     if (issued.value.issued) {
-    process.once('exit', () => {
-      try {
-        const retained = issued.value.retain('T3 轮收口留置（owner-retained）')
-        const cost = measureG0DirBytes(issued.value.grant.root.path)
-        const baseDir = issued.value.grant.root.path.slice(0, issued.value.grant.root.path.lastIndexOf('/'))
-        const slots = totalG0SlotsCost(baseDir)
-        const gates = checkG0DiskGates()
-        console.log(`T3_PILOT_RETAIN ${JSON.stringify({
-          runId: issued.value.grant.runId,
-          stage: 'owner-retained',
-          retained: retained.ok,
-          occupiedSlots: slots.ok ? slots.value.present.length : 0,
-          slotBytes: cost.ok ? cost.value.bytes : 0,
-          totalBytes: slots.ok ? slots.value.totalBytes : 0,
-          diskFree: gates.ok ? gates.value.freeDedicatedBytes : 0,
-          tmpFree: gates.ok ? gates.value.freeTmpBytes : 0
-        })}`)
-      } catch (err) {
-        console.warn('[G0] retain 收口失败（凭据照常留置）', err)
-      }
-    })
+      owner = issued.value
+      process.once('exit', (code) => {
+        let retained = false
+        try {
+          retained = issued.value.retain('T3 轮收口留置（owner-retained）').ok
+          const cost = measureG0DirBytes(issued.value.grant.root.path)
+          const baseDir = issued.value.grant.root.path.slice(0, issued.value.grant.root.path.lastIndexOf('/'))
+          const slots = totalG0SlotsCost(baseDir)
+          const gates = checkG0DiskGates()
+          console.log(`T3_PILOT_RETAIN ${JSON.stringify({
+            runId: issued.value.grant.runId,
+            stage: 'owner-retained',
+            retained,
+            occupiedSlots: slots.ok ? slots.value.present.length : 0,
+            slotBytes: cost.ok ? cost.value.bytes : 0,
+            totalBytes: slots.ok ? slots.value.totalBytes : 0,
+            diskFree: gates.ok ? gates.value.freeDedicatedBytes : 0,
+            tmpFree: gates.ok ? gates.value.freeTmpBytes : 0
+          })}`)
+        } catch (err) {
+          console.warn('[G0] retain 收口失败（凭据照常留置）', err)
+        }
+        try {
+          reportExit?.(retained, typeof code === 'number' ? code : null)
+        } catch (err) {
+          console.warn('[G0] 留置结果交接失败，不改 CLI 码', err)
+        }
+      })
     }
   }
   // 轮所有权（r3 阻断 5）：已有父层轮 env（历史入口 run-history-e2e.mjs 经
   // spawnSync 下发，或未来 T4 的 T1 轮）时本 CLI 是其子进程——不另成轮、不覆写
   // env，worker 事件沿继承 env 落父层账本；轮开始/结束记录归那个父层（runner
   // 收尾已扫描+end）。仅无父层 env 的裸 CLI（npm run test:e2e）才自任父层成轮。
-  if (resolveExternalRound() !== null) {
+  const external = resolveExternalRound()
+  if (external !== null) {
+    associate(external)
     return
   }
   try {
     const round = beginLaunchRound({ label: 'playwright-cli' })
     process.env[LAUNCH_LOG_DIR_ENV] = round.dir
     process.env[LAUNCH_RUN_ID_ENV] = round.runId()
+    associate(round)
     process.once('exit', (exitCode) => {
       try {
         round.endRound('cli-exit', {
@@ -109,6 +130,7 @@ export default async function globalSetup(): Promise<void> {
       }
     })
   } catch (err) {
+    associate(null)
     console.warn('[e2e-launch] 执行轮创建失败（本轮无父层轮记录——缺证如实，不阻塞 e2e）', err)
   }
 }

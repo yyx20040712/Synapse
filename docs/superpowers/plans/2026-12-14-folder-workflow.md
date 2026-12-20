@@ -423,6 +423,7 @@ function decide(c: Check) {
 - [ ] `fatal-probe-driver.ts` 的直接启动在取得子进程时登记，确认文件失败也走有界收尾。保留 `e2e-fatal-paths.spec.ts` 各自的终态、退出码和原生调用观察，不造 T2 行。`helpers/lineage-quit-restart-observe.ts` 在原强退点记录 T4C-05 至 08、T4N-01 的用例、实例、信号意图、发出结果与实际退出，同库重开是新尝试。超时杀、清理杀、只发信号、错 PID 或错误实例均不得认作预期强退。
 - [ ] 核 `tests/e2e/lineage-note-focus-boundaries.spec.ts` 和 `helpers/lineage-t3-journey.ts`：不测确认的路径用已有自动确认，测取消或确认的题只在相应动作前排应答，保留放行和消费断言。失败清理不猜次数。`w7-snapshot-{isolation,regular}`、`reader-history-snapshot`、`snapshot-structure-events`、`corpus-export` 各 `.spec.ts` 通过 `controlled-dialog.ts` 分次安排 Linux 应答，保留 Windows 原安装时机与累计计数。不改业务断言或为已退役题补逻辑。
 - [ ] 先红后绿核 `tests/unit/tools/g0-dialog.test.ts` 与实际用例：拒绝阶段中断没预排，首次消费后中断没第二份，取消恰消费指定应答，多排仍报 `script-remaining-unused`。错种类、原生下探、读写失败和余量仍判红，不以清空队列消除缺证。
+- [ ] `F-QUITHAND-03` 只改 `lineage-note-focus-boundaries.spec.ts` 的应用级退出取消观察。发出 `win.evaluate` 不表示渲染进程已完成订阅；参考 `F-QUITHAND-02`，以 `await win.evaluateHandle` 返回不等待帧的对象，确认首帧与取消监听都已注册，再安排取消并调用原 `app.quit()`。注册失败不触发该动作；只取首帧，在首次取消到达当时固定请求号对，不用迟到首帧补齐。退订、释放句柄不覆盖原错。保留非空、同号、正文、重试写入与最终关库断言，不改产品、超时或其他用例。仓外隔离延迟注册，旧顺序须能漏帧、新顺序在注册前不得发起退出；核缺帧、反序、错号和注册失败仍红，再跑原真窗及相邻退出用例。若已就绪仍漏帧，停止该项并保留现场。
 
 ### G0.3 普通轮和历史每格共用父层收尾
 

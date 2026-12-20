@@ -32,6 +32,8 @@ import {
 import { LAUNCH_LOG_DIR_ENV, LAUNCH_RUN_ID_ENV, ROUND_END_FILE } from '../utils/e2e-launch-log.mjs'
 
 /** 轮记录文件名取自单源常量（global-setup 同源）；落点=仓根相对路径 */
+import { preserveFirstFailure } from '../utils/g0-evidence.mjs'
+
 const RESULTS_DIR = 'test-results'
 const ROUND_SUMMARY_FILE = 'round-summary-latest.json'
 /** ③-B 追加切片：RoundSummaryInput 原样快照（外部父轮收口的活观测输入） */
@@ -109,7 +111,8 @@ export class FirstFailureReporter implements Reporter {
     if (!isUnexpectedResult(record)) return
     try {
       if (this.session === null) this.session = createFirstFailureSession(RESULTS_DIR)
-      this.session.maybeArchive(record) // 同步写——onTestEnd 返回前首案已落盘
+      const first = this.session.maybeArchive(record) // 同步写——onTestEnd 返回前首案已落盘
+      if (first.archived && first.caseHash) preserveFirstFailure(first.caseHash)
     } catch (err) {
       console.warn('[first-failure] 首败存档失败（不改测试结论）', err)
     }

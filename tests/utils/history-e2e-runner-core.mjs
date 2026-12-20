@@ -24,10 +24,26 @@
  *    test-results/history-e2e/<runId>/<组档>/（不在 PW 会预清目录内）；判据
  *    红即本格失败（code 10），首败保留组/档/标题/子码/证据路径。
  *
+ * [F-G0RECLAIM-01 G0.3] 历史每格父层收尾接缝（deps.beginCellRound，由公开入口
+ * scripts/run-history-e2e.mjs 在 Linux、非 CI 且未设显式 CI 暂存时装配，实现=
+ * scripts/g0-round.mjs；Windows、CI、显式 CI 暂存与不注入的单测不装配，行为与
+ * 接入前一致）：每格 spawn 之前建轮，子环境 cleanEnv 后只多
+ * SYNAPSE_E2E_CALL_ID=<callId>；最终格结果取得之后（endRound、父摘要、同步 CI
+ * 取件、原判读各保持原时机）、返回或启动下一格之前等待同一句柄的 finish。收尾
+ * 故障单列 finishReports，不改格结果与原码；唯一原件仍可能被覆盖
+ * （unsafeToContinue=true 或收尾无法确认）时，仅本格通过且有下一格才阻止后续
+ * 启动——已过格保持通过、组码 1、未启动格记 notRun，末格与失败格原码不变。格
+ * 流程异常先以异常说明收尾，再原样上抛。begin 故障=启动前证据目录故障（code 1），
+ * 本格不启动。本件不含任何处置权。
+ *
  * 注入缝（fs/spawnSync/roundFactory/makeRunId/summarizeRound/scanLedger/
- * onCellEvidence——④C 逐格取件，仅显式 CI 暂存上下文由生产入口装配）仅供
- * tests/unit/tools/history-e2e-runner.test.ts 与 scripts/run-history-e2e.mjs；
- * 正常本地运行不传 deps。类型垫片=同名 .d.mts。
+ * onCellEvidence——④C 逐格取件，仅显式 CI 暂存上下文由生产入口装配；
+ * beginCellRound——G0.3 每格父层建轮/收尾，Linux 本地运行由公开入口装配）仅供
+ * tests/unit/tools/history-e2e-runner.test.ts、tests/unit/tools/g0-runner.test.ts
+ * 与 scripts/run-history-e2e.mjs。
+ * 类型垫片=同名 .d.mts。同前缀拆件：history-e2e-runner-cell.mjs（逐格启动后的
+ * 执行流程：endRound、父摘要收口、CI 取件、原判读）、history-e2e-runner-round.mjs
+ * （建轮/收尾接缝的纯函数）。
  */
 import { spawnSync as realSpawnSync } from 'node:child_process'
 import * as realFs from 'node:fs'
@@ -35,11 +51,11 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beginLaunchRound, LAUNCH_LOG_DIR_ENV, LAUNCH_RUN_ID_ENV, scanLedgerLaunches, summarizeRound } from './e2e-launch-log.mjs'
-import { buildRoundSummary, writeRoundSummaryFileSync } from './e2e-round-summary.ts'
-import { decodeFromSnapshot } from './e2e-first-failure.ts'
-import { judgeHistoryCell } from './history-e2e-judge.mjs'
+import { writeRoundSummaryFileSync } from './e2e-round-summary.ts'
 import { SYNAPSE_HISTORY_E2E_CELL, SYNAPSE_HISTORY_E2E_RUN_ID } from './history-e2e-case.ts'
 import { HISTORY_E2E_SPECS } from './history-e2e-manifest.ts'
+import { executeCell } from './history-e2e-runner-cell.mjs'
+import { describeException, finishJudgeOf, logFinishReport, openCellRound, settleCellRound, SYNAPSE_E2E_CALL_ID_ENV } from './history-e2e-runner-round.mjs'
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT_FROM_MODULE = join(MODULE_DIR, '..', '..')
@@ -97,89 +113,25 @@ function cleanEnv(env, platform, extra = {}) {
   return { ...out, ...extra }
 }
 
-function readTextSafe(fs, path) {
-  try {
-    return fs.readFileSync(path, 'utf-8')
-  } catch {
-    return null
-  }
-}
-
-/** round-end.json 的 exitCode（父层在 endRound extra 里写入；缺/非法=null 缺证） */
-function readRoundEndExitCode(fs, roundDir) {
-  const raw = readTextSafe(fs, join(roundDir, 'round-end.json'))
-  if (raw === null) return null
-  try {
-    const end = JSON.parse(raw)
-    return typeof end?.exitCode === 'number' ? end.exitCode : null
-  } catch {
-    return null
-  }
-}
-
 /**
- * 外部父轮完整摘要收口（②工单点名交③的收口面）：reporter exit 摘要步已把该次
- * RoundSummaryInput 原样落 `test-results/round-summary-input-latest.json`（活
- * 观测，不经 pw.json 有损重建）；但该步在子 CLI 进程退出时执行——彼时父层尚未
- * 写 round-end.json，子侧摘要的 T2 数恒为 null。本函数在每格 endRound＋账本
- * 扫描之后、子码早退与 judge 之前运行（成功/失败格都收口——总规「成功和失败
- * 各留一份小摘要」）：读快照→核 runId（不一致不采用、记 reason 不猜）→
- * 覆盖父层才知字段（cliExitCode=子码、roundEndExitCode=round-end.json 的
- * exitCode、launchDir=本格执行轮目录）→复用同一 buildRoundSummary 把完整摘要
- * 经 writeRoundSummaryFileSync 写进该格证据目录。快照缺失/形状非法/轮号不符→
- * 无摘要＋reason（缺账如实，不造假摘要；不改变 passed/skipped 等既有判据）。
+ * 逐格执行＋判读（子码非零保留原值；判据红 code=10），并承载 [G0.3] 每格父层
+ * 建轮/收尾接缝的调用点：
+ * - 建轮时机=证据目录、输出叶与执行轮就绪之后、spawn 之前（既有启动前故障 code
+ *   1/4 先于建轮、原码不变）；begin 故障=启动前证据目录故障（code 1、notStarted），
+ *   本格不启动、无 finish；
+ * - 子环境=cleanEnv 后只多 SYNAPSE_E2E_CALL_ID=<callId>，不传其他权限（未装配则
+ *   不加——父环境同名或其他 SYNAPSE_* 字段被剥离，不成为本格凭据）；
+ * - 收尾时机=最终格结果取得之后（endRound→父摘要→CI 取件→原判读各保持原时机，
+ *   见 executeCell）、返回之前；格流程异常先以异常说明收尾，再原样上抛原异常。
+ * 是否阻止下一格由 runHistoryE2E 的循环判定（只有它知道是否还有下一格）。
  */
-function collectParentRoundSummary({ fs, writeSummary, repoRoot, evidenceDir, round, childStatus, notes }) {
-  const snapshotPath = join(repoRoot, 'test-results', 'round-summary-input-latest.json')
-  const raw = readTextSafe(fs, snapshotPath)
-  if (raw === null) {
-    notes.push(`round-summary-input 快照缺失（reporter exit 摘要步未落盘——缺账如实）：${snapshotPath}`)
-    return
-  }
-  let snapshot
-  try {
-    // 快照解码读回点（与 reporter 落盘点 encodeForSnapshot 成对）：标记形态恢复
-    // Buffer——recordDigest 对其判读与子层直构同判（相同 body 幂等/不同 body 冲突）
-    snapshot = decodeFromSnapshot(JSON.parse(raw))
-  } catch {
-    snapshot = null
-  }
-  const shapeOk =
-    snapshot !== null && typeof snapshot === 'object' &&
-    typeof snapshot.sawTestEnd === 'boolean' &&
-    Array.isArray(snapshot.records) &&
-    Array.isArray(snapshot.collectedCaseKeys)
-  if (!shapeOk) {
-    notes.push(`round-summary-input 快照形状非法（不采用、不猜）：${snapshotPath}`)
-    return
-  }
-  if (snapshot.runId !== round.runId()) {
-    notes.push(`round-summary-input 快照 runId 与本格轮不符（不采用、不猜）：${String(snapshot.runId)} ≠ ${round.runId()}`)
-    return
-  }
-  snapshot.cliExitCode = childStatus
-  snapshot.roundEndExitCode = readRoundEndExitCode(fs, round.dir)
-  snapshot.launchDir = round.dir
-  try {
-    const summary = buildRoundSummary(snapshot)
-    if (summary === null) {
-      notes.push('buildRoundSummary 返回 null（sawTestEnd=false——快照与门不符，不造假摘要）')
-      return
-    }
-    writeSummary(join(evidenceDir, 'round-summary-latest.json'), summary)
-  } catch (err) {
-    notes.push(`round-summary 构建/落盘失败：${err instanceof Error ? err.message : String(err)}`)
-  }
-}
-
-/** 逐格执行＋判读（子码非零保留原值；判据红 code=10）。 */
 async function runCell(ctx) {
-  const { cell, runId, repoRoot, env, platform, fs, spawn, roundFactory, summarize, scanLedger, writeSummary, onCellEvidence, specFiles } = ctx
+  const { cell, runId, repoRoot, env, platform, fs, roundFactory, beginCellRound, specFiles, buildRoot } = ctx
   const [group, phase] = cell.split(':')
   const evidenceDir = join(repoRoot, 'test-results', 'history-e2e', runId, `${group}-${phase}`)
   const leafAbs = join(repoRoot, 'test-results', `run-${runId}-${group}-${phase}`)
   const pwJsonPath = join(evidenceDir, 'pw.json')
-  const failBase = { cell, group, phase, evidenceDir, pwJsonPath, buildRoot: ctx.buildRoot, runId }
+  const failBase = { cell, group, phase, evidenceDir, pwJsonPath, buildRoot, runId }
   try {
     fs.mkdirSync(evidenceDir, { recursive: true })
   } catch (err) {
@@ -189,150 +141,67 @@ async function runCell(ctx) {
     return { ok: false, code: 4, reasons: [`本格 PW 输出叶目录已存在（只接受真实 test-results/ 下尚不存在的固定叶目录）：${leafAbs}`], ...failBase }
   }
   const round = roundFactory({ label: `history-${group}-${phase}`, rootDir: evidenceDir })
-  const childEnv = cleanEnv(env, platform, {
-    [SYNAPSE_HISTORY_E2E_CELL]: cell,
-    [SYNAPSE_HISTORY_E2E_RUN_ID]: runId,
-    [LAUNCH_LOG_DIR_ENV]: round.dir,
-    [LAUNCH_RUN_ID_ENV]: round.runId(),
-    // PW_RUN_STAMP 逃生门（playwright.config.ts:50 每进程求值点）预置父层已知
-    // 值——reporter 的 pwRunStamp 可与父层对账（--output 叶目录仍由 CLI 覆盖）
-    PW_RUN_STAMP: `${runId}-${group}-${phase}`,
-    PLAYWRIGHT_JSON_OUTPUT_FILE: pwJsonPath
-  })
+  const t2RunId = round.runId()
   const pwArgs = ['test', ...specFiles, '--project=app', '--output', leafAbs, '--reporter', `list,${FIRST_FAILURE_REPORTER},json`]
   const command = platform === 'win32'
     ? { cmd: process.execPath, args: [PW_CLI, ...pwArgs] }
     : { cmd: 'bash', args: [DISPLAY_WRAPPER, process.execPath, PW_CLI, ...pwArgs] }
-  console.log(`[history-e2e] ${cell} 开始（串行单 worker；证据=${evidenceDir}）`)
-  const r = spawn(command.cmd, command.args, { cwd: repoRoot, env: childEnv, stdio: 'inherit' })
-  const childStatus = typeof r.status === 'number' ? r.status : null
-  try {
-    round.endRound(childStatus === 0 ? 'ok' : `exit-${childStatus ?? `signal-${String(r.signal)}`}`, {
-      // exitCode 供父层收口读 roundEndExitCode（与子码核对 roundEndExitCodeMatches）
-      exitCode: childStatus,
-      launchEvidence: scanLedger(round.attemptsPath, round.runId())
-    })
-  } catch {
-    // end 写失败不改测试结论（end 缺席=记录不完整，由 summarize 如实呈现）
-  }
-  try {
-    console.log(`[history-e2e 轮对账 ${cell}] ${JSON.stringify(summarize(round.dir, round.runId()))}`)
-  } catch {
-    // 对账摘要输出失败不影响测试结论
-  }
-  try {
-    fs.writeFileSync(join(evidenceDir, 'exit-code.json'), `${JSON.stringify({ cell, childStatus, signal: r.signal ?? null })}\n`)
-  } catch {
-    // 子码落盘失败不阻塞判读（pw.json 与轮记录仍是判据主面）
-  }
-  // 外部父轮完整摘要收口（judge 与子码早退之前——成功/失败格都要随格留摘要；
-  // 总规「成功和失败各留一份小摘要」）：缺账 reason 在失败路径追加进诊断、在
-  // 成功路径进 judge reasons——只追加自己的缺证面，不改子码透传与既有判据
-  const summaryNotes = []
-  collectParentRoundSummary({ fs, writeSummary, repoRoot, evidenceDir, round, childStatus, notes: summaryNotes })
-  // [F-TESTSYS-01 ④C §4.4] 逐格取件回调（可选父层同步缝；正常本地不装配，生产
-  // 入口仅显式 CI 暂存上下文传）：位置=collectParentRoundSummary 之后、子码早退
-  // /judge 与下一次 spawn 之前——成功格、失败格、judge 红而子码 0 的格走同一
-  // 路（回调先于 judge，judge 红时取件已完成）。回调只收父层已知身份（UUID/
-  // 组/档/T2 runId/round.dir/格目录/输出叶/子码），不含判读结果；格判读行归
-  // judge 路径，不在回调里产生。装配侧只从格内读父摘要
-  // （run-history-e2e.mjs cellEvidenceRequest）。异常单列 evidenceErrors：不进
-  // reasons、不改子码/判据（父层留原子码），由末尾 CI 完整性检查按回执缺失
-  // 独立判红。
-  const evidenceErrors = []
-  if (typeof onCellEvidence === 'function') {
-    try {
-      onCellEvidence({
-        cell, runId, group, phase,
-        t2RunId: round.runId(),
-        roundDir: round.dir,
-        evidenceDir,
-        leafAbs,
-        childStatus
-      })
-    } catch (err) {
-      const message = `逐格取件回调异常（${cell}）：${err instanceof Error ? err.message : String(err)}`
-      evidenceErrors.push(message)
-      console.log(`[history-e2e 取件异常 ${cell}] ${message}——单列不判格，回执缺失由末尾 CI 完整性检查独立判红`)
-    }
-  }
-  if (childStatus !== 0) {
-    // [④C §4.4] 子码非零格的判读行：记子码本身、judge 标 not_run（不调 judge）
-    console.log(`[history-e2e 格判读 ${cell}] ${JSON.stringify({ judge: 'not_run', childStatus })}`)
-    return {
-      ok: false,
-      code: childStatus ?? 1,
-      childStatus,
-      reasons: [
-        `playwright test（${cell}）子码 ${childStatus ?? `signal-${String(r.signal)}`}——子码保留原值，不盖 0`,
-        ...summaryNotes
-      ],
-      evidenceErrors,
-      attemptsPath: round.attemptsPath,
-      ...failBase
-    }
-  }
-  let report = null
-  const reportRaw = readTextSafe(fs, pwJsonPath)
-  if (reportRaw !== null) {
-    try {
-      report = JSON.parse(reportRaw)
-    } catch {
-      report = null
-    }
-  }
-  const roundSummary = (() => {
-    try {
-      return summarize(round.dir, round.runId())
-    } catch {
-      return null
-    }
-  })()
-  const scan = (() => {
-    try {
-      return scanLedger(round.attemptsPath, round.runId())
-    } catch {
-      return null
-    }
-  })()
-  const ledgerRaw = readTextSafe(fs, round.attemptsPath)
-  const verdict = judgeHistoryCell({
-    activeCell: cell,
-    specFiles,
-    report,
-    ledgerRaw,
-    roundRunId: round.runId(),
-    roundSummary,
-    scan,
-    expectedLeafAbs: leafAbs,
-    caseAudit: platform === 'linux',
-    extraReasons: summaryNotes
+  // [G0.3] 每格父层建轮：只收本格身份与原命令，不含判读结果。抛错、拒绝或返回
+  // 形状非法=启动前证据目录故障——本格不启动，也不产生 finish（无句柄不产生处置权）。
+  const opened = await openCellRound(beginCellRound, {
+    repoRoot,
+    runId,
+    cell,
+    leafAbs,
+    t2RunId,
+    roundDir: round.dir,
+    evidenceDir,
+    command: [command.cmd, ...command.args]
   })
-  // [④C §4.4/§4.6] 子码 0 路径只调唯一一次原 judge（上方，未变）；判读结果在
-  // 下一次 spawn 前写入作业日志（本函数返回后才轮到下一格）：组档、project、
-  // 仓内相对 spec、原标题路径与真实状态（run/skip）＋格判读一行可核。
-  console.log(`[history-e2e 格判读 ${cell}] ${JSON.stringify({
-    judge: verdict.ok ? 'pass' : 'red',
-    project: 'app',
-    spec: specFiles,
-    run: verdict.titles.run,
-    skip: verdict.titles.skip,
-    ...(verdict.ok ? {} : { failingTitles: verdict.failingTitles })
-  })}`)
-  if (!verdict.ok) {
-    return {
-      ok: false,
-      code: 10,
-      childStatus: 0,
-      reasons: verdict.reasons,
-      failingTitles: verdict.failingTitles,
-      titles: verdict.titles,
-      evidenceErrors,
-      attemptsPath: round.attemptsPath,
-      ...failBase
-    }
+  if (!opened.ok) {
+    console.log(`[history-e2e 建轮故障 ${cell}] ${opened.fault}——按启动前证据目录故障（code 1），本格不启动`)
+    return { ok: false, code: 1, notStarted: true, reasons: [`启动前证据目录故障（父层建轮失败，本格不启动）：${opened.fault}`], ...failBase }
   }
-  return { ok: true, cell, evidenceDir, titles: verdict.titles, ledgerOkCount: verdict.ledgerOkCount, ledgerAttemptCount: verdict.ledgerAttemptCount, evidenceErrors }
+  const childEnv = cleanEnv(env, platform, {
+    [SYNAPSE_HISTORY_E2E_CELL]: cell,
+    [SYNAPSE_HISTORY_E2E_RUN_ID]: runId,
+    [LAUNCH_LOG_DIR_ENV]: round.dir,
+    [LAUNCH_RUN_ID_ENV]: t2RunId,
+    // PW_RUN_STAMP 逃生门（playwright.config.ts:50 每进程求值点）预置父层已知
+    // 值——reporter 的 pwRunStamp 可与父层对账（--output 叶目录仍由 CLI 覆盖）
+    PW_RUN_STAMP: `${runId}-${group}-${phase}`,
+    PLAYWRIGHT_JSON_OUTPUT_FILE: pwJsonPath,
+    // [G0.3] 父层一次性调用号是 cleanEnv 之后唯一新增的变量：不传源槽、移存
+    // 目标、批准或任何 G0 凭据（未装配 beginCellRound 时不加）
+    ...(opened.handle === null ? {} : { [SYNAPSE_E2E_CALL_ID_ENV]: opened.handle.callId })
+  })
+  console.log(`[history-e2e] ${cell} 开始（串行单 worker；证据=${evidenceDir}）`)
+  const observed = { childStatus: null, signal: null }
+  let outcome
+  try {
+    outcome = await executeCell({ ...ctx, round, command, childEnv, evidenceDir, leafAbs, pwJsonPath, failBase, observed })
+  } catch (err) {
+    // [G0.3] 格流程异常：先以异常说明收尾（settle 不抛），再原样上抛原异常——
+    // 收尾结果不覆盖异常；收尾自身故障只单报
+    const report = await settleCellRound(opened.handle, {
+      childStatus: observed.childStatus,
+      signal: observed.signal,
+      judge: 'not_run',
+      result: describeException(err)
+    })
+    logFinishReport(cell, report)
+    throw err
+  }
+  // [G0.3] 最终格结果已取得（两路：子码非零 not_run／子码零原判读）：返回之前
+  // 等待同一句柄的 finish。收尾故障只单列 finishReport，不改 outcome。
+  const finishReport = await settleCellRound(opened.handle, {
+    childStatus: observed.childStatus,
+    signal: observed.signal,
+    judge: finishJudgeOf(outcome, observed.childStatus),
+    result: outcome
+  })
+  logFinishReport(cell, finishReport)
+  return finishReport === null ? outcome : { ...outcome, finishReport }
 }
 
 /**
@@ -434,10 +303,13 @@ export async function runHistoryE2E({
   const results = []
   // ④C 逐格取件异常单列聚合（不参与退出码——末尾 CI 完整性检查独立判红）
   const evidenceErrors = []
-  for (const cell of cells) {
+  // [G0.3] 逐格父层收尾单报聚合（不参与格判读与原码；仅其中 unsafeToContinue
+  // 影响「是否再启动下一格」）
+  const finishReports = []
+  for (let index = 0; index < cells.length; index++) {
     const outcome = await runCell({
-      cell: cell.cell,
-      specFiles: cell.specFiles,
+      cell: cells[index].cell,
+      specFiles: cells[index].specFiles,
       runId,
       repoRoot,
       env,
@@ -449,13 +321,55 @@ export async function runHistoryE2E({
       scanLedger,
       writeSummary,
       onCellEvidence: deps.onCellEvidence,
+      beginCellRound: deps.beginCellRound,
       buildRoot
     })
-    results.push({ cell: outcome.cell, ok: outcome.ok, titles: outcome.titles ?? null, evidenceDir: outcome.evidenceDir ?? null })
+    const { finishReport, notStarted, ...cellResult } = outcome
+    // [G0.3] begin 故障的本格没有格结果：不进 results（不冒充已执行），列入 notRun
+    if (!notStarted) results.push({ cell: outcome.cell, ok: outcome.ok, titles: outcome.titles ?? null, evidenceDir: outcome.evidenceDir ?? null })
     evidenceErrors.push(...(outcome.evidenceErrors ?? []))
+    if (finishReport !== undefined) finishReports.push({ cell: outcome.cell, ...finishReport })
     if (!outcome.ok) {
-      return { ...outcome, buildRoot, runId, results, evidenceBase, buildDirs, evidenceErrors }
+      return {
+        ...cellResult,
+        buildRoot,
+        runId,
+        results,
+        evidenceBase,
+        buildDirs,
+        evidenceErrors,
+        finishReports,
+        // [G0.3] begin 故障的本格未启动：本格及其后各计划格记未运行
+        ...(notStarted ? { notRun: cells.slice(index).map((c) => c.cell) } : {})
+      }
+    }
+    // [G0.3] 下一格启动门：唯一原件仍可能被覆盖（或无法确认已保全）时禁止再
+    // 启动——仅本格通过且有下一格才生效。已过格保持通过（results 原样）、组按
+    // 启动前证据目录故障返回 1、未启动格记未运行，不得报全组通过；末格（无后续
+    // 可启动）与失败格（上方已首错即停、原码不变）不受影响。
+    if (finishReport?.unsafeToContinue === true && index + 1 < cells.length) {
+      const rest = cells.slice(index + 1)
+      const [next] = rest
+      const [nextGroup, nextPhase] = next.cell.split(':')
+      return {
+        ok: false,
+        code: 1,
+        cell: next.cell,
+        group: nextGroup,
+        phase: nextPhase,
+        reasons: [
+          `启动前证据目录故障：格 ${outcome.cell} 已通过，但其父层收尾未能确认唯一原件已保全（${finishReport.fault ?? 'unsafeToContinue=true'}）——禁止再启动；已过 ${results.length} 格保持通过，未启动格记未运行：${rest.map((c) => c.cell).join('、')}`
+        ],
+        results,
+        notRun: rest.map((c) => c.cell),
+        buildRoot,
+        runId,
+        evidenceBase,
+        buildDirs,
+        evidenceErrors,
+        finishReports
+      }
     }
   }
-  return { ok: true, code: 0, runId, buildRoot, buildDirs, evidenceBase, results, evidenceErrors }
+  return { ok: true, code: 0, runId, buildRoot, buildDirs, evidenceBase, results, evidenceErrors, finishReports }
 }

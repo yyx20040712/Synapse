@@ -413,6 +413,16 @@
       "first_seen": "2026-12-14",
       "resolution": "F-QUITHAND-02。2026-12-14 首次 lr-20261214T154508-7a7f00 失败，同版 lr-20261214T154631-b63f4a 通过。2026-12-15 该例在 lr-20261215T074735-993324 通过，在 lr-20261215T081040-9337dc 再次失败。第二次失败以关窗为起点：1 ms 发首帧、3 ms 收同号 stillDirty=true、8 ms 发同号 abort，主进程未超时。延迟 renderer 注册可复现旧助手漏帧；当次真窗未记录注册时刻，不能认定这是唯一原因。测试助手改为等两项订阅均完成再发首次关窗，保留逐项 10 秒等待和第二次关窗前的同号检查。原时序实验通过，漏帧和错号仍被拒绝。lr-20261215T101312-a39019 原入口首次通过：两次关窗各 2 ms 收到真实脏回执，首次同号取消留窗，二次确认销毁。与 F-QUITHAND-01 的二次关窗竞速分开记录。证据：仓外 20261214-folder-t3-v7Xitb 的 task3-main-{adjacent,rerun-1}，20261215-folder-t4-ZFG7uf 的 f2-app、f3-app、qh-order-before、qh-order-r2、qh-faults-r2、qh-real-app、qh-proof-real2。",
       "last_seen": "2026-12-15"
+    },
+    {
+      "spec": "tests/e2e/lineage-note-focus-boundaries.spec.ts",
+      "case": "创建回执越过用户边界 › 应用级退出取消后仍可重试未决正文，数据库只在最终退出后关闭",
+      "count": 2,
+      "fingerprint": "首次取消时 sent 为空串，expect(sent).toBeTruthy() 失败；与启动时采样失败、T3 关窗超时分开记录。",
+      "status": "resolved",
+      "first_seen": "2026-12-20",
+      "last_seen": "2026-12-20",
+      "resolution": "F-QUITHAND-03。lr-20261220T050825-8c52f9 和单次复跑 lr-20261220T051445-fa9307 同处失败。延迟注册对照复现旧顺序漏帧；两轮未记录实际订阅时刻，不能断定唯一原因。改为两项订阅就绪后才安排取消并发起 app.quit，在取消到达时固定首帧请求号。缺帧、反序、错号和注册失败对照仍红。lr-20261220T052420-cdaa45 原题和相邻退出用例通过。"
     }
   ]
 }

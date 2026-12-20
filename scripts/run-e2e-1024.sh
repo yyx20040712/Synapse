@@ -93,12 +93,48 @@ trap cleanup EXIT
 # 头注「取消」：收到终止信号只写取消标志，不结束任何进程；会话真正退出后由
 # EXIT 陷阱清理目录。
 interrupted=0
+cancel_signal=''
 on_signal() {
   interrupted=1
+  cancel_signal="$1"
   echo "[$PROG] 已收到终止信号：已写取消标志，等本轮会话退出" >&2
   : > "$cancel_file" 2>/dev/null
 }
-trap on_signal TERM INT HUP QUIT
+for sig in TERM INT HUP QUIT; do trap "on_signal $sig" "$sig"; done
+
+# [F-G0RECLAIM-01] 仅本机应用轮创建父层上下文，历史格已由调用者创建。
+# 不将打开的收尾管道交给命令。没有本次新签发的关联仍只能留置。
+round_helper="${WM_RUNNER%/*}/g0-round.mjs"
+round_pid=''
+round_writer=''
+history_report=0
+if [[ $OSTYPE == linux* && ! -v CI && ! -v SYNAPSE_CI_E2E_EVIDENCE_STAGING ]]; then
+  if [[ $1 == npm && ${2-} == run && ${3-} == test:e2e ]]; then
+    unset SYNAPSE_E2E_CALL_ID
+    run_app=1
+    for arg in "$@"; do
+      case "$arg" in --list|--help|-h|--version) run_app=0 ;; esac
+    done
+    if [[ $run_app == 1 ]]; then
+      coproc ROUND { exec node "$round_helper" app "$@"; }
+      round_pid=$ROUND_PID
+      round_writer=${ROUND[1]}
+      if IFS= read -r call_id <&"${ROUND[0]}" && [[ -n $call_id ]]; then
+        export SYNAPSE_E2E_CALL_ID="$call_id"
+      else
+        echo "[$PROG] 单轮留证未就绪，不改变原测试命令" >&2
+        exec {round_writer}>&-
+        round_writer=''
+      fi
+    fi
+  elif [[ -n ${SYNAPSE_E2E_CALL_ID-} && -n ${SYNAPSE_HISTORY_E2E_CELL-} && -n ${SYNAPSE_HISTORY_E2E_RUN_ID-} && ${2-} == */playwright/cli.js && ${3-} == test ]]; then
+    history_report=1
+  else
+    unset SYNAPSE_E2E_CALL_ID
+  fi
+else
+  unset SYNAPSE_E2E_CALL_ID
+fi
 
 # 不继承宿主显示与总线（xvfb-run/dbus-run-session 各自新建并给子进程注入新值）。
 # 宿主会话可能是 Wayland（2026-12-04 实测 XDG_SESSION_TYPE=wayland）：必须连同
@@ -147,15 +183,40 @@ esac
 
 if [ -z "$inner_code" ]; then
   echo "[$PROG] 失败: 内层退出码缺失/不可得（外层会话状态=$outer_status）；环境阻断或会话中断，不回落宿主桌面" >&2
-  exit 94
-fi
-if [ "$inner_code" -ne 0 ]; then
+  result=94
+elif [ "$inner_code" -ne 0 ]; then
   echo "[$PROG] 内层退出码=$inner_code 外层会话状态=$outer_status" >&2
-  exit "$inner_code"
-fi
-if [ "$outer_status" -ne 0 ]; then
+  result=$inner_code
+elif [ "$outer_status" -ne 0 ]; then
   echo "[$PROG] 失败: 内层退出码=0 但外层会话状态=$outer_status（会话脚手架未成功）" >&2
-  exit "$outer_status"
+  result=$outer_status
+else
+  echo "[$PROG] 成功: 内层退出码=0 外层会话状态=0"
+  result=0
 fi
-echo "[$PROG] 成功: 内层退出码=0 外层会话状态=0"
-exit 0
+
+# 先固定原码。信号只用实际观察，不将 137 反推成 SIGKILL。
+cancelled=0
+[[ -e $cancel_file || -n $cancel_signal ]] && cancelled=1
+inner_signal=''
+if [[ -f $work_root/inner-signal ]]; then
+  IFS= read -r inner_signal < "$work_root/inner-signal" || inner_signal=''
+fi
+facts=("$inner_code" "$outer_status" "$result" "$cancelled" "$inner_signal" "$cancel_signal")
+if [[ $history_report == 1 ]]; then
+  node "$round_helper" display "${facts[@]}" || echo "[$PROG] 历史格显示回执失败" >&2
+elif [[ -n $round_pid ]]; then
+  if [[ -n $round_writer ]]; then
+    # coproc 的描述符不传子 shell。此时会话已经结束，留证端早退也不能改原码。
+    trap '' PIPE
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${facts[@]}" >&"$round_writer" || echo "[$PROG] 留证管道已关闭" >&2
+    exec {round_writer}>&-
+  fi
+  while :; do
+    interrupted=0
+    wait "$round_pid"; finish_status=$?
+    [[ $interrupted == 1 ]] || break
+  done
+  [[ $finish_status == 0 ]] || echo "[$PROG] 父层留证异常，保留原测试结果" >&2
+fi
+exit "$result"
