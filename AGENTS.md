@@ -185,3 +185,15 @@ Electron + 纯 TypeScript。项目处于半成品阶段：功能逐步完善；�
 - 探针代码写成文件后 `node 文件` 运行；`node -e` 仅限纯 ASCII 单行
 - Linux 无 PowerShell：`npm run ticket:new` 不可用——建工单手工复制
   registry 既有行改字段，typecheck 绿后提交
+
+### ZCode 桌面端读取指定会话
+
+- 先用 `ReadSession(sessionId, view="summary")` 核对项目。摘要不含对话，
+  `status: unknown` 不代表任务已结束。读正文用 `view="messages"`，首页省略
+  `cursor`，翻页原样传回上一页的 `nextCursor`。
+- 桌面端的 `cursor` 是消息 ID，从该消息**之后**向后读，不是页码。传 `0` 或
+  `offset:0` 可能报 `App control failed`；不要只改 `limit` 重试。
+- 若工具强制填写首页游标，且用户已指定要接续的本机会话，可只读打开 ZCode CLI
+  用户目录下的 `db/db.sqlite`（`mode=ro`），按 `message.session_id` 绑定该会话，
+  按 `sequence` 定位目标段之前一条可见消息的 `id`，用它作 `cursor`，正文仍由
+  `ReadSession` 读取。内部提醒的 ID 不一定可用。无权访问或索引不符时停止此法。
