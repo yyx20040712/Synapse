@@ -3,6 +3,8 @@
  * - Enter/blur/「添加」共用 createAndAttach；空白、busy、IME 组词中不提交。
  *   建议与操作按钮在 mousedown 阻止焦点转移，避免 blur 双提交（INV-85）。
  * - createAndAttach 失败保留 input 供显式重试；建议挂接成败均清空检索前缀。
+ * - [T6.3 增强与离夹] 各写在途经 observePreparingWrite 登记、组词/残留失败
+ *   输入经 useTagPendingInput 登记——重试或清空前选夹/切课题就地出确认。
  * - 写后由 finishWrite 按实际写入刷新 tags.store：upsert 成功即视为已写入，
  *   即使 attach 失败也刷新孤儿标签；仅完整成功才调用 onChanged。
  * - 列表刷新失败沿用 store 的列表型错误合同，不改报为标签写入失败。
@@ -12,9 +14,11 @@ import { useEffect, useRef, useState } from 'react'
 import { TAG_NAME_MAX } from '@shared/models/tag'
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { ICON_PLUS, ICON_X } from '../../shared/icons'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import { tagColorStyle } from '../../shared/ui-constants'
 import { useComposingCommit } from '../../shared/inline-keys'
+import { useTagPendingInput } from './use-tag-pending-input'
 import { useTagsStore, EMPTY_TAGS, TAG_OP_FAILED } from './tags.store'
 
 export function TagEditor(props: {
@@ -32,6 +36,8 @@ export function TagEditor(props: {
   const busyRef = useRef(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const composing = useComposingCommit(inputRef, () => void createAndAttach())
+  // [T6.3 增强与离夹] 组词/残留失败输入登记离夹检查
+  const residualRef = useTagPendingInput(inputRef, composing.composingRef)
   // [F-DBCAMP-01 DB-4 / R1] 域分桶消费：本组件域=folderId（缺桶=稳定空数组）
   const allTags = useTagsStore((s) => s.tagsByFolder[folderId] ?? EMPTY_TAGS)
   const refreshTags = useTagsStore((s) => s.refresh)
@@ -54,11 +60,7 @@ export function TagEditor(props: {
   }, [listError])
 
   /** 写后统一收尾：只有已知写入才刷新；只有完整成功才通知父组件。 */
-  async function finishWrite(result: {
-    wrote: boolean
-    succeeded: boolean
-    clearInput: boolean
-  }): Promise<void> {
+  async function finishWrite(result: { wrote: boolean; succeeded: boolean; clearInput: boolean }): Promise<void> {
     if (result.clearInput) setInput('')
     try {
       if (result.succeeded) onChanged()
@@ -77,7 +79,8 @@ export function TagEditor(props: {
     setBusy(true)
     let wrote = false
     try {
-      await unwrap(api.tags.attach({ paperId, tagId }))
+      // [T6.3] 挂接在途登记离夹检查（R14 即时写）
+      await observePreparingWrite(unwrap(api.tags.attach({ paperId, tagId })))
       wrote = true
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : TAG_OP_FAILED, 'error')
@@ -101,13 +104,16 @@ export function TagEditor(props: {
     let wrote = false
     let attached = false
     try {
-      const tag = await unwrap(api.tags.upsert({ folderId, name }))
+      // [T6.3] 创建与挂接两笔在途各自登记离夹检查——创建至挂接之间不换夹
+      const tag = await observePreparingWrite(unwrap(api.tags.upsert({ folderId, name })))
       wrote = true
-      await unwrap(api.tags.attach({ paperId, tagId: tag.id }))
+      await observePreparingWrite(unwrap(api.tags.attach({ paperId, tagId: tag.id })))
       attached = true
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : TAG_OP_FAILED, 'error')
     } finally {
+      // [T6.3] 失败保留的输入在重试/主动清空前计入离夹在途（宿主卸载即散）
+      residualRef.current = !attached
       await finishWrite({ wrote, succeeded: attached, clearInput: attached })
     }
   }
@@ -120,7 +126,8 @@ export function TagEditor(props: {
     setBusy(true)
     let wrote = false
     try {
-      await unwrap(api.tags.detach({ paperId, tagId }))
+      // [T6.3] 移除挂接在途登记离夹检查（R14 即时写）
+      await observePreparingWrite(unwrap(api.tags.detach({ paperId, tagId })))
       wrote = true
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : TAG_OP_FAILED, 'error')

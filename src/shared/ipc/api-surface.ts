@@ -162,8 +162,7 @@ export const API_SURFACE = {
   },
   notes: {
     get: { channel: 'notes/get', Req: S.paperIdReqSchema, Res: S.noteGetResSchema },
-    save: { channel: 'notes/save', Req: S.noteSaveReqSchema, Res: noteSchema },
-    remove: { channel: 'notes/remove', Req: S.noteIdReqSchema, Res: S.trueAckSchema }
+    save: { channel: 'notes/save', Req: S.noteSaveReqSchema, Res: noteSchema }
   },
   settings: {
     get: { channel: 'settings/get', Req: S.voidReqSchema, Res: S.appSettingsSchema },

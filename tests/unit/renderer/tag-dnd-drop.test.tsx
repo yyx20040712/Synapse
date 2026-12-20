@@ -18,7 +18,9 @@ import type { PaperSummary } from '../../../src/shared/models/paper'
 const stubApi = makeApiStub({
   tags: {
     list: vi.fn(async () => ({ ok: true as const, data: [] })),
-    attach: vi.fn()
+    attach: vi.fn(),
+    rename: vi.fn(),
+    setColor: vi.fn()
   },
   library: { list: vi.fn(async () => ({ ok: true as const, data: { items: [], total: 0 } })) },
   papers: { setStarred: vi.fn() }
@@ -30,6 +32,7 @@ import { PaperList } from '../../../src/renderer/features/library/PaperList'
 import { PAPER_DRAG_MIME } from '../../../src/renderer/features/library/library-dnd.store'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useImportBusyStore } from '../../../src/renderer/shared/import-busy.store'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 import { makeFolderContext } from './folder-scope-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -248,5 +251,101 @@ describe('F-TAGS-02 ⑥ B 落点（PaperRow drop 面）', () => {
     })
     expect(stubApi.tags.attach).not.toHaveBeenCalled()
     useImportBusyStore.getState().setBusy(false)
+  })
+})
+
+describe('T6.3 标签写在途计入离夹检查', () => {
+  /** 编辑态行：改名+选色→保存钮（rename→setColor 单次 save 全程） */
+  async function renderEditingRow(): Promise<void> {
+    await render(
+      <TagDropdownRow
+        tag={{ id: 't-1', name: '甲', color: null, paperCount: 2, folderId: 'f-a' } as never}
+        checked={false}
+        editing={true}
+        folderId="f-a"
+        onToggle={() => undefined}
+        onStartEdit={() => undefined}
+        onEndEdit={() => undefined}
+        onMutated={() => undefined}
+      />
+    )
+    const input = host?.querySelector('input[aria-label="重命名标签：甲"]')
+    expect(input !== null, '改名输入框在场').toBe(true)
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      setter?.call(input, '乙')
+      input?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      ;(host?.querySelector('button[aria-label="预设颜色 #e11d48"]') as HTMLButtonElement | null)?.click()
+    })
+  }
+
+  async function clickSave(): Promise<void> {
+    await act(async () => {
+      ;([...(host?.querySelectorAll('button') ?? [])].find((b) => b.textContent === '保存'))?.click()
+    })
+  }
+
+  it('行保存在途（rename→setColor 含两段之间）：计入离夹检查，落定后解除', async () => {
+    let releaseRename!: () => void
+    let releaseColor!: () => void
+    stubApi.tags.rename.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseRename = () => resolve({ ok: true as const })
+        })
+    )
+    stubApi.tags.setColor.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseColor = () => resolve({ ok: true as const })
+        })
+    )
+    await renderEditingRow()
+    await clickSave()
+    expect(stubApi.tags.rename).toHaveBeenCalledWith({ tagId: 't-1', name: '乙' })
+    expect(hasPendingNavigationWork(), '行保存在途计入离夹检查').toBe(true)
+    await act(async () => {
+      releaseRename()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(stubApi.tags.setColor).toHaveBeenCalledWith({ tagId: 't-1', color: '#e11d48' })
+    expect(hasPendingNavigationWork(), 'rename 落定后 setColor 仍计入（两段之间不空窗）').toBe(true)
+    await act(async () => {
+      releaseColor()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(hasPendingNavigationWork(), '保存落定后解除').toBe(false)
+  })
+
+  it('拖放挂接在途：计入离夹检查，落定后解除', async () => {
+    let release!: () => void
+    stubApi.tags.attach.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true as const, data: { ok: true } })
+        })
+    )
+    await render(
+      <PaperList papers={useLibraryStore.getState().papers} selectedId={null} onSelect={() => undefined} />
+    )
+    const ev = dragEvent('drop', [TAG_DRAG_MIME, TAG_DRAG_FOLDER_MIME], {
+      [TAG_DRAG_MIME]: 't-1',
+      [TAG_DRAG_FOLDER_MIME]: 'f-a'
+    })
+    await act(async () => {
+      ;(host?.querySelector('.lib-row') as HTMLElement | null)?.dispatchEvent(ev)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(stubApi.tags.attach).toHaveBeenCalledWith({ paperId: 'p-1', tagId: 't-1' })
+    expect(hasPendingNavigationWork(), '拖放挂接在途计入离夹检查').toBe(true)
+    await act(async () => {
+      release()
+      await Promise.resolve()
+    })
+    expect(hasPendingNavigationWork(), '挂接落定后解除').toBe(false)
   })
 })

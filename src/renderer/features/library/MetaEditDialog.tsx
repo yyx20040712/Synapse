@@ -7,11 +7,12 @@
  * [F-UIRES-02 R5] 7 单行字段 Enter=保存（isComposing 守卫——同「保存」钮
  * 链路含校验 toast）；摘要 textarea 零动（Enter=换行——乙类豁免）。
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PaperDetail, PaperMetaPatch } from '@shared/models/paper'
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { Button } from '../../shared/ui/Button'
 import { Dialog } from '../../shared/ui/Dialog'
+import { observeNavigationInput, observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 
 /** 意外异常（非 ApiClientError）时的兜底中文消息 */
@@ -75,6 +76,11 @@ export function MetaEditDialog(props: {
   const { open, detail, onClose, onSaved } = props
   const [form, setForm] = useState<MetaForm>(() => formOf(detail))
   const [busy, setBusy] = useState(false)
+  // [T6.3 增强与离夹] 遮罩只拦指针路径（点遮罩=显式取消），键盘焦点可达行钮——
+  // 未保存改动经 pendingInput 登记（保存/取消/还原前离夹就地出确认）；空 diff 不占
+  const dirtyRef = useRef(false)
+  dirtyRef.current = Object.keys(diffPatch(form, detail)).length > 0
+  useEffect(() => observeNavigationInput(() => (dirtyRef.current ? 'pending' : 'ready')), [])
 
   const field = (key: keyof MetaForm, label: string, node: 'input' | 'textarea'): JSX.Element => (
     <label className="flex flex-col gap-1">
@@ -141,7 +147,9 @@ export function MetaEditDialog(props: {
     }
     setBusy(true)
     try {
-      const saved = await unwrap(api.library.updateMeta({ paperId: detail.id, patch }))
+      // [T6.3 增强与离夹] 保存在途登记离夹检查（R14：即时写在途不换夹；
+      // 失败输入不丢——表单保持开态由本窗 busy/取消面承载）
+      const saved = await observePreparingWrite(unwrap(api.library.updateMeta({ paperId: detail.id, patch })))
       onSaved(saved)
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : SAVE_FAILED, 'error')

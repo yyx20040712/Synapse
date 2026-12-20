@@ -117,6 +117,10 @@ const listHold: { scope: string | null; gate: ReturnType<typeof deferred>; resul
 }
 
 export const currentCtx = (): FolderContext => ({ ...cur })
+/** 模拟主端实查当前夹已删除后的回退；后续选择仍按更新后的来源核对。 */
+export function fallbackAfterCurrentDelete(): void {
+  cur = { ...cur, folderId: MAIN, folderEpoch: cur.folderEpoch + 1 }
+}
 const ctxCalls = (): FolderContextRequest[] =>
   folderContext.mock.calls.map((c) => c[0] as FolderContextRequest)
 export const resolveCalls = (): FolderContextResolveRequest[] =>

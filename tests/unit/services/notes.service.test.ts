@@ -17,7 +17,6 @@ function stubRepos(over: Record<string, Record<string, unknown>> = {}): Repos {
   const notes = {
     findByPaper: () => null,
     upsert: () => note,
-    delete: () => true,
     ...(over.notes ?? {})
   }
   const papers = {
@@ -27,7 +26,7 @@ function stubRepos(over: Record<string, Record<string, unknown>> = {}): Repos {
   return { notes, papers } as unknown as Repos
 }
 
-guardedDescribe('SR-SVC-10', 'notes.service —— get/save/remove', () => {
+guardedDescribe('SR-SVC-10', 'notes.service —— get/save（V02a：无独立删除）', () => {
   it('get：无笔记返回 null（合法态）', async () => {
     const svc = createNotesService({ repos: stubRepos() })
     await expect(svc.get({ paperId: 'p-1' })).resolves.toBeNull()
@@ -46,8 +45,7 @@ guardedDescribe('SR-SVC-10', 'notes.service —— get/save/remove', () => {
     })
   })
 
-  it('remove：repo 删除失败抛 NOT_FOUND', async () => {
-    const svc = createNotesService({ repos: stubRepos({ notes: { delete: () => false } }) })
-    await expect(svc.remove({ noteId: 'ghost' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  it('返回面无独立 remove（总评只经 save 修改/清空——remove 回归服务面即红）', () => {
+    expect('remove' in createNotesService({ repos: stubRepos() }), 'notes.service.remove 回归服务面即红').toBe(false)
   })
 })

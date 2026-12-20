@@ -322,9 +322,9 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     noteUpsertInTransaction 单源，notes.service expected 路径同批复用）在 W1
     外层事务内核课题/篇/物理 expected 并实读 before，按业务正文判变更（同值
     no_change；初始缺行且目标空文=零业务变化，不为定稿/自动保存造行造项），
-    写后实读 Note 回显，deps=paper+实际 noteId。首写撤销=更新同 ID 为空行（不
-    是 notes.remove，ID 不变），redo 以该空物理行作 expected（指纹剔除
-    updatedAt）；重叠端态零写移栈沿 W8/R11 zero-write-settled 标记。
+    写后实读 Note 回显，deps=paper+实际 noteId。按[需求 R13](../design/2026-12-14_folder-workflow-requirements.md#23-有效历史与定稿范围)，
+    总评的独立删除入口退役。清空正文或撤销首次写入都保留同 ID 空行，redo 以该行作
+    expected（指纹剔除 updatedAt）；重叠端态零写移栈沿 W8/R11 zero-write-settled 标记。
 
     renderer 的总评写面由 notes-topic-request、notes-topic-write 与共享
     write-round 分责：前者登记并核实未决原请求，notes-topic-write 只保留篇级

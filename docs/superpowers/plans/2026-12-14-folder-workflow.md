@@ -281,9 +281,14 @@ expect(gotoLibraryPlan(null, MAIN_GRAPH_ID).folderScope).toEqual({ kind: 'folder
 
 ### T6.3 核实写入归属，验证单一可编辑夹（R01–R03、R11–R14）
 
-- [ ] `src/main/services/history/` 下的 `topic-history-domain-admission.ts`、`topic-history-domain-runner.ts`、`reader-topic-adapter.ts`、`lineage-topic-adapter.ts` 在接纳和事务写前复核实际业务行、会话代、夹和原实例。沿用图节点、连线和悬浮笔记的真实归属检查。阅读器 `scopeId` 是文献标识，不是夹。新意图过期则拒绝，原号同载荷只核原结果，不改签来源。
-- [ ] 按 INV-196 逐项核 `src/shared/ipc/schemas.ts`、`reader.service.ts`、`notes.service.ts` 及调用者。现有部分 `expected` 仍为可选；按已定规则，标注和总评普通写缺条件须拒绝且零写。明确预期缺行与省略条件不同。先审原无该字段的总评删除入口，不能直接把它改成必填后留空调用方。保留冲突、合法请求的原拒因及明确缺行的幂等删除。核 `tests/unit/services/reader-conditional-write.test.ts`、`tests/contracts/schemas.test.ts` 和 `tests/e2e/w10-side-fragments.spec.ts`。
-- [ ] 核对图普通写、元数据、星标、标签与异步回写，后几类不加入撤销。移动、删除、拖放导入和手动快照按实际来源与合法目标执行，不能一概禁止跨夹目标。`structural-write-gate.ts` 的全量保护独立于 D1，保留撤销失效、导入互斥及原有失败处置。`structure-events.ts` 收到通知后核实真实变化，不能把通知本身视为切夹成功。删当前夹或移动已开篇后，先阻止旧对象继续写入，按 R16/D2 选择可用目标。保留原图失效时的改存或放弃、进度回写、提取及导出。
+**先落实 R13、R14 的入口限制，再核其余写入。** 先跑下列两组基线和受影响的旧合约。按 V02a、V03a、V06a 建立替代观察点，证明能识别错误并独审后再迁移旧项。不能用改弱断言或测试专用放行代替行为变更。
+
+- [ ] **总评只编辑正文。** 移除 `notes/remove` 的共享声明、请求校验、IPC、服务和无生产调用的仓储删除方法。核对实际预加载接口、主端注册和类型闭合。原来用删除制造端态漂移的测试改在夹具数据库造数，保留真实失败、重试和回读。保留正文清空、首写撤销后同 ID 空行、文献级联删除与快照；不改标注、图笔记删除。
+- [ ] **移动前先关篇。** 菜单和拖放都在 `paper-move.ts` 首次等待前经 `structural-write-gate.ts` 读取目标篇的真实标签。标签还在就提示先关闭；不得自动关页、保存、移动或重放。真关后重新操作仍走原全量检查。`move-paper.spec.ts` 分开验证未关篇拒绝、其他篇有工作时的原拦截和关后合法移动，保留数据库归属、节点、边和目标列表实字。不设计移动后给原标签换身份的流程。
+- [ ] **增强与离夹。** `usePaperDetailActions.ts` 按篇记录正在增强的文献，`DrActions.tsx` 和编辑入口共用；开始后禁止本篇元数据编辑与重复增强，结束或失败只释放本次操作。切篇、面板重挂和导出结束不解锁原篇。核实增强、标签连续写、元数据、星标、结构写、导入和手动快照等入口，已有保护直接复用；漏项接入 `folder-work.ts` 的在途检查。开始交换后拒绝新的冲突操作，已接收的操作留在来源处理，未完成或结果不明不换夹。保留同夹离场保存、快速连选和失败重试，不引入跨夹补写或合并策略。
+- [ ] **保留入口的主端实核。** `src/main/services/history/` 下的 `topic-history-domain-admission.ts`、`topic-history-domain-runner.ts`、`reader-topic-adapter.ts`、`lineage-topic-adapter.ts` 在接纳和事务写前复核实际业务行、会话代、夹和原实例。沿用图节点、连线和悬浮笔记的真实归属检查。阅读器 `scopeId` 是文献标识，不是夹。新意图过期则拒绝，原号同载荷只核原结果，不改签来源。不要把在途请求自身当作拒绝写入的原因。
+- [ ] 按 INV-196 逐项核 `src/shared/ipc/schemas.ts`、`reader.service.ts`、`notes.service.ts` 及调用者。标注普通写和总评保存缺 `expected` 须拒绝且零写。明确预期缺行与省略条件不同，保留冲突、合法请求的原拒因和标注明确缺行时的幂等删除。核 `tests/unit/services/reader-conditional-write.test.ts`、`tests/contracts/schemas.test.ts` 和 `tests/e2e/w10-side-fragments.spec.ts`。
+- [ ] 核对图普通写和库即时写的实际来源，后者不加入撤销。移动、删除、拖放导入和手动快照按实际来源与合法目标执行，不能一概禁止跨夹目标。结构写全量保护独立于 D1，保留依赖失效、导入互斥及原有失败处置。`structure-events.ts` 收到通知后核实真实变化，不把通知当作切夹成功；删当前夹按 R16 回退。保留原图失效时的改存或放弃、进度回写、提取及导出。
 - [ ] 检查 `src/main/ipc/topic-isolation.ts`、`src/preload/topic-isolation.ts`、`src/renderer/shared/history/topic-history-client.ts` 与共享模型是否一致。保留只读、无载荷的 `start()` 和精确回包、同代首次从已连续确认的末号加一取号、旧号核账、严格解析及坏桥负例。不能用历史版本代替请求号。同代重载、旧页失效与回执缺失先核已有保护和真实触发链，再决定是否需要新增页面交接协议，不默认立为前置工程。
 
 **验收点「进入限制」：不借助清史证明独占。** 在隔离副本先跑下面两组的原版基线，再补新测。使用 §8 的 `run_logged`，按实际涉及的文件扩充，核对执行题名。W6 两档和 W7 快照入口按现有专项入口另核。
@@ -403,7 +408,7 @@ run_logged history node scripts/run-history-e2e.mjs --group all
 | --- | --- | --- |
 | R01–R04 | Task 6：当前夹与实际归属 | V01、V05 |
 | R05–R08 | Task 1、2、5；Task 6 接离页与关页后的选择 | V02–V04、V10 |
-| R09–R15 | Task 2–6：写入结果、退出、历史和来源夹定稿；Task 6 的 P 先验证 R10、R14、R15 的全量等待与各自处置；Task 7 复用 R14 | V01–V06、V10，另核移动、删除和导入保护 |
+| R09–R15 | Task 2–6：写入结果、退出、历史和来源夹定稿；P 验证 R10、R14、R15 的全量等待与各自处置；T6.3 先落实 R13、R14 的入口限制；Task 7 复用 R14 | V01–V06、V10；V02a 总评清空、V03a 先关后移、V06a 增强与离夹；另核删除和导入保护 |
 | R16 | Task 6（T6.1）：进程内按课题恢复、重启回主图、主图回库、删夹回退和取消混合浏览 | V01、V05、V06、V09，Task 7 联验 V07 |
 | R17–R19 | Task 7：只读课题检索与结果进入 | V05、V07 |
 | R20–R22 | Task 5 保留灰点语义；Task 8 统一命令和反馈 | V04、V08 |

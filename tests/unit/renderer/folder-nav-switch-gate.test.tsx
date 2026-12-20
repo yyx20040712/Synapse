@@ -62,6 +62,7 @@ import {
 } from './folder-nav-gate-world'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { topicFinalizeCredential } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { OPEN_LINEAGE_EVENT } from '../../../src/renderer/shared/open-lineage-bus'
@@ -258,6 +259,31 @@ describe('W6a 隔离档豁免与内部收口零拦（F3——隔离档零 toast 
     expect(toastStoreSpy, '内部收口回退不消费门').not.toHaveBeenCalled()
     expect(useLibraryStore.getState().query.folderScope).toEqual(folderScopeOf(MAIN))
     expect(plainReadScopes(), '回退恰一次主图读').toEqual([folderScopeOf(F_JIA), folderScopeOf(MAIN)])
+  })
+
+  it('[T6.3] 静默删夹在途计入离夹检查，落定后解除', async () => {
+    setCur(F_JIA)
+    await mountNav()
+    await verifyActiveFolder()
+    await firstDisplayRead()
+    fallbackToMain()
+    setCatalog([folder(MAIN, '主图', 2)])
+    let release!: () => void
+    api.folders.delete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true as const, data: { ok: true } })
+        })
+    )
+    rightClickRow(F_JIA)
+    await clickMenuItem('删除文件夹')
+    expect(await waitFor(() => api.folders.delete.mock.calls.length > 0), '静默删除已派发').toBe(true)
+    expect(hasPendingNavigationWork(), '静默实删在途计入离夹检查').toBe(true)
+    await act(async () => {
+      release()
+    })
+    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === MAIN), '删除落定回退主图').toBe(true)
+    expect(hasPendingNavigationWork(), '删除落定后解除').toBe(false)
   })
 
   it('folders.changed 选中夹消失回退（内部收口——验收 #7）：零 toast、经重核核主图、范围明确', async () => {

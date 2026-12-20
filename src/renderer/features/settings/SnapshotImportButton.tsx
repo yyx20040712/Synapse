@@ -18,6 +18,7 @@
 import { useState } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { Button } from '../../shared/ui/Button'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import type { SnapshotImportRejectReason } from '@shared/ipc/schemas'
 
@@ -49,7 +50,9 @@ export function SnapshotImportButton({ snapshotImportBlocked }: { snapshotImport
     }
     setImporting(true)
     try {
-      const r = await unwrap(api.snapshot.importFromFile({}))
+      // [T6.3 增强与离夹] 快照导入在途登记离夹检查（结构写在途不换夹——
+      // App 前置门只拦发起，不覆盖发起后的等待窗）
+      const r = await observePreparingWrite(unwrap(api.snapshot.importFromFile({})))
       if (r.outcome === 'rejected') {
         showToast(`导入被拒：${IMPORT_REASON_ZH[r.reason ?? 'struct_invalid']}`, 'error')
         return

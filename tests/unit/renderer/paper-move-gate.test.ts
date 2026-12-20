@@ -12,6 +12,8 @@
  * （非上一次 render/拖拽开始时的布尔）。[W12-E2 02d] W6 verdict 无档位短路：
  * 课题面非空（lineage 会话图内容）缺凭证→同门拦截（提示仍恰一次、W6 文案不
  * 穿透）；backend off 不再短路（全空豁免照常放行、B8 拦不豁免）。
+ * [R13 同篇先关门之后] 被移动篇恒已关；仍打开/有待写的拦截源均为旁篇——
+ * 本件矩阵全部落在结构写门，不被同篇先关门遮盖。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastSpy, toastStoreSpy } from '../../utils/api-client-mock'
@@ -88,8 +90,8 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     expect(toastSpy).not.toHaveBeenCalled()
   })
 
-  it('拦：reader U（已打开 tab 未定稿）→零 IPC 零重载零改选、提示恰一次、无 W6 文案', async () => {
-    seedReaderTab('p1', true)
+  it('拦：旁篇 reader U（已打开未定稿）→零 IPC 零重载零改选、提示恰一次、无 W6 文案', async () => {
+    seedReaderTab('p2', true)
     const flushSpy = vi.spyOn(useNotesStore.getState(), 'flushNow')
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
@@ -101,10 +103,10 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     expect(toastStoreSpy, 'W6 切换文案不穿透').not.toHaveBeenCalled()
   })
 
-  it('拦：quitDirty 两源——notes pending（打开 tab）与悬浮笔记草稿', async () => {
-    seedReaderTab('p1', false)
+  it('拦：quitDirty 两源——旁篇 notes pending（打开 tab）与悬浮笔记草稿', async () => {
+    seedReaderTab('p2', false)
     useNotesStore.setState({
-      noteByPaper: { p1: { contentMd: 'x', saving: false, savedAt: null, pending: true, saveFailed: false } }
+      noteByPaper: { p2: { contentMd: 'x', saving: false, savedAt: null, pending: true, saveFailed: false } }
     })
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
@@ -128,42 +130,42 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     expect(toastSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('拦：篇链待写 laneDepth>0（已打开篇入链未 settle）', async () => {
-    seedReaderTab('p1', false)
-    void enqueueTabTask('p1', () => new Promise<boolean>(() => undefined))
+  it('拦：旁篇链待写 laneDepth>0（已打开篇入链未 settle）', async () => {
+    seedReaderTab('p2', false)
+    void enqueueTabTask('p2', () => new Promise<boolean>(() => undefined))
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
     expect(toastSpy).toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledWith(MSG, 'info')
   })
 
-  it('同 tick 改 store 再点：门读 getState 现态——置 U 立即拦；清 U 后仍拦（打开篇=参与者非空、无凭证）；关篇立即放', async () => {
+  it('同 tick 改 store 再点：门读 getState 现态——置旁篇 U 立即拦；清 U 后旁篇在场仍拦（参与者非空、无凭证）；关篇立即放', async () => {
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).toHaveBeenCalledTimes(1)
-    seedReaderTab('p1', true) // 同 tick 置 U（不等 React 下一轮）
+    seedReaderTab('p2', true) // 同 tick 置旁篇 U（不等 React 下一轮）
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, '现态 U 在→拦').toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledTimes(1)
-    useReaderStore.setState({ tabs: { p1: makeTab('p1', { unfinalized: false }) } })
+    useReaderStore.setState({ tabs: { p2: makeTab('p2', { unfinalized: false }) } })
     await movePaperToFolder('p1', 'f-1')
-    // [W12-E2 02d] W6 verdict 无短路：打开篇仍在=可定稿参与者非空、无凭证→不直通
-    expect(stubApi.papers.moveFolder, '清 U 后打开篇在场→仍拦').toHaveBeenCalledTimes(1)
+    // [W12-E2 02d] W6 verdict 无短路：旁篇打开在场=可定稿参与者非空、无凭证→不直通
+    expect(stubApi.papers.moveFolder, '清 U 后旁篇在场→仍拦').toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledTimes(2)
-    useReaderStore.setState({ tabs: {}, order: [], activeId: null }) // 同 tick 关篇（课题面回空——第零级豁免）
+    useReaderStore.setState({ tabs: {}, order: [], activeId: null }) // 同 tick 关旁篇（课题面回空——第零级豁免）
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, '现态关篇→放行').toHaveBeenCalledTimes(2)
     expect(toastSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('解除条件不自动续办：拦后清 U 零 IPC 零新提示（打开篇在场仍拦）；关篇后用户重发才恰一次', async () => {
-    seedReaderTab('p1', true)
+  it('解除条件不自动续办：拦后清 U 零 IPC 零新提示（旁篇在场仍拦）；关篇后用户重发才恰一次', async () => {
+    seedReaderTab('p2', true)
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
-    useReaderStore.setState({ tabs: { p1: makeTab('p1', { unfinalized: false }) } })
+    useReaderStore.setState({ tabs: { p2: makeTab('p2', { unfinalized: false }) } })
     for (let i = 0; i < 4; i += 1) await Promise.resolve()
     expect(stubApi.papers.moveFolder, '无自动移动').not.toHaveBeenCalled()
     expect(toastSpy, '无自动补发提示').toHaveBeenCalledTimes(1)
-    useReaderStore.setState({ tabs: {}, order: [], activeId: null }) // 关篇=课题面回空（第零级豁免）
+    useReaderStore.setState({ tabs: {}, order: [], activeId: null }) // 关旁篇=课题面回空（第零级豁免）
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, '重发恰一次').toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledTimes(1)
@@ -184,7 +186,7 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     configureReaderHistoryBackend('off')
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, 'off 档全空照常放行').toHaveBeenCalledTimes(1)
-    seedReaderTab('p1', true)
+    seedReaderTab('p2', true)
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder, 'off 不豁免 B8').toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledTimes(1)

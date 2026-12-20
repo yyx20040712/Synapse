@@ -34,6 +34,7 @@ import { useLibraryStore } from '../../../src/renderer/features/library/library.
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { rebuildLineageEntry } from './lineage-entry-rebuild'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -290,5 +291,52 @@ describe('W10-S0 同篇星标结算', () => {
     await togglePaperStar('p-evt', false)
     expect(seen[0]).toBe('intent')
     expect(seen.length).toBe(observed)
+  })
+})
+
+describe('W10-S0 星标写计入离夹在途', () => {
+  it('星标写在途：计入离夹在途工作，结算后解除', async () => {
+    seedPaper('p-dep')
+    setPapers([summary('p-dep', false)])
+    const r1 = holdStar()
+    const g1 = togglePaperStar('p-dep', true)
+    expect(starReqs()).toEqual([true])
+    expect(hasPendingNavigationWork(), '星标写在途计入离夹检查').toBe(true)
+    r1()
+    await g1
+    await flush()
+    expect(row('p-dep')).toBe(true)
+    expect(hasPendingNavigationWork(), '结算后解除').toBe(false)
+  })
+
+  it('批末核实进行中未完：核实结束才解除；明确失败仍 toast 且采用权威值不假确认', async () => {
+    seedPaper('p-dep2')
+    setPapers([summary('p-dep2', false)])
+    let releaseVerify!: () => void
+    stubApi.library.detail.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseVerify = () => resolve({ ok: true as const, data: { isStarred: false } })
+        })
+    )
+    const r1 = holdStar(FAIL('写一失败'))
+    const r2 = holdStar(FAIL('写二失败'))
+    const g1 = togglePaperStar('p-dep2', true)
+    const g2 = togglePaperStar('p-dep2', false)
+    r2()
+    r1()
+    await Promise.all([g1, g2])
+    await flush()
+    expect(stubApi.library.detail).toHaveBeenCalledTimes(1)
+    expect(hasPendingNavigationWork(), '批末库读核实未完仍计入在途').toBe(true)
+    await act(async () => {
+      releaseVerify()
+    })
+    await flush()
+    expect(hasPendingNavigationWork(), '核实落定后解除').toBe(false)
+    expect(row('p-dep2')).toBe(false)
+    expect(row('p-dep2')).toBe(dbStar('p-dep2'))
+    expect(toastSpy).toHaveBeenCalledWith('写一失败', 'error')
+    expect(toastSpy).toHaveBeenCalledWith('写二失败', 'error')
   })
 })

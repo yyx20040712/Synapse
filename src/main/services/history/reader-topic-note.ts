@@ -8,7 +8,7 @@
  * 撤销/重做按 readerNoteRestoreSchema 严格两端执行：当前端态指纹匹配 expected
  * →真写（同值 noop）；端态已等于该方向写回目标→零写移栈（zero-write-settled，
  * W8/R11 同裁决）；缺行或其他端态→拒绝（外部真删/旁路改行不放行）。首写撤销
- * ＝更新同 ID 为空行（不是 notes.remove），redo 以该空物理行作 expected。
+ * ＝更新同 ID 为空行（无独立删除入口），redo 以该空物理行作 expected。
  * 结算端态：before 分开记「初始缺行」（null）与「在场空行」（整行）。
  */
 import {

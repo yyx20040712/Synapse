@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import '../../utils/api-client-mock'
+import { makeApiStub } from '../../utils/api-client-mock'
 import { deferred } from '../../utils/reader-note-raw-gates'
-import { makeTab } from '../../utils/factories'
+import { makeDetail, makeTab } from '../../utils/factories'
 import { createWorkspaceStoreInitialState, useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
 import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
@@ -14,13 +14,25 @@ import type { FolderWork } from '../../../src/shared/history/folder-context'
 import {
   api, bootToFolderCurrent, busTotal, clickFolderRow, currentCtx, F_BING, F_JIA, F_YI, host,
   installWorld, JIA_TITLES, listScopes, ok, releaseAllGates, rowTitles, selectCalls,
-  selectedFolderIds, settleTurns, stubAppGlobals, unmountApp
+  selectedFolderIds, settleTurns, stubAppGlobals, unmountApp, waitFor
 } from './active-folder-world'
 
 const inspect = api.workspaces.folderWork
 const notice = () => host.querySelector('[data-testid="folder-navigation-notice"]')
 const facts = (overrides: Partial<FolderWork> = {}): FolderWork => ({
   source: currentCtx(), version: 4, hasHistory: false, hasRecoverableRemount: false, hasInFlight: false, ...overrides
+})
+
+// ── [T6.3 增强与离夹] 库域补桩（world 形状之上的应用侧可见域——active-folder-detail
+// 同款 makeApiStub 合入法；赋值进 shape 对象对应用不可见）──
+const detailStub = vi.fn()
+const enrichFetch = vi.fn()
+const foldersCreate = vi.fn()
+makeApiStub({
+  library: { ...api.library, detail: detailStub },
+  tags: { list: vi.fn(async () => ({ ok: true as const, data: [] })) },
+  enrich: { fetch: enrichFetch },
+  folders: { ...api.folders, create: foldersCreate }
 })
 
 beforeEach(async () => {
@@ -141,4 +153,117 @@ it('只读旧标签和单独灰点不拦导航，结构写仍受原保护', asyn
   expect(inspect).toHaveBeenCalledTimes(1)
   expect(structuralWriteBlocked()).toBe(true)
   expect(useReaderStore.getState().tabs['p-a']?.unfinalized).toBe(true)
+})
+
+// ── [T6.3 增强与离夹] 来源库域即时写在途不进入异夹 ──
+
+/** 打开详情动作面（点选甲夹首行→详情抽屉挂载出「增强元数据」钮） */
+async function openDetailActions(): Promise<HTMLButtonElement> {
+  expect(await waitFor(() => paperRowPresent(JIA_TITLES[0])), '甲夹文献行未就绪').toBe(true)
+  await act(async () => {
+    ;([...host.querySelectorAll('.lib-row')].find(
+      (b) => b.querySelector('.lib-r-title')?.textContent === JIA_TITLES[0]
+    ) as HTMLButtonElement | undefined)?.click()
+  })
+  expect(await waitFor(detailActionsPresent), '详情动作面未出现').toBe(true)
+  return [...host.querySelectorAll('button')].find(
+    (b): b is HTMLButtonElement => b.textContent === '增强元数据'
+  ) as HTMLButtonElement
+}
+
+function paperRowPresent(title: string): boolean {
+  return [...host.querySelectorAll('.lib-row')].some(
+    (b) => b.querySelector('.lib-r-title')?.textContent === title
+  )
+}
+
+function detailActionsPresent(): boolean {
+  return [...host.querySelectorAll('button')].some((b) => b.textContent === '增强元数据')
+}
+
+/** 就地确认文案（标量——含来源夹名与等待指引） */
+function noticeText(): string {
+  return host.querySelector('[data-testid="folder-navigation-notice"]')?.textContent ?? ''
+}
+
+/** 本测试补挂的库域桩：详情抽屉显式展开（jsdom 视口 ≤1320 断点默认收起）+详情回包 */
+function stubLibraryDetail(id: string): void {
+  useLibraryStore.setState({ detailOpen: true })
+  detailStub.mockResolvedValue({ ok: true, data: makeDetail({ id, title: JIA_TITLES[0], folderId: F_JIA }) })
+}
+
+it('增强在途选异夹：零切换就地出确认，解除后未续切手动进入乙', async () => {
+  stubLibraryDetail('p-a')
+  let release!: () => void
+  enrichFetch.mockImplementationOnce(
+    () =>
+      new Promise((res) => {
+        release = () => res(ok(makeDetail({ id: 'p-a', title: JIA_TITLES[0], folderId: F_JIA })))
+      })
+  )
+  const enrichBtn = await openDetailActions()
+  await act(async () => {
+    enrichBtn.click()
+  })
+  expect(enrichFetch, '增强请求已派发').toHaveBeenCalledTimes(1)
+  const selects = selectCalls().length
+  await clickFolderRow(F_YI)
+  expect(selectCalls(), '核查选择未发出').toHaveLength(selects)
+  expect(selectedFolderIds(), '实际仍在甲').toEqual([F_JIA])
+  expect(rowTitles()).toEqual(JIA_TITLES)
+  const text = noticeText()
+  expect(text.includes('尚未切换') && text.includes('请等待正在处理的操作完成'), '就地出等待确认').toBe(true)
+  await act(async () => {
+    release()
+  })
+  await settleTurns()
+  expect(currentCtx().folderId, '解除后未自动续切').toBe(F_JIA)
+  expect(selectCalls()).toHaveLength(selects)
+  await clickFolderRow(F_YI)
+  expect(currentCtx().folderId).toBe(F_YI)
+  expect(selectCalls()).toHaveLength(selects + 1)
+})
+
+it('新建夹在途选异夹：零切换就地出确认，落定后未续切手动进入乙', async () => {
+  let release!: () => void
+  foldersCreate.mockImplementationOnce(
+    () =>
+      new Promise((res) => {
+        release = () => res({ ok: true as const, data: { id: 'f-new', name: '新夹' } })
+      })
+  )
+  expect(
+    [...host.querySelectorAll('button')].some((b) => b.textContent === '新建文件夹'),
+    '新建入口在场'
+  ).toBe(true)
+  await act(async () => {
+    ;([...host.querySelectorAll('button')].find((b) => b.textContent === '新建文件夹'))?.click()
+  })
+  const nameInput = (): HTMLInputElement | null =>
+    host.querySelector('input[aria-label="新文件夹名"]')
+  expect(nameInput() !== null, '行内新建输入框在场').toBe(true)
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  await act(async () => {
+    setter?.call(nameInput(), '新夹')
+    nameInput()?.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    nameInput()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  const selects = selectCalls().length
+  await clickFolderRow(F_YI)
+  expect(selectCalls(), '核查选择未发出').toHaveLength(selects)
+  expect(selectedFolderIds(), '实际仍在甲').toEqual([F_JIA])
+  expect(rowTitles()).toEqual(JIA_TITLES)
+  const text = noticeText()
+  expect(text.includes('尚未切换') && text.includes('请等待正在处理的操作完成'), '就地出等待确认').toBe(true)
+  await act(async () => {
+    release()
+  })
+  await settleTurns()
+  expect(currentCtx().folderId, '落定后未自动续切').toBe(F_JIA)
+  expect(selectCalls()).toHaveLength(selects)
+  await clickFolderRow(F_YI)
+  expect(currentCtx().folderId).toBe(F_YI)
+  expect(selectCalls()).toHaveLength(selects + 1)
 })

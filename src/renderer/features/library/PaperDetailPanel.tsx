@@ -39,6 +39,7 @@ import type { EnrichStatus, PaperDetail } from '@shared/models/paper'
 import { useActivePaperDetail } from './use-active-paper-detail'
 import { ICON_X } from '../../shared/icons'
 import { RetryButton } from '../../shared/ui/RetryButton'
+import { showToast } from '../../shared/ui/Toast'
 import { TagEditor } from '../tags/TagEditor'
 import { DrActions } from './DrActions'
 import { DrCitation } from './DrCitation'
@@ -193,9 +194,18 @@ export function PaperDetailPanel(props: {
         disabled={!ready}
         detail={detail}
         enriching={enriching}
+        enrichBlocked={editBaseline !== null}
         exporting={exporting}
         onEdit={() => setEditBaseline(detail)}
-        runAction={(action) => void runAction(action)}
+        runAction={(action) => {
+          // [T6.3 增强与离夹] 已开窗再增强在接线入口拒绝：表单保持开态，
+          // 不代存代关；取消或保存后才放行增强（R13/V06a 双向互斥）
+          if (action === 'enrich' && editBaseline !== null) {
+            showToast('请先保存或取消元数据编辑，再增强', 'info')
+            return
+          }
+          void runAction(action)
+        }}
       />
       {editBaseline !== null && (
         <MetaEditDialog

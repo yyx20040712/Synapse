@@ -19,6 +19,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastSpy } from '../../utils/api-client-mock'
 import { deferred } from '../../utils/reader-note-raw-gates'
+import { hasPreparingWrite } from '../../../src/renderer/shared/navigation-input'
 import type { PaperSummary } from '../../../src/shared/models/paper'
 
 let foldersNow: Array<{ id: string; name: string; position: number; paperCount: number }> = [
@@ -308,6 +309,7 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
         subItem('主图')!.click()
       })
       expect(stubApi.papers.moveFolder.mock.calls).toEqual([[{ paperId: 'p1', toFolderId: '__main__' }]])
+      expect(hasPreparingWrite(), '移动在途：observePreparingWrite 提交期登记').toBe(true)
       byFolder['f-1'] = [scopeSummary('p2', 'f-1')] // 主端已受理移动：来源夹重载将不含原篇
       await act(async () => {
         row('p2')!.click()
@@ -321,6 +323,7 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
       })
     }
     await page.settle()
+    expect(hasPreparingWrite(), '回执完成即释放（完成不重放）').toBe(false)
     expect(row('p1'), '来源不再见被移篇').toBeUndefined()
     expect(useLibraryStore.getState().selectedId, '旁篇选择不被旧回执误清').toBe('p2')
     expect(page.host()?.querySelector('.lib-row.sel .lib-r-title')?.textContent).toBe('论文p2')

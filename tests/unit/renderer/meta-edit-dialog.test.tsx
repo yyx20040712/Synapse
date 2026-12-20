@@ -29,6 +29,7 @@ import { makeDetail } from '../../utils/factories'
 import { makeFolderContext } from './folder-scope-fixture'
 import type { PaperDetail } from '../../../src/shared/models/paper'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -206,5 +207,45 @@ describe('F-FOLDER-02·D 面板链（F-LIBUI-01 备案缺口修）', () => {
       (r) => r.querySelector('.lib-fld-k')?.textContent === 'VENUE'
     )
     expect(row!.querySelector('.lib-fld-v')!.textContent).not.toContain('IF')
+  })
+})
+
+describe('元数据保存在途计入离夹检查', () => {
+  it('保存在途：计入在途工作，落定后解除', async () => {
+    const detail = makeDetail()
+    let release!: () => void
+    stubApi.library.updateMeta.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true as const, data: { ...detail, title: '新题名' } })
+        })
+    )
+    act(() => {
+      root?.render(<MetaEditDialog open detail={detail} onClose={() => undefined} onSaved={() => undefined} />)
+    })
+    setInput(inputByLabel('标题'), '新题名')
+    clickButton('保存')
+    await settle()
+    expect(stubApi.library.updateMeta).toHaveBeenCalledTimes(1)
+    expect(hasPendingNavigationWork(), '元数据保存在途计入离夹检查').toBe(true)
+    await act(async () => {
+      release()
+    })
+    await settle()
+    // 保存落定后表单仍持未还原改动=未保存在途（观察口语义）；还原后解除
+    setInput(inputByLabel('标题'), detail.title)
+    expect(hasPendingNavigationWork()).toBe(false)
+  })
+
+  it('表单有未保存改动：计入在途；还原后解除', async () => {
+    const detail = makeDetail()
+    act(() => {
+      root?.render(<MetaEditDialog open detail={detail} onClose={() => undefined} onSaved={() => undefined} />)
+    })
+    expect(hasPendingNavigationWork(), '未改动不占').toBe(false)
+    setInput(inputByLabel('标题'), '新题名')
+    expect(hasPendingNavigationWork(), '未保存改动计入离夹检查').toBe(true)
+    setInput(inputByLabel('标题'), detail.title)
+    expect(hasPendingNavigationWork(), '还原后解除').toBe(false)
   })
 })

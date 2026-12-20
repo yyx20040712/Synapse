@@ -285,7 +285,6 @@ const VALID: Record<string, unknown[]> = {
   tagSetColorReqSchema: [{ tagId: 't1', color: '#e11d48' }, { tagId: 't1', color: null }],
   noteGetResSchema: [null, note],
   noteSaveReqSchema: [{ paperId: 'p1', contentMd: '' }],
-  noteIdReqSchema: [{ noteId: 'n1' }],
   workspaceItemSchema: [wsItem],
   workspaceListResSchema: [{ items: [wsItem], currentId: 'ws1' }],
   workspaceCreateReqSchema: [{ name: '课题' }],
@@ -373,7 +372,6 @@ const SCHEMA_NAMES = [
   'netDiagItemSchema',
   'netDiagResSchema',
   'noteGetResSchema',
-  'noteIdReqSchema',
   'noteSaveReqSchema',
   'observeResSchema',
   'openExternalReqSchema',
@@ -700,11 +698,10 @@ describe('contracts/schemas —— zod 边界矩阵（schemas.ts 全导出直接
     expect(S.zcodeLinkDetectResSchema.safeParse({ state: 'bogus', status: null, overwrite: false }).success).toBe(false)
   })
 
-  it('id 类字段空串拒（paperId/annotationId/tagId/noteId/lineage id——min(1) 全位探针）', () => {
+  it('id 类字段空串拒（paperId/annotationId/tagId/lineage id——min(1) 全位探针）', () => {
     expect(S.paperIdReqSchema.safeParse({ paperId: '' }).success).toBe(false)
     expect(S.annotationIdReqSchema.safeParse({ annotationId: '' }).success).toBe(false)
     expect(S.tagIdReqSchema.safeParse({ tagId: '' }).success).toBe(false)
-    expect(S.noteIdReqSchema.safeParse({ noteId: '' }).success).toBe(false)
     expect(S.lineageIdReqSchema.safeParse({ id: '' }).success).toBe(false)
   })
 

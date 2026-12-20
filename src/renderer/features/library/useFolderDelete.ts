@@ -36,6 +36,7 @@
 import { useRef } from 'react'
 import type { Folder } from '@shared/models/folder'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import { requestActiveFolderRecheck } from '../../app/folder-navigation'
 import { useLibraryStore } from './library.store'
@@ -112,7 +113,9 @@ export function useFolderDeleteFlow(props: {
         anchorId: folder.id,
         onProceed: async () => {
           try {
-            await unwrap(api.folders.delete({ id: folder.id }))
+            // [T6.3 增强与离夹] 级联门静默直删无模态窗——实删在途登记离夹检查
+            // （预检查询与 handleDeleted 重载=只读面不计入）
+            await observePreparingWrite(unwrap(api.folders.delete({ id: folder.id })))
           } catch (e) {
             showToast(e instanceof ApiClientError ? e.message : FOLDER_DELETE_FAILED, 'error')
             throw e

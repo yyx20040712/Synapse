@@ -12,9 +12,9 @@
  * - export interface NotesRepo：
  *     upsert(input: { paperId: string; contentMd: string }): Note
  *     findByPaper(paperId: string): Note | null
- *     delete(id: string): boolean
  *     search(q: string): Note[]                // FTS：content
  *     countByPaper(paperId: string): number
+ *   无按 ID 删除（V02a：总评无独立删除 API）
  *
  * ── 架构层 ──
  * - 依赖：db/connection、db/fts、shared/models/note
@@ -34,7 +34,6 @@ import type { SqliteDb } from '../connection'
 export interface NotesRepo {
   upsert(input: { paperId: string; contentMd: string }): Note
   findByPaper(paperId: string): Note | null
-  delete(id: string): boolean
   search(q: string): Note[]
   countByPaper(paperId: string): number
 }
@@ -78,7 +77,6 @@ export function createNotesRepo(db: SqliteDb): NotesRepo {
     'INSERT INTO notes (id, paper_id, content_md, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
   )
   const updateNote = db.prepare('UPDATE notes SET content_md = ?, updated_at = ? WHERE id = ?')
-  const deleteById = db.prepare('DELETE FROM notes WHERE id = ?')
   const countStmt = db.prepare('SELECT COUNT(*) AS n FROM notes WHERE paper_id = ?')
   // FTS5 external content：行数据在 notes 表，notes_fts 只存索引（触发器自动同步）
   const selectByFts = db.prepare(
@@ -124,7 +122,6 @@ export function createNotesRepo(db: SqliteDb): NotesRepo {
       const row = selectByPaper.get(paperId) as NoteRow | undefined
       return row === undefined ? null : toNote(row)
     },
-    delete: (id) => deleteById.run(id).changes > 0,
     search: (q) => {
       const trimmed = q.trim()
       if (trimmed === '') {

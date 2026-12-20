@@ -4,7 +4,7 @@
  * ── 行为层 ──
  * - get：repos.notes.findByPaper（null 合法=尚无笔记）
  * - save：repos.notes.upsert（paper 必须存在，否则 NOT_FOUND：先 papers.findById）
- * - remove：repos.notes.delete(false → NOT_FOUND)
+ * - 无独立删除（V02a）：总评只经 save 修改或以空正文清空，记录保留原 ID
  *
  * ── 接口层 ──
  * - export function createNotesService(deps: { repos: Repos }): ApiHandlers['notes']
@@ -26,7 +26,7 @@ import type { Repos } from '../db/repos'
 import { guardNoteUpsert } from './reader-write-guard'
 import { DomainError } from './shared/domain-error'
 
-/** 域错误：save 的"文献不存在"与 remove 的"笔记不存在"载体 */
+/** 域错误：save 的"文献不存在"载体 */
 class NotesDomainError extends DomainError {}
 
 export function createNotesService(deps: { repos: Repos; currentWorkspaceId?: () => string }): ApiHandlers['notes'] {
@@ -45,13 +45,6 @@ export function createNotesService(deps: { repos: Repos; currentWorkspaceId?: ()
         throw new NotesDomainError('NOT_FOUND', `文献不存在：${req.paperId}`)
       }
       return notes.upsert(req)
-    },
-
-    async remove(req) {
-      if (!notes.delete(req.noteId)) {
-        throw new NotesDomainError('NOT_FOUND', `笔记不存在：${req.noteId}`)
-      }
-      return { ok: true as const }
     }
   }
 }

@@ -7,9 +7,12 @@
  * W6 课题定稿文案零出现（verdict 纯谓词零 toast，文案常量不穿透）。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act } from 'react'
 import {
   clickImport,
+  NOOP_OK,
   resetGateCommonEnv,
+  settle,
   stubApi,
   teardownGateHost,
   toastSpy,
@@ -21,6 +24,7 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 
 beforeEach(() => {
   resetGateCommonEnv()
@@ -74,5 +78,23 @@ describe('W7b 快照导入前置门·无桥世界', () => {
     await clickImport()
     expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
     expect(toastSpy).not.toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
+  })
+
+  it('快照导入在途：计入离夹在途工作，落定后解除', async () => {
+    let release!: () => void
+    stubApi.snapshot.importFromFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(NOOP_OK)
+        })
+    )
+    await clickImport()
+    expect(stubApi.snapshot.importFromFile).toHaveBeenCalledTimes(1)
+    expect(hasPendingNavigationWork(), '快照导入在途计入离夹检查').toBe(true)
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(hasPendingNavigationWork(), '导入落定后解除').toBe(false)
   })
 })

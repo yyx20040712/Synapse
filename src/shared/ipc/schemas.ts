@@ -463,7 +463,6 @@ export const noteSaveReqSchema = z
   .object({ paperId: z.string().min(1), contentMd: z.string() })
   .strict()
   .extend({ expected: readerNoteExpectationSchema.optional() })
-export const noteIdReqSchema = z.object({ noteId: z.string().min(1) }).strict()
 
 // ── workspaces（R1-WS1 课题域——ADR-0018 库级分目录；路径永不跨 IPC）────
 // [T3-P2] paperCount=课题文献计数（课题弹层「N 篇」/课题管理页卡片数据源——一课题一库，

@@ -24,11 +24,12 @@ guardedDescribe('SR-DB-03', 'notes.repo —— 笔记 upsert 与 FTS', () => {
     expect(repo.countByPaper('p-1')).toBe(1)
   })
 
-  it('findByPaper 无笔记返回 null；delete 生效', () => {
+  it('findByPaper 无笔记返回 null（合法态）', () => {
     expect(repo.findByPaper('p-1')).toBeNull()
-    const n = repo.upsert({ paperId: 'p-1', contentMd: '' })
-    expect(repo.delete(n.id)).toBe(true)
-    expect(repo.findByPaper('p-1')).toBeNull()
+  })
+
+  it('返回面无独立 delete（V02a：无独立删除 API——repo.delete 回归仓储面即红）', () => {
+    expect('delete' in repo, 'notes.repo.delete 回归仓储面即红').toBe(false)
   })
 
   // [A2 F-CONTRACTA-01] title 停用迁移性行为锚：upsert 不给列 → DDL

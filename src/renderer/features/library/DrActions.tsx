@@ -6,8 +6,10 @@
  *   断言面）：「去阅读器写笔记」=primary（accent 底白字——F-LIBUI-01 ⑥ 起
  *   首行跨两列，经 open-paper-bus 切阅读器），其余八钮=ghost 语汇（line 描边
  *   dim 字 8px 圆角）；DOI 钮仅在有 DOI 时在场（既有条件渲染不变）
- * - busy 门语义沿 hook（usePaperDetailActions）：enrich 独占 enriching、
- *   三导出（报告/BibTeX/语料 md）+两复制共享 exporting——组件面只挂 disabled
+ * - busy 门语义沿 hook（usePaperDetailActions）：enrich 独占按篇 enriching、
+ *   三导出（报告/BibTeX/语料 md）+两复制共享 exporting——组件面只挂 disabled；
+ *   [T6.3 增强与离夹] 本篇增强在途时「编辑元数据」钮同步禁用（R13：增强期间
+ *   不能手改本篇元数据），表单开闭裁决在 PaperDetailPanel
  *
  * ── 接口层 ──
  * - export function DrActions(props: { detail: PaperDetail; disabled: boolean; enriching: boolean;
@@ -31,6 +33,8 @@ export function DrActions(props: {
   detail: PaperDetail
   disabled: boolean
   enriching: boolean
+  /** [T6.3] 元数据编辑窗已开=增强入口实际禁用（调用时冲突检查仍在 Panel 接线保留） */
+  enrichBlocked: boolean
   exporting: boolean
   onEdit: () => void
   runAction: (action: PaperDetailAction) => void
@@ -45,13 +49,18 @@ export function DrActions(props: {
       >
         去阅读器写笔记
       </button>
-      <button type="button" className="lib-dr-btn lib-dr-btn-ghost" onClick={props.onEdit}>
+      <button
+        type="button"
+        className="lib-dr-btn lib-dr-btn-ghost"
+        disabled={enriching}
+        onClick={props.onEdit}
+      >
         编辑元数据
       </button>
       <button
         type="button"
         className="lib-dr-btn lib-dr-btn-ghost"
-        disabled={enriching || enrichStatusDone(detail.enrichStatus)}
+        disabled={props.enrichBlocked || enriching || enrichStatusDone(detail.enrichStatus)}
         onClick={() => props.runAction('enrich')}
       >
         {enriching ? '增强中…' : '增强元数据'}

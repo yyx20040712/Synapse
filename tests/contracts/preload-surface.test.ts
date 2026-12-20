@@ -58,6 +58,10 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
     }
   })
 
+  it('notes 域实际暴露键=get/save（独立总评删除入口已退役——remove 回归桥面即红）', () => {
+    expect(Object.keys(exposedApi().notes ?? {}).sort()).toEqual(['get', 'save'])
+  })
+
   it('每个方法按接线表通道转发且请求原样透传（全量对账，非抽样；隐藏面除外）', () => {
     const api = exposedApi()
     const hidden = PRELOAD_HIDDEN_METHODS as Record<string, readonly string[]>

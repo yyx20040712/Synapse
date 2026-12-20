@@ -33,9 +33,10 @@ collections M2M 挂接雏形（迁移 001）+脉络每课题全局单图（迁�
 2. **脉络图=文件夹内容的投影**：lineage_nodes.folder_id（每节点必属一
    图；存量全归主图 '__main__'）；图名=文件夹名 1:1（改名即图改名，无
    独立 graph 元数据）；「未归档文献可无节点」与「未加入脉络」正交。
-3. **边不加 folder_id（派生）**：边属图=端点所在图——服务层拒跨图边
-   （ERR_CROSS_GRAPH_EDGE，INV-90 护栏）；**跨图移动=边删除代价**（移动
-   事务序内清直接连线——现行无确认弹窗，代价静默承担〔2026-11-18 按代码现状修订：三条移动路径均直发 moveFolder〕）。
+3. **边不加 folder_id（派生）**：边属于端点所在图，服务层拒绝跨图边
+   （ERR_CROSS_GRAPH_EDGE，INV-90）。按[需求 R13](../design/2026-12-14_folder-workflow-requirements.md#23-有效历史与定稿范围)，
+   菜单和拖放不再直接移动打开的文献。用户须先关篇，再重新发起并通过结构写检查。
+   移动事务仍清除跨图的直接连线，不另弹清边确认。
 4. **编号 pubNo=库级全序派生不落库**（INV-92）：ROW_NUMBER 窗口
    （year/month NULLS LAST+added_at+rowid 决胜）挂进 LIST_SQL；catalogNo
    （图序编号 INV-76）退役，图内节点号与库号同源=pubNo 单一真相源。

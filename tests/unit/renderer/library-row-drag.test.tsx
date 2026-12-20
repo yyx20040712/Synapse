@@ -20,12 +20,14 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastSpy } from '../../utils/api-client-mock'
 import type { PaperSummary } from '../../../src/shared/models/paper'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 let foldersNow: Array<{ id: string; name: string; position: number; paperCount: number }> = [
   { id: '__main__', name: '主图', position: 0, paperCount: 1 },
   { id: 'f-1', name: '方法工具箱', position: 1, paperCount: 0 }
 ]
 const stubApi = makeApiStub({
+  workspaces: { folderContext: vi.fn() },
   library: { list: vi.fn(), detail: vi.fn() },
   folders: { list: vi.fn() },
   papers: { moveFolder: vi.fn() },
@@ -131,6 +133,7 @@ beforeEach(() => {
   useLibraryDnd.getState().end()
   // [T6.1] 局部显式安装已核实夹（生产通道 installActiveContext——不全局默认 ready）
   installScopeFolder(SCOPE)
+  stubApi.workspaces.folderContext.mockImplementation(makeFolderBridge(SCOPE))
 })
 
 afterEach(async () => {
@@ -448,9 +451,10 @@ describe('F-UIRES-01 U4 busy 双重校验+上升沿取消（§2.5）', () => {
   })
 })
 
-describe('F-STRUCTGATE-01 移动门接线（菜单/行 drop/容器 drop 三口经共享命令单点实读门）', () => {
+describe.each(['p1', 'p2'])('F-STRUCTGATE-01 移动 p1，%s 打开且未定稿（菜单、行 drop、容器 drop）', (openId) => {
+  const hint = openId === 'p1' ? '请先关闭该文献，再移动' : '请先定稿保存，再移动文献'
+  beforeEach(() => { useReaderStore.setState({ tabs: { [openId]: makeTab(openId, { unfinalized: true }) }, order: [openId], activeId: openId }) })
   afterEach(() => { useReaderStore.setState({ tabs: {}, order: [], activeId: null }) })
-  const gateU = (on: boolean): void => useReaderStore.setState({ tabs: { p1: makeTab('p1', { unfinalized: on }) }, order: ['p1'], activeId: 'p1' })
   function clickBtn(scope: string | null, text: string): void {
     const base = scope === null ? page.host()! : page.host()!.querySelector(scope)!
     const el = [...base.querySelectorAll('button')].find((b) => b.textContent?.includes(text))
@@ -464,26 +468,24 @@ describe('F-STRUCTGATE-01 移动门接线（菜单/行 drop/容器 drop 三口�
     await page.settle()
   }
   it('菜单口：U 在拦（零 IPC/选中不动/提示恰一）；菜单照常关', async () => {
-    gateU(true)
     await page.render(<LibraryPage />)
     await menuToSub()
     clickBtn('[data-testid="paper-move-sub"]', '方法工具箱')
     await page.settle()
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
     expect(toastSpy).toHaveBeenCalledTimes(1)
-    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再移动文献', 'info')
+    expect(toastSpy).toHaveBeenCalledWith(hint, 'info')
     expect(useLibraryStore.getState().selectedId, '目标归属/选中不动').toBeNull()
     expect(page.host()?.querySelector('[data-testid="paper-row-menu"]'), '菜单照常关').toBeNull()
   })
   it('两 DnD 口拦：行 drop 与容器 drop（候选在场）均零 IPC、拖拽照常结束', async () => {
-    gateU(true)
     await page.render(<LibraryPage />)
     act(() => { page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', [])) })
     act(() => { page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME])) })
     await act(async () => { page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('drop', [PAPER_DRAG_MIME])) })
     await page.settle()
     expect(stubApi.papers.moveFolder, '行 drop 拦').not.toHaveBeenCalled()
-    expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再移动文献', 'info')
+    expect(toastSpy).toHaveBeenCalledWith(hint, 'info')
     expect(useLibraryDnd.getState().drag, '拖拽已结束不保留（ghost 随 drag 清）').toBeNull()
     act(() => { page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', [])) })
     act(() => { page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME])) })
@@ -491,5 +493,6 @@ describe('F-STRUCTGATE-01 移动门接线（菜单/行 drop/容器 drop 三口�
     await page.settle()
     expect(stubApi.papers.moveFolder, '容器 drop（候选在场）拦').not.toHaveBeenCalled()
     expect(toastSpy).toHaveBeenCalledTimes(2)
+    expect(toastSpy).toHaveBeenLastCalledWith(hint, 'info')
   })
 })

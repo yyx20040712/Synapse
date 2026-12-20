@@ -1,5 +1,6 @@
 import type { FolderContext, FolderWork, FolderWorkRequest } from '@shared/history/folder-context'
 import { ApiClientError } from '../api/client'
+import { hasEnrichingPaper } from '../features/library/usePaperDetailActions'
 import { lineageRegistry } from '../features/lineage/lineage-session-registry'
 import { useNotesStore } from '../features/notes/notes.store'
 import { useReaderStore } from '../features/reader/state/reader.store'
@@ -7,6 +8,7 @@ import { tabFlushError, tabNoteAwaitingVerify } from '../features/reader/state/r
 import { finalizeInFlight } from '../features/reader/state/reader-save-coordinator'
 import { tabClosingFlight } from '../features/reader/state/tab-closing-gate'
 import { readFolderWork } from '../shared/folder-context-client'
+import { useImportBusyStore } from '../shared/import-busy.store'
 import { hasUnsettledTopicFinalizeIntents } from '../shared/history/topic-finalize-intent-registry'
 import { closingHistoryScope } from '../shared/history/topic-scope-boundary'
 import { hasPreparingWrite, pendingInput } from '../shared/navigation-input'
@@ -20,10 +22,17 @@ import { folderVerdict, type FolderVerdict } from './topic-finalize/folder-verdi
 import { TOPIC_SWITCH_FINALIZE_BUSY } from './topic-finalize/switch-gate'
 import { peekGlobalHistorySurfaceFlight } from './topic-history/global-history-surface'
 
-/** 已接收的工作不能因为页面卸载或写链暂时为空而消失。这里只读，不重试失败稿。 */
+/**
+ * 已接收的工作不能因为页面卸载或写链暂时为空而消失。这里只读，不重试失败稿。
+ * [T6.3 增强与离夹] 库域即时写按各自既有单点纳入：增强（按篇共享态单点）、
+ * 拖拽导入 busy（import-busy 单点，FolderNav 之外的第二消费面）；元数据保存、
+ * 标签写（含残留失败输入）、星标写与批末核实、快照导入、新建/重命名夹经各写
+ * 入口登记 observePreparingWrite/pendingInput 后由上行两查承载，不再另列。
+ */
 export function hasPendingNavigationWork(): boolean {
   if (hasPendingWrites() || hasUnsettledTopicFinalizeIntents() || hasTopicFinalizeUnknownFlight()) return true
   if (hasPreparingWrite() || pendingInput() || closingHistoryScope() || peekGlobalHistorySurfaceFlight() !== null) return true
+  if (hasEnrichingPaper() || useImportBusyStore.getState().busy) return true
   if (Object.entries(useNotesStore.getState().noteByPaper).some(([id, note]) => note.saving || tabNoteAwaitingVerify(id))) return true
   if (lineageRegistry.sessions().some(({ key }) => lineageRegistry.dragPending(key))) return true
   return useReaderStore.getState().order.some((id) =>

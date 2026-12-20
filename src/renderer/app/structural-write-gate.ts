@@ -32,3 +32,10 @@ export function structuralWriteBlocked(): boolean {
     topicSwitchGateVerdict() !== 'pass'
   )
 }
+
+/** [R13 移动前先关篇] 目标篇阅读器签是否在场（任意相位：活动/非活动/关闭中/
+ *  关闭失败都算打开；定稿与保存不等于关闭）。同步只读现态查询，供移动门在
+ *  首个业务动作前判「请先关闭该文献，再移动」。 */
+export function readerTabPresent(paperId: string): boolean {
+  return useReaderStore.getState().tabs[paperId] !== undefined
+}

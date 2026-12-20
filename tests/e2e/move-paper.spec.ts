@@ -186,7 +186,7 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
   await app.close()
 })
 
-test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程）→显式保存→重发成功', async () => {
+test('F-STRUCTGATE-01 移动前置保存门：旁篇受未定稿保护，本篇定稿后仍须关闭再手动移动', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-sg01-move-'))
   await bootstrapMigrations(userData)
   // 真实 PDF+既有批注种子（comment 编辑落库而 U 在——reader-history-snapshot 同旅程）
@@ -197,12 +197,20 @@ test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程�
   mkdirSync(dirname(abs), { recursive: true })
   await writeFile(abs, bytes)
   await seedPaperRow(userData, fileRef, sha, '移动门旅程文献', 'e2e-sg01-paper')
+  await seedPaperRow(userData, 'other.pdf', 'sha-sg-other', '结构门对照文献', 'e2e-sg01-other')
   await seedAnnotation(userData, {
     id: 'e2e-sg01-anno', paperId: 'e2e-sg01-paper', page: 0, kind: 'highlight', color: 'yellow',
     quoteText: 'P7BA-MARK', prefixText: '', suffixText: '', startOffset: 0, endOffset: 9, comment: '初始正文'
   })
   const app = await launch(userData)
-  const win = await app.firstWindow()
+  try {
+    await verifyMoveAfterClose(await app.firstWindow(), userData)
+  } finally {
+    await app.close()
+  }
+})
+
+async function verifyMoveAfterClose(win: Page, userData: string): Promise<void> {
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   const f2 = await win.evaluate(async () => {
     const r = await window.api.folders.create({ name: '门后目标夹' })
@@ -218,17 +226,25 @@ test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程�
   await textarea.fill('落库未定稿正文')
   await expect(win.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 10_000 })
   await textarea.press('Escape')
-  // 回库菜单移夹：被拦——一次提示、零移动、旧归属实读不变
-  await win.getByRole('button', { name: '文献库' }).click()
-  const row = win.locator('.lib-row', { hasText: '移动门旅程文献' })
-  await row.click({ button: 'right' })
-  await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
-  await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
-  await expect(win.getByText('请先定稿保存，再移动文献')).toBeVisible({ timeout: 10_000 })
-  await expect(win.getByTestId('paper-row-menu')).toHaveCount(0)
-  const folderOf = async (): Promise<string> =>
-    ((await liveDbScript(userData, 'get', 'SELECT folder_id FROM papers WHERE id = ?', ['e2e-sg01-paper'])) as { folder_id: string }).folder_id
-  expect(await folderOf(), '旧归属实读：未移动').toBe('__main__')
+  // [R13/V03a] 用未打开的旁篇单独验证结构门，不能让本篇的关闭提示遮住原来的两次拒绝。
+  const folderOf = async (id = 'e2e-sg01-paper'): Promise<string> =>
+    ((await liveDbScript(userData, 'get', 'SELECT folder_id FROM papers WHERE id = ?', [id])) as { folder_id: string }).folder_id
+  async function move(title: string): Promise<void> {
+    await win.locator('.lib-row', { hasText: title }).click({ button: 'right' })
+    await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
+    await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
+    await expect(win.getByTestId('paper-row-menu')).toHaveCount(0)
+  }
+  const saveRequired = win.getByText('请先定稿保存，再移动文献')
+  async function expectOtherBlocked(): Promise<void> {
+    await win.getByRole('button', { name: '文献库' }).click()
+    await expect(saveRequired).toHaveCount(0, { timeout: 10_000 })
+    await move('结构门对照文献')
+    await expect(saveRequired).toBeVisible({ timeout: 10_000 })
+    expect(await folderOf('e2e-sg01-other')).toBe('__main__')
+    expect(await folderOf()).toBe('__main__')
+  }
+  await expectOtherBlocked()
   // [#48 §4.2] 逐篇显式保存（R）——完成锚=U 轴灰点 1→0（label 恒「定稿本篇」，
   // 旧四态 aria 已随 E2 退役——01a R 锚换面同口径）
   await win.getByRole('button', { name: '阅读器', exact: true }).click()
@@ -239,29 +255,35 @@ test('F-STRUCTGATE-01 移动前置保存门：已落库 U 在拦（菜单旅程�
   await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(0, { timeout: 15_000 })
   // R 后打开篇仍无全局凭证：菜单重发移动仍被拦（打开篇=课题参与面非空，逐篇
   // 保存不签发课题定稿凭证）、零移动、旧归属实读不变
-  await win.getByRole('button', { name: '文献库' }).click()
-  await row.click({ button: 'right' })
-  await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
-  await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
-  await expect(win.getByText('请先定稿保存，再移动文献')).toBeVisible({ timeout: 10_000 })
-  await expect(win.getByTestId('paper-row-menu')).toHaveCount(0)
-  expect(await folderOf(), 'R 后仍零移动').toBe('__main__')
+  await expectOtherBlocked()
   // 课题定稿（S——图主钮）：不自动续办移动（folder_id 仍旧值）
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await finalizeTopicS(win)
   expect(await folderOf(), 'S 不自动续办').toBe('__main__')
-  // 手动重发：恰一次成功——DB folder_id=目标夹＋目标夹筛选行论文实字
+  expect(await folderOf('e2e-sg01-other')).toBe('__main__')
   await win.getByRole('button', { name: '文献库' }).click()
-  await row.click({ button: 'right' })
-  await win.getByTestId('paper-row-menu').getByRole('menuitem', { name: '移动到文件夹' }).click()
-  await win.getByTestId('paper-move-sub').getByRole('menuitem', { name: '门后目标夹' }).click()
-  await expect(win.getByText('请先定稿保存，再移动文献')).toHaveCount(0)
-  expect(await folderOf()).toBe(f2)
+  await move('移动门旅程文献')
+  expect(await folderOf(), '已定稿但标签还在，不能移动').toBe('__main__')
+  await expect(win.getByText('请先关闭该文献，再移动')).toBeVisible()
+  await win.getByRole('button', { name: '阅读器', exact: true }).click()
+  await expect(win.getByText('P7BA-MARK').first()).toBeVisible({ timeout: 20_000 })
+  await tabBar.getByRole('button', { name: '关闭 移动门旅程文献' }).click()
+  await expect(tabBar).toHaveCount(0)
+  await expect(win.locator('.lib-row', { hasText: '移动门旅程文献' })).toBeVisible()
+  expect(await folderOf(), '关篇不自动续办').toBe('__main__')
+  // 手动重发：恰一次成功——DB folder_id=目标夹＋目标夹筛选行论文实字
+  await move('移动门旅程文献')
+  await expect(saveRequired).toHaveCount(0)
+  await expect.poll(() => folderOf()).toBe(f2)
   // [T6.1-B] 已显式选目标夹读回：实夹 ID 唯一选中+列表恰含移入篇
   const targetRow = folderRow(win, f2)
   await targetRow.click()
   await expect(targetRow).toHaveAttribute('aria-current', 'true')
   await expect(win.locator('.lib-row .lib-r-title')).toHaveText(['移动门旅程文献'])
   await expect(win.locator('.lib-row', { hasText: '移动门旅程文献' })).toBeVisible({ timeout: 10_000 })
-  await app.close()
-})
+  await win.locator('.lib-row', { hasText: '移动门旅程文献' }).dblclick()
+  await expect(win.getByText('P7BA-MARK').first()).toBeVisible({ timeout: 20_000 })
+  await win.getByTestId('annotation-rect').first().click()
+  await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
+  await expect(textarea).toHaveValue('落库未定稿正文')
+}

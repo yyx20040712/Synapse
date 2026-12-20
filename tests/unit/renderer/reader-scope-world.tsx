@@ -136,8 +136,7 @@ makeApiStub({
   },
   notes: {
     get: vi.fn((req: NotesReq<'get'>) => apiCall((s) => s.notes.get(req))),
-    save: vi.fn((req: NotesReq<'save'>) => apiCall((s) => s.notes.save(req))),
-    remove: vi.fn((req: NotesReq<'remove'>) => apiCall((s) => s.notes.remove(req)))
+    save: vi.fn((req: NotesReq<'save'>) => apiCall((s) => s.notes.save(req)))
   },
   lineage: { graph: vi.fn((req: { folderId?: string }) => apiCall((s) => s.graph(req.folderId))) }
 })

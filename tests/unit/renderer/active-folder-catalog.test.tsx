@@ -6,7 +6,7 @@ import { deferred } from '../../utils/reader-note-raw-gates'
 import {
   api, bootToFolderCurrent, CATALOG, clickFolderRow, currentCtx, C_TITLE, F_JIA, F_YI, fail, folderContext,
   folderRow, host, installWorld, JIA_TITLES, listRawScopes, MAIN, ok, releaseAllGates, resolveCalls,
-  rowTitles, selectedFolderIds, stubAppGlobals, unmountApp
+  fallbackAfterCurrentDelete, rowTitles, selectCalls, selectedFolderIds, stubAppGlobals, unmountApp
 } from './active-folder-world'
 import { createWorkspaceStoreInitialState, useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
 import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
@@ -109,23 +109,40 @@ it('确认删除前保留原列表，确认后重核主图且仍可看到其他�
   expect(listRawScopes().slice(reads)).toEqual([{ kind: 'folder', folderId: MAIN }])
 })
 
-it('静默删除已提交后选走，原夹的迟到删除回执不抢回主图', async () => {
-  const gate = deferred()
+it('静默删夹未完成不能切走；手动选乙后，迟到的目录刷新不抢回主图', async () => {
+  const write = deferred()
+  const catalog = deferred()
+  const before = selectCalls().length
   api.library.list.mockResolvedValueOnce(ok({ items: [], total: 0 }))
   remove.mockImplementationOnce(async () => {
-    await gate.promise
-    api.folders.list.mockResolvedValue(ok(remaining))
+    await write.promise
+    fallbackAfterCurrentDelete()
+    api.folders.list.mockImplementation(async () => {
+      await catalog.promise
+      return ok(remaining)
+    })
     return ok({ ok: true })
   })
   try {
     await deleteFromMenu()
-    expect(remove.mock.calls.length).toBe(1)
+    expect(remove.mock.calls).toEqual([[{ id: F_JIA }]])
     await clickFolderRow(F_YI)
+    expect(selectCalls()).toHaveLength(before)
+    expect(selectedFolderIds()).toEqual([F_JIA])
+    expect(rowTitles()).toEqual(JIA_TITLES)
+
+    await act(async () => { write.release() })
+    expect(selectCalls()).toHaveLength(before)
+    expect(rowTitles()).toEqual(['总览导言'])
+    await clickFolderRow(F_YI)
+    expect(selectCalls()).toHaveLength(before + 1)
     expect(rowTitles()).toEqual([C_TITLE])
+    expect(folderRow(F_JIA) !== null).toBe(true)
   } finally {
-    await act(async () => { gate.release() })
+    await act(async () => { write.release(); catalog.release() })
   }
   expect(selectedFolderIds()).toEqual([F_YI])
   expect(rowTitles()).toEqual([C_TITLE])
   expect(folderRow(F_JIA) === null).toBe(true)
+  expect(selectCalls()).toHaveLength(before + 1)
 })

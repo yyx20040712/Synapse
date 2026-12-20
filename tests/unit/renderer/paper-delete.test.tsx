@@ -38,6 +38,7 @@ stubApiEvents({
 
 import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 import {
   createLibraryHarness,
   installScopeFolder,
@@ -428,5 +429,26 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
     await clickDeleteMenu('p1')
     expect(dialog()).not.toBeNull()
     expect(dialog()?.textContent).toContain('主图')
+  })
+
+  it('[T6.3] 静默删除在途计入离夹检查，落定后解除', async () => {
+    setList([scopeSummary('p1', 'f-1')])
+    stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', 'f-1') })
+    let release!: () => void
+    stubApi.papers.delete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true as const, data: { ok: true } })
+        })
+    )
+    await page.render(<LibraryPage />)
+    await clickDeleteMenu('p1')
+    expect(stubApi.papers.delete).toHaveBeenCalledWith({ paperId: 'p1' })
+    expect(hasPendingNavigationWork(), '静默实删在途计入离夹检查').toBe(true)
+    await act(async () => {
+      release()
+      await page.settle()
+    })
+    expect(hasPendingNavigationWork(), '删除落定后解除').toBe(false)
   })
 })

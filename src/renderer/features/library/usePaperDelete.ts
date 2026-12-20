@@ -40,6 +40,7 @@
  */
 import { useRef } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import { canUseLibraryRows, useLibraryStore } from './library.store'
 
@@ -158,7 +159,9 @@ export function usePaperDeleteFlow(props: {
         onProceed: async () => {
           if (!stillCurrent()) return
           try {
-            await unwrap(api.papers.delete({ paperId }))
+            // [T6.3 增强与离夹] 级联门静默直删无模态窗——实删在途登记离夹检查
+            // （收尾 handleDeleted 重载=只读刷新不计入）
+            await observePreparingWrite(unwrap(api.papers.delete({ paperId })))
           } catch (e) {
             showToast(e instanceof ApiClientError ? e.message : PAPER_DELETE_FAILED, 'error')
             throw e

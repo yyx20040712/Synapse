@@ -279,7 +279,8 @@ describe('F-UIRES-03 B3 ReaderNotesPanel 保存状态文字+卸载面', () => {
     expect([...new Set(b3SubmitIds)]).toHaveLength(1)
     expect(notesSave).not.toHaveBeenCalled()
 
-    fixture.repos.notes.delete(drifted.id) // 端态复位：重试可成功
+    // 端态复位：漂移行经测试库直删（参数绑定；repo 无独立删除——V02a），重试可成功
+    expect(fixture.db.prepare('DELETE FROM notes WHERE id = ?').run(drifted.id).changes).toBe(1)
     act(() => {
       root?.unmount() // 关面板/组件卸载
     })

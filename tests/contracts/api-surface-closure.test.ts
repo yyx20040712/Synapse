@@ -53,7 +53,7 @@ const DOMAIN_PINS: readonly [string, readonly string[]][] = [
     'upsertFloatingNote',
     'upsertLineTypes'
   ]],
-  ['notes', ['get', 'remove', 'save']],
+  ['notes', ['get', 'save']],
   ['papers', ['delete', 'moveFolder', 'setStarred']],
   ['reader', ['deleteAnnotation', 'listAnnotations', 'open', 'saveAnnotation', 'saveProgress', 'updateAnnotation']],
   ['settings', ['diagNetwork', 'get', 'set']],
@@ -69,9 +69,9 @@ const DOMAIN_PINS: readonly [string, readonly string[]][] = [
 // 62→75 +AI 六域 13 通道；[F-FOLDER-01]
 // 56→61：+folders 四通道+papers/move-folder；[F-UIRES-01 批 B] 60→61：+papers/delete；
 // [F-BAKRET-01] 61→60：lineage/import 退役——用户裁决 2026-09-30）
-describe('contracts/api-surface-closure —— 接线表闭合性（93 通道 pin）', () => {
-  it('通道总数=93（接线表闭合性：增删通道须意识化更新本 pin（提交说明申报）——[T6.2] 92→93：+workspaces/folder-work（来源夹工作查询，域数不变）；[T6.1-A 2026-12-16] 91→92：+workspaces/folder-context（活动夹范围查询/选择——workspaces 既有域第五通道，域数 22 不变）；[Task 4 I 2026-12-15] 95→91：recovery 域四通道退役（[F-VISFB-65] 恢复副本 peek/save/read/release 随磁盘恢复读写停止而撤出——域 23→22）；[B4 L1 2026-11-23] 94→95：+lineage/history-unit（undo/redo 反向实体变化集 main 单事务——lineage 既有域第九通道，域数 23 不变）；[B3 批 2026-11-20] 93→94：+export_/citation（引用预览三格式单篇——export_ 既有域第八通道，域数 23 不变）；[F-VISFB-65] 89→93：+recovery 域四通道（恢复副本 peek/save/read/release，域 23）；[F-VISFB-61] 87→89：+lineage/upsert-floating-note+lineage/remove-floating-note（悬浮笔记数据与会话面，域 22 不变）；[F-VISFB-14] 86→87：+system/report-quit-flush（退出握手回执）；[F-VISFB-43] 81→86：+figures 域五通道（图表提取管线）；[F-DBCAMP-01 DB-3 U3] 80→81：+snapshot/import-from-file（导入合并面）；[F-DBCAMP-01 DB-3 U2] 75→80：+snapshot 域五通道；[F-DBCAMP-01 DB-2 U2] 62→75 +AI 六域 13 通道；[F-DBCAMP-01 DB-1 U2] 61→62：+papers/set-starred；[F-UIRES-01 批 B] 60→61：+papers/delete）', () => {
-    expect(allChannels().length).toBe(93)
+describe('contracts/api-surface-closure —— 接线表闭合性（92 通道 pin）', () => {
+  it('通道总数=92（接线表闭合性：增删通道须意识化更新本 pin（提交说明申报）——[T6.3/V02a] 93→92：notes/remove 退役（总评无独立删除入口——域 22 不变）；[T6.2] 92→93：+workspaces/folder-work（来源夹工作查询，域数不变）；[T6.1-A 2026-12-16] 91→92：+workspaces/folder-context（活动夹范围查询/选择——workspaces 既有域第五通道，域数 22 不变）；[Task 4 I 2026-12-15] 95→91：recovery 域四通道退役（[F-VISFB-65] 恢复副本 peek/save/read/release 随磁盘恢复读写停止而撤出——域 23→22）；[B4 L1 2026-11-23] 94→95：+lineage/history-unit（undo/redo 反向实体变化集 main 单事务——lineage 既有域第九通道，域数 23 不变）；[B3 批 2026-11-20] 93→94：+export_/citation（引用预览三格式单篇——export_ 既有域第八通道，域数 23 不变）；[F-VISFB-65] 89→93：+recovery 域四通道（恢复副本 peek/save/read/release，域 23）；[F-VISFB-61] 87→89：+lineage/upsert-floating-note+lineage/remove-floating-note（悬浮笔记数据与会话面，域 22 不变）；[F-VISFB-14] 86→87：+system/report-quit-flush（退出握手回执）；[F-VISFB-43] 81→86：+figures 域五通道（图表提取管线）；[F-DBCAMP-01 DB-3 U3] 80→81：+snapshot/import-from-file（导入合并面）；[F-DBCAMP-01 DB-3 U2] 75→80：+snapshot 域五通道；[F-DBCAMP-01 DB-2 U2] 62→75：+AI 六域 13 通道；[F-DBCAMP-01 DB-1 U2] 61→62：+papers/set-starred；[F-UIRES-01 批 B] 60→61：+papers/delete）', () => {
+    expect(allChannels().length).toBe(92)
   })
 
   it('域枚举 pin：恰 22 域（[Task 4 I 2026-12-15] 23→22：recovery 域退役；[F-VISFB-65] 22→23：+recovery；[F-VISFB-43] 21→22：+figures；[F-DBCAMP-01 DB-3 U2] 20→21：+snapshot；[F-DBCAMP-01 DB-2 U2] 14→20：+AI 六域；[F-FOLDER-01] 12→14：+folders+papers）', () => {
@@ -191,5 +191,10 @@ describe('contracts/api-surface-closure —— 接线表闭合性（93 通道 pi
       'workspaces/rename',
       'workspaces/switch'
     ])
+  })
+
+  it('[V02a 退役负锚] notes 域无独立 remove、schemas 无专用 noteIdReqSchema（删除入口回归即红）', () => {
+    expect.soft('remove' in API_SURFACE.notes, 'notes.remove 回归共享表即红').toBe(false)
+    expect.soft('noteIdReqSchema' in S, 'noteIdReqSchema 回归 schemas 即红').toBe(false)
   })
 })

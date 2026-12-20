@@ -1,7 +1,7 @@
 /**
  * W9① 总评全局历史接入（paper-note-save）：真实迁移 SQLite＋生产 adapter＋W1
- * 协调器。断言：缺行/在场空行起步首写各一单元且撤销=更新同 ID 空行（不是
- * notes.remove）、redo 以该空物理行作 expected；两次自动保存 A→B/B→C 相邻也
+ * 协调器。断言：缺行/在场空行起步首写各一单元且撤销=更新同 ID 空行（无独立
+ * 删除入口）、redo 以该空物理行作 expected；两次自动保存 A→B/B→C 相邻也
  * 两项；中插图节点 X 后撤 C→B、X、B→A 重做对称；同值/缺行空文 no_change 零项
  * 零造行；expected 旁路改写/外部真删拒绝零写；局部逆写一次后和解完全抵消
  * （移栈＋重挂锚）、局部 redo 原位重挂、部分抵消（after 与两方向 expected 同
