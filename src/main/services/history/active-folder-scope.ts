@@ -86,6 +86,8 @@ export interface ActiveFolderScope {
    * requireCurrent 端口——同一实例、同一判据。
    */
   requireCurrent(expected: FolderContext): void
+  /** 只读已安装的来源。原夹是否仍存在由写入口判定，不能在写入时自动回退到主图。 */
+  installedSource(): FolderContext
 }
 
 /** 本代已核实范围（folderId=null=本代尚未核实任何夹） */
@@ -140,19 +142,20 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
    * 相等 + 来源在场。检查不得安装、改记忆、纠正过期请求——只允许 resolve
    * 首装或按 A 结构回退安装。
    */
-  function requireCurrent(expected: FolderContext): void {
-    const generation = requireGuards(expected.workspaceId)
-    if (
-      installed === null ||
-      installed.generation !== generation ||
-      installed.workspaceId !== expected.workspaceId
-    ) {
+  function installedSource(workspaceId = ports.currentWorkspaceId()): FolderContext {
+    const generation = requireGuards(workspaceId)
+    if (!installed || installed.generation !== generation || installed.workspaceId !== workspaceId || installed.folderId === null) {
       throw new ActiveFolderScopeError('CONFLICT', '当前课题尚未核实任何文件夹，请先核实当前夹')
     }
+    return { workspaceId, generation, folderId: installed.folderId, folderEpoch: installed.folderEpoch }
+  }
+
+  function requireCurrent(expected: FolderContext): void {
+    const current = installedSource(expected.workspaceId)
     if (
-      expected.generation !== installed.generation ||
-      expected.folderId !== installed.folderId ||
-      expected.folderEpoch !== installed.folderEpoch
+      expected.generation !== current.generation ||
+      expected.folderId !== current.folderId ||
+      expected.folderEpoch !== current.folderEpoch
     ) {
       throw new ActiveFolderScopeError('CONFLICT', '文件夹已切换或已重新核实，请按最新核实结果重试')
     }
@@ -254,6 +257,7 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
   }
 
   return {
+    installedSource,
     requireCurrent,
     async handle(req) {
       // 判定与库读同同步段（内部无 await——不跨 await 持有旧 repo；async 形态

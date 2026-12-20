@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
-import { MAIN_GRAPH, folderRow } from './workspaces-l2-fixture'
+import { MAIN_GRAPH, expectFolderView, folderRow } from './workspaces-l2-fixture'
 import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import type { LineageGraphRes } from '../../src/shared/ipc/schemas'
 
 /**
  * [F-FOLDER-02·F/S1] move-paper e2e —— 移动事务序（design §3.4 终裁）：
@@ -28,16 +29,18 @@ const PAPERS = [
   { id: 'e2e-mp-c', title: '移动丙文献', year: 2022 }
 ] as const
 
-interface GraphFace {
-  nodes: Array<{ id: string; paperId: string | null }>
-  edges: Array<{ id: string }>
-}
-
-const graphOf = (win: Page, folderId?: string): Promise<GraphFace> =>
-  win.evaluate(async (fid: string | undefined) => {
-    const r = await window.api.lineage.graph(fid == null ? {} : { folderId: fid })
-    return r.ok ? (r.data as GraphFace) : { nodes: [], edges: [] }
+// 读图失败不能当成零条边，否则无法证明移动时清除了跨图边。
+const graphOf = (win: Page, folderId: string): Promise<LineageGraphRes> =>
+  win.evaluate(async (fid) => {
+    const r = await window.api.lineage.graph({ folderId: fid })
+    if (!r.ok) throw new Error(r.error.message)
+    return r.data
   }, folderId)
+
+async function paperFolder(userData: string, id: string): Promise<string> {
+  const row = await liveDbScript(userData, 'get', 'SELECT folder_id FROM papers WHERE id = ?', [id])
+  return (row as { folder_id: string }).folder_id
+}
 
 const nodeCard = (win: Page, title: string) =>
   win.locator('.tl-card[data-node-id]').filter({ hasText: title })
@@ -51,6 +54,9 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
   const app = await launch(userData)
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+
+  // [F-FOLDERFLOW-01] 先核实三篇都在主图，按种子插入的逆序显示。
+  await expectFolderView(win, MAIN_GRAPH.id, MAIN_GRAPH.name, ['移动丙文献', '移动乙文献', '移动甲文献'])
 
   // setup：建两文件夹；A/B 归夹一（自动建节点）、C 归夹二；A→B 连线（夹一内）
   const mkFolder = async (name: string): Promise<string> => {
@@ -78,6 +84,9 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
       f2
     )
   ).toBe(true)
+  // [ADR-0036] 移动不切夹。先从库进入夹一，避免错源拒绝掩盖 S1 的保存检查。
+  await folderRow(win, f1).click()
+  await expectFolderView(win, f1, '文件夹一', ['移动乙文献', '移动甲文献'])
   const g1 = await graphOf(win, f1)
   const aNode = g1.nodes.find((n) => n.paperId === 'e2e-mp-a')
   const bNode = g1.nodes.find((n) => n.paperId === 'e2e-mp-b')
@@ -93,6 +102,16 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
     )
   ).toBe(true)
 
+  // 写后核实两张图的节点与端点，S1 拒绝后还要保留同一条边。
+  const written = await graphOf(win, f1)
+  expect(written.edges).toHaveLength(1)
+  const edge = written.edges[0]!
+  expect(edge.fromNode).toBe(aNode!.id)
+  expect(edge.toNode).toBe(bNode!.id)
+  const target = await graphOf(win, f2)
+  expect(target.nodes.map((n) => n.paperId)).toEqual(['e2e-mp-c'])
+  expect(target.edges).toHaveLength(0)
+
   // ①S1 队列闸（INV-91）：lineage pending 期移动被拒（real 通道注入 pending
   // 信号——App useLineageDirty→setQuitDirty 同源；闸=main 侧判定）
   await win.evaluate(() => window.api.system.setQuitDirty({ dirty: true, lineagePending: true }))
@@ -107,6 +126,16 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
   expect(gated.ok).toBe(false)
   expect(gated.error?.code).toBe('CONFLICT')
   expect(gated.error?.message).toContain('脉络图编辑保存中，请先完成保存再操作文献归属')
+  // [T6.3] S1 拒绝不能移动节点、重建边或改变实际归属。
+  const sourceAfter = await graphOf(win, f1)
+  expect(sourceAfter.nodes.map((n) => n.paperId).sort()).toEqual(['e2e-mp-a', 'e2e-mp-b'])
+  expect(sourceAfter.nodes.find((n) => n.paperId === 'e2e-mp-a')?.id).toBe(aNode!.id)
+  expect(sourceAfter.nodes.find((n) => n.paperId === 'e2e-mp-b')?.id).toBe(bNode!.id)
+  expect(sourceAfter.edges.map((e) => [e.id, e.fromNode, e.toNode])).toEqual([[edge.id, aNode!.id, bNode!.id]])
+  const targetAfter = await graphOf(win, f2)
+  expect(targetAfter.nodes.map((n) => [n.id, n.paperId])).toEqual([[target.nodes[0]!.id, 'e2e-mp-c']])
+  expect(targetAfter.edges).toHaveLength(0)
+  expect(await paperFolder(userData, 'e2e-mp-b')).toBe(f1)
   // 复位 pending（闸解除——后续移动放行）
   await win.evaluate(() => window.api.system.setQuitDirty({ dirty: true, lineagePending: false }))
 
@@ -118,6 +147,7 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
       f2
     )
   ).toBe(true)
+  expect(await paperFolder(userData, 'e2e-mp-b')).toBe(f2)
   expect((await graphOf(win, f1)).edges).toHaveLength(0) // 边清理（夹一零残留）
   expect((await graphOf(win, f2)).nodes.map((n) => n.paperId).sort()).toEqual([
     'e2e-mp-b',

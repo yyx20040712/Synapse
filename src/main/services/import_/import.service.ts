@@ -11,6 +11,12 @@
  *   集合/不建节点」行为废止——所有导入产物恒落夹并建节点，INV-NEW-2）；进度事件
  *   持续上报
  * - 单文件失败不中断整批（尽力而为），失败原因进 failed
+ * - [T6.3] 来源复核：入口经 deps.beginImport 固定已安装原来源与合法根落点，
+ *   扫描等待后建集合前、逐文件抽取等待后写事务前复核原身份；复核失败整批
+ *   中止（已入库批次保留并照播，gate 必释）——普通写不做全量二参 IPC；
+ *   [F-FOLDERFLOW-01] 逐件写前复核失败且本批已有提交时，来源失效类域错误
+ *   （NOT_FOUND/CONFLICT 无原拒因）以 reason=IMPORT_PARTIAL、原拒文全量交回
+ *   （partialRecheckAbort 单点折叠）；零新增与其他异常原样
  * - 会话身份两合一（F-D4，INV-52）：
  *   ①gate 互斥——importFiles/importFolder 每次调用入口 gate.enter()，**finally**
  *     gate.exit()（尽力而为路径/域错误抛出路径都必经 finally）。gate 由 bootstrap
@@ -52,6 +58,7 @@
 import { randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { IMPORT_PARTIAL } from '../../../shared/app-error'
 import type { ImportProgressEvent, ImportResult } from '../../../shared/ipc/schemas'
 import type { Collection } from '../../../shared/models/collection'
 import type { PaperSummary } from '../../../shared/models/paper'
@@ -77,6 +84,26 @@ class ImportDomainError extends DomainError {}
  *  COUNT=0 判定后建同 sha 行=TOCTOU 危害方；用户稍后重试，拒时零库副作用） */
 function deleteInFlightBusy(): ImportDomainError {
   return new ImportDomainError('CONFLICT', '删除进行中，请稍后再导入')
+}
+
+/** [F-FOLDERFLOW-01] 逐件写前来源复核失败的整批中止折叠：此前已有提交时，来源
+ *  失效类域错误（NOT_FOUND/CONFLICT 且无原拒因——ActiveFolderScope 来源失效判据
+ *  原样）以 reason=IMPORT_PARTIAL 交回，原拒文全量保留在 message 尾部（核实/重试
+ *  提示随原文）；零新增、带原拒因、非域异常一律原样返回（不笼统改编其他失败） */
+function partialRecheckAbort(e: unknown, committedCount: number): unknown {
+  if (
+    committedCount > 0 &&
+    e instanceof DomainError &&
+    (e.code === 'NOT_FOUND' || e.code === 'CONFLICT') &&
+    e.reason === undefined
+  ) {
+    return new ImportDomainError(
+      e.code,
+      `导入已中止，已导入 ${committedCount} 篇。${e.message}`,
+      IMPORT_PARTIAL
+    )
+  }
+  return e
 }
 
 /** 批处理单元：源路径 + 所属集合（importFiles 一律 null=落点取调用参数
@@ -118,6 +145,11 @@ export function createImportService(deps: {
    *  兼容；生产=services/index 接 figureTasks.enqueue——幂等建 pending 单）。
    *  仅 imported>0 触发（全重复/全失败零建单） */
   onImported?: (paperIds: string[]) => void
+  /** [T6.3] 来源复核端口（可选缺省=不核——受锁单测装配兼容；生产恒真值）：
+   *  入口以 (targetFolderId) 固定已安装原来源，返回闭包在扫描等待后、逐文件
+   *  抽取等待后的写事务前复核原身份（requireCurrent 原判据）；复核失败整批
+   *  中止——已入库批次保留，不折进 failed */
+  beginImport?: (target?: string) => () => void
 }): ImportService {
   const { repos, fileStore, extractMeta, gate, onProgress } = deps
   const sendFoldersChanged = deps.sendFoldersChanged ?? (() => undefined)
@@ -162,12 +194,23 @@ export function createImportService(deps: {
     current: number,
     total: number,
     sessionId: string,
-    targetFolderId: string
+    targetFolderId: string,
+    recheck?: () => void,
+    committedCount = 0
   ): Promise<OneOutcome> {
     const fileName = fileNameOf(entry.path)
+    /** 单文件失败折叠（尽力而为）——来源复核失败不折叠（整批中止） */
+    const failure = (e: unknown): { kind: 'failed'; fileName: string; reason: string } => ({
+      kind: 'failed',
+      fileName,
+      // FileStoreError（UNSUPPORTED_FILE/IO_ERROR）的 message 已是中文；兜底防空串
+      reason: e instanceof Error && e.message !== '' ? e.message : `导入失败：${fileName}`
+    })
+    let stored: Awaited<ReturnType<FileStore['storePdfFromPath']>>
+    let meta: PdfMetaExtraction
     try {
       report(sessionId, { phase: 'copying', current, total, fileName })
-      const stored = await fileStore.storePdfFromPath(entry.path)
+      stored = await fileStore.storePdfFromPath(entry.path)
       // 去重语义（DUPLICATE_FILE）——快路径：同 sha 已入库（含本批次先行文件）→
       // 记文件名跳过，不抛错不重复入库；受管存储按内容寻址，重复拷贝只是复用
       // 既有分桶文件。免抽取直接返回；并发窗闭合见下方事务内复查（[ds-C4]）
@@ -176,7 +219,19 @@ export function createImportService(deps: {
       }
       report(sessionId, { phase: 'extracting', current, total, fileName })
       // 从受管副本读字节抽取（内容寻址后即规范副本，无需再碰源文件）
-      const meta = await extractMeta(await fileStore.readFileBytes(stored.fileRef))
+      meta = await extractMeta(await fileStore.readFileBytes(stored.fileRef))
+    } catch (e) {
+      return failure(e)
+    }
+    // [T6.3] 抽取等待后、写事务前复核原来源（闭包复用等待前身份，不做全量
+    // 二参 IPC）。复核失败=整批中止：已入库批次保留；[F-FOLDERFLOW-01] 已有
+    // 提交时拒因折 IMPORT_PARTIAL（partialRecheckAbort 单点），零新增原样上抛
+    try {
+      recheck?.()
+    } catch (e) {
+      throw partialRecheckAbort(e, committedCount)
+    }
+    try {
       const now = new Date().toISOString()
       const row: PaperRow = {
         id: randomUUID(),
@@ -231,27 +286,42 @@ export function createImportService(deps: {
       }
       return { kind: 'imported', summary: toSummary(row, meta.authors, collection?.id ?? targetFolderId) }
     } catch (e) {
-      // FileStoreError（UNSUPPORTED_FILE/IO_ERROR）的 message 已是中文；兜底防空串
-      const reason = e instanceof Error && e.message !== '' ? e.message : `导入失败：${fileName}`
-      return { kind: 'failed', fileName, reason }
+      return failure(e)
     }
   }
 
-  /** 批驱动：逐个跑流水线并汇成 ImportResult；current 从 1 计数 */
+  /** 批驱动：逐个跑流水线并汇成 ImportResult；current 从 1 计数。来源复核
+   *  失败=整批中止：拒因见 partialRecheckAbort（已有提交折 IMPORT_PARTIAL，
+   *  零新增原样），已入库批次照播双事件（行已在库——侧栏/图/图提取副作用
+   *  一致），不折进 failed */
   async function runBatch(
     sessionId: string,
     entries: BatchEntry[],
-    targetFolderId: string
+    targetFolderId: string,
+    recheck?: () => void
   ): Promise<ImportResult> {
     const result: ImportResult = { imported: [], duplicates: [], failed: [] }
-    for (const [idx, entry] of entries.entries()) {
-      const outcome = await importOne(entry, idx + 1, entries.length, sessionId, targetFolderId)
-      if (outcome.kind === 'imported') result.imported.push(outcome.summary)
-      else if (outcome.kind === 'duplicate') result.duplicates.push(outcome.fileName)
-      else result.failed.push({ fileName: outcome.fileName, reason: outcome.reason })
+    try {
+      for (const [idx, entry] of entries.entries()) {
+        const outcome = await importOne(
+          entry,
+          idx + 1,
+          entries.length,
+          sessionId,
+          targetFolderId,
+          recheck,
+          result.imported.length
+        )
+        if (outcome.kind === 'imported') result.imported.push(outcome.summary)
+        else if (outcome.kind === 'duplicate') result.duplicates.push(outcome.fileName)
+        else result.failed.push({ fileName: outcome.fileName, reason: outcome.reason })
+      }
+      report(sessionId, { phase: 'done', current: entries.length, total: entries.length, fileName: '' })
+      return result
+    } catch (e) {
+      if (result.imported.length > 0) reportMutated(result)
+      throw e
     }
-    report(sessionId, { phase: 'done', current: entries.length, total: entries.length, fileName: '' })
-    return result
   }
 
   /** 递归收集 dir 下全部 *.pdf（不区分大小写）；子树读不了就跳过（尽力而为） */
@@ -317,11 +387,14 @@ export function createImportService(deps: {
       if (gate.deleteInFlight?.()) throw deleteInFlightBusy()
       gate.enter()
       try {
+        // [T6.3] 入口固定原来源（无内部等待前捕获——拖拽与对话框同一服务）
+        const recheck = deps.beginImport?.(targetFolderId)
         const sessionId = randomUUID()
         const result = await runBatch(
           sessionId,
           paths.map((path): BatchEntry => ({ path, collection: null })),
-          targetFolderId
+          targetFolderId,
+          recheck
         )
         reportMutated(result)
         return result
@@ -335,10 +408,14 @@ export function createImportService(deps: {
       if (gate.deleteInFlight?.()) throw deleteInFlightBusy()
       gate.enter()
       try {
+        // [T6.3] 入口固定原来源；扫描等待后、建子夹集合前复核原身份
+        // （无产物=零写不核）
+        const recheck = deps.beginImport?.(targetFolderId)
         const sessionId = randomUUID()
         // 扫描阶段 total 未知（current=0 表示尚未处理任何文件）
         report(sessionId, { phase: 'scanning', current: 0, total: 0, fileName: fileNameOf(folder) })
         const planned = await scanFolder(folder)
+        if (planned.length > 0) recheck?.()
         // 惰性 upsert：只给实际含 PDF 的一级子目录建集合（空目录不产生空集合），幂等可重跑
         const collectionByName = new Map<string, Collection>()
         for (const p of planned) {
@@ -356,7 +433,8 @@ export function createImportService(deps: {
               p.collectionName === null ? null : collectionByName.get(p.collectionName) ?? null
             return { path: p.path, collection }
           }),
-          targetFolderId
+          targetFolderId,
+          recheck
         )
         reportMutated(result)
         return result

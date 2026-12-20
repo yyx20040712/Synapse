@@ -92,11 +92,12 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
   // [F-UIRES-01 批 B] 删除流（预检分流 hook+保护弹窗态——FolderNav 挂
   // FolderDeleteDialog 宿主模式同型）；[F-DBCAMP-01 U6] 级联两次确认=弹窗
   // 路径 onGate（第一窗确认后预览）+静默路径 onSilentCascade（直删前预览），
-  // 第二窗/错误窗=cascade.dialog 挂载
-  const [deleteDialog, setDeleteDialog] = useState<PaperDeletePrompt | null>(null)
+  // 第二窗/错误窗=cascade.dialog 挂载；[T6.3] 弹窗态随载荷同存发起来源复核器
+  // （onProtect 时捕获——确认支路级联等待后复核，甲→乙→甲旧意图拒绝）
+  const [deleteDialog, setDeleteDialog] = useState<{ prompt: PaperDeletePrompt; stillCurrent(): boolean } | null>(null)
   const cascade = useCascadeGuard()
   const { requestDelete, handleDeleted } = usePaperDeleteFlow({
-    onProtect: (p) => setDeleteDialog(p),
+    onProtect: (prompt, stillCurrent) => setDeleteDialog({ prompt, stillCurrent }),
     onSilentCascade: (req) => cascade.runWithCascade(req)
   })
 
@@ -231,11 +232,12 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
       )}
       {deleteDialog !== null && (
         <PaperDeleteDialog
-          key={deleteDialog.paperId}
-          paperId={deleteDialog.paperId}
-          graphName={deleteDialog.graphName}
-          edgeCount={deleteDialog.edgeCount}
-          onGate={() => cascade.gate({ scope: 'paper', anchorId: deleteDialog.paperId })}
+          key={deleteDialog.prompt.paperId}
+          paperId={deleteDialog.prompt.paperId}
+          graphName={deleteDialog.prompt.graphName}
+          edgeCount={deleteDialog.prompt.edgeCount}
+          stillCurrent={deleteDialog.stillCurrent}
+          onGate={() => cascade.gate({ scope: 'paper', anchorId: deleteDialog.prompt.paperId })}
           onClose={() => setDeleteDialog(null)}
           onDone={handleDeleted}
         />

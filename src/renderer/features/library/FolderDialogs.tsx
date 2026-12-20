@@ -21,6 +21,7 @@
 import { useEffect, useState, useRef } from 'react'
 import type { Folder } from '@shared/models/folder'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { Button } from '../../shared/ui/Button'
 import { Dialog } from '../../shared/ui/Dialog'
 import { showToast } from '../../shared/ui/Toast'
@@ -88,7 +89,9 @@ export function FolderDeleteDialog(props: {
       }
     }
     try {
-      await unwrap(api.folders.delete({ id: props.folder.id }))
+      // [T6.3] 确认支路实删同登记在途（observePreparingWrite——静默支路
+      // useFolderDelete 已登记；onDone 目录重载=读面不计入）
+      await observePreparingWrite(unwrap(api.folders.delete({ id: props.folder.id })))
       props.onDone(props.folder.id)
       props.onClose()
     } catch (e) {

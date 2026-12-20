@@ -13,6 +13,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createServices, type ServiceDeps } from '../../../src/main/services'
 import { createImportGate } from '../../../src/main/import-gate'
+import type { ActiveFolderScope } from '../../../src/main/services/history/active-folder-scope'
 import type { Repos } from '../../../src/main/db/repos'
 import { exportVol, makeSnapshotSide, pair } from '../../utils/snapshot-lineage-sides'
 import { seedPaper } from '../../utils/lineage-history-db'
@@ -29,6 +30,16 @@ interface ExitStubs {
 function makeBundle(repos: Repos, exits?: ExitStubs): ReturnType<typeof createServices> {
   const deps: ServiceDeps = {
     repos,
+    // [T6.3] 生产必装键的明示夹具：本用例只经 snapshotImport 写库，普通写访问
+    // 层不被触达——触达即显式失败，不设全局默认授权
+    activeFolderScope: {
+      installedSource: () => {
+        throw new Error('本用例不触达普通写访问层')
+      },
+      requireCurrent: () => {
+        throw new Error('本用例不触达普通写访问层')
+      }
+    } as unknown as ActiveFolderScope,
     fileStore: {} as never, // 导入合并只写库——本用例不经文件面
     contactEmail: () => 'w-c-wiring@example.invalid',
     http: {

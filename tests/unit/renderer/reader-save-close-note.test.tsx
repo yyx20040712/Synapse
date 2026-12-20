@@ -295,6 +295,41 @@ describe('Task 5 A1 总评失败归因与关页恢复', () => {
     expect(boundaryCalls).toEqual([{ scopeId: paperId, closedInstance: instanceId, generation }])
   })
 
+  it('关闭等待期间重新聚焦总评，失败弹窗接管焦点不代替用户重试', async () => {
+    const paperId = 'p-close-refocus'
+    await boot({ abortInsert: true })
+    world.open(paperId, `tab-${paperId}`)
+    await world.pass(0)
+    mountTabBar()
+    world.type('关闭前的原稿')
+    // 点叉之前，正文的普通失焦照常立存。关闭时再次尝试保存。
+    act(() => closeButton(paperId).focus())
+    await settle()
+    expect(world.sample(paperId).abortHits).toBe(1)
+    world.hold(1)
+    await click(closeButton(paperId))
+    expect(useReaderStore.getState().tabs[paperId]?.closing?.phase).toBe('flushing')
+    act(() => noteTextarea().focus())
+    expect(document.activeElement === noteTextarea()).toBe(true)
+    world.releaseHeld()
+    await settle()
+    expect(dialogText()).toContain(closeTabErrorText('笔记保存失败'))
+    expect(document.activeElement?.getAttribute('role')).toBe('dialog')
+    const held = world.sample(paperId)
+    expect(held.draft).toBe('关闭前的原稿')
+    expect([held.abortHits, held.writes, held.pending, held.failed]).toEqual([2, 0, true, true])
+    expect(world.log.noteSubmits).toEqual([1, 2])
+    expect(boundaryCalls).toEqual([])
+
+    world.recover()
+    await click(dialogButton('[data-testid="close-tab-retry"]'))
+    expectConfirmDialog()
+    expect(world.log.noteSubmits).toEqual([1, 2, 3])
+    expect(world.sample(paperId).dbText).toBe('关闭前的原稿')
+    await click(dialogButton('[data-testid="close-tab-confirm-yes"]'))
+    expect(boundaryCalls).toEqual([{ scopeId: paperId, closedInstance: `tab-${paperId}`, generation }])
+  })
+
   it('正常在途（originals 暂真）：关页等待在途落定后按 U 进入确认，不误报未决', async () => {
     const paperId = 'p-close-note-inflight'
     const instanceId = `tab-${paperId}`

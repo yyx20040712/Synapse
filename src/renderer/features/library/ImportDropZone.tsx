@@ -21,9 +21,16 @@
  *   订阅收口 folder-catalog.store）
  * - 进行中：订阅 apiEvents.onImportProgress 显示进度（文件名 current/total）
  * - 进度事件会话身份过滤（F-D4 B 面，INV-52）：busy=false 忽略+sessionRef
- *   首事件锚定异身份忽略；busyRef 镜像解决订阅回调旧闭包
+ *   首事件锚定异身份忽略（本实例会话面——T6.3 原样保留）
+ * - [T6.3] 并发单源=useImportBusyStore 全局：发起守卫/按钮禁用读全局——重挂
+ *   窗不重复发起、不提前解忙（释放点唯一=发起闭包 finally）；切换/重核在途
+ *   （folderTransitionBlocked）不新接冲突导入（info 告知零 invoke）
  * - 完成后 toast 汇总（成功 n/重复 m/失败 k）并经 onImported 通知父级刷新
  *   library.store；取消（空结果）静默
+ * - [F-FOLDERFLOW-01 T6.3] 部分中止（ApiClientError.reason===IMPORT_PARTIAL——
+ *   已有文献入库但来源夹失效）：失败反馈单口（import-feedback）先单发无载荷
+ *   通知让 App 提取桥补查已建任务（原发起组件已换页/卸载时闭包仍可达），
+ *   原错误 toast 展示一次；成功回调与重放零变
  *
  * ── 接口层 ──
  * - export function ImportDropZone(props: { onImported(): void;
@@ -38,23 +45,24 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { api, apiEvents, ApiClientError, unwrap } from '../../api/client'
+import { api, apiEvents, unwrap } from '../../api/client'
 import type { Result } from '@shared/app-error'
 import type { ImportProgressEvent, ImportResult } from '@shared/ipc/schemas'
 import { useImportBusyStore } from '../../shared/import-busy.store'
+import { folderTransitionBlocked } from '../../app/folder-command-state'
 import { Button } from '../../shared/ui/Button'
 import { showToast } from '../../shared/ui/Toast'
-import type { ToastKind } from '../../shared/ui/Toast'
 import { useFolderCatalog } from './folder-catalog.store'
-
-/** 意外异常（非 ApiClientError）时的兜底中文消息 */
-const IMPORT_FAILED = '导入失败'
+import { reportImportError, reportImportResult } from './import-feedback'
 
 /** 拖拽悬停提示（P7E-02 已接线：松手即经 preload 桥导入） */
 const DROP_HINT = '松开以导入 PDF 文件'
 
 /** busy 期再拖入的短路提示（D5——不发起第二次导入） */
 const IMPORT_BUSY_HINT = '导入进行中，请稍候'
+
+/** [T6.3] 切库在途（选夹回执未落定）新接导入的拒绝告知（动作型 info） */
+const IMPORT_SWITCH_PENDING = '文件夹切换中，请稍候再导入'
 
 /** [R4] hint 文案（div 级热区事实口径——非 mockup「窗口任意位置」勘误版） */
 const DRAG_HINT = '或将 PDF 拖到此处导入'
@@ -78,26 +86,6 @@ function progressText(e: ImportProgressEvent): string {
   return e.fileName !== '' ? `${PHASE_LABEL[e.phase]}${pos} ${e.fileName}` : `${PHASE_LABEL[e.phase]}${pos}`
 }
 
-/**
- * 结果反馈契约（ImportResult 语义）：
- * - 三项计数全为 0 → 用户取消，静默返回；
- * - 否则 toast 一条汇总（仅列非零项），失败>0 用 error（停留更久），
- *   纯新增用 success，仅重复用 info；
- * - 有新增时回调 onImported 让父级刷新 library.store。
- */
-function reportImportResult(result: ImportResult, onImported: () => void): void {
-  const parts: string[] = []
-  if (result.imported.length > 0) parts.push(`成功 ${result.imported.length}`)
-  if (result.duplicates.length > 0) parts.push(`重复 ${result.duplicates.length}`)
-  if (result.failed.length > 0) parts.push(`失败 ${result.failed.length}`)
-  if (parts.length === 0) return
-
-  const kind: ToastKind =
-    result.failed.length > 0 ? 'error' : result.imported.length > 0 ? 'success' : 'info'
-  showToast(`导入完成：${parts.join('，')}`, kind)
-  if (result.imported.length > 0) onImported()
-}
-
 export function ImportDropZone(props: {
   onImported: () => void
   /** [F-UIRES-01 R2→F-ALIGN-01 D3] 导入目标文件夹 id（folder 态=该夹；无筛选
@@ -105,8 +93,13 @@ export function ImportDropZone(props: {
   targetFolderId: string
 }): JSX.Element {
   const { onImported, targetFolderId } = props
-  const [busy, setBusy] = useState(false)
+  // [T6.3] 并发单源=useImportBusyStore 全局：发起守卫/按钮禁用读全局——组件
+  // 重挂窗不重复发起、不提前解忙（本地 state 快照随挂卸丢失）
+  const busy = useImportBusyStore((s) => s.busy)
   const [progress, setProgress] = useState<ImportProgressEvent | null>(null)
+  // 本实例会话显示态（F-D4 契约原样保留：进度行/事件过滤按本实例发起的会话
+  // 走——重挂窗不显示他实例会话的进度行，INV-52 B 面 busy=false 忽略+不锚定）
+  const [sessionBusy, setSessionBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   // [RR1-9/d1-N7 勘正] 文件夹名解析（catalog 共享读面——仅取名）：取数=挂载
   // 单飞，changed 失效沿自动保鲜（他页变更/导入链 moveFolder 广播）；名解析=
@@ -119,7 +112,7 @@ export function ImportDropZone(props: {
   const targetName = folders?.find((f) => f.id === targetFolderId)?.name
   // busy 全局信号（S2 消费源——FolderNav 导航/脉络页图切换器禁切）
   const setImportBusy = useImportBusyStore((s) => s.setBusy)
-  // busy 镜像（订阅回调读旧闭包问题——state 与 ref 双写，F-D4）
+  // busy 镜像（订阅回调读旧闭包问题——state 与 ref 双写，F-D4；本实例会话面）
   const busyRef = useRef(false)
   // 会话身份锚点：本会话首个进度事件建立；runImport 入口重置（F-D4）
   const sessionRef = useRef<string | null>(null)
@@ -138,10 +131,17 @@ export function ImportDropZone(props: {
   }, [])
 
   async function runImport(call: ImportCall): Promise<void> {
-    if (busy) return
+    // [T6.3] 发起守卫读全局 busy——重挂窗不重复发起；释放唯一=发起方闭包
+    // finally（不提前解忙）
+    if (useImportBusyStore.getState().busy) return
+    // [T6.3] 切换/重核在途不新接冲突导入（folderTransitionBlocked 单源）
+    if (folderTransitionBlocked()) {
+      showToast(IMPORT_SWITCH_PENDING, 'info')
+      return
+    }
     sessionRef.current = null
     busyRef.current = true
-    setBusy(true)
+    setSessionBusy(true)
     setImportBusy(true)
     setProgress(null)
     try {
@@ -150,12 +150,11 @@ export function ImportDropZone(props: {
       // renderer 无后挂接链（逐个 moveFolder 的中间失败窗口消亡）
       reportImportResult(result, onImported)
     } catch (e) {
-      // unwrap 已把 IPC 错误折叠为带中文 message 的 ApiClientError
-      // （拖拽面的 none/too-many 拒绝也是 Result 错误——同路折叠为中文 toast）
-      showToast(e instanceof ApiClientError ? e.message : IMPORT_FAILED, 'error')
+      // 失败反馈单口（import-feedback）：部分中止先单发通知，再按原错误面 toast
+      reportImportError(e)
     } finally {
       busyRef.current = false
-      setBusy(false)
+      setSessionBusy(false)
       setImportBusy(false)
       setProgress(null)
     }
@@ -184,7 +183,7 @@ export function ImportDropZone(props: {
     setDragging(false)
     // [F-UIRES-01 §2.5] 内部行拖拽释放在导入条=非导入语义（无 Files）→忽略
     if (!e.dataTransfer.types.includes('Files')) return
-    if (busyRef.current) {
+    if (useImportBusyStore.getState().busy) {
       showToast(IMPORT_BUSY_HINT, 'info')
       return
     }
@@ -215,7 +214,7 @@ export function ImportDropZone(props: {
         {`导入到：`}
         <b>{targetName ?? '…'}</b>
       </span>
-      {busy && (
+      {sessionBusy && (
         <span role="status" className="lib-ibar-progress">
           {progress !== null ? progressText(progress) : '正在打开选择窗口…'}
         </span>

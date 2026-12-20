@@ -65,7 +65,7 @@ export interface AnnotationDraft {
   redoEdit(): Promise<boolean>
   handleCompositionStart(): void
   handleCompositionEnd(): void
-  /** blur：同步关闭当前单元+立即落库（§3 blur 行） */
+  /** blur：同步关闭当前单元并立存（§3 blur 行）；关页失败待决时不重试该篇失败的总评（INV-50）。 */
   handleBlur(): void
   /** 外部值同步（宿主草稿被 load/合并改写——不开历史单元不清 redo）；
    *  persisted=false=该值尚未落库（合并产物） */
@@ -318,7 +318,15 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     redoEdit: () => folderTransitionBlocked() ? Promise.resolve(false) : ctl?.redo() ?? Promise.resolve(false),
     handleCompositionStart: () => { if (!folderTransitionBlocked()) ctl?.compositionStart() },
     handleCompositionEnd: () => ctl?.compositionEnd(),
-    handleBlur: () => ctl?.blur(),
+    handleBlur: () => {
+      // 关页已闭合文本单元。按失焦当下的状态判断，焦点转移不能代替用户选择重试。
+      if (
+        ctl?.target.kind === 'paper-note' &&
+        useReaderStore.getState().tabs?.[ctl.target.paperId]?.closing?.phase === 'error' &&
+        ctl.view().saveState === 'failed'
+      ) return
+      ctl?.blur()
+    },
     syncExternal: (value, persisted) => ctl?.syncExternal(value, persisted),
     flush: (options) => ctl?.flush(options) ?? Promise.resolve('clean')
   }

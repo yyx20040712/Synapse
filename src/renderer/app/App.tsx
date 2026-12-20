@@ -76,8 +76,8 @@ export function App(): JSX.Element {
   // AI-04：AI 语料导出事件桥（progress→store/extract-request→提取器/终局
   // toast）——App 根挂载一次，与 Settings/Reader 挂载态零耦合（R14）
   useExportCorpusEvents()
-  // [F-VISFB-43] 图表提取桥（pending jobs 驱动单点：挂载沿+importProgress
-  // done 事件沿——串行逐篇提取回存；与视图路由零耦合）
+  // [F-VISFB-43] 图表提取桥在挂载、导入完成或中止前已有文献入库时检查待办，
+  // 串行逐篇提取回存，不依赖文献库页面仍在显示。
   useFigureExtractionBridge()
   // R1-WS2：课题清单驻留（列表型失败在 store 内写 error，不抛——挂载安全）；
   // [F-WS-02] dirty 聚合值直注 WorkspacesPage（弹层/设置节退役——禁跨域

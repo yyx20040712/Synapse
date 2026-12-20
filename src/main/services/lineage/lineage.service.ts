@@ -40,6 +40,7 @@ import { normalizeLineTypeNamesPayload } from '../../../shared/history/lineage-s
 import type { LineageNodeUpsert } from '../../../shared/models/lineage'
 import type { LineageRepo } from '../../db/repos/lineage.repo'
 import { DomainError } from '../shared/domain-error'
+import type { FolderWriteAccess } from '../folder-write-access'
 import { edgeGuardIssue, type GuardedEdgeInput } from './lineage-history-guards'
 import { readLineageGraph, type LineageGraphPayload, type LineageGraphReadDeps } from './lineage-graph-read.service'
 import { normalizeMonthSlot } from './lineage.write-guards'
@@ -67,6 +68,7 @@ export interface LineageService {
 }
 
 export type LineageServiceDeps = LineageGraphReadDeps & {
+  access?: FolderWriteAccess
   repo: Pick<
     LineageRepo,
     'upsertNode' | 'removeNode' | 'upsertEdge' | 'removeEdge' | 'listGraph' | 'getLineTypeNames' | 'setLineTypeNames'
@@ -90,6 +92,7 @@ export function createLineageService(deps: LineageServiceDeps): LineageService {
         throw new LineageDomainError('CONFLICT', `节点不存在（幽灵 id）：${id}`)
       }
       // 合并语义：未携带字段保留；身份/图归属/时间戳不在 patch 白名单
+      deps.access?.node(id)
       const merged: LineageNodeUpsert = { ...existing, ...patch }
       // T3-P5 month/slot 归一（D-I-1）沿承：全图读一次算组内 max
       const { month, slot } = normalizeMonthSlot(merged, nodes)
@@ -97,6 +100,7 @@ export function createLineageService(deps: LineageServiceDeps): LineageService {
     },
 
     removeNode(id: string): number {
+      deps.access?.node(id)
       return deps.repo.removeNode(id)
     },
 
@@ -107,10 +111,12 @@ export function createLineageService(deps: LineageServiceDeps): LineageService {
       // 与消息逐字沿承
       const issue = edgeGuardIssue(input as GuardedEdgeInput, () => deps.repo.listGraph())
       if (issue !== null) throw new LineageDomainError(issue.code, issue.message)
+      deps.access?.edge(input.id, input.fromNode, input.toNode)
       return deps.repo.upsertEdge({ ...input, via: input.via })
     },
 
     removeEdge(id: string): number {
+      deps.access?.edge(id)
       return deps.repo.removeEdge(id)
     },
 
@@ -124,6 +130,7 @@ export function createLineageService(deps: LineageServiceDeps): LineageService {
         throw new LineageDomainError('INVALID_REQUEST', '线型色行名必须恰为 6 行')
       }
       const normalized = normalizeLineTypeNamesPayload(check.data)
+      deps.access?.lineNames(folderId)
       deps.repo.setLineTypeNames(folderId, normalized)
       return deps.repo.getLineTypeNames(folderId)
     },

@@ -29,7 +29,7 @@
  *   直通；返回更新后 Tag（color 必携）
  *
  * ── 接口层 ──
- * - export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags']
+ * - export function createTagsService(deps: { repos: Repos; access?: FolderWriteAccess }): ApiHandlers['tags']
  *
  * ── 架构层 ──
  * - [F-TAGS-02/DB-1 U4] 存在性/域来源预检经 repo findById（id→行+域读取单源
@@ -51,13 +51,14 @@
  */
 import type { ApiHandlers } from '../../shared/ipc/api-surface'
 import type { Repos } from '../db/repos'
+import type { FolderWriteAccess } from './folder-write-access'
 import { TAG_LIBRARY_MAX, TAG_PER_PAPER_MAX } from '../../shared/models/tag'
 import { DomainError } from './shared/domain-error'
 
 /** 域错误载体（rename/merge/delete 的校验序拒绝；基类一行继承） */
 class TagsDomainError extends DomainError {}
 
-export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
+export function createTagsService(deps: { repos: Repos; access?: FolderWriteAccess }): ApiHandlers['tags'] {
   const { tags } = deps.repos
 
   return {
@@ -73,6 +74,7 @@ export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
       if (name === '') {
         throw new TagsDomainError('INVALID_REQUEST', '标签名不能为空')
       }
+      deps.access?.folder(req.folderId)
       const existing = tags.findByName(req.folderId, name)
       if (existing !== undefined) {
         return existing
@@ -97,6 +99,7 @@ export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
       if (tag === undefined) {
         throw new TagsDomainError('NOT_FOUND', '标签不存在')
       }
+      deps.access?.attachment(tag.folderId, req.paperId)
       if (tags.isAttached(req.paperId, req.tagId)) {
         return { ok: true as const }
       }
@@ -119,6 +122,7 @@ export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
     },
 
     async detach(req) {
+      deps.access?.detach(req.tagId, req.paperId)
       tags.detach(req.paperId, req.tagId)
       return { ok: true as const }
     },
@@ -135,6 +139,7 @@ export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
       if (existing === undefined) {
         throw new TagsDomainError('NOT_FOUND', '标签不存在')
       }
+      deps.access?.folder(existing.folderId)
       const clash = tags.findByName(existing.folderId, name)
       if (clash !== undefined && clash.id !== req.tagId) {
         // 不自动合并：同名占用必须显式走 merge 通道（数据语义变更）
@@ -161,14 +166,17 @@ export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
       if (source.folderId !== target.folderId) {
         throw new TagsDomainError('INVALID_REQUEST', '跨域标签不可合并')
       }
+      deps.access?.folder(source.folderId)
       tags.mergeTags(req.sourceId, req.targetId)
       return { ok: true as const }
     },
 
     async delete(req) {
-      if (tags.findById(req.tagId) === undefined) {
+      const existing = tags.findById(req.tagId)
+      if (existing === undefined) {
         throw new TagsDomainError('NOT_FOUND', '标签不存在')
       }
+      deps.access?.folder(existing.folderId)
       tags.deleteTag(req.tagId)
       return { ok: true as const }
     },
@@ -185,6 +193,7 @@ export function createTagsService(deps: { repos: Repos }): ApiHandlers['tags'] {
       if (existing === undefined) {
         throw new TagsDomainError('NOT_FOUND', '标签不存在')
       }
+      deps.access?.folder(existing.folderId)
       tags.setColor(req.tagId, color)
       return { id: existing.id, name: existing.name, color }
     }

@@ -13,6 +13,8 @@
  * - [RR1-2b] confirm 两段独立捕获：delete 失败=toast+guard.end() 弹窗保持开
  *   可重试（FolderDeleteDialog 先例——主控裁定）；onDone（收尾）异常=「列表
  *   刷新失败」专用文案+仍关弹窗（删除已成，弹窗应关）
+ * - [T6.3] 级联门放行后、实删前经 stillCurrent 复核发起来源（甲→乙→甲旧
+ *   意图拒绝零写）；实删经 observePreparingWrite 登记（与静默支路同权）
  *
  * ── 接口层 ──
  * - export function PaperDeleteDialog(props): JSX.Element
@@ -23,6 +25,7 @@
  */
 import { useRef, useState } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { Button } from '../../shared/ui/Button'
 import { Dialog } from '../../shared/ui/Dialog'
 import { showToast } from '../../shared/ui/Toast'
@@ -64,6 +67,9 @@ export function PaperDeleteDialog(props: {
    *  false=取消/失败（整体中止窗全关零删除）；true=放行既有删除通道。
    *  门期间本窗保持开+按钮 busy（previewLoading 态的弹窗路径承载） */
   onGate?(): Promise<boolean>
+  /** [T6.3] 发起来源复核（可选）：预检与级联等待完成后、实删前调用——
+   *  false=旧意图已废（甲→乙→甲），零写并关窗（复核器自带 info toast） */
+  stillCurrent?(): boolean
 }): JSX.Element {
   const guard = useBusyGuard()
 
@@ -82,8 +88,16 @@ export function PaperDeleteDialog(props: {
         return
       }
     }
+    // [T6.3] 预检与级联等待完成后复核发起时的来源：旧意图（甲→乙→甲）拒绝，
+    // 零写关窗——文献须真实同一列表目标
+    if (props.stillCurrent !== undefined && !props.stillCurrent()) {
+      guard.end()
+      props.onClose()
+      return
+    }
     try {
-      await unwrap(api.papers.delete({ paperId: props.paperId }))
+      // [T6.3] 弹窗路径实删同登记在途（收尾重载=读面不计入）
+      await observePreparingWrite(unwrap(api.papers.delete({ paperId: props.paperId })))
     } catch (e) {
       // [RR1-2b] 删除失败=弹窗保持开可重试（FolderDeleteDialog 先例——主控裁定）
       showToast(e instanceof ApiClientError ? e.message : PAPER_DELETE_DIALOG_FAILED, 'error')

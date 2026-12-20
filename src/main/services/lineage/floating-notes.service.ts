@@ -23,6 +23,7 @@
 import type { FloatingNote, FloatingNoteUpsert } from '../../../shared/models/lineage'
 import type { FloatingNotesRepo } from '../../db/repos/floating-notes.repo'
 import { DomainError } from '../shared/domain-error'
+import type { FolderWriteAccess } from '../folder-write-access'
 
 /** 域错误载体（基类一行继承=F-DEDUP-01 单源） */
 class FloatingNotesDomainError extends DomainError {}
@@ -38,6 +39,7 @@ export interface FloatingNotesService {
 }
 
 export function createFloatingNotesService(deps: {
+  access?: FolderWriteAccess
   repo: Pick<FloatingNotesRepo, 'upsert' | 'remove' | 'listByFolder' | 'listAll'>
   /** 域归属存在性判定（注入 repos.folders.findById——'__main__' 播种行在位） */
   folderExists: (id: string) => boolean
@@ -46,6 +48,7 @@ export function createFloatingNotesService(deps: {
 
   return {
     upsertNote(input: FloatingNoteUpsert): FloatingNote {
+      deps.access?.saveNote(input.folderId, input.id)
       if (!folderExists(input.folderId)) {
         // [F-VISFB-65 单元二] reason 发射点（全库唯一——flush 三联判据消费）：
         // GHOST_FOLDER=死文件夹级降级询问入口
@@ -67,6 +70,7 @@ export function createFloatingNotesService(deps: {
     },
 
     removeNote(id: string): number {
+      deps.access?.note(id)
       return repo.remove(id)
     },
 

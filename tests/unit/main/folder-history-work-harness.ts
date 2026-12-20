@@ -47,6 +47,7 @@ export function makeWorkHarness() {
   return {
     db,
     repos,
+    scope,
     coordinator,
     faultHistory(value = true): void {
       historyFaulted = value

@@ -13,7 +13,7 @@ guardedDescribe('SR-IPC-05', 'ipc/import_ —— 对话框胶水', () => {
     }
     const ipc = createImportIpc(
       makeIpcDeps({
-        services: { import_: importService as never },
+        services: { import_: importService as never, beginImport: () => () => undefined },
         dialogs: { pickPdfFiles: async () => ['E:/a.pdf', 'E:/b.pdf'] }
       })
     )
@@ -23,7 +23,7 @@ guardedDescribe('SR-IPC-05', 'ipc/import_ —— 对话框胶水', () => {
 
     const cancelled = createImportIpc(
       makeIpcDeps({
-        services: { import_: importService as never },
+        services: { import_: importService as never, beginImport: () => () => undefined },
         dialogs: { pickPdfFiles: async () => null }
       })
     )
@@ -38,7 +38,7 @@ guardedDescribe('SR-IPC-05', 'ipc/import_ —— 对话框胶水', () => {
     }
     const ipc = createImportIpc(
       makeIpcDeps({
-        services: { import_: importService as never },
+        services: { import_: importService as never, beginImport: () => () => undefined },
         dialogs: { pickFolder: async () => 'E:/论文' }
       })
     )
@@ -47,7 +47,7 @@ guardedDescribe('SR-IPC-05', 'ipc/import_ —— 对话框胶水', () => {
 
     const cancelled = createImportIpc(
       makeIpcDeps({
-        services: { import_: importService as never },
+        services: { import_: importService as never, beginImport: () => () => undefined },
         dialogs: { pickFolder: async () => null }
       })
     )

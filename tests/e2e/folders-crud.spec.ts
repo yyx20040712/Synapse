@@ -2,8 +2,9 @@ import { test, expect } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { bootstrapMigrations, launch, liveDbScript, seedPaperRow, switchLineageGraph } from './e2e-env'
 import { MAIN_GRAPH, expectFolderView, expectWsCardTotal, folderRow } from './workspaces-l2-fixture'
+import { armBroadcastRecorder, readBroadcastOrder } from './w7-lifecycle-env'
 
 /**
  * [F-FOLDER-02·A/C→F-UIRES-01 批 A] folders-crud e2e —— FolderNav 左栏全链
@@ -92,15 +93,74 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
   await expect(win.locator('.tl-content')).toBeVisible()
   await expect(win.getByTestId('lineage-timeline')).not.toHaveAttribute('aria-busy', 'true')
   await expect(win.locator('.tl-card')).toHaveCount(0) // 前置：移入前零卡（下文 0→1 判别）
-  await win.evaluate(async () => {
-    const r = await window.api.folders.list({})
-    const fid = r.ok ? (r.data.find((f) => f.name === '改名后的图')?.id ?? '') : ''
-    if (fid !== '') await window.api.papers.moveFolder({ paperId: 'e2e-crud-guide', toFolderId: fid })
-  })
-  // folders.changed→图重取链：节点卡在场（文献随迁自动入图）
-  await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: '壳层种子文献' })).toBeVisible({
-    timeout: 10_000
-  })
+  // [T6.3] 活动图=「改名后的图」而种子实属主图：在目标图直调 moveFolder 是错源
+  // 移动，主端按已安装范围核归属，拒 NOT_FOUND 且零副作用（库归属不动、目标图
+  // 仍零卡）。合法路径=经图选择器回文献所属图再移；活动图即时刷新改在目标图
+  // 同画布观察 1→0。renamedId 已知直传；回执先压成标量再断言（成功='OK'，
+  // 失败=错误码）
+  const moveReceipt = (toFolderId: string): Promise<string> =>
+    win.evaluate(async (fid) => {
+      const r = await window.api.papers.moveFolder({ paperId: 'e2e-crud-guide', toFolderId: fid })
+      return r.ok ? 'OK' : r.error.code
+    }, toFolderId)
+  // 活库回读文献归属（独立子进程，经 WAL 与运行中 app 共存）
+  const folderOf = async (paperId: string): Promise<string> => {
+    const row = await liveDbScript(userData, 'get', 'SELECT folder_id FROM papers WHERE id = ?', [paperId])
+    return (row as { folder_id: string }).folder_id
+  }
+  const seedCard = win.locator('.tl-card[data-node-id]').filter({ hasText: '壳层种子文献' })
+  // 合法移动：双播监听只挂移动时段（挂→动→读→退），序恰为 [folders, lineage]
+  const legalMove = async (toFolderId: string): Promise<void> => {
+    const disarm = await armBroadcastRecorder(win)
+    try {
+      expect(await moveReceipt(toFolderId)).toBe('OK')
+      await expect.poll(() => readBroadcastOrder(win)).toEqual(['folders', 'lineage'])
+    } finally {
+      await disarm()
+    }
+  }
+  // 本段（错源负例→目标图恢复 1 卡）任一断言判红：先关应用再上抛，不留孤儿窗口
+  try {
+    expect(await moveReceipt(renamedId), '错源移动').toBe('NOT_FOUND')
+    expect(await folderOf('e2e-crud-guide')).toBe(MAIN_GRAPH.id)
+    await expect(win.locator('.tl-card')).toHaveCount(0)
+    // 经图选择器回主图（图名实字核实）→ 合法移入改名图：成功+实库归属+双播
+    await switchLineageGraph(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+    await legalMove(renamedId)
+    expect(await folderOf('e2e-crud-guide')).toBe(renamedId)
+    // 切回已缓存的改名图：原卡片 0→1
+    await switchLineageGraph(win, renamedId, '改名后的图')
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图', { timeout: 10_000 })
+    // folders.changed→图重取链：节点卡在场（文献随迁自动入图）
+    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: '壳层种子文献' })).toBeVisible({
+      timeout: 10_000
+    })
+    await expect(win.locator('.tl-card')).toHaveCount(1)
+    // 活动图即时刷新：不换图、不重建画布，从 1 卡变为 0 卡，不能把加载中当成空图。
+    const timeline = win.getByTestId('lineage-timeline')
+    await timeline.evaluate((el) => el.setAttribute('data-crud-before-move', '1'))
+    await legalMove(MAIN_GRAPH.id)
+    expect(await folderOf('e2e-crud-guide')).toBe(MAIN_GRAPH.id)
+    await expect(win.locator('.tl-card')).toHaveCount(0, { timeout: 10_000 })
+    await expect(timeline).not.toHaveAttribute('aria-busy', 'true')
+    await expect(timeline).toHaveAttribute('data-crud-before-move', '1')
+    await expect(win.locator('.tl-content')).toBeVisible()
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图')
+    // 回主图卡在场 → 再合法移到改名夹（双播+实库）→ 目标图恢复 1 卡
+    await switchLineageGraph(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+    await expect(seedCard).toBeVisible({ timeout: 10_000 })
+    await legalMove(renamedId)
+    expect(await folderOf('e2e-crud-guide')).toBe(renamedId)
+    await switchLineageGraph(win, renamedId, '改名后的图')
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图', { timeout: 10_000 })
+    await expect(seedCard).toBeVisible({ timeout: 10_000 })
+    await expect(win.locator('.tl-card')).toHaveCount(1)
+  } catch (err) {
+    await app.close()
+    throw err
+  }
 
   await win.getByRole('button', { name: '文献库' }).click()
 

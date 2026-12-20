@@ -20,6 +20,8 @@ export class ReaderExpectationError extends DomainError {}
 export interface ReaderConditionalWriteDeps {
   repos: Pick<Repos, 'annotations' | 'notes' | 'papers' | 'withTransaction'>
   currentWorkspaceId?: () => string
+  /** 普通写在原事务内核实篇归属；历史适配器由协调器核来源与原实例。 */
+  requirePaperScope?: (paperId: string) => void
 }
 
 function conflict(reason: ReaderHistoryConflictReason, message: string): never {
@@ -87,6 +89,7 @@ function requirePaper(deps: ReaderConditionalWriteDeps, expectedPaperId: string)
   if (deps.repos.papers.findById(expectedPaperId) === null) {
     conflict('HISTORY_PAPER_MISSING', `条件写文献不存在：${expectedPaperId}`)
   }
+  deps.requirePaperScope?.(expectedPaperId)
 }
 
 function requireRequestIdentity(expectedPaperId: string, requestPaperId: string): void

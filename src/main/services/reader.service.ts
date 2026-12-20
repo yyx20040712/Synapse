@@ -34,7 +34,7 @@
  * - 测试：tests/unit/services/reader.service.test.ts（已锁定）
  */
 import type { ApiHandlers } from '../../shared/ipc/api-surface'
-import type { Repos } from '../db/repos'
+import type { ReaderConditionalWriteDeps } from './reader-write-guard'
 import {
   guardAnnotationCreate,
   guardAnnotationDelete,
@@ -46,7 +46,7 @@ import { DomainError } from './shared/domain-error'
 /** 域错误：open 的"文献不存在"与 update 的"标注不存在"载体 */
 class ReaderDomainError extends DomainError {}
 
-export function createReaderService(deps: { repos: Repos; currentWorkspaceId?: () => string }): ApiHandlers['reader'] {
+export function createReaderService(deps: ReaderConditionalWriteDeps): ApiHandlers['reader'] {
   const { papers, annotations } = deps.repos
 
   return {

@@ -95,6 +95,7 @@ export interface FigureAssetsCleanup {
 
 export interface LibraryServiceDeps {
   repos: Repos
+  requirePaperScope?: (paperId: string) => void
   /** INV-91 S1 队列闸判定源（bootstrap 注入——写操作入口拒绝） */
   lineagePending?: () => boolean
   /** folders.changed 事件出口（moveFolder 后侧栏计数失效） */
@@ -154,6 +155,7 @@ export function createLibraryService(deps: LibraryServiceDeps): ApiHandlers['lib
       // 闸先于空 patch 早退——pending 期 updateMeta 全拒（含纯 papers 写），
       // 单一入口零例外
       if (pending()) throw lineageSavePending()
+      deps.requirePaperScope?.(req.paperId)
       // 空 patch：不写库（避免空更新刷动 updated_at），校验存在性后直接返回现状
       if (Object.keys(req.patch).length === 0) {
         const current = papers.detailById(req.paperId)
@@ -269,6 +271,7 @@ export function createPapersService(deps: LibraryServiceDeps): ApiHandlers['pape
   return {
     async moveFolder(req) {
       if (pending()) throw lineageSavePending()
+      deps.requirePaperScope?.(req.paperId)
       const paper = papers.findById(req.paperId)
       if (paper === null) throw paperNotFound(req.paperId)
       // [F-ALIGN-01 D5] toFolderId 恒 string（null 移出路径退役——schema 层拒收；
@@ -348,6 +351,7 @@ export function createPapersService(deps: LibraryServiceDeps): ApiHandlers['pape
     async delete(req) {
       if (gate?.importInFlight()) throw importSessionInFlight()
       if (pending()) throw lineageSavePending()
+      deps.requirePaperScope?.(req.paperId)
       const paper = papers.findById(req.paperId)
       if (paper === null) throw paperNotFound(req.paperId)
       gate?.enter('delete')
@@ -405,6 +409,7 @@ export function createPapersService(deps: LibraryServiceDeps): ApiHandlers['pape
     //    无事件广播（U2 简报裁决⑧：星标非图/夹结构面，列表行本地状态即可）
     async setStarred(req) {
       if (papers.findById(req.paperId) === null) throw paperNotFound(req.paperId)
+      deps.requirePaperScope?.(req.paperId)
       const updated = papers.setStarred(req.paperId, req.starred)
       if (updated === null) throw paperNotFound(req.paperId)
       return { ok: true as const }

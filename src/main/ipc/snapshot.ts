@@ -46,8 +46,11 @@ export function createSnapshotIpc(deps: IpcDeps): ApiHandlers['snapshot'] {
 
     // [F-DBCAMP-01 DB-3 U3] 导入合并面：main 系统开文件对话框选卷（INV-07——
     // renderer 零路径面）→null=CANCELLED（exportToFile 同型）→读文件失败=
-    // INVALID_REQUEST 中文消息→service 六闸→Res
+    // INVALID_REQUEST 中文消息→service 六闸→Res。
+    // [T6.3] 选卷前固定已安装原来源；readFile 等待后、整卷同步校验前复核原
+    // C（不按夹拆卷）；取消/读失败零复核零写
     importFromFile: async (_req) => {
+      const recheck = deps.services.beginImport()
       const target = await deps.dialogs.openFile(SNAP_FILTER)
       if (target === null) {
         throw new SnapshotIpcError('CANCELLED', '已取消导入')
@@ -58,6 +61,7 @@ export function createSnapshotIpc(deps: IpcDeps): ApiHandlers['snapshot'] {
       } catch {
         throw new SnapshotIpcError('INVALID_REQUEST', '无法读取所选快照文件')
       }
+      recheck()
       return deps.services.snapshotImport.importFromBuffer(bytes)
     },
 

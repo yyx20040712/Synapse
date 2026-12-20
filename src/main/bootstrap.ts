@@ -184,6 +184,7 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       )
       const services = createServices({
         repos,
+        activeFolderScope: topicHistoryCapability.activeFolderScope,
         fileStore,
         importGate,
         historyDelete: historyDeletePort,

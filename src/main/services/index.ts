@@ -85,6 +85,8 @@ import {
 import { createFigureStoreService } from './figure-store.service'
 import { createFigureTaskService, type FigureTaskService } from './figure-tasks.service'
 import type { HistoryDeletePort } from './history/history-delete-boundary'
+import type { ActiveFolderScope } from './history/active-folder-scope'
+import { createFolderWriteAccess } from './folder-write-access'
 
 export interface HttpFns {
   fetchJson: (url: string, schema: z.ZodType) => Promise<unknown>
@@ -93,6 +95,7 @@ export interface HttpFns {
 
 export interface ServiceDeps {
   repos: Repos
+  activeFolderScope: ActiveFolderScope
   /** [F-VISFB-42] 复合型（PDF+figure 两面同根——figure-store 消费 figure 面） */
   fileStore: FileStore & FigureFileStore
   contactEmail: () => string
@@ -189,9 +192,14 @@ export interface ServiceBundle {
   /** [F-VISFB-43] 图表提取管线域（figures 五通道——App 提取桥+信息区清单面；
    *  主控六条件⑤：可选键收编必选〔42 时代零 ServiceBundle 键的接线欠账〕） */
   figures: FigureTaskService
+  /** [T6.3] 主端导入/快照等待前固定已安装原来源与合法落点，返回复核闭包
+   *  （import_/snapshot 两 IPC 域消费——对话框/读卷等待后复核，不重抓新身份） */
+  beginImport(target?: string): () => void
 }
 
 export function createServices(deps: ServiceDeps): ServiceBundle {
+  const access = createFolderWriteAccess(deps.activeFolderScope, deps.repos)
+  const readerDeps = { repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId, requirePaperScope: access.paper }
   const aiSensor = createAiSensorService({ rootDir: deps.aiSensorRootDir })
   // [F-VISFB-42] 派生图表资产合同服务（提取会话状态机+资产守卫）——folders/
   //  papers delete 清理出口注入（folderDeps.figureAssets）；[F-VISFB-43] 任务
@@ -204,6 +212,7 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
   // [F-VISFB-61] 悬浮笔记用例面（lineage.service graph 装配+lineage 域 IPC 消费）
   const floatingNotesSvc = createFloatingNotesService({
     repo: deps.repos.floatingNotes,
+    access,
     folderExists: (id) => deps.repos.folders.findById(id) !== null
   })
   // [F-FOLDER-01] 共用依赖收口（folders/papers/library 三 service 同源注入）；
@@ -211,6 +220,7 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
   // [F-IMPORTGATE-01] +importGate（两 delete 互斥面——folderDeps 恒真值注入）
   const folderDeps = {
     repos: deps.repos,
+    requirePaperScope: access.paper,
     lineagePending: deps.lineagePending ?? (() => false),
     sendFoldersChanged: deps.sendFoldersChanged ?? (() => undefined),
     sendLineageChanged: deps.sendLineageChanged ?? (() => undefined),
@@ -231,14 +241,18 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
     library: createLibraryService(folderDeps),
     papers: createPapersService(folderDeps),
     folders: createFoldersService(folderDeps),
-    reader: createReaderService({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }),
-    tags: createTagsService({ repos: deps.repos }),
-    notes: createNotesService({ repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId }),
+    reader: createReaderService(readerDeps),
+    tags: createTagsService({ repos: deps.repos, access }),
+    notes: createNotesService(readerDeps),
+    beginImport: access.beginImport,
     import_: createImportService({
       repos: deps.repos,
       fileStore: deps.fileStore,
       extractMeta: extractPdfMeta,
       gate: deps.importGate,
+      // [T6.3] 服务入口同段固定原来源（对话框路径由 IPC 先核回执，拖拽路径在
+      // 此首次捕获）——扫描/写事务前复核原身份
+      beginImport: access.beginImport,
       onProgress: deps.sendProgress,
       // [F-ALIGN-01 D3] 单跳落夹双播出口（原 renderer 后挂接链的 moveFolder
       //  广播面吸收——folderDeps 同源注入）
@@ -249,6 +263,7 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
     }),
     enrich: createEnrichService({
       repos: deps.repos,
+      beginEnrichment: access.beginEnrichment,
       providers: buildProviders(deps.http),
       contactEmail: deps.contactEmail
     }),
@@ -268,6 +283,7 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
     }),
     lineage: createLineageService({
       repo: deps.repos.lineage,
+      access,
       // [F-ALIGN-01] paperExists/paperFolderOf/ensurePaperFolder/folderExists/
       // withTransaction 注入随旧节点写通道新建分支退役删除（INV-88 判别/
       // 落笔宿主=papers.repo+import/moveFolder 两调用方，本 service 不再消费）
@@ -286,6 +302,7 @@ export function createServices(deps: ServiceDeps): ServiceBundle {
     floatingNotes: floatingNotesSvc,
     // [B4 L1 §7] history-unit：精确恢复仓储+folder/paper 存在性查证+repo 事务边界
     lineageHistory: createLineageHistoryUnitService({
+      requireFolder: access.folder,
       historyRepo: deps.repos.lineageHistory,
       meta: deps.repos.lineage,
       listGraph: () => deps.repos.lineage.listGraph(),

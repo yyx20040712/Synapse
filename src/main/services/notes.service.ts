@@ -25,10 +25,10 @@
  * - 测试：tests/unit/services/notes.service.test.ts（已锁定，repos 桩）
  */
 import type { ApiHandlers } from '../../shared/ipc/api-surface'
-import type { Repos } from '../db/repos'
+import type { ReaderConditionalWriteDeps } from './reader-write-guard'
 import { guardNoteUpsert, requireValidNoteExpectation } from './reader-write-guard'
 
-export function createNotesService(deps: { repos: Repos; currentWorkspaceId?: () => string }): ApiHandlers['notes'] {
+export function createNotesService(deps: ReaderConditionalWriteDeps): ApiHandlers['notes'] {
   const { notes } = deps.repos
 
   return {
