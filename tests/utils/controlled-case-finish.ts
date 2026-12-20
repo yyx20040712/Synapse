@@ -270,6 +270,8 @@ export async function finishCase(input: CaseFinishInput, bounds: CaseFinishBound
   const caseSealed = allSealed && allViolations.length === 0
   const audit = {
     schema: 't3-case-audit/1',
+    // 本机父层要核实工作进程也已退出；直接启动没有 T2 的逻辑启动号。
+    workerPid: process.platform === 'linux' && process.env.SYNAPSE_E2E_CALL_ID ? process.pid : undefined,
     caseId: input.testId,
     retry: input.retry,
     sealed: caseSealed,

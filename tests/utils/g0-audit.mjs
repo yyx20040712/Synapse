@@ -102,10 +102,12 @@ function checkDirect(a, base, armed, objects) {
   }
 }
 
-function checkAttempts({ dir }, input, grant, registered, ledger) {
+function checkAttempts({ dir }, input, grant, report, ledger) {
+  // 历史格的 T2 host 是仍要启动下一格的父进程，不是本格 G0 签发者。
+  const pids = new Set([grant.owner.pid])
   const seen = new Map()
   const collected = new Set(input.collectedCaseKeys)
-  const ids = new Map(registered.map(({ id, objects }) => [id, new Map(objects.map((o) => [o.name, o]))]))
+  const ids = new Map(report.attempts.map(({ id, objects }) => [id, new Map(objects.map((o) => [o.name, o]))]))
   let executed = 0
   for (const record of input.records) {
     const key = caseKeyOfParts(record.project, record.testId, record.repeatEachIndex)
@@ -114,7 +116,16 @@ function checkAttempts({ dir }, input, grant, registered, ledger) {
     const audits = attachments(record, 't3-case-audit')
     const audit = audits[0]
     check(audits.length === 1 && audit.schema === 't3-case-audit/1' && audit.caseId === record.testId &&
-      audit.retry === record.retry && audit.sealed === true && !audit.violations.length, `审计未封账或题号不符：${key}`)
+      audit.retry === record.retry, `审计题号或重试号不符：${key}`)
+    // 未封账仍记缺口，但不能因此跳过独立的进程对账。关闭返回也不代表实际退出。
+    if (audit.sealed !== true || audit.violations.length) report.gaps.push(`审计未封账：${key}`)
+    if (Number.isInteger(audit.workerPid) && audit.workerPid > 0) pids.add(audit.workerPid)
+    else report.processGap = `缺少工作进程身份：${key}`
+    for (const entry of audit.cleanup ?? []) {
+      if (entry.exitObserved !== true || !audit.attempts.some((a) => a.attemptId === entry.attemptId && a.launchId === entry.launchId)) {
+        report.processGap = `收尾未核实实例退出：${entry.attemptId}`
+      }
+    }
     if (record.status === 'skipped') check(record.expectedStatus === 'skipped' && audit.attempts.length === 0, '非预期跳过或跳过题含启动')
     else executed++
     const kills = attachments(record, 'g0-expected-kill')
@@ -138,6 +149,7 @@ function checkAttempts({ dir }, input, grant, registered, ledger) {
       }
       if (a.channel === 'direct') {
         checkDirect(a, base, armed, objects)
+        pids.add(a.pid)
         continue
       }
       const launch = `${a.launchId}#${a.attempt}`
@@ -148,11 +160,16 @@ function checkAttempts({ dir }, input, grant, registered, ledger) {
       if (a.exit.signal !== null) {
         const events = kills.splice(0, 3)
         checkKill(record, a, armed.pid, events, reg)
+        // 同库重开后旧锁可能已消失。现有强退附件只证明实例和信号，不能证明旧套接字停用。
+        report.processGap = `强退前的锁和套接字身份未核实：${id}`
       } else check(a.exit.code === 0, `非正常退出：${launch}`)
+      pids.add(armed.pid)
     }
     check(kills.length === 0, '未认领的强退观察')
   }
   check(executed > 0 && seen.size === collected.size && ids.size === 0 && ledger.size === 0, '无执行题、缺题或存在未认领尝试')
+  // 仅整轮双向核对结束后才交出全表。中途出错不能用已收集的部分 PID 证明停用。
+  if (!report.processGap) report.pids = [...pids]
 }
 
 export function audit(state, report, outcome) {
@@ -185,5 +202,5 @@ export function audit(state, report, outcome) {
   const rebuilt = buildRoundSummary({ ...input, cliExitCode, roundEndExitCode: end.exitCode, launchDir: ledger })
   check(summary.evidence.complete && summary.roundEndExitCodeMatches === true && equal(rebuilt, summary), '摘要与原始账本不符或证据不完整')
   checkFirst(state, input)
-  checkAttempts(state, input, grant, report.attempts, readLedger(dir, runId))
+  checkAttempts(state, input, grant, report, readLedger(dir, runId))
 }

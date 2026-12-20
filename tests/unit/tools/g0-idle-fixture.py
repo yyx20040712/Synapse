@@ -56,6 +56,11 @@ elif command == 'check':
         print(json.dumps({'ok': False, 'reason': str(error)}))
     else:
         print(json.dumps({'ok': True}))
+elif command == 'round':
+    # 仅替换 proc 视图；沿用父层传下来的槽目录 fd 和本轮真实扫描、停用判据。
+    storage = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[3] / 'scripts/g0-storage.py'))
+    with patch.dict(storage['verify_idle'].__globals__, PROC=mode):
+        print(json.dumps(storage['inspect_round'](3, json.load(sys.stdin))))
 elif command == 'bind':
     # 只绑定不监听，退出后留下一个套接字类型的文件，供模拟 proc 引用
     socket.socket(socket.AF_UNIX).bind(mode)

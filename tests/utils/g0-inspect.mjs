@@ -117,9 +117,10 @@ export function inspectRound({ request, locations, dir }, report, files) {
   const start = readDoc(join(dir, 'ledger', ROUND_START_FILE))
   requireMatch(start.runId === t2.runId && start.hostPid === (request.history ? request.parent.pid : grant.owner.pid), 'T2 身份不符')
   const plan = expectedTree(dir, issued, report.attempts, files)
+  const { pids, processGap = '启动与退出证据不完整，详见 checks.json' } = report
   return withDirectory(locations.slots, (fd) => {
     const result = spawnSync('python3', ['-I', storage], {
-      input: JSON.stringify({ slot, ...plan }), stdio: ['pipe', 'pipe', 'pipe', fd], encoding: 'utf8'
+      input: JSON.stringify({ slot, ...plan, pids, processGap }), stdio: ['pipe', 'pipe', 'pipe', fd], encoding: 'utf8'
     })
     if (result.error) throw result.error
     requireMatch(result.status === 0, result.stderr.trim() || `目录检查未完成：${result.signal ?? result.status}`)

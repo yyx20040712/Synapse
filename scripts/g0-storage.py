@@ -8,6 +8,11 @@ import stat
 import sys
 from collections import Counter
 from contextlib import contextmanager
+from pathlib import Path
+from runpy import run_path
+
+# python3 -I 不从当前目录查模块，只加载本脚本旁的停用核验。
+verify_idle = run_path(str(Path(__file__).with_name('g0_idle.py')))['verify_idle']
 
 
 def require(ok, reason):
@@ -128,9 +133,21 @@ def move_checked(slots, archive, plan, expected):
     require(summary(scan(archive, 'environment', plan)) == expected, '移存后清单变化')
 
 
+def inspect_round(slots, plan):
+    rows = scan(slots, plan['slot'], plan)
+    tree = summary(rows)
+    if not plan.get('pids'):
+        return {'tree': tree, 'idle': False, 'reason': plan['processGap']}
+    # 扫描已关闭槽内句柄。只剩槽外的父目录 fd，无需排除本进程的任何描述符。
+    try:
+        verify_idle({row[0] for row in rows.values()}, plan['dirs']['']['path'], set(plan['pids']), set())
+    except ValueError as error:
+        return {'tree': tree, 'idle': False, 'reason': str(error)}
+    return {'tree': tree, 'idle': True}
+
+
 if __name__ == '__main__':
     try:
-        plan = json.load(sys.stdin)
-        print(json.dumps(summary(scan(3, plan['slot'], plan))))
+        print(json.dumps(inspect_round(3, json.load(sys.stdin))))
     except (OSError, ValueError, KeyError, TypeError) as error:
         sys.exit(str(error))

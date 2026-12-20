@@ -59,17 +59,22 @@ export function finishRound(context, outcome) {
   let storage = { reason: check.interrupted ? '本轮已中断' : report.errors[0] }
   if (check.persisted && !check.interrupted) {
     try {
-      storage = { tree: inspectRound(state, report, files), reason: '未证明停用' }
+      const { tree, idle, reason } = inspectRound(state, report, files)
       check.bound = true
+      check.idle = idle === true
+      storage = { tree, reason: check.idle ? '尚未启用自动处置' : reason }
     } catch (error) {
       storage = { reason: error.message }
     }
   }
+  // 启用前只输出建议。无论是否具备移存条件，实际动作仍是留置（INV-199）。
+  const decision = { check, recommendation: decide(check), action: 'retain', storage, unsafeToContinue: report.unsafeToContinue }
   try {
-    store(join(dir, 'decision.json'), { check, action: decide(check), storage, unsafeToContinue: report.unsafeToContinue })
+    store(join(dir, 'decision.json'), decision)
   } catch (error) {
     report.errors.push(`处置记录：${error.message}`)
     check.persisted = false
+    decision.recommendation = decide(check)
   }
-  return { dir, check, action: decide(check), storage, gaps: report.gaps, errors: report.errors, unsafeToContinue: report.unsafeToContinue }
+  return { dir, ...decision, gaps: report.gaps, errors: report.errors }
 }

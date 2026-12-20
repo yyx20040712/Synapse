@@ -19,7 +19,7 @@ const reg = (path: string) => {
   return sig.value
 }
 
-export async function seedRound(root: string, mode = 'pass', parentPid = process.pid) {
+export async function seedRound(root: string, mode = 'pass', parentPid = process.pid, workers: number[] = []) {
   const { beginRound, linkIssued, preserveFirstFailure } = await import('../../utils/g0-evidence.mjs')
   const project = join(root, 'repo')
   const results = join(project, 'test-results')
@@ -38,7 +38,7 @@ export async function seedRound(root: string, mode = 'pass', parentPid = process
   const events = { runId, launchId: 'L1', attempt: 1, groupPhase: 'regular' }
   const pid = 41501
   const direct = mode.startsWith('direct')
-  const exit = { code: direct ? 1 : 0, signal: null }
+  const exit = mode === 'killed' ? { code: null, signal: 'SIGKILL' } : { code: direct ? 1 : 0, signal: null }
   const aDir = join(grant.attempts.path, attemptId)
   mkdirSync(aDir, { mode: 0o700 })
   const profile = join(grant.tmp.path, 'profile')
@@ -64,7 +64,8 @@ export async function seedRound(root: string, mode = 'pass', parentPid = process
   const records: ObservedTestEnd[] = []
   for (let retry = 0; retry <= Number(retrying); retry++) {
     const fail = retrying && retry === 0
-    const audit = { schema: 't3-case-audit/1', caseId: 'case', retry, sealed: mode !== 'unsealed', violations: [], attempts: fail || mode === 'orphan' ? [] : [attempt] }
+    const audit = { schema: 't3-case-audit/1', caseId: 'case', retry, workerPid: workers[retry],
+      sealed: mode !== 'unsealed', violations: [], attempts: fail || mode === 'orphan' ? [] : [attempt] }
     const record: ObservedTestEnd = {
       runId, platform: 'linux', group: 'playwright-cli', project: 'app', testId: 'case', title: '测试用例', titlePath: ['测试用例'],
       file: 'a.spec.ts', repeatEachIndex: 0, retry, expectedStatus: 'passed', status: fail ? 'failed' : 'passed',
