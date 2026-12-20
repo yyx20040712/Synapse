@@ -61,7 +61,8 @@ export function resetFragmentProjectionFixture(): void {
 
 interface CreatePatch { page?: number; quoteText?: string; comment?: string; startOffset?: number; endOffset?: number }
 
-/** 新增：实际 reader service 落库＋生产 store 回显口 addAnnotation（w10 探针同
+/** 新增：实际 reader service 条件落库（expected 声明该条件身份缺行——T6.3 A2
+ *  后服务面无条件写分支已退役）＋生产 store 回显口 addAnnotation（w10 探针同
  *  口径——不冒称点过真实菜单）。 */
 export async function createViaReaderService(paperId: string, patch: CreatePatch = {}): Promise<Annotation> {
   let row!: Annotation
@@ -71,7 +72,8 @@ export async function createViaReaderService(paperId: string, patch: CreatePatch
       annotation: {
         page: 0, kind: 'highlight', color: 'yellow', quoteText: '新增引文', prefixText: '前', suffixText: '后',
         startOffset: 0, endOffset: 3, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: '新评论', ...patch
-      }
+      },
+      expected: { workspaceId: 'default', paperId, annotationId: 'w10-proj-new', row: null }
     })
     useReaderStore.getState().addAnnotation(paperId, row)
   })

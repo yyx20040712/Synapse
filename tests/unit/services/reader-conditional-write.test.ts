@@ -81,7 +81,7 @@ describe('reader 条件写', () => {
 
   it('update/delete 校验语义端态；冲突时写调用为零', async () => {
     const svc = reader()
-    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput('first') })
+    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput('first'), expected: expectedAnnotation(null, 'a-first') })
     const changed: Annotation = { ...row, comment: 'second', updatedAt: row.createdAt }
     await expect(svc.updateAnnotation({ annotation: changed, expected: expectedAnnotation(row) })).resolves.toMatchObject({ comment: 'second' })
     const update = vi.spyOn(repos.annotations, 'update')
@@ -114,7 +114,7 @@ describe('reader 条件写', () => {
 
   it('检查与写在同一事务；guard 后 repo 失败整笔回滚', async () => {
     const svc = reader()
-    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput('first') })
+    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput('first'), expected: expectedAnnotation(null, 'a-first') })
     const changed: Annotation = { ...row, comment: 'second' }
     const update = vi.spyOn(repos.annotations, 'update').mockImplementationOnce(() => {
       throw new Error('write failed')
@@ -126,7 +126,7 @@ describe('reader 条件写', () => {
 
   it('条件写检查、目标身份与写都在同一事务', async () => {
     const svc = reader()
-    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput('first') })
+    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput('first'), expected: expectedAnnotation(null, 'a-first') })
     const transactionAtCalls: boolean[] = []
     vi.spyOn(repos.annotations, 'update').mockImplementationOnce((annotation) => {
       transactionAtCalls.push(db.inTransaction)
@@ -185,7 +185,7 @@ describe('reader 条件写', () => {
   it('删除归属与创建端态不符时零写', async () => {
     seedPaper(db, 'p-2')
     const svc = reader()
-    const p2Row = await svc.saveAnnotation({ paperId: 'p-2', annotation: annotationInput('p2') })
+    const p2Row = await svc.saveAnnotation({ paperId: 'p-2', annotation: annotationInput('p2'), expected: { workspaceId: workspace, paperId: 'p-2', annotationId: 'a-p2-seed', row: null } })
     const deleteSpy = vi.spyOn(repos.annotations, 'delete')
     await expect(svc.deleteAnnotation({
       annotationId: p2Row.id,
@@ -214,12 +214,18 @@ describe('reader 条件写', () => {
     expect(insert).not.toHaveBeenCalled()
   })
 
-  it('不带 expected 的旧请求保持原行为', async () => {
+  // 旧「不带 expected 放行」观察点已由 tests/contracts/reader-required-expectation.test.ts
+  // 与 tests/unit/services/reader-required-expectation.test.ts 的拒绝面替代；
+  // 本题保留原实库正例观察（同一 id 创建→更新→删→明确缺行幂等删→空文保存），
+  // 全部迁为合法条件写（T6.3 批次 A2）。
+  it('同一 id 条件创建、条件更新、条件删除后明确缺行幂等删；空文条件保存', async () => {
     const svc = reader()
-    const row = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput() })
-    await expect(svc.updateAnnotation({ annotation: { ...row, comment: 'legacy' } })).resolves.toMatchObject({ comment: 'legacy' })
-    await expect(svc.deleteAnnotation({ annotationId: row.id })).resolves.toEqual({ ok: true })
-    await expect(svc.deleteAnnotation({ annotationId: row.id })).resolves.toEqual({ ok: true })
-    await expect(notes().save({ paperId: 'p-1', contentMd: '' })).resolves.toBeTypeOf('object')
+    const created = await svc.saveAnnotation({ paperId: 'p-1', annotation: annotationInput(), expected: expectedAnnotation(null, 'a-new') })
+    const updated = await svc.updateAnnotation({ annotation: { ...created, comment: 'legacy' }, expected: expectedAnnotation(created) })
+    expect(updated).toMatchObject({ comment: 'legacy' })
+    await expect(svc.deleteAnnotation({ annotationId: created.id, expected: expectedAnnotation(updated) })).resolves.toEqual({ ok: true })
+    await expect(svc.deleteAnnotation({ annotationId: created.id, expected: expectedAnnotation(null, created.id) })).resolves.toEqual({ ok: true })
+    await expect(svc.deleteAnnotation({ annotationId: created.id, expected: expectedAnnotation(null, created.id) })).resolves.toEqual({ ok: true })
+    await expect(notes().save({ paperId: 'p-1', contentMd: '', expected: expectedNote(null) })).resolves.toBeTypeOf('object')
   })
 })

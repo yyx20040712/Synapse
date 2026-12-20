@@ -121,8 +121,17 @@ export async function openRawWorld(o: RawWorldOpts): Promise<RawWorld> {
   let annoAfter: Annotation | null = null
   let annoId = ''
   if (o.withAnnoStack === true) {
-    const row0 = await reader.saveAnnotation({ paperId: P, annotation: toOperationInput(makeAnnotation('old')) })
-    annoAfter = await reader.updateAnnotation({ annotation: { ...row0, comment: 'new' } })
+    // 条件写（T6.3 A2）：创建声明操作身份缺行（同 renderer create 口径），更新携实行
+    const opAnno = makeAnnotation('old')
+    const row0 = await reader.saveAnnotation({
+      paperId: P,
+      annotation: toOperationInput(opAnno),
+      expected: { workspaceId: o.workspaceId, paperId: P, annotationId: opAnno.id, row: null }
+    })
+    annoAfter = await reader.updateAnnotation({
+      annotation: { ...row0, comment: 'new' },
+      expected: { workspaceId: o.workspaceId, paperId: P, annotationId: row0.id, row: row0 }
+    })
     annoId = annoAfter.id
   }
 

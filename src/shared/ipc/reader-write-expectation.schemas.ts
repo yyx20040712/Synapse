@@ -1,7 +1,10 @@
 /**
  * reader 四个普通写入口的条件写期望（F-UNDOHIST-02 第二批）。
- * expected 是 strict 可选字段：缺席表示旧 off 请求；在场时 main 必须在同一
- * 事务内核对端态后才写，任何不符都零写返回 CONFLICT。
+ * [INV-196 · T6.3 批次 A1] expected 是 strict 必填字段：IPC 面省略、undefined、
+ * null、缺字段或混形一律 INVALID_REQUEST；服务直调同类输入由服务显式校验为
+ * CONFLICT/HISTORY_INVALID（reader-write-guard 的 requireValid*Expectation）。
+ * 「缺席表示旧 off 请求」的无条件写分支已退役，服务面无旁路。合法传入值经
+ * main 在同一事务内核对端态后才写，任何不符都零写返回 CONFLICT。
  */
 import { z } from 'zod'
 import { annotationSchema } from '../models/annotation'

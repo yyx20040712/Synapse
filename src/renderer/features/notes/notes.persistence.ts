@@ -14,9 +14,10 @@
  * - [L3b-r3] 未决前驱：写体先经 notes-topic-request 处理同篇未决原请求（原号
  *   cancel 核实、已提交则原号复领结算行）再写当前修订；前驱结算的回显经
  *   ports.onSettledPrior 回喂（后继已在途，不另启防抖）。
- *   [L3b-r3 返工 1] 前驱结算后请求单口以接纳刻权威代际复查：代际已进=过期操作
+ *   [L3b-r3 返工 1；T6.3-N] 会话等待（无前驱首写的惰性 start()）/前驱结算窗后
+ *   请求单口以接纳刻权威代际统一复查（无前驱同样复查）：代际已进=过期操作
  *   （过期信号不是写失败——不记本轮失败，沿过期回执落定：onFailed 由宿主按代际
- *   分流、in-flight 复位在本笔落定钩子；不回显旧前驱、不分配后继请求）。
+ *   分流、in-flight 复位在本笔落定钩子；不回显旧前驱、不分配请求号、不提交）。
  * - [L3b-r3] 写轮次：实际写失败或核实未决先按原身份记失败（write-round），再
  *   经 ports.onFailed 发布；收口面带起点时在等待已有任务后与实际派发前复查
  *   failedThisRound——严格轮内已失败的篇本轮不再派发（失败态保持可见供显式
@@ -197,7 +198,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
         paperId,
         content,
         revision: plan.revision,
-        // [L3b-r3 返工 1] 接纳刻权威代际：请求单口在前驱结算后复查（与上方入口门同值）
+        // [T6.3-N] 接纳刻权威代际：请求单口在会话等待/前驱结算窗后统一复查（与上方入口门同值）
         authorityEpochAtDispatch: ctx.authorityEpochAtDispatch,
         expectedRow: plan.expectedRow,
         echo: (row) => {
@@ -232,8 +233,9 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
       }
     } catch (error) {
       // [L3b-r3] 实际写失败或核实未决：先按原身份记失败，再发布（saveFailed）
-      // [L3b-r3 返工 1] 前驱结算后权威代际已进（NoteWriteExpired）=过期操作，与上方
-      // 过期回执分支同路：根本没尝试写后继修订，不记本轮失败
+      // [T6.3-N] 会话等待/前驱结算窗后权威代际已进（NoteWriteExpired）=过期操作，
+      // 与上方过期回执分支同路：根本没尝试写（无前驱不取号、有前驱不写后继修订），
+      // 不记本轮失败
       if (!(error instanceof NoteWriteExpired)) recordWriteFailure(plan.identity)
       ports.onFailed(paperId, ctx)
       return FAILED_RESULT(content)

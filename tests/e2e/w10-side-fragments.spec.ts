@@ -14,8 +14,10 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
  * 旅程（全程真 Electron 真库；断言真实渲染文本；同挂载零重开零切页首拉）：
  * ① 阅读器开 A（tab 建立并持有批注数组——结构和解 admitPaper 前提）→图页选 A
  *    不离场：片段节首拉显示两条种子（旧态在场证据）；
- * ② 真 IPC 改 frag-a-1 comment＋真 IPC 新增一条批注（reader 写通道，expected
- *    缺省=普通写路径）→真 updateMeta 实际变更触发 folders.changed/lineage.changed
+ * ② 真 IPC 改 frag-a-1 comment＋真 IPC 新增一条批注（reader 条件写通道：
+ *    workspaceId 取 apiHistoryIsolation.start() 实际值，改/删条件取
+ *    listAnnotations 实行，新增声明明确缺行——T6.3 A2 后无省略 expected 的
+ *    普通写路径）→真 updateMeta 实际变更触发 folders.changed/lineage.changed
  *    双播（INV-187）→结构和解把权威批注合并进未关闭 tab（reader-structure-
  *    reconcile）→只读投影比较发布（reader-fragment-projection 单点）→已挂载分节
  *    重用 listAnnotations 重读：原 DOM 出现新评论与新条目；
@@ -31,26 +33,46 @@ const A = { id: 'e2e-w10-sf-a', title: 'SF侧板片段文献甲' } as const
 
 const cardOf = (win: Page, title: string) => win.locator('.tl-card[data-node-id]').filter({ hasText: title })
 
-/** 真实 IPC 改批注 comment（先 listAnnotations 取权威整行，strict 全行回写） */
+/** 当前课题实际 workspaceId（apiHistoryIsolation.start() 只读实桥——条件写 expected 用） */
+type StartEval = { ok: boolean; workspaceId?: string }
+
+async function currentWorkspaceId(win: Page): Promise<string> {
+  const res = (await win.evaluate(async () => {
+    const iso = window.apiHistoryIsolation
+    if (iso === undefined) return { ok: false as const }
+    const started = await iso.start()
+    return started.ok ? { ok: true as const, workspaceId: started.data.workspaceId } : { ok: false as const }
+  })) as StartEval
+  expect(res.ok, 'apiHistoryIsolation.start() 回执成功').toBe(true)
+  expect(res.workspaceId, 'start() 返回非空 workspaceId').toBeTruthy()
+  return res.workspaceId as string
+}
+
+/** 真实 IPC 改批注 comment（先 listAnnotations 取权威整行＋start() 实际 workspaceId 作条件，strict 全行回写） */
 async function updateComment(win: Page, paperId: string, annotationId: string, comment: string): Promise<void> {
+  const workspaceId = await currentWorkspaceId(win)
   const res = (await win.evaluate(
-    async (req: { paperId: string; annotationId: string; comment: string }) => {
+    async (req: { paperId: string; annotationId: string; comment: string; workspaceId: string }) => {
       const listed = await window.api.reader.listAnnotations({ paperId: req.paperId })
       if (!listed.ok) return listed
       const row = listed.data.find((a) => a.id === req.annotationId)
       if (row === undefined) return { ok: false as const }
-      return window.api.reader.updateAnnotation({ annotation: { ...row, comment: req.comment } })
+      return window.api.reader.updateAnnotation({
+        annotation: { ...row, comment: req.comment },
+        expected: { workspaceId: req.workspaceId, paperId: req.paperId, annotationId: row.id, row }
+      })
     },
-    { paperId, annotationId, comment }
+    { paperId, annotationId, comment, workspaceId }
   )) as { ok: boolean }
   expect(res.ok, '真实 updateAnnotation 回执成功').toBe(true)
 }
 
-/** 真实 IPC 新增批注（repo 生成 id/时间戳） */
+/** 真实 IPC 新增批注（expected 声明条件身份明确缺行；repo 生成 id/时间戳） */
 async function addAnnotation(win: Page, paperId: string): Promise<void> {
-  const res = (await win.evaluate(async (pid: string) => {
+  const workspaceId = await currentWorkspaceId(win)
+  const res = (await win.evaluate(async (req: { pid: string; workspaceId: string }) => {
     return window.api.reader.saveAnnotation({
-      paperId: pid,
+      paperId: req.pid,
       annotation: {
         page: 0,
         kind: 'highlight',
@@ -62,16 +84,26 @@ async function addAnnotation(win: Page, paperId: string): Promise<void> {
         endOffset: 19,
         rects: [],
         comment: '新评论甲三'
-      }
+      },
+      expected: { workspaceId: req.workspaceId, paperId: req.pid, annotationId: 'e2e-w10-sf-new', row: null }
     })
-  }, paperId)) as { ok: boolean }
+  }, { pid: paperId, workspaceId })) as { ok: boolean }
   expect(res.ok, '真实 saveAnnotation 回执成功').toBe(true)
 }
 
-/** 真实 IPC 删除批注（幂等语义） */
-async function deleteAnnotation(win: Page, annotationId: string): Promise<void> {
-  const res = (await win.evaluate(async (id: string) =>
-    window.api.reader.deleteAnnotation({ annotationId: id }), annotationId)) as { ok: boolean }
+/** 真实 IPC 删除批注（先 listAnnotations 取权威整行作 expected；行缺席前已声明整行=严格删） */
+async function deleteAnnotation(win: Page, paperId: string, annotationId: string): Promise<void> {
+  const workspaceId = await currentWorkspaceId(win)
+  const res = (await win.evaluate(async (req: { paperId: string; annotationId: string; workspaceId: string }) => {
+    const listed = await window.api.reader.listAnnotations({ paperId: req.paperId })
+    if (!listed.ok) return listed
+    const row = listed.data.find((a) => a.id === req.annotationId)
+    if (row === undefined) return { ok: false as const }
+    return window.api.reader.deleteAnnotation({
+      annotationId: req.annotationId,
+      expected: { workspaceId: req.workspaceId, paperId: req.paperId, annotationId: row.id, row }
+    })
+  }, { paperId, annotationId, workspaceId })) as { ok: boolean }
   expect(res.ok, '真实 deleteAnnotation 回执成功').toBe(true)
 }
 
@@ -137,7 +169,7 @@ test('已挂载片段分节：真 IPC 批注写经结构和解与投影发布→
     await expect(section.getByText('片段甲三新增引文')).toBeVisible()
 
     // ③ 真 IPC 删除→再触发→原 DOM 条目消失（ID 级断言）
-    await deleteAnnotation(win, 'frag-a-2')
+    await deleteAnnotation(win, A.id, 'frag-a-2')
     await fireStructureEvents(win, A.id, ['和解触发作者二'])
     await expect(section.locator('[data-fragment-id="frag-a-2"]')).toHaveCount(0, { timeout: 15_000 })
     await expect(section.locator('[data-fragment-id]')).toHaveCount(2)

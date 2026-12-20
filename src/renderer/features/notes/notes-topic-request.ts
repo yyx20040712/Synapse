@@ -30,15 +30,16 @@
  *     提交）。确认通信单独失败不反改已提交终态（意图已观察释放，确认由后续
  *     acknowledgeReady 补齐）。
  *
- * ── 权威代际复查（L3b-r3 返工 1，独立审核 I-1）──
- * persistence.write 只在写体入口核对接纳刻权威代际；原号核实（cancel）与复领
- * （submit）仍是异步窗口，结构事件可在窗口内推进权威代际。前驱结算完成后、回
- * 显与取号之前以同一接纳刻代际复查：已进=本次写过期——不回显旧前驱（旧代行
- * 不得记成当前代权威行、不推进因果基线与 savedAt）、不分配后继请求；抛
- * NoteWriteExpired，调用面按过期回执落定（不是写失败，不记本轮失败），草稿保
- * 留，下一次独立保存以新代际重新起步。前驱自身的账（关联、观察、确认、注销
- * 原件）照常了结——它记录的是已发生的事实，与权威代际无关。无前驱的写不经
- * 核实窗口，沿原顺序直接取号。
+ * ── 权威代际复查（L3b-r3 返工 1，独立审核 I-1；T6.3-N 扩及无前驱）──
+ * persistence.write 只在写体入口核对接纳刻权威代际；会话等待（无前驱首写的
+ * 惰性 start()）、原号核实（cancel）与复领（submit）同为异步窗口，结构事件可
+ * 在窗口内推进权威代际。等待与结算窗完成后、回显与取号之前以同一接纳刻代际
+ * 统一复查（无前驱同样复查——迟到回执禁结算不等于允许旧任务先提交，INV-196）：
+ * 已进=本次写过期——不回显旧前驱（旧代行不得记成当前代权威行、不推进因果基线
+ * 与 savedAt）、不分配请求号、不提交；抛 NoteWriteExpired，调用面按过期回执
+ * 落定（不是写失败，不记本轮失败），草稿保留，下一次独立保存以新代际重新起步。
+ * 有前驱时前驱自身的账（关联、观察、确认、注销原件）照常了结——它记录的是已
+ * 发生的事实，与权威代际无关。
  *
  * ── 传输 ──
  * 首次传输失败只用原号原件重交一次（提交、核实与复领同规则）；再失败上抛。
@@ -107,8 +108,9 @@ interface PriorCommit {
 }
 
 /**
- * [L3b-r3 返工 1] 过期信号：前驱结算完成后接纳刻权威代际已进（结构事件发生在
- * 原号核实/复领的异步窗口内）。不是写失败——调用面按过期回执落定，不记本轮失败。
+ * [L3b-r3 返工 1；T6.3-N 扩及无前驱] 过期信号：会话等待或前驱结算窗完成后接纳刻
+ * 权威代际已进（结构事件发生在惰性 start()、原号核实/复领的异步窗口内）。不是
+ * 写失败——调用面按过期回执落定，不记本轮失败。
  */
 export class NoteWriteExpired extends Error {
   constructor() {
@@ -264,12 +266,13 @@ export async function writeNoteViaTopic(input: NoteTopicWriteInput): Promise<Not
   if (!originals.has(input.paperId) && originInstance === undefined) throw new Error('总评隔离写缺少 tab 实例身份')
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) throw new Error('总评隔离写课题已变化')
-  // 无未决前驱不进入核实（同步判空）：首次提交沿原跳数落定
-  const hadPrior = originals.has(input.paperId)
-  const prior = hadPrior ? await settlePriorOriginal(input.paperId, session) : null
-  // [L3b-r3 返工 1] 前驱结算的异步窗口内权威代际可能已进：过期操作不回显旧前驱、
-  // 不取号（头注「权威代际复查」）——先于同修订短路、回显与请求号分配
-  if (hadPrior && currentReaderAuthorityEpoch() !== input.authorityEpochAtDispatch) throw new NoteWriteExpired()
+  // 无未决前驱不进入核实（同步判空）；会话等待（无前驱首写的惰性 start()）与
+  // 前驱结算同为异步窗，其后统一复查（下一行）
+  const prior = originals.has(input.paperId) ? await settlePriorOriginal(input.paperId, session) : null
+  // [T6.3-N] 会话等待与前驱结算的异步窗内权威代际可能已进：过期操作不回显旧
+  // 前驱、不取号、不提交（INV-196：旧任务即使业务正文相同也不提交；头注
+  // 「权威代际复查」）——先于同修订短路、回显与请求号分配
+  if (currentReaderAuthorityEpoch() !== input.authorityEpochAtDispatch) throw new NoteWriteExpired()
   // 同修订同正文：前驱已提交即本次内容已在库——不重复写、不另取号（结算行沿普通
   // 成功回喂路径回显）
   if (prior !== null && prior.revision === input.revision && prior.content === input.content) return prior.row

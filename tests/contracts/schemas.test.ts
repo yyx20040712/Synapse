@@ -56,6 +56,9 @@ const paperSummary = {
   addedAt: ISO
 }
 const note = { id: 'n1', paperId: 'p1', contentMd: '# m', createdAt: ISO, updatedAt: ISO }
+// [T6.3 A2] expected 严格必填——四写入口 VALID 夹具与负例共用合法条件（形状层）
+const annExpected = { workspaceId: 'ws1', paperId: 'p1', annotationId: 'a1', row: annotation }
+const noteExpected = { workspaceId: 'ws1', paperId: 'p1', row: null }
 const collection = { id: 'c1', name: '组', position: 0 }
 const lineageNode = {
   id: 'ln1',
@@ -145,9 +148,9 @@ const VALID: Record<string, unknown[]> = {
   ],
   collectionListResSchema: [[collection]],
   readerOpenResSchema: [{ fileUrl: 'app-file://p1', fileName: 'a.pdf', title: '论文', lastReadPage: 0 }],
-  saveAnnotationReqSchema: [{ paperId: 'p1', annotation: annotationInput }],
-  updateAnnotationReqSchema: [{ annotation }],
-  annotationIdReqSchema: [{ annotationId: 'a1' }],
+  saveAnnotationReqSchema: [{ paperId: 'p1', annotation: annotationInput, expected: { ...annExpected, row: null } }],
+  updateAnnotationReqSchema: [{ annotation, expected: annExpected }],
+  annotationIdReqSchema: [{ annotationId: 'a1', expected: annExpected }],
   annotationListResSchema: [[annotation]],
   saveProgressReqSchema: [
     { paperId: 'p1', page: 0 },
@@ -284,7 +287,7 @@ const VALID: Record<string, unknown[]> = {
   mergeTagReqSchema: [{ sourceId: 't1', targetId: 't2' }],
   tagSetColorReqSchema: [{ tagId: 't1', color: '#e11d48' }, { tagId: 't1', color: null }],
   noteGetResSchema: [null, note],
-  noteSaveReqSchema: [{ paperId: 'p1', contentMd: '' }],
+  noteSaveReqSchema: [{ paperId: 'p1', contentMd: '', expected: noteExpected }],
   workspaceItemSchema: [wsItem],
   workspaceListResSchema: [{ items: [wsItem], currentId: 'ws1' }],
   workspaceCreateReqSchema: [{ name: '课题' }],
@@ -610,7 +613,7 @@ describe('contracts/schemas —— zod 边界矩阵（schemas.ts 全导出直接
 
   it('嵌套模型层 strict 探针：rects/patch/failed/skipped/errors/annotations 元素与 paperMetrics 值去 strict 即红（首层探针覆盖不到的第二层）', () => {
     const badRect = { ...rect, __nestedProbe: 1 }
-    expect(S.saveAnnotationReqSchema.safeParse({ paperId: 'p1', annotation: { ...annotationInput, rects: [badRect] } }).success).toBe(false)
+    expect(S.saveAnnotationReqSchema.safeParse({ paperId: 'p1', annotation: { ...annotationInput, rects: [badRect] }, expected: { ...annExpected, row: null } }).success).toBe(false)
     expect(S.annotationListResSchema.safeParse([{ ...annotation, rects: [badRect] }]).success).toBe(false)
     expect(S.updateMetaReqSchema.safeParse({ paperId: 'p1', patch: { title: 't', __nestedProbe: 1 } }).success).toBe(false)
     expect(S.importResultSchema.safeParse({ imported: [], duplicates: [], failed: [{ fileName: 'f', reason: 'r', __nestedProbe: 1 }] }).success).toBe(false)
@@ -700,7 +703,7 @@ describe('contracts/schemas —— zod 边界矩阵（schemas.ts 全导出直接
 
   it('id 类字段空串拒（paperId/annotationId/tagId/lineage id——min(1) 全位探针）', () => {
     expect(S.paperIdReqSchema.safeParse({ paperId: '' }).success).toBe(false)
-    expect(S.annotationIdReqSchema.safeParse({ annotationId: '' }).success).toBe(false)
+    expect(S.annotationIdReqSchema.safeParse({ annotationId: '', expected: annExpected }).success).toBe(false)
     expect(S.tagIdReqSchema.safeParse({ tagId: '' }).success).toBe(false)
     expect(S.lineageIdReqSchema.safeParse({ id: '' }).success).toBe(false)
   })

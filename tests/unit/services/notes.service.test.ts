@@ -12,7 +12,7 @@ const note: Note = {
   updatedAt: 't'
 }
 
-/** 桩 repos（repos 接口同步；service 层是 async） */
+/** 桩 repos（repos 接口同步；service 层是 async；条件写需 withTransaction 桩） */
 function stubRepos(over: Record<string, Record<string, unknown>> = {}): Repos {
   const notes = {
     findByPaper: () => null,
@@ -23,7 +23,8 @@ function stubRepos(over: Record<string, Record<string, unknown>> = {}): Repos {
     findById: () => ({ id: 'p-1' }),
     ...(over.papers ?? {})
   }
-  return { notes, papers } as unknown as Repos
+  const withTransaction = <T>(fn: () => T): T => fn()
+  return { notes, papers, withTransaction } as unknown as Repos
 }
 
 guardedDescribe('SR-SVC-10', 'notes.service —— get/save（V02a：无独立删除）', () => {
@@ -32,15 +33,16 @@ guardedDescribe('SR-SVC-10', 'notes.service —— get/save（V02a：无独立�
     await expect(svc.get({ paperId: 'p-1' })).resolves.toBeNull()
   })
 
-  it('save：文献不存在抛 NOT_FOUND；存在则 upsert', async () => {
+  it('save：合法条件缺篇 CONFLICT/HISTORY_PAPER_MISSING（旧无条件分支 NOT_FOUND 已退役）；缺行命中则 upsert', async () => {
     const repos = stubRepos({ papers: { findById: () => null } })
-    const svc = createNotesService({ repos })
-    await expect(svc.save({ paperId: 'ghost', contentMd: '' })).rejects.toMatchObject({
-      code: 'NOT_FOUND'
+    const svc = createNotesService({ repos, currentWorkspaceId: () => 'default' })
+    await expect(svc.save({ paperId: 'ghost', contentMd: '', expected: { workspaceId: 'default', paperId: 'ghost', row: null } })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      reason: 'HISTORY_PAPER_MISSING'
     })
 
-    const okSvc = createNotesService({ repos: stubRepos() })
-    await expect(okSvc.save({ paperId: 'p-1', contentMd: '内容' })).resolves.toMatchObject({
+    const okSvc = createNotesService({ repos: stubRepos(), currentWorkspaceId: () => 'default' })
+    await expect(okSvc.save({ paperId: 'p-1', contentMd: '内容', expected: { workspaceId: 'default', paperId: 'p-1', row: null } })).resolves.toMatchObject({
       id: 'n-1'
     })
   })

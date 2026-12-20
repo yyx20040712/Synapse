@@ -171,10 +171,13 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
     if (list.success) {
       expect(list.data).toMatchObject({ sort: 'added_desc', offset: 0, limit: 50 })
     }
-    // reader.saveAnnotation 请求：标注定位器字段齐全才通过
+    // reader.saveAnnotation 请求：标注定位器字段齐全才通过（expected 严格必填——
+    // 三个探针都携合法条件，拒绝原因不与缺条件混叠，T6.3 A2）
+    const legalExpected = { workspaceId: 'ws1', paperId: 'p1', annotationId: 'a1', row: null }
     const badAnn = API_SURFACE.reader.saveAnnotation.Req.safeParse({
       paperId: 'p1',
-      annotation: { page: 0 }
+      annotation: { page: 0 },
+      expected: legalExpected
     })
     expect(badAnn.success).toBe(false)
     const goodAnn = API_SURFACE.reader.saveAnnotation.Req.safeParse({
@@ -190,7 +193,8 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
         endOffset: 1,
         rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }],
         comment: ''
-      }
+      },
+      expected: legalExpected
     })
     expect(goodAnn.success).toBe(true)
     // 非法颜色拒绝
@@ -207,7 +211,8 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
         endOffset: 0,
         rects: [],
         comment: ''
-      }
+      },
+      expected: legalExpected
     })
     expect(badColor.success).toBe(false)
   })

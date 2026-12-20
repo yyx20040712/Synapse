@@ -47,19 +47,22 @@ const ann: Annotation = {
   updatedAt: 't'
 }
 
-/** 桩 repos：宽松类型专供测试（repos 接口同步） */
+/** 桩 repos：宽松类型专供测试（repos 接口同步；条件写需 withTransaction/guard 读桩） */
 function stubRepos(over: Record<string, unknown> = {}): Repos {
   const papers = {
     detailById: () => null,
-    updateReadPage: () => undefined
+    updateReadPage: () => undefined,
+    findById: () => ({ id: 'p-1' })
   }
   const annotations = {
     insert: () => ann,
     update: () => null,
     delete: () => false,
-    listByPaper: () => [ann]
+    listByPaper: () => [ann],
+    findById: (_id: string) => null
   }
-  return { papers, annotations, ...over } as unknown as Repos
+  const withTransaction = <T>(fn: () => T): T => fn()
+  return { papers, annotations, withTransaction, ...over } as unknown as Repos
 }
 
 guardedDescribe('SR-SVC-02', 'reader.service —— 打开与标注读写', () => {
@@ -76,8 +79,11 @@ guardedDescribe('SR-SVC-02', 'reader.service —— 打开与标注读写', () =
     await expect(svc.open({ paperId: 'ghost' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
   })
 
-  it('saveAnnotation 转调 insert；update/delete/list 透传', async () => {
-    const svc = createReaderService({ repos: stubRepos({ papers: { detailById: () => detail, updateReadPage: () => undefined } }) })
+  it('saveAnnotation 条件转调 insert；delete 条件透传；list/progress 直达', async () => {
+    const svc = createReaderService({
+      repos: stubRepos({ papers: { detailById: () => detail, updateReadPage: () => undefined, findById: () => ({ id: 'p-1' }) } }),
+      currentWorkspaceId: () => 'default'
+    })
     const input: AnnotationInput = {
       page: 0,
       kind: 'highlight',
@@ -90,9 +96,10 @@ guardedDescribe('SR-SVC-02', 'reader.service —— 打开与标注读写', () =
       rects: [],
       comment: ''
     }
-    await expect(svc.saveAnnotation({ paperId: 'p-1', annotation: input })).resolves.toMatchObject({ id: 'a-1' })
+    // 条件写（T6.3 A2 迁移）：expected 声明缺行即创建；delete 声明缺行幂等 ack
+    await expect(svc.saveAnnotation({ paperId: 'p-1', annotation: input, expected: { workspaceId: 'default', paperId: 'p-1', annotationId: 'a-1', row: null } })).resolves.toMatchObject({ id: 'a-1' })
     await expect(svc.listAnnotations({ paperId: 'p-1' })).resolves.toHaveLength(1)
-    await expect(svc.deleteAnnotation({ annotationId: 'a-1' })).resolves.toEqual({ ok: true })
+    await expect(svc.deleteAnnotation({ annotationId: 'a-1', expected: { workspaceId: 'default', paperId: 'p-1', annotationId: 'a-1', row: null } })).resolves.toEqual({ ok: true })
     await expect(svc.saveProgress({ paperId: 'p-1', page: 5 })).resolves.toEqual({ ok: true })
   })
 })

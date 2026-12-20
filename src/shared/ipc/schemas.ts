@@ -52,20 +52,22 @@ export const readerOpenResSchema = z
   })
   .strict()
 
+// [INV-196 · T6.3 批次 A1] expected 严格必填：省略/undefined/null/缺字段/混形
+// 一律 INVALID_REQUEST；「省略=无条件写」旧分支已随服务面同批退役
 export const saveAnnotationReqSchema = z
   .object({ paperId: z.string().min(1), annotation: annotationInputSchema })
   .strict()
-  .extend({ expected: readerAnnotationExpectationSchema.optional() })
+  .extend({ expected: readerAnnotationExpectationSchema })
 
 export const updateAnnotationReqSchema = z
   .object({ annotation: annotationSchema })
   .strict()
-  .extend({ expected: readerAnnotationExpectationSchema.optional() })
+  .extend({ expected: readerAnnotationExpectationSchema })
 
 export const annotationIdReqSchema = z
   .object({ annotationId: z.string().min(1) })
   .strict()
-  .extend({ expected: readerAnnotationExpectationSchema.optional() })
+  .extend({ expected: readerAnnotationExpectationSchema })
 
 export const annotationListResSchema = z.array(annotationSchema)
 
@@ -462,7 +464,7 @@ export const noteGetResSchema = noteSchema.nullable()
 export const noteSaveReqSchema = z
   .object({ paperId: z.string().min(1), contentMd: z.string() })
   .strict()
-  .extend({ expected: readerNoteExpectationSchema.optional() })
+  .extend({ expected: readerNoteExpectationSchema })
 
 // ── workspaces（R1-WS1 课题域——ADR-0018 库级分目录；路径永不跨 IPC）────
 // [T3-P2] paperCount=课题文献计数（课题弹层「N 篇」/课题管理页卡片数据源——一课题一库，

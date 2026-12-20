@@ -5,10 +5,12 @@
  */
 import type { Annotation } from '../../shared/models/annotation'
 import type { Note } from '../../shared/models/note'
-import type {
-  ReaderAnnotationExpectation,
-  ReaderHistoryConflictReason,
-  ReaderNoteExpectation
+import {
+  readerAnnotationExpectationSchema,
+  readerNoteExpectationSchema,
+  type ReaderAnnotationExpectation,
+  type ReaderHistoryConflictReason,
+  type ReaderNoteExpectation
 } from '../../shared/ipc/reader-write-expectation.schemas'
 import type { Repos } from '../db/repos'
 import { DomainError } from './shared/domain-error'
@@ -22,6 +24,24 @@ export interface ReaderConditionalWriteDeps {
 
 function conflict(reason: ReaderHistoryConflictReason, message: string): never {
   throw new ReaderExpectationError('CONFLICT', message, reason)
+}
+
+/**
+ * [INV-196 · T6.3 批次 A1] 服务面 expected 显式校验：普通写一律条件写——
+ * expected 缺席（省略/undefined/null）或形状不符（缺字段/未知字段/row 错型）
+ * 在进事务、触达 repo 之前即拒 CONFLICT/HISTORY_INVALID。判定复用共享 strict
+ * schema 单源；合法传入值不做任何改写，原值透传 guard。
+ */
+export function requireValidAnnotationExpectation(value: unknown): void {
+  if (!readerAnnotationExpectationSchema.safeParse(value).success) {
+    conflict('HISTORY_INVALID', 'expected 条件缺席或形状不符')
+  }
+}
+
+export function requireValidNoteExpectation(value: unknown): void {
+  if (!readerNoteExpectationSchema.safeParse(value).success) {
+    conflict('HISTORY_INVALID', 'expected 条件缺席或形状不符')
+  }
 }
 
 /** 指纹覆盖身份、归属和业务字段；updatedAt 可独立刷新，不参与比对。 */

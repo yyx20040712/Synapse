@@ -6,8 +6,12 @@
  *   正斜杠取末段）, title（文献名——PaperDetail.title 透传，标签页可读名单源）,
  *   lastReadPage }；不存在抛 NOT_FOUND
  *   （fileUrl/fileName 的实际组装在 papers.repo.detailById 内完成，本层薄取四字段）
- * - 标注读写：转调 annotations repo（insert/update/delete/listByPaper）；
- *   update 返回 null（目标标注已不存在）→ 抛 NOT_FOUND，其余转调失败语义由 repo 层持有
+ * - 标注普通写一律条件写（[INV-196 · T6.3 批次 A1] expected 严格必携——IPC 面
+ *   省略/无效拒 INVALID_REQUEST，服务面由 requireValidAnnotationExpectation 显式
+ *   CONFLICT/HISTORY_INVALID，随后经 reader-write-guard 事务核对端态才写；旧
+ *   「省略 expected=无条件写」分支已退役）：insert/update/delete 转调
+ *   annotations repo；update 返回 null（目标标注已不存在）→ 抛 NOT_FOUND，
+ *   其余转调失败语义由 repo 层持有
  * - saveProgress：papers.updateReadPage（页码从 0 计）
  *
  * ── 接口层 ──
@@ -34,7 +38,8 @@ import type { Repos } from '../db/repos'
 import {
   guardAnnotationCreate,
   guardAnnotationDelete,
-  guardAnnotationUpdate
+  guardAnnotationUpdate,
+  requireValidAnnotationExpectation
 } from './reader-write-guard'
 import { DomainError } from './shared/domain-error'
 
@@ -54,18 +59,12 @@ export function createReaderService(deps: { repos: Repos; currentWorkspaceId?: (
     },
 
     async saveAnnotation(req) {
-      if (req.expected === undefined) return annotations.insert(req.paperId, req.annotation)
+      requireValidAnnotationExpectation(req.expected)
       return guardAnnotationCreate(deps, req.expected, req.paperId, () => annotations.insert(req.paperId, req.annotation))
     },
 
     async updateAnnotation(req) {
-      if (req.expected === undefined) {
-        const updated = annotations.update(req.annotation)
-        if (updated === null) {
-          throw new ReaderDomainError('NOT_FOUND', `标注不存在：${req.annotation.id}`)
-        }
-        return updated
-      }
+      requireValidAnnotationExpectation(req.expected)
       return guardAnnotationUpdate(deps, req.expected, req.annotation, () => {
         const updated = annotations.update(req.annotation)
         if (updated === null) {
@@ -75,12 +74,9 @@ export function createReaderService(deps: { repos: Repos; currentWorkspaceId?: (
       })
     },
 
-    // 删除按幂等语义处理：repo 对不存在的 id 返回 false，仍回 { ok: true }
+    // 删除按幂等语义处理：expected 声明缺行且行确实缺席时零业务变化，仍回 { ok: true }
     async deleteAnnotation(req) {
-      if (req.expected === undefined) {
-        annotations.delete(req.annotationId)
-        return { ok: true as const }
-      }
+      requireValidAnnotationExpectation(req.expected)
       return guardAnnotationDelete(deps, req.expected, req.annotationId, () => {
         annotations.delete(req.annotationId)
         return { ok: true as const }

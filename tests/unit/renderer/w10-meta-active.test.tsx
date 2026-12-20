@@ -310,8 +310,9 @@ describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
       resetNotesAuthoritativeLoadForTests()
       useReaderStore.setState({ tabs: { [PID]: makeTab(PID, { instanceId: 'tab-meta' }) }, order: [PID], activeId: PID })
       await act(async () => {
-        await notesSvc.save({ paperId: PID, contentMd: '权威V1' }) // 真实写来源：notes.service 落权威行
-        await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A1' } })
+        // 真实写来源（条件写，T6.3 A2）：expected 声明缺行后落权威行
+        await notesSvc.save({ paperId: PID, contentMd: '权威V1', expected: { workspaceId: 'ws-meta', paperId: PID, row: null } })
+        await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A1' }, expected: { workspaceId: 'default', paperId: PID, annotationId: 'w12-meta-anno', row: null } })
       })
       getGate.next = 1
       await meta({ title: '题B' })
@@ -336,7 +337,11 @@ describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
       await meta({ venue: '另刊' })
       await settle()
       expect(noteGetStub.mock.calls).toHaveLength(2)
-      await act(async () => { await notesSvc.save({ paperId: PID, contentMd: '权威V2' }) })
+      await act(async () => {
+        // 权威行前移（条件写，T6.3 A2）：expected=当前真实库行（草稿D）
+        const authoritative = await notesSvc.get({ paperId: PID })
+        await notesSvc.save({ paperId: PID, contentMd: '权威V2', expected: { workspaceId: 'ws-meta', paperId: PID, row: authoritative } })
+      })
       await meta({ doi: '10.0/b' })
       await settle()
       await release(getGate)
@@ -345,7 +350,7 @@ describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
       listGate.next = 1 // 批注面：第一读在扣期间真实落库新批注——晚回旧读不回写，尾随读带新行集
       await meta({ venue: '又刊' })
       await settle()
-      await act(async () => { await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A2' } }) })
+      await act(async () => { await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A2' }, expected: { workspaceId: 'default', paperId: PID, annotationId: 'w12-meta-anno', row: null } }) })
       expect(useReaderStore.getState().tabs[PID]?.annotations.map((a) => a.comment)).toEqual(['批注A1'])
       await release(listGate)
       await settle()
