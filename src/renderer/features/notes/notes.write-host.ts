@@ -282,12 +282,13 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       const normalized = normalizeTextRawWriteResult(result)
       const reversedFrom = commandContext?.unitIds?.find((unit) => unit.unitId === commandContext.selectedUnitId)?.afterText
       if (normalized.ok && normalized.row !== null && commandContext !== undefined && reversedFrom !== undefined) {
-        dispatchNoteTextReconcile({
+        const settlement = dispatchNoteTextReconcile({
           paperId,
           direction: commandContext.direction,
           reversedFrom,
           actualEndRow: normalized.row as Note
         })
+        if (settlement !== undefined) return { ok: true, row: result.row, reconciliation: settlement }
       }
       // 失败：草稿与未保存标记不动（反向值不本地应用）。有待写草稿（在途窗内新输入）
       // 才置错误态——错误态的重试（定稿/关闭预 flush）须有物可写；无待写时置位=重试

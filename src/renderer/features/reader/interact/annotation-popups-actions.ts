@@ -275,13 +275,14 @@ export function useAnnotationPopupActions(args: {
       const normalized = normalizeTextRawWriteResult(result)
       const selectedAfter = context?.unitIds?.find((unit) => unit.unitId === context.selectedUnitId)?.afterText
       if (normalized.ok && normalized.row !== null && context !== undefined && selectedAfter !== undefined) {
-        dispatchCommentTextReconcile({
+        const settlement = dispatchCommentTextReconcile({
           annotationId: a.id,
           paperId: a.paperId,
           direction: context.direction,
           reversedFrom: selectedAfter,
           actualEndRow: normalized.row as Annotation
         })
+        if (settlement !== undefined) return { ...normalized, reconciliation: settlement }
       }
       return result
     })

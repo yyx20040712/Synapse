@@ -97,7 +97,7 @@ export function dispatchNoteTextReconcile(args: {
   reversedFrom: string
   /** 实际逆写落库后的真实端态行（回执行，非伪行）。 */
   actualEndRow: Note
-}): void {
+}): Promise<void> | undefined {
   // W12-E2 02b：选档门删除（去选档——保留关联、移除、改指、重挂，逆写不多建正向）
   const list = associationsByPaper.get(args.paperId)
   if (list === undefined) return
@@ -107,7 +107,7 @@ export function dispatchNoteTextReconcile(args: {
   const remount = source === 'local-redo' && related.removed !== undefined
     ? { anchor: { ...related.removed.anchor }, unit: related.removed.unit }
     : undefined
-  void submitTopicTextLocalReconcile({
+  return submitTopicTextLocalReconcile({
     workspaceId: currentReaderHistoryWorkspaceId(),
     paperId: args.paperId,
     noteId: args.actualEndRow.id,

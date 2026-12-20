@@ -114,7 +114,7 @@ export function dispatchCommentTextReconcile(args: {
   reversedFrom: string
   /** 实际逆写落库后的真实端态行（回执行，非伪行）。 */
   actualEndRow: Annotation
-}): void {
+}): Promise<void> | undefined {
   // W12-E2 02b：选档门删除（去可选后端——已关联且后值匹配才和解；其余判定不变）
   const list = associationsByAnnotation.get(args.annotationId)
   if (list === undefined) return
@@ -124,7 +124,7 @@ export function dispatchCommentTextReconcile(args: {
   const remount = source === 'local-redo' && related.removed !== undefined
     ? { anchor: { ...related.removed.anchor }, unit: related.removed.unit }
     : undefined
-  void submitTopicTextLocalReconcile({
+  return submitTopicTextLocalReconcile({
     workspaceId: currentReaderHistoryWorkspaceId(),
     paperId: args.paperId,
     annotationId: args.annotationId,

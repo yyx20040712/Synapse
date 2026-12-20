@@ -148,6 +148,8 @@ export async function runSharedTextHistory(args: SharedTextRunArgs): Promise<His
       const written = await args.reverseWrite(expected, reverseContext).catch(() => false)
       const reverseEcho = normalizeTextRawWriteResult(written)
       if (!reverseEcho.ok) return { status: 'failed', reason: 'write-failed', message: '文本反向写失败' }
+      // 连续撤销时，下一笔物理写不能早于本笔的版本重试和原锚回填。
+      if (reverseEcho.reconciliation !== undefined) await reverseEcho.reconciliation
       outcomeRows = textHistoryEchoLedger.get(unit.scope, unit.unitId)
       const endpoint = args.direction === 'undo' ? outcomeRows?.beforeRow : outcomeRows?.afterRow
       if (endpoint?.kind !== 'present' && reverseEcho.row === null) {
