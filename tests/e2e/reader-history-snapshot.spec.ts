@@ -1,5 +1,5 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { arrangeDialogs, prepareOpenDialog, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -186,7 +186,7 @@ async function seedImportedPaper(): Promise<{ app: ElectronApplication; win: Pag
   // [§4.2 #50 迁移] 结构门三段：未定稿拦→仅逐篇 R 仍拦（打开篇无全局凭证——
   // 逐篇保存不签发课题定稿凭证）→显式定稿 S 后放行；文件选择次数=被拦段零打开
   // 框、放行段恰一（main 直读 native-calls 计数）。
-  await arrangeDialogs(app, attemptDir, { open: [snapshot.file], openTimes: 1 })
+  const beforeOpen = await prepareOpenDialog(app, attemptDir, snapshot.file)
   const tabBar = win.getByRole('tablist', { name: '打开的文献' })
   await win.getByRole('button', { name: '设置', exact: true }).click()
   await win.getByRole('button', { name: '数据与网络' }).click()
@@ -213,6 +213,7 @@ async function seedImportedPaper(): Promise<{ app: ElectronApplication; win: Pag
   await finalizeTopicS(win)
   await win.getByRole('button', { name: '设置', exact: true }).click()
   await win.getByRole('button', { name: '数据与网络' }).click()
+  await beforeOpen()
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText(/已导入第 1 卷/)).toBeVisible({ timeout: 20_000 })
   expect((await readMainDialogCountsVia(app, attemptDir)).open, '放行后恰一打开框').toBe(1)

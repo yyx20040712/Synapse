@@ -32,6 +32,7 @@ import { IDLE_FLUSH_MS, QUIT_FLUSH_TIMEOUT_MS } from '../../../src/shared/consta
 import { readViolations, scheduleQuitScript, stubDialogsViaEvaluate } from '../../utils/controlled-dialog'
 import { launch } from '../e2e-env'
 import { expectPf1NoLegacy } from './lineage-pf1-reload'
+import { beginKillEvidence } from './lineage-kill-evidence'
 import { topicGateTrace, type TopicGateEvent } from './topic-submit-gate'
 import {
   BUSINESS_PAPER, BUSINESS_TAGS, PROBE_BUSINESS_CHANNELS, RETIRED_CHANNELS, delay, expectedCleanExit, openProfile,
@@ -448,11 +449,14 @@ export async function killOwnedProcess(session: ProfileSession, boundMs = 10_000
   if (pid === undefined || pid !== session.pid) throw new Error('受控登记进程号与真实子进程不一致——不对该进程发信号')
   expect([proc.exitCode, proc.signalCode], '发信号前本例进程尚未退出').toEqual([null, null])
   expect(isAlive(pid), '发信号前本例进程号仍存活').toBe(true)
+  const record = LINUX ? beginKillEvidence(test.info(), session.identity, pid) : null
   const watch = watchExit(proc, boundMs)
   const sent = proc.kill('SIGKILL')
+  record?.({ phase: 'sent', sent })
   if (!sent) watch.cancel()
   expect(sent, 'SIGKILL 已发往本例进程').toBe(true)
   const fact = await watch.exited
+  record?.({ phase: 'exit', exit: fact })
   expect(fact, `SIGKILL 后 ${boundMs}ms 内未见真实子进程 exit 事件`).not.toBeNull()
   if (LINUX) expect(fact?.signal, 'Linux 实际退出信号=SIGKILL（不是提前的正常退出）').toBe('SIGKILL')
   expect(isAlive(pid), '退出后进程号已不存在（无幸存写者）').toBe(false)

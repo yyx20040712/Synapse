@@ -25,7 +25,7 @@ import { DIALOG_CONSUMED_FILE, NATIVE_CALLS_SCHEMA } from '../../../src/main/nat
 import { QUIT_CLEAN_GRACE_MS, QUIT_FLUSH_TIMEOUT_MS } from '../../../src/shared/constants'
 import { AUTOSCROLL_ZONE_RATIO } from '../../../src/renderer/features/lineage/drag-autoscroll'
 import { lastAttemptRecord } from '../../utils/controlled-attempt'
-import { readNativeCalls, readViolations, scheduleQuitScript, stubDialogsViaEvaluate } from '../../utils/controlled-dialog'
+import { readNativeCalls, readViolations, restoreAutoQuitForCleanup } from '../../utils/controlled-dialog'
 import { quitInterceptTwoState } from '../../utils/quit-intercept'
 import { finalizeTopicS } from './lineage-finalize-s'
 import {
@@ -428,9 +428,7 @@ async function finish(j: T3Journey, completed: boolean): Promise<void> {
   await step('还原观测器', () => uninstallT3Observer(j.app))
   await step('还原写观测门', () => uninstallTopicGate(j.app))
   await step('移除触发器', () => t3DisarmTrigger(j.userData))
-  // Windows 沿 quit-intercept 原路径的 evaluate 窄桩；Linux 排一次确认应答
-  await step('排确认', () => process.platform === 'win32'
-    ? stubDialogsViaEvaluate(j.app, { messageResponse: 0 })
-    : Promise.resolve(scheduleQuitScript(linuxAttemptDir(), [0])))
+  // Windows 沿用原窄桩；Linux 清理仅恢复自动档，保留退出选择的原应答与消费记录。
+  await step('恢复清理关窗策略', () => restoreAutoQuitForCleanup(j.app, lastAttemptRecord()?.attemptId))
   await j.app.close().catch(() => undefined)
 }

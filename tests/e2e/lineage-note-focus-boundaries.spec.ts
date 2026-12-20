@@ -18,7 +18,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lastAttemptRecord } from '../utils/controlled-attempt'
-import { scheduleQuitScript, stubDialogsViaEvaluate } from '../utils/controlled-dialog'
+import { restoreAutoQuitForCleanup, scheduleQuitScript, stubDialogsViaEvaluate } from '../utils/controlled-dialog'
 import {
   bootstrapMigrations,
   launch,
@@ -48,7 +48,10 @@ function paperShaOf(key: string): string {
 }
 
 /** 自定义种子启动（folders/nodes 直种——N4 双图；N3/N5 单图锚） */
-async function startSeeded(seed: Parameters<typeof seedLineageGraph>[1], papers: Array<{ key: string; title: string; id: string; year: number }>): Promise<SeededJourney> {
+async function startSeeded(
+  seed: Parameters<typeof seedLineageGraph>[1], papers: Array<{ key: string; title: string; id: string; year: number }>,
+  quit: 'auto' | 'cancel' = 'auto'
+): Promise<SeededJourney> {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-nf01-'))
   await bootstrapMigrations(userData)
   for (const p of papers) {
@@ -57,8 +60,10 @@ async function startSeeded(seed: Parameters<typeof seedLineageGraph>[1], papers:
     await seedPaperRow(userData, fileRef, sha, p.title, p.id, { year: p.year })
   }
   await seedLineageGraph(userData, seed)
-  // [quit 路径前提] 关默认 quit 自动确认（lineage T3 先例）——N5 的受控取消走 dialog-script FIFO
-  const app = await launch(userData, { SYNAPSE_E2E_QUIT_AUTOCONFIRM: '0' })
+  // [quit 路径前提] 应用退出取消和 N5 走原 FIFO；N3/N4 不测选择，Linux 沿用默认自动确认。
+  const app = quit === 'auto' && process.platform === 'linux'
+    ? await launch(userData)
+    : await launch(userData, { SYNAPSE_E2E_QUIT_AUTOCONFIRM: '0' })
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
@@ -155,11 +160,7 @@ test.describe('创建回执越过用户边界', () => {
       completed = true
     } finally {
       // 如断言在放门前失败，关窗握手仍会等该笔提交。不能让 teardown 超时遮住原断言。
-      if (!completed) {
-        await releaseNoteWrite(app).catch(() => undefined)
-        const dir = lastAttemptRecord()?.attemptDir
-        if (dir !== undefined) scheduleQuitScript(dir, [0, 0])
-      }
+      if (!completed) await releaseNoteWrite(app).catch(() => undefined)
       await app.close().catch(() => undefined)
     }
   })
@@ -167,7 +168,8 @@ test.describe('创建回执越过用户边界', () => {
   test('应用级退出取消后仍可重试未决正文，数据库只在最终退出后关闭', async () => {
     const { app, win, userData } = await startSeeded(
       { folders: [], nodes: [{ paperId: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, year: JOURNEY_PAPER.year }] },
-      [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
+      [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }],
+      'cancel'
     )
     const arrange = async (choice: 0 | 1): Promise<void> => {
       if (process.platform === 'win32') {
@@ -213,14 +215,12 @@ test.describe('创建回执越过用户边界', () => {
       await expect.poll(() => readRow(userData, id)).toEqual({ id, content: '取消退出后继续写' })
       finished = true
     } finally {
-      if (!finished) await arrange(0)
+      if (!finished) await restoreAutoQuitForCleanup(app, lastAttemptRecord()?.attemptId).catch(error => console.warn('恢复退出策略失败', error))
       await app.close()
     }
   })
 
-  let n4BodyOk = false
   test('N4 在途创建回执挂起时真实切图被 W6 门拦；释放结算→S→B 放行，B 侧和只读回切均不还焦', async () => {
-    n4BodyOk = false
     const { app, win, userData } = await startSeeded(
       {
         folders: [{ id: FOLDER_B.id, name: FOLDER_B.name }],
@@ -293,16 +293,10 @@ test.describe('创建回执越过用户边界', () => {
       await expect(win.locator('.tl-note-input')).toHaveCount(0)
       expect(await readRow(userData, id as string)).toEqual({ id, content: '' })
       expect(await topicSnapshot(win)).toEqual(finalized)
-      n4BodyOk = true
     } finally {
-      // [teardown 硬化] 失败路径下被扣回执/未定稿会话会让 quit flush 挂起→确认框无
-      // 应答→app.close 永等（worker teardown 90s）——先放门再排确认应答再关；通过路径
-      // 不排应答（干净关窗无需对话，多排行=T3_CASE_AUDIT script-remaining-unused）
+      // [teardown 硬化] 扣住的回执会让 quit flush 等待。先放门，需要确认时才由默认档响应；
+      // 不能据失败推断有几个确认框，多排行仍是 T3_CASE_AUDIT script-remaining-unused。
       await releaseNoteWrite(app).catch(() => undefined)
-      if (!n4BodyOk) {
-        const td = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
-        if (td !== undefined) scheduleQuitScript(td, [0, 0])
-      }
       await app.close().catch(() => undefined)
     }
   })
@@ -329,7 +323,8 @@ test.describe('创建回执越过用户边界', () => {
         folders: [],
         nodes: [{ paperId: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, year: JOURNEY_PAPER.year }]
       },
-      [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }]
+      [{ key: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title, id: JOURNEY_PAPER.id, year: JOURNEY_PAPER.year }],
+      'cancel'
     )
     try {
       await installNoteWriteGate(app, { mode: 'hold-ms', ms: 6_000 })
@@ -401,11 +396,9 @@ test.describe('创建回执越过用户边界', () => {
       expect(focused).toBe(false)
       n5BodyOk = true
     } finally {
-      // 二次关闭：取消态 I 后会话已随迟到交付落定=干净关窗零对话（仍 dirty 的失败路径
-      // 才需确认应答——通过路径多排行=T3_CASE_AUDIT script-remaining-unused）
-      if (!n5BodyOk) {
-        const teardownDir = (lastAttemptRecord() as { attemptDir: string } | null)?.attemptDir
-        if (teardownDir !== undefined) scheduleQuitScript(teardownDir, [0])
+      // 二次关闭：通过路径须干净关窗零对话，失败清理也不能预排未必需要的应答。
+      if (!n5BodyOk && process.platform === 'linux') {
+        await restoreAutoQuitForCleanup(app, lastAttemptRecord()?.attemptId).catch(error => console.warn('恢复退出策略失败', error))
       }
       await app.close().catch(() => undefined)
     }

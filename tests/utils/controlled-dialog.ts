@@ -131,6 +131,29 @@ export async function arrangeDialogs(
   scheduleDialogScript(attemptDir, rows)
 }
 
+/** [F-G0RECLAIM-01] Windows 须预装一次记录器以核实零调用和累计次数；
+ * Linux 只在每次确定要开框的动作前入队，不提前占用后续应答。 */
+export async function prepareOpenDialog(app: ElectronApplication, attemptDir: string | null, file: string): Promise<() => Promise<void>> {
+  const arrange = (): Promise<void> => arrangeDialogs(app, attemptDir, { open: [file] })
+  if (process.platform !== 'win32') return arrange
+  await arrange()
+  return () => Promise.resolve()
+}
+
+/** 仅在退出选择用例已失败、准备销毁实例时恢复启动器默认档。保留原 FIFO 和违规，
+ * 不替换 Linux 对话框出口；若清理关窗真的触发确认，仍由策略逐次记录 auto-confirm。 */
+export async function restoreAutoQuitForCleanup(app: ElectronApplication, attemptId: string | undefined): Promise<void> {
+  if (process.platform === 'win32') {
+    await stubDialogsViaEvaluate(app, { messageResponse: 0 })
+    return
+  }
+  if (!attemptId) throw new Error('清理关窗缺少受控实例身份')
+  await app.evaluate((_, expected) => {
+    if (process.env.SYNAPSE_T3_ATTEMPT_ID !== expected) throw new Error('清理关窗与受控实例不符')
+    process.env.SYNAPSE_E2E_QUIT_AUTOCONFIRM = '1'
+  }, attemptId)
+}
+
 /** 平台互斥计数读面：win32=evaluate 桩计数；Linux=main 侧 native-calls.json
  * 实读（policy 装配即发布——缺文件抛错，不以「暂未看见」当 0）。 */
 export async function readMainDialogCountsVia(app: ElectronApplication, attemptDir: string | null): Promise<MainDialogCounts> {

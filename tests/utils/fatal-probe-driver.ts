@@ -131,25 +131,57 @@ export async function runFatalProbe(opts: FatalProbeOptions): Promise<FatalCaseR
   const child = spawn(join(w, 'node_modules', 'electron', 'dist', 'electron'), [entryPath], {
     cwd: w, env: reg.env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe']
   })
-  let stdout = ''
   let stderr = ''
-  child.stdout.on('data', (c: Buffer) => { stdout += String(c) })
+  child.stdout.resume()
   child.stderr.on('data', (c: Buffer) => { stderr += String(c) })
-  const exitPromise = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
-    child.once('exit', (code, signal) => resolve({ code, signal }))
-    child.once('error', (e) => { result.infraFailure = `spawn error: ${String(e)}`; resolve({ code: null, signal: null }) })
+  result.pid = child.pid ?? null
+  if (child.pid !== undefined) updateAttemptRecord(reg.attemptId, { pid: child.pid })
+  else result.infraFailure = 'spawn 未产生 PID（基础设施红）'
+  const exitPromise = new Promise<void>((resolve) => {
+    // 真实退出事实（返工 r1 F2 封账依据）：仅 exit 可回填，发出 SIGKILL 本身不是退出。
+    child.once('exit', (code, signal) => {
+      result.code = code
+      result.signal = signal
+      updateAttemptRecord(reg.attemptId, { code, signal, exit: { code, signal } })
+      resolve()
+    })
+    child.on('error', (e) => {
+      result.infraFailure ??= `spawn error: ${String(e)}`
+      if (child.pid === undefined) resolve()
+    })
   })
-  result.pid = typeof child.pid === 'number' ? child.pid : null
-  if (result.pid === null) {
-    result.infraFailure = 'spawn 未产生 PID（基础设施红）'
+  const totalMs = opts.deadlines?.totalMs ?? 20000
+  const deadline = performance.now() + totalMs
+  try {
+    await confirmProbe(reg, opts, result, exitPromise, deadline)
+  } finally {
+    // [F-G0RECLAIM-01] 确认文件发布失败也走同一收尾，原异常由调用方保留。
+    if (!await waitForExit(exitPromise, deadline - performance.now())) {
+      result.infraFailure ??= `总界 ${totalMs}ms 未退出（watchdog——基础设施失败，不算用例红）`
+      try { child.kill('SIGKILL') } catch (error) { result.infraFailure += `；终止失败：${String(error)}` }
+      if (!await waitForExit(exitPromise, 2000)) result.infraFailure += '；终止后仍未确认退出'
+    }
+    collectProtocol(reg, result, stderr)
   }
+  return result
+}
+
+async function waitForExit(exit: Promise<void>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const timeout = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, ms)) })
+    return await Promise.race([exit.then(() => true), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function confirmProbe(reg: AttemptRegistration, opts: FatalProbeOptions, result: FatalCaseResult, exitPromise: Promise<void>, deadline: number): Promise<void> {
   // await-armed：有界 poll 与真实退出并观；三字段全等本次 run/attempt/实际 PID。
   // 单调绝对期限（返工 r2 R4①：performance.now 非 Date.now 墙钟）
-  const armedMs = opts.deadlines?.armedMs ?? 10000
-  const totalMs = opts.deadlines?.totalMs ?? 20000
-  const startedAt = performance.now()
+  const armedDeadline = Math.min(deadline, performance.now() + (opts.deadlines?.armedMs ?? 10000))
   const armedPath = join(reg.attemptDir, 'armed.json')
-  while (performance.now() - startedAt < armedMs) {
+  while (performance.now() < armedDeadline) {
     const doc = readJson<Partial<FatalTriple>>(armedPath)
     if (doc !== null) {
       const triple: FatalTriple = { runId: reg.grant.runId, attemptId: reg.attemptId, pid: result.pid ?? -1 }
@@ -161,8 +193,7 @@ export async function runFatalProbe(opts: FatalProbeOptions): Promise<FatalCaseR
       }
       break
     }
-    const earlyExit = await Promise.race([exitPromise.then((e) => ({ ...e, exited: true as const })), POLL(ARMED_POLL_MS).then(() => ({ exited: false as const }))])
-    if (earlyExit.exited) break
+    if (await waitForExit(exitPromise, ARMED_POLL_MS)) break
   }
   // armed-verified 后的动作面：uncaught=父唯一 confirm（相同三字段只写一次）；
   // expired=等待超过子侧确认期限后补写（负控：迟到确认→expired 前置终态）；
@@ -185,17 +216,9 @@ export async function runFatalProbe(opts: FatalProbeOptions): Promise<FatalCaseR
     }
     result.confirmWritten = true
   }
-  const exit = await Promise.race([exitPromise, POLL(totalMs).then(() => ({ code: null, signal: 'TIMEOUT' }))])
-  if (exit.signal === 'TIMEOUT') {
-    result.infraFailure = `总界 ${totalMs}ms 未退出（watchdog——基础设施失败，不算用例红）`
-    try { child.kill('SIGKILL') } catch { /* 已退 */ }
-    const killed = await exitPromise
-    result.code = killed.code
-    result.signal = killed.signal
-  } else {
-    result.code = exit.code
-    result.signal = exit.signal
-  }
+}
+
+function collectProtocol(reg: AttemptRegistration, result: FatalCaseResult, stderr: string): void {
   const protocol = readProtocol(reg.attemptDir)
   result.terminal = protocol.terminal
   result.fixtureTerminal = protocol.fixtureTerminal
@@ -205,7 +228,6 @@ export async function runFatalProbe(opts: FatalProbeOptions): Promise<FatalCaseR
   result.scheduledWritten = protocol.scheduledWritten
   result.firedWritten = protocol.firedWritten
   result.stderrTail = stderr.split('\n').filter(Boolean).slice(-8)
-  void stdout
   // 独立前置终态（返工 r1 F3）：outcome=precondition 且 reason=armed-unpublished
   // → attempt 记账面 terminal=armed-unpublished（区别于其它 precondition）
   const terminalStage: AttemptRecord['terminal'] = result.terminal?.outcome === 'uncaught' ? 'uncaught'
@@ -214,14 +236,7 @@ export async function runFatalProbe(opts: FatalProbeOptions): Promise<FatalCaseR
     : result.fixtureTerminal !== null ? (result.fixtureTerminal as AttemptRecord['terminal'])
     : result.armed === 'verified' ? null
     : 'precondition'
-  // 真实退出事实（返工 r1 F2 封账依据）：TIMEOUT=watchdog 强杀路径也算已观察
-  //（SIGKILL 后的 exit 已确认）；仅 spawn error（code/signal 双 null 且未退）
-  // 不回填 exit——缺证留置
-  const exitFact: AttemptRecord['exit'] = result.infraFailure === null || result.code !== null || result.signal !== null
-    ? { code: result.code, signal: result.signal }
-    : undefined
-  updateAttemptRecord(reg.attemptId, { pid: result.pid ?? undefined, code: result.code, signal: result.signal, terminal: terminalStage, ...(exitFact !== undefined ? { exit: exitFact } : {}) })
-  return result
+  updateAttemptRecord(reg.attemptId, { terminal: terminalStage })
 }
 
 /** 常规入口正例（六格之五）：真实 launchSynapse 起窗后由本驱动写同款合法 confirm */

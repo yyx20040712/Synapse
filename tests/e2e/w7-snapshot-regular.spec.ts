@@ -9,7 +9,7 @@
  */
 import { test, expect } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
-import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { prepareOpenDialog, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
@@ -55,7 +55,7 @@ async function regularSnapshotJourney(explicitLineage: boolean): Promise<void> {
     await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
     await expect(win.getByText(/标注 \d+ 条/)).toBeVisible({ timeout: 10_000 })
     // T3 迁移：main 侧改 helper 窄桩＋真实计数（main 直读强证）
-    await arrangeDialogs(app, attemptDir, { open: [volume.file], openTimes: 2 })
+    const beforeOpen = await prepareOpenDialog(app, attemptDir, volume.file)
     await win.getByRole('button', { name: '设置', exact: true }).click()
     await win.getByRole('button', { name: '数据与网络' }).click()
     await win.getByRole('button', { name: '从文件导入快照' }).click()
@@ -88,6 +88,7 @@ async function regularSnapshotJourney(explicitLineage: boolean): Promise<void> {
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '设置', exact: true }).click()
     await win.getByRole('button', { name: '数据与网络' }).click()
+    await beforeOpen()
     await win.getByRole('button', { name: '从文件导入快照' }).click()
     await expect(win.getByText(/已导入第 1 卷/)).toBeVisible({ timeout: 20_000 })
     expect((await readMainDialogCountsVia(app, attemptDir)).open, '放行后恰一打开框').toBe(1)
@@ -95,6 +96,7 @@ async function regularSnapshotJourney(explicitLineage: boolean): Promise<void> {
     const titleAfter = await liveDbScript(userData, 'get', 'SELECT title FROM papers WHERE id = ?', [PAPER_A]) as { title: string }
     expect(titleAfter.title).toBe('W7R 快照改名')
     // ── 同卷二次 noop：实字＋零重复应用（账行不增） ──
+    await beforeOpen()
     await win.getByRole('button', { name: '从文件导入快照' }).click()
     await expect(win.getByText('第 1 卷此前已导入，本次未重复应用')).toBeVisible({ timeout: 20_000 })
     expect((await readMainDialogCountsVia(app, attemptDir)).open, '第二次同卷真实打开').toBe(2)

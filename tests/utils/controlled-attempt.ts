@@ -122,6 +122,7 @@ export function verifyAttempt(reg: AttemptRegistration, env: Readonly<NodeJS.Pro
 /** worker 内当例审计登记表：controlled-case 以 testId 边界收集本例的 attempts */
 const caseRegistry = new Map<string, Array<AttemptRecord>>()
 let activeCaseId: string | null = null
+let activeCaseRetry = 0
 
 export interface AttemptRecord {
   channel: 't2' | 'direct'
@@ -145,9 +146,20 @@ export interface AttemptRecord {
   registeredAt: string
 }
 
-export function beginCase(caseId: string): void {
+export function beginCase(caseId: string, retry = 0): void {
   activeCaseId = caseId
-  if (!caseRegistry.has(caseId)) caseRegistry.set(caseId, [])
+  activeCaseRetry = retry
+  // [F-G0RECLAIM-01 G0.2] 每次开例新建空账：同题框架重试、或上一次收尾中断未收集的
+  // 残留记录不得并入本次审计（迟到补录按 attemptId 只在本次账内查找，查不到即丢弃）
+  caseRegistry.set(caseId, [])
+}
+
+/** 活动用例定位：用例 ID＋框架重试号 */
+export interface CaseRef { caseId: string; retry: number }
+
+/** 当前活动用例；无活动用例=null——实例登记与收尾据此定位本次重试 */
+export function activeCase(): CaseRef | null {
+  return activeCaseId === null ? null : { caseId: activeCaseId, retry: activeCaseRetry }
 }
 
 /** 懒登记：launchSynapse/fatal driver 在真实创建 attempt 后调用（无活动用例=不登记） */
@@ -178,16 +190,39 @@ export function collectCaseAttempts(caseId: string): AttemptRecord[] {
  * 晚到退出（销毁→exit 事件毫秒级落差、受控 quit 握手迟到销毁）在此等待窗内
  * 仍可经 updateAttemptRecord 落到在册记录；collectCaseAttempts 会置空
  * activeCaseId 使迟到补录被丢弃，故等待必须在收集**之前**且保持注册表在册）。
- * 界 8s：实测最坏迟到退出≈断言超时后 5.2s（F-QUITHAND-01 双窗销毁——账本
- * lr-20261203T164304-baf460 L2 sinceOkMs=12494），8s 覆盖并留余量。
- * 到界仍缺（如 worker teardown 关闭在封账之后）=如实返回缺证，不伪造。 */
-export async function collectCaseAttemptsAwaitExit(caseId: string, boundMs = 8000): Promise<AttemptRecord[]> {
+ * [F-G0RECLAIM-01 G0.2] 上界由调用方按收尾预算的余量给出（原固定 8s 界及其依据
+ * 见 CASE_FINISH_BOUND_MS；与结束在册实例共用总期限），本函数只等不收——采样须
+ * 在收集之前、本例仍有效时进行。到界仍缺（如 worker teardown 关闭在封账之后）=
+ * 如实留置缺证，不伪造。 */
+export async function waitCaseExitFacts(caseId: string, boundMs: number): Promise<void> {
   const deadline = Date.now() + boundMs
   const list = caseRegistry.get(caseId) ?? []
   while (Date.now() < deadline && activeCaseId === caseId && list.some((r) => r.exit === undefined)) {
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    await new Promise((resolve) => setTimeout(resolve, CASE_EXIT_POLL_MS))
   }
-  return collectCaseAttempts(caseId)
+}
+
+/** [F-G0RECLAIM-01 G0.2] 当例收尾总预算（毫秒）：结束在册实例与退出观察共用一个
+ *  总期限。8s 沿用收集前退出等待的原界（返工 r1 F2 实测最坏迟到退出≈断言超时后
+ *  5.2s——F-QUITHAND-01 双窗销毁，账本 lr-20261203T164304-baf460 L2 sinceOkMs=12494，
+ *  8s 覆盖并留余量）。 */
+export const CASE_FINISH_BOUND_MS = 8000
+
+/** [F-G0RECLAIM-01 G0.2] 其中结束在册实例（关闭段）至多占用的时间：余下至少 5s 归
+ *  退出观察、采样、封账与附件——关闭不返回也不耗尽审计。 */
+export const CASE_CLOSE_BOUND_MS = 3000
+
+/** 退出事实等待的轮询间隔（毫秒） */
+const CASE_EXIT_POLL_MS = 25
+
+export interface CaseFinishBudget {
+  /** 距总期限的剩余毫秒（不为负） */
+  remainingMs(): number
+}
+
+export function startCaseFinishBudget(totalMs: number = CASE_FINISH_BOUND_MS, now: () => number = Date.now): CaseFinishBudget {
+  const deadline = now() + totalMs
+  return { remainingMs: () => Math.max(0, deadline - now()) }
 }
 
 /** 最近一次登记（六格之五的常规入口正例需要受控身份写合法 confirm） */

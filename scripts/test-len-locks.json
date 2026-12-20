@@ -54,7 +54,6 @@
     "tests/unit/services/workspace.test.ts": 530,
     "tests/unit/tools/ci-e2e-evidence.test.ts": 842,
     "tests/unit/tools/history-e2e-runner.test.ts": 943,
-    "tests/utils/e2e-launch.ts": 522,
     "tests/utils/pdf-factory.ts": 518
   }
 }

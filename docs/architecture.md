@@ -865,6 +865,7 @@ flowchart TB
 | 0034 | 统一课题历史（main 权威栈、两域适配、生命周期与文件夹定稿） | docs/adr/ |
 | 0035 | Linux 真窗测试使用私有窗口管理器 | [ADR-0035](adr/0035-linux-e2e-window-manager.md) |
 | 0036 | 已采纳当前夹核实、回退、进入判定及写入归属与来源夹定稿；页面交接仍为提议 | [ADR-0036](adr/0036-active-folder-scope.md) |
+| 0037 | Linux 真窗测试目录的排他移存方式；真实轮自动处置尚未启用 | [ADR-0037](adr/0037-linux-g0-exclusive-move.md) |
 
 跨模块不变量=docs/invariants.md（「什么必须永远成立」；ADR 记「为什么」）。
 

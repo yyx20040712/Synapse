@@ -13,7 +13,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
-import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { arrangeDialogs, prepareOpenDialog, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -31,10 +31,6 @@ const ANNO_KEEP = 'w7b-anno-keep'
  * 有界 FIFO、main 调用时消费；win32 legacy=同款窄桩。dialogOpened=main 侧
  * native-calls.json 真实计数直读——旧 false/true 断言保留，计数为 main 侧强
  * 证单源，不拿默认值判 0）。 */
-async function stubOpenDialogRecorder(app: ElectronApplication, attemptDir: string | null, path: string, times = 1): Promise<void> {
-  await arrangeDialogs(app, attemptDir, { open: [path], openTimes: times })
-}
-
 async function dialogOpened(app: ElectronApplication, attemptDir: string | null): Promise<boolean> {
   return (await readMainDialogCountsVia(app, attemptDir)).open > 0
 }
@@ -208,8 +204,8 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
   await editComment(win, 0, '本地已落库正文')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('本地已落库正文')
   // 未定稿点导入：W7b 前门（B8 旧条件＋W6 verdict 复合）拦——提示一次、零打开框
-  // 原门拦（0 消费）→重点导入（1）→同卷 noop 二次导入（1）=openTimes:2
-  await stubOpenDialogRecorder(app, attemptDir, volume.file, 2)
+  // 原门拦（0 消费）→重点导入（1）→同卷 noop 二次导入（1），分两次安排。
+  const beforeOpen = await prepareOpenDialog(app, attemptDir, volume.file)
   await gotoImportButton(win)
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText('请先定稿保存，再导入快照')).toBeVisible()
@@ -238,11 +234,13 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
     })
   }, { timeout: 15_000 }).toBe(0)
   await gotoImportButton(win)
+  await beforeOpen()
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText(/已导入第 1 卷/)).toBeVisible({ timeout: 20_000 })
   expect(await dialogOpened(app, attemptDir)).toBe(true)
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('快照导入正文')
   // 同卷二次 noop（零重复应用）
+  await beforeOpen()
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText('第 1 卷此前已导入，本次未重复应用')).toBeVisible({ timeout: 20_000 })
   await app.close()
@@ -283,7 +281,7 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
   const versionAtHold = await bridgeVersion(win)
   // 受控端口注入真实晚卷（快照服务 IPC 直调——不是 UI 可绕门），双播→按篇重读；
   // 注入面=真实 main 对话框桩回卷路径（schema/事务/双播全真）
-  await stubOpenDialogRecorder(app, attemptDir, volume.file)
+  await arrangeDialogs(app, attemptDir, { open: [volume.file] })
   expect((await importViaService(app)).outcome).toBe('applied')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('导入值')
   // F7 前置证：结构权威推进已可见（DOM 批注编辑器实字=导入值）先于旧回执交付

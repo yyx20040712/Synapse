@@ -116,11 +116,18 @@ G0 是 Linux 真窗执行轮占用的有限测试目录。**当前生效的释�
   attempt 目录＋profile（userData），spawn 前二次核验，受控字段最后盖回
   （extraEnv 不得篡改 G0/T3/TMP/XDG）。受控 main（`src/main/controlled-fatal.ts`
   ＋`native-dialog-policy.ts`，仅 Linux＋未打包＋显式凭据）消费 G0 三方对账、
-  发布 armed/terminal 协议文件、对话框按安排消费或记 violation。所有用例经
-  `tests/utils/controlled-case.ts` auto fixture（`@playwright/test` 的
-  tsconfig 精确映射，仅 Linux 生效）在 finally 附 `t3-case-audit`（当例审计：
-  attempts/违规/封账；封账依据=已缓存真实退出事实＋证据可读，违规非空或未封账即当例真实失败——业务首败保留）。Windows/打包/裸启零行为变化
-  （不签发、不读 G0、不装接缝）。pilot 费用门：`SYNAPSE_T3_COST_PROBE=1` 时
+  发布 armed/terminal 协议文件。Linux 按实际开框动作分别安排应答；测试取消或确认时
+  在动作前排入指定选择。失败清理可以为同一受控实例恢复启动器的自动确认，不清空
+  既有队列；未消费、错种类、写证失败和原生下探仍记违规。Windows 的记录桩必须在
+  检查零次调用前安装，同一组动作保留累计计数。
+  `tests/utils/controlled-case.ts` 的自动夹具（`@playwright/test` 的 tsconfig 精确映射，
+  仅 Linux 生效）在用例收尾时处理本次重试中已取得句柄的应用，先关闭尚未关闭的实例，
+  已在关闭中的不重复请求。有界等待真实退出，再采样、收集并附 `t3-case-audit`。
+  关闭返回或发出终止信号都不能替代退出事实。缺退出、缺必要证据或有违规时不封账，
+  原业务首败保留，后到的账本行不补封。`fatal-probe-driver.ts` 的直接启动单列，
+  确认文件发布失败也等待退出，不伪造 T2 行。预期强退的 `g0-expected-kill` 附件
+  分列本次实例的意图、发送结果和实际退出，不能仅凭 `phase=killed` 判为预期强退。
+  以上受控接缝不改变 Windows、打包或裸启行为。`SYNAPSE_T3_COST_PROBE=1` 时
   五阶段采样（before-profile/before-spawn/first-window/after-close/
   owner-retained），CLI 收口输出 `T3_PILOT_RETAIN` 行；单槽 512MiB/合计
   8GiB/专用盘 12GiB/系统 tmp 3GiB 任一触界即停。
@@ -146,10 +153,12 @@ G0 是 Linux 真窗执行轮占用的有限测试目录。**当前生效的释�
   轮 end 后核对 runId、覆盖父层才知字段（子码/round-end 内码/本格轮目录）后
   复用同一 buildRoundSummary 把完整摘要写进该格
   `test-results/history-e2e/<runId>/<组档>/round-summary-latest.json`——快照缺
-  失/形状非法/轮号不符记 reason 不采用（不造假摘要）；PW 子环境预置
-  `PW_RUN_STAMP=<runId>-<组档>`（config:50 既有逃生门）供 stamp 对账。构建与
-  PW 子环境白名单重组（PATH/HOME＋Windows Path/SystemRoot），不回并父环境，
-  只给隔离 build 加 `SYNAPSE_BUILD_HISTORY_ISOLATION=1`。
+  失/形状非法/轮号不符记 reason 不采用（不造假摘要）。构建和 PW 子环境由
+  `history-e2e-runner-core.mjs` 的 `cleanEnv` 过滤：剥离父层 `SYNAPSE_*`、`CI`、
+  `PW_*` 和 `T4_LEGACY_EVIDENCE`，保留桌面、显示与语言环境。只给隔离构建加
+  `SYNAPSE_BUILD_HISTORY_ISOLATION=1`。PW 由本格另注入历史组档、启动账本、
+  `PW_RUN_STAMP=<runId>-<组档>` 和报告位置，不继承父层 G0 凭据。Linux 仍由
+  [私有显示包装](adr/0035-linux-e2e-window-manager.md)重建显示和总线，不回落宿主桌面。
 - e2e 启动统一走启动器 `tests/utils/e2e-launch.ts`（[F-TESTSYS-01 T2]）：常规档
   与隔离/常规负向各私有档共用同一生命周期策略——launch 无句柄段 30s 到界直抛
   （迟到实例恰补杀一次，不重试；平台默认 180s 握手后备在位，其迟到拒绝写
@@ -157,9 +166,10 @@ G0 是 Linux 真窗执行轮占用的有限测试目录。**当前生效的释�
   写 `late-kill` 行=已发出 SIGKILL、未确认进程退出，SIGKILL 返回 false 写
   `late-kill-unconfirmed` 行=信号未发出、保留已知 PID，句柄已失效（退出后
   process() 抛 TypeError）同写 `late-kill-unconfirmed`）；firstWindow 有句柄段
-  30s 到界杀自己的实例，确认退出后同 userData
-  恰重试一次（stdout 打 `LAUNCH-HANG-RETRY`，可 grep 计数入 flake 台账），再次
-  超时走红；确定性启动失败不重试。应用退出后不再查询框架句柄（Playwright 的
+  30s 到界杀自己的实例，确认退出后同 userData 恰重试一次，再次超时走红；
+  确定性启动失败不重试。受控重试复用逻辑启动号，不复用前次的环境对象和
+  `attemptId`。`LAUNCH-HANG-RETRY` 表示进入重试分支，是否实际发起第二次启动
+  还须核对该启动号的尝试与结果行。应用退出后不再查询框架句柄（Playwright 的
   dispatcher 随进程退出销毁——退出观察只用兑现瞬间缓存的一次性句柄/PID）。
   各档产物口径不变：常规=`out/main/index.js`＋context 60s 默认超时；私有档=历史
   入口（`scripts/run-history-e2e.mjs`）按固定布局构建的

@@ -32,21 +32,10 @@
  * - 挂起签名缓解出处：[e2e-hang-mitigation / 用户裁决 2026-11-24①]，健康启动
  *   本机 3–8s 出窗（hang-probe 实证），30s=4–10 倍余量；CI 慢机由 config 的
  *   retries:1 另行兜底。
- * - 句柄失效模型（r3 阻断 1）：app.process() 在 launch 兑现瞬间至多调用一次，
- *   proc/PID 即刻缓存；杀后/退出确认后/退出观察回写只用缓存——应用进程退出即
- *   销毁 dispatcher，process() 客户端实现 toImpl?.(this)?.process() 在销毁对象
- *   上取 _object 时抛 TypeError（reading '_object'——coreBundle.js:63072 与探针
- *   A/t2-r4-probe6-teardown/probe6-teardown.log 实测，非返回 undefined；审核岗
- *   实测 attempt-1→SIGKILL→retry-note→TypeError、无 attempt-2）。
- * - 应用退出留证（r2 阻断 5＋r3 阻断 6b）：句柄缓存后立即武装退出观察（先于
- *   firstWindow——show/DCL 段崩溃的退出也留证）；app-exit 行带 phase
- *   （killed/close/worker-teardown/unknown——r4 阻断 6：无 close() 调用观测的
- *   优雅退出不可归因即记 unknown；r5 阻断 2：close 已调用但无可归因帧→
- *   unknown；close 起源经原位补丁 app.close 的栈帧归属标注，证据口径非控制流）
- *   与 sinceOkMs 单调耗时；worker
- *   被强杀而退出未确认的启动，轮收口经 markPendingAppExitsUnconfirmed 显式补
- *   app-exit-unconfirmed 行——SIGKILL 下钩子不执行，由父层判缺证
- *   （scanLedgerLaunches→round-end extra）——不留静默。
+ * - 句柄失效模型（r3 阻断 1）与应用退出留证（r2 阻断 5＋r3 阻断 6b）：全文注释
+ *   随退出观察迁至 tests/utils/controlled-case-exit.ts（[F-G0RECLAIM-01 G0.2]）。
+ *   本件仍遵循：app.process() 只在 launch 兑现瞬间调用一次，此后杀后确认、退出
+ *   观察回写只用缓存的 proc/PID（应用退出后 process() 即抛 TypeError）。
  * - 逻辑启动标识（r2 阻断 2＋r3 阻断 3）：launchId 由 e2e-launch-log.mjs
  *   nextLaunchId() 铸造——会话前缀跨进程唯一（两个独立进程绑同一父轮不再
  *   同号），重试共用同一 launchId、attempt 区分；（runId, launchId, attempt）
@@ -72,26 +61,25 @@
  * tests/unit/e2e-launch-policy.test.ts 假钟＋受控进程定向自测；生产调用不传 deps。
  */
 import {
-  armAppExitWatch,
   classifyCloseOrigin,
-  classifyExitPhase,
-  disarmAppExitWatch,
   ensureWorkerRound,
   markPendingAppExitsUnconfirmed,
-  nextLaunchId,
-  registerRoundExitFinalizer
+  nextLaunchId
 } from './e2e-launch-log.mjs'
 import type { CloseOrigin, LaunchEventSink } from './e2e-launch-log.mjs'
 export type { LaunchEventSink }
 import {
+  activeCase,
   createAttemptRegistration,
   verifyAttempt,
   sampleG0Cost,
   recordAttempt,
-  updateAttemptRecord,
-  type AttemptRegistration
+  type AttemptRegistration, type CaseRef
   // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
 } from './controlled-attempt.ts'
+// 句柄登记与退出观察（[F-G0RECLAIM-01 G0.2] 自本件迁出；显式 .ts 指定位口径同上）
+// @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
+import { armCaseExit, noteCaseClose, writeOutcomeSafe } from './controlled-case-exit.ts'
 // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
 import { G0_ENV_NONCE, G0_ENV_ROOT, G0_ENV_RUN_ID, classifyG0Env } from './g0-identity.ts'
 // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
@@ -107,7 +95,6 @@ import {
   asLaunchHang,
   platformFirstWindow,
   platformLaunch,
-  procExitOnce,
   waitForExitVia,
   withLaunchHangBound
   // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
@@ -189,32 +176,32 @@ function resolveDeps(partial?: Partial<LaunchDeps>): LaunchDeps {
 
 /** 等子进程真实退出/应用退出观察裸面已迁 e2e-launch-platform.ts（本件导入） */
 
-/** 结果事件尽力写：写失败不掩盖启动结果本身——记录不完整由 summarizeRound 呈现 */
-function writeOutcomeSafe(deps: LaunchDeps, event: Parameters<LaunchEventSink['writeOutcomeEvent']>[0]): void {
-  try {
-    deps.sink.writeOutcomeEvent(event)
-  } catch {
-    // 结果事件写失败不阻塞测试结果（尝试事件才有「写失败不启动」硬性要求）
-  }
-}
-
-// ── 应用退出留证（r2 阻断 5＋r3 阻断 6b；未确认册单源在 e2e-launch-log.mjs） ──
-
-let exitFinalizerRegistered = false
-
 /**
  * close() 起源标注（r3 阻断 6b＋r5 阻断 2）：原位补丁 app.close——对象本体不
  * 变（迁移壳类型还原不受影响），首次调用记栈帧归属（test=测试体显式关闭；
  * platform=playwright 内核帧栈；unavailable=close 已调用但无可归因帧——落盘经
  * classifyExitPhase 记 unknown）。首次观测之后不再取栈——第二次 close 不得覆盖
  * 第一次「不可归因」的事实。证据口径，非控制流。
+ *
+ * [F-G0RECLAIM-01 G0.2] 未确认册单源仍在 e2e-launch-log.mjs；退出观察与当例实例
+ * 登记在 controlled-case-exit.ts。收尾夹具发起的关闭同属 test 起源（测试代码帧，
+ * 不只来自用例体）。
+ *
+ * 补丁必须留在本件：classifyCloseOrigin（e2e-launch-log.mjs）的 wrapper 身份按
+ * 归一文件段精确认 tests/utils/e2e-launch.ts 与 e2e-launch-log.mjs 两件——本函数
+ * 自身是每次 close 调用栈的首帧，迁到别的文件即不再被当作 wrapper 跳过，全部
+ * 关闭（含 Playwright 内核发起的）都会记成 test，phase 证据口径回归。
+ * [G0.2] 每次调用把原操作的 promise 同步通知当例实例表（在途关闭只等原操作）；
+ * 补丁仍透传每一次调用、不吞拒绝，不改变调用方可见行为。
  */
-function patchCloseOrigin(app: LaunchAppLike): { by: CloseOrigin | null } {
+function patchCloseOrigin(app: LaunchAppLike, onClose: (pending: Promise<void>) => void): { by: CloseOrigin | null } {
   const origin: { by: CloseOrigin | null } = { by: null }
   const rawClose = app.close.bind(app)
   app.close = (): Promise<void> => {
     if (origin.by === null) origin.by = classifyCloseOrigin(new Error().stack)
-    return rawClose()
+    const pending = rawClose()
+    onClose(pending)
+    return pending
   }
   return origin
 }
@@ -249,7 +236,12 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
   if (isControlledLinux) {
     sampleG0Cost(process.env, 'before-profile', { once: true })
   }
-  const env: Record<string, string> = {
+  // [F-G0RECLAIM-01 G0.2] 基础环境与启动参数在本次逻辑调用开始时合成一次，每个
+  // attempt 从快照复制出新对象再盖受控字段——重试不得改写前一次尝试已交给平台的引用。
+  // 两尝试曾共用一份 env：attempt-1 盖回的 SYNAPSE_T3_ATTEMPT_ID 在 attempt-2 的反篡改
+  // 核对处被误判，「确认退出后同 userData 恰重试一次」在受控 Linux 下从未真正发生
+  // （修复前受控回路实测 calls=1、以拒绝篡改收场）。核对/上限/时机不变。
+  const baseEnv: Record<string, string> = {
     ...process.env,
     SYNAPSE_USER_DATA: options.userData,
     ...(options.rollout !== undefined ? { SYNAPSE_UNDO_ROLLOUT: options.rollout } : {}),
@@ -260,10 +252,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
     SYNAPSE_E2E_QUIT_AUTOCONFIRM: '1',
     ...(options.extraEnv ?? {})
   } as Record<string, string>
-  const launchOpts: { cwd?: string; args: string[]; env: Record<string, string> } =
-    options.buildDir !== undefined
-      ? { cwd: options.buildDir, args: ['.'], env }
-      : { args: ['out/main/index.js'], env }
+  const baseLaunchOpts: { cwd?: string; args: string[] } = options.buildDir !== undefined ? { cwd: options.buildDir, args: ['.'] } : { args: ['out/main/index.js'] }
   const runId = deps.sink.runId()
   // r3 阻断 3：会话前缀跨进程唯一；同一逻辑启动的重试共用此身份（attempt 区分）
   const launchId = nextLaunchId()
@@ -272,9 +261,15 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
     let app: LaunchAppLike | null = null
     // [T3] 本 attempt 的受控身份：先于记账事件创建（末次校验拒绝时=1 事件 0 spawn）
     let registration: AttemptRegistration | null = null
+    // [G0.2] 实例归属=登记 attempt 时的活动用例（兑现可能晚于该例收尾，不取兑现时的）
+    let ownerCase: CaseRef | null = null
+    // [F-G0RECLAIM-01 G0.2] 每次尝试新建 env/launchOpts（见 baseEnv 处注释）
+    const env: Record<string, string> = { ...baseEnv }
+    const launchOpts: { cwd?: string; args: string[]; env: Record<string, string> } = { ...baseLaunchOpts, env }
     if (isControlledLinux) {
       registration = createAttemptRegistration({ env: process.env, caseLabel: options.groupPhase, userDataDir: options.userData })
       recordAttempt({ channel: 't2', runId: registration.grant.runId, attemptId: registration.attemptId, attemptDir: registration.attemptDir, userDataDir: registration.userDataDir, ledgerRunId: runId, launchId, attempt })
+      ownerCase = activeCase()
       // 受控保留字段最后盖回（G0/TMP/XDG/T3）——extraEnv 不得篡改
       const overrides: Record<string, string> = {}
       for (const k of [G0_ENV_ROOT, G0_ENV_RUN_ID, G0_ENV_NONCE, T3_ENV_ATTEMPT_ID, T3_ENV_USER_DATA, 'TMPDIR', 'TEMP', 'TMP', 'XDG_CONFIG_HOME']) {
@@ -308,37 +303,19 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
     let okMonoMs: number | null = null
     try {
       app = await launchPromise
+      // 句柄失效模型（r3 阻断 1）：launch 兑现瞬间一次性缓存，此后只用缓存
       proc = app.process()
       cachedPid = typeof proc.pid === 'number' ? proc.pid : null
-      const closeOrigin = patchCloseOrigin(app)
-      // 退出观察兑现即武装（r3：先于 firstWindow——show/DCL 段崩溃的退出也留证；
-      // 退出后不再查询框架句柄，回写只用缓存的 proc/pid）
-      armAppExitWatch(launchId, { groupPhase: options.groupPhase, attempt, pid: cachedPid }, deps.sink)
-      if (!exitFinalizerRegistered) {
-        exitFinalizerRegistered = true
-        registerRoundExitFinalizer(() => markPendingAppExitsUnconfirmed())
-      }
-      void procExitOnce(proc)
-        .then((exit) => {
-          disarmAppExitWatch(launchId)
-          // [T3·返工 r1 F2] 真实退出观察事实回填当例审计（封账依据=已缓存退出
-          // 事实；collectCaseAttempts 置空后补录自然丢弃=晚写/worker teardown
-          // 缺证留置，不伪造封账）
-          if (registration !== null) updateAttemptRecord(registration.attemptId, { exit: { code: exit.code, signal: exit.signal } })
-          writeOutcomeSafe(deps, {
-            runId,
-            groupPhase: options.groupPhase,
-            attempt,
-            launchId,
-            outcome: 'app-exit',
-            pid: cachedPid,
-            durationMs: null,
-            sinceOkMs: okMonoMs === null ? null : deps.nowMonoMs() - okMonoMs,
-            phase: classifyExitPhase(exit.signal, closeOrigin.by),
-            exit: { code: exit.code, signal: exit.signal }
-          })
-        })
-        .catch(() => {})
+      // 退出观察与当例实例登记（迁 controlled-case-exit.ts，注释与原保护随迁）：兑现
+      // 即武装——先于 firstWindow，show/DCL 段崩溃的退出也留证；退出后不再查询框架
+      // 句柄。attemptId=null（非受控/单测注入）即不进当例实例表
+      const attemptId = registration?.attemptId ?? null
+      armCaseExit({
+        app, proc, pid: cachedPid, runId, launchId, attempt, groupPhase: options.groupPhase,
+        attemptId, caseRef: ownerCase,
+        closeOrigin: patchCloseOrigin(app, (pending) => noteCaseClose(attemptId, pending)),
+        sink: deps.sink, nowMonoMs: deps.nowMonoMs, okMonoMs: () => okMonoMs
+      })
       const launchDone = deps.nowMonoMs()
       const win = await withLaunchHangBound(deps, deps.firstWindow(app), 'firstWindow')
       const firstWindowDone = deps.nowMonoMs()
@@ -358,7 +335,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
         app.context().setDefaultTimeout(options.contextDefaultTimeoutMs)
       }
       okMonoMs = deps.nowMonoMs()
-      writeOutcomeSafe(deps, {
+      writeOutcomeSafe(deps.sink, {
         runId,
         groupPhase: options.groupPhase,
         attempt,
@@ -381,7 +358,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
       if (hang && app === null) {
         // 无句柄（launch 段）到界：§6-4b 按建议裁决——直抛、不重试（不与迟到实例
         // 抢单实例锁）
-        writeOutcomeSafe(deps, {
+        writeOutcomeSafe(deps.sink, {
           runId,
           groupPhase: options.groupPhase,
           attempt,
@@ -405,7 +382,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
               const lateProc = late.process()
               const latePid = typeof lateProc.pid === 'number' ? lateProc.pid : null
               const signaled = lateProc.kill('SIGKILL')
-              writeOutcomeSafe(deps, {
+              writeOutcomeSafe(deps.sink, {
                 runId,
                 groupPhase: options.groupPhase,
                 attempt,
@@ -418,7 +395,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
                   : '无句柄超时后迟到解析——SIGKILL 返回 false，信号未发出，补杀无法确认'
               })
             } catch (lateErr) {
-              writeOutcomeSafe(deps, {
+              writeOutcomeSafe(deps.sink, {
                 runId,
                 groupPhase: options.groupPhase,
                 attempt,
@@ -431,7 +408,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
             }
           },
           (lateErr: unknown) => {
-            writeOutcomeSafe(deps, {
+            writeOutcomeSafe(deps.sink, {
               runId,
               groupPhase: options.groupPhase,
               attempt,
@@ -450,7 +427,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
         // LAUNCH-HANG-RETRY 标记）；确认到界未果=直抛；第二次再挂=走红
         const exit = await waitForExitVia(deps, proc, EXIT_CONFIRM_BOUND_MS)
         if (exit.timedOut) {
-          writeOutcomeSafe(deps, {
+          writeOutcomeSafe(deps.sink, {
             runId,
             groupPhase: options.groupPhase,
             attempt,
@@ -464,7 +441,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
         }
         if (attempt === 1) {
           deps.note(`LAUNCH-HANG-RETRY attempt=1 → 重试一次：${e instanceof Error ? e.message : String(e)}`)
-          writeOutcomeSafe(deps, {
+          writeOutcomeSafe(deps.sink, {
             runId,
             groupPhase: options.groupPhase,
             attempt,
@@ -477,7 +454,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
           })
           continue
         }
-        writeOutcomeSafe(deps, {
+        writeOutcomeSafe(deps.sink, {
           runId,
           groupPhase: options.groupPhase,
           attempt,
@@ -492,7 +469,7 @@ export async function launchSynapse<T = LaunchAppLike>(options: LaunchSynapseOpt
       }
       // 确定性失败（[复审 review4 警告1]）：清理后直抛——不给第二次「环境已变而
       // 碰巧成功」转绿的机会；用例体/动作/teardown 失败不进本函数，天然不重试
-      writeOutcomeSafe(deps, {
+      writeOutcomeSafe(deps.sink, {
         runId,
         groupPhase: options.groupPhase,
         attempt,
