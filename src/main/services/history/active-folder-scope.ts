@@ -79,6 +79,13 @@ export interface ActiveFolderScope {
    * 范围、不改记忆、不动账本；Res 经 folderWorkSchema 解析（服务侧自证形状）。
    */
   readWork(req: FolderWorkRequest): Promise<FolderWork>
+  /**
+   * [T6.3-B] 无副作用同步核实（读工作事实与写前来源核共用同一判定）：不
+   * resolve、不安装范围、不改记忆、不纠正过期请求；不符以 DomainError 同步
+   * 抛出（错代/越界/来源消失/未核实）。组合根把本方法注入协调器作为写前
+   * requireCurrent 端口——同一实例、同一判据。
+   */
+  requireCurrent(expected: FolderContext): void
 }
 
 /** 本代已核实范围（folderId=null=本代尚未核实任何夹） */
@@ -247,6 +254,7 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
   }
 
   return {
+    requireCurrent,
     async handle(req) {
       // 判定与库读同同步段（内部无 await——不跨 await 持有旧 repo；async 形态
       // 把同步判定异常折叠为拒绝回执，不向 IPC 层同步抛出）

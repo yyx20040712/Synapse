@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { readerHistoryPorts, readerHistorySource } from './reader-history-scope-fixture'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -14,6 +15,7 @@ import {
   topicHistorySubmitReqSchema
 } from '../../../src/shared/history/topic-isolation-surface'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
 let db: Db
@@ -24,6 +26,8 @@ let nextRequestId: number
 
 const workspace = 'default'
 const paperId = 'p-1'
+// [T6.3-B] 已安装的活动夹 C（从安装面构造，不从请求反推）
+const activeSource = (): FolderContext => readerHistorySource(workspace, generation)
 
 function annotationInput(comment: string): AnnotationInput {
   return {
@@ -50,7 +54,8 @@ beforeEach(() => {
     processEpoch: 'w4-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...readerHistoryPorts(repos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
   nextRequestId = 1
@@ -95,8 +100,9 @@ async function submitCommentSave(
   afterComment: string
 ): Promise<ReturnType<typeof topicHistoryResponseSchema.parse>> {
   const unit = commentSaveUnit(annotationId, before, { ...before, comment: afterComment })
-  // W7d：W4 comment 保存请求的 originInstance 必填（strict schema 拒绝缺省）
-  const request: TopicHistoryRequest = { requestId: nextRequestId, unit, originInstance: 'tab-w4' }
+  // W7d：W4 comment 保存请求的 originInstance 必填（strict schema 拒绝缺省）；
+  // [T6.3-B] 顶层 source=已安装活动夹 C（submit 门核，缺省 source-missing 拒绝）
+  const request: TopicHistoryRequest = { requestId: nextRequestId, unit, originInstance: 'tab-w4', source: activeSource() }
   nextRequestId += 1
   return submitParsed(request)
 }
@@ -111,7 +117,8 @@ async function submitReverse(
     direction,
     expectedUnitId,
     expectedHistoryVersion,
-    originInstance: 'tab-w4'
+    originInstance: 'tab-w4',
+    source: activeSource()
   }
   nextRequestId += 1
   return submitParsed(request)
@@ -237,7 +244,8 @@ describe('W4 批注 comment 隔离保存', () => {
       domain: 'lineage' as const
     }
     expect(() =>
-      topicHistoryRequestSchema.parse({ requestId: 99, unit: lineageDomainUnit })
+      // 负例带合法固定来源背景：toThrow 归因于 lineage 域混入 comment 命令，非缺身份
+      topicHistoryRequestSchema.parse({ requestId: 99, unit: lineageDomainUnit, originInstance: 'tab-w4', source: activeSource() })
     ).toThrow()
   })
 })

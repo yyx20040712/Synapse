@@ -95,7 +95,8 @@ async function finalizeSuccessfully(): Promise<void> {
 }
 
 beforeEach(() => {
-  resetGateCommonEnv()
+  // [T6.3-B] 宿主夹代显式固定为本档已知会话代（与 mock 桥 start 同源）
+  resetGateCommonEnv(generation)
   bridgeVersion = 0
   resetTabLanes()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })

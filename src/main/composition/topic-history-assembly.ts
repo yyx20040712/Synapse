@@ -84,6 +84,11 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
       // 绝、领域执行面/事务准入复核（已入队未提交登记拒绝终态零 SQL）、已提
       // 交账本同号核对不受锁影响——原 gate 包装件（只拦新 submit）删除。
       isHistoryFaulted: () => topicHistoryFault,
+      // [T6.3-B] 写前来源核端口：同一 ActiveFolderScope 实例的 requireCurrent
+      // （同步无副作用，不 resolve 不安装）——闭包活读下方常量（TDZ 不可能
+      // 触发：attachCoordinator 由 bootstrap 调用，必然晚于装配常量初始化）；
+      // 生产缺失由协调器按 source-missing fail-closed 拒绝。
+      requireCurrent: (source) => activeFolderScope.requireCurrent(source),
       // [T6.2-D1] 工作事实读口按实际仓储活取（访问即取当前课题层——switch
       // 热换后指向新库；只读，不参与 submit/cancel/evict 路径）
       folderHistoryReads: {

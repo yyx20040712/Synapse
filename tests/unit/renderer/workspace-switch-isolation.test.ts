@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeAnnotation, makeTab } from '../../utils/factories'
+import { installFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 const mocks = vi.hoisted(() => ({
   notesGet: vi.fn(),
@@ -165,6 +166,7 @@ afterEach(() => {
 
 describe('W6c 隔离档 prepare（验收 #6——F1 形态 A：清史跳过、flush 照常）', () => {
   it('直调 prepareWorkspaceSwitch：flushAllNow/挂载句柄 flush/lane save 照常被调；close 与 resetWorkspace 零调用；返回 true', async () => {
+    installFixtureFolder('default', generation, '__main__')
     // reader 面真实在途证据：tab+U+未定稿标记（清史若执行会全部归零——零调用则原样保留）
     const anno = makeAnnotation('批注')
     useReaderStore.setState({

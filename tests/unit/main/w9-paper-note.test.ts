@@ -10,12 +10,19 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import {
+  createEdgeLabelForward,
+  createNoteReconcileRequestBuilder,
+  createSubmitParsed,
+  readerHistoryPorts,
+  readerHistorySource
+} from './reader-history-scope-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
-import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
-import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
+import { topicHistoryRequestSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { Note } from '../../../src/shared/models/note'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
@@ -27,6 +34,8 @@ let nextRequestId: number
 
 const workspace = 'default'
 const paperId = 'p-1'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const activeSource = (): FolderContext => readerHistorySource(workspace, generation)
 
 beforeEach(() => {
   const made = makeLineageDb()
@@ -41,7 +50,8 @@ beforeEach(() => {
     processEpoch: 'w9-note-epoch',
     domainAdapters: adapters,
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...readerHistoryPorts(repos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
   nextRequestId = 1
@@ -53,18 +63,16 @@ afterEach(() => {
 
 const noteOf = (): Note | null => repos.notes.findByPaper(paperId)
 
-function submitParsed(request: TopicHistoryRequest): Promise<ReturnType<typeof topicHistoryResponseSchema.parse>> {
-  const parsed = topicHistoryRequestSchema.parse(request)
-  topicHistorySubmitReqSchema.parse({ generation, request: parsed })
-  return coordinator.submit(generation, parsed).then((response) => topicHistoryResponseSchema.parse(response))
-}
+// [T6.3-B] 传输面提交信封迁 reader-history-scope-fixture（reader 域套件共用同形；
+// 沿传输面校验：请求体与信封都过 schema——IPC 白名单同口径）
+const submitParsed = createSubmitParsed(() => coordinator, () => generation)
 
 /** 冻结正向请求提交（载荷与 renderer notes-topic-write 同构：contentMd+expectedRow）。 */
 async function submitNoteSave(content: string, expectedRow: Note | null, unitId?: string, forceRequestId?: number) {
   const requestId = forceRequestId ?? nextRequestId
   if (forceRequestId === undefined) nextRequestId += 1
   return submitParsed({
-    requestId, originInstance: 'tab-w9',
+    requestId, originInstance: 'tab-w9', source: activeSource(),
     unit: {
       unitId: unitId ?? `note-${requestId}`, domain: 'reader', scopeId: [paperId], command: 'paper-note-save',
       forward: { kind: 'paper-note-save', workspaceId: workspace, paperId, contentMd: content, expectedRow },
@@ -73,50 +81,30 @@ async function submitNoteSave(content: string, expectedRow: Note | null, unitId?
   })
 }
 
-async function submitReverse(direction: 'undo' | 'redo', expectedUnitId: string, expectedHistoryVersion: number) {
+// [T6.3-B] originInstance 按被撤原件的提交实例传（写前门核原顶 sourceInstance 等值——
+// 文本单元=tab-w9、图边单元=graph-w9），不得从请求反推。
+async function submitReverse(direction: 'undo' | 'redo', expectedUnitId: string, expectedHistoryVersion: number, originInstance = 'tab-w9') {
   const request: TopicHistoryRequest = {
-    requestId: nextRequestId++, direction, expectedUnitId, expectedHistoryVersion, originInstance: 'tab-w9'
+    requestId: nextRequestId++, direction, expectedUnitId, expectedHistoryVersion, originInstance, source: activeSource()
   }
   return submitParsed(request)
 }
 
-function noteReconcile(input: {
-  relatedUnitId: string
-  source: 'local-undo' | 'local-redo'
-  actualEndRow: Note
-  expectedHistoryVersion: number
-  remount?: { anchor: { side: 'past'; predecessorUnitId: string | null }; unit: TopicHistoryUnit }
-}): TopicHistoryRequest {
-  return {
-    requestId: nextRequestId++,
-    reconcile: {
-      kind: 'text-local-reconcile', workspaceId: workspace, paperId, noteId: input.actualEndRow.id,
-      relatedUnitId: input.relatedUnitId, source: input.source, actualEndRow: input.actualEndRow,
-      expectedHistoryVersion: input.expectedHistoryVersion,
-      ...(input.remount === undefined ? {} : { remount: input.remount })
-    }
-  }
-}
+// [T6.3-B] 和解请求构造器迁 reader-history-scope-fixture（信封必填：顶层
+// originInstance=原件实例 tab-w9——和解门核 sourceInstance 等值；source=已安装 C；
+// 载荷内 source 仍是 local-undo/local-redo 方向）
+const noteReconcile = createNoteReconcileRequestBuilder({
+  workspaceId: workspace, paperId, originInstance: 'tab-w9',
+  allocateRequestId: () => nextRequestId++, current: activeSource
+})
 
 /** 局部逆写的恰一次 SQLite 写（W4 和解测试同口径——updatedAt 独立刷新）。 */
 const writeDirect = (_from: Note, content: string): Note => repos.notes.upsert({ paperId, contentMd: content })
 
-/** [批二 C9] 图域正向样本换保留成员 edge-label（真协调器件——两节点+实边行备种）。 */
-async function pushEdgeLabel(edgeId: string, label: string): Promise<string> {
-  repos.lineage.upsertNode({ id: `${edgeId}-a`, paperId, title: `图卡${edgeId}A`, year: 2026, month: 1, slot: 0, x: null, y: null })
-  repos.lineage.upsertNode({ id: `${edgeId}-b`, paperId: null, title: `图卡${edgeId}B`, year: 2026, month: 1, slot: 1, x: null, y: null })
-  const edge = repos.lineage.upsertEdge({ id: edgeId, fromNode: `${edgeId}-a`, toNode: `${edgeId}-b`, label: '初始名' })
-  const moved = await submitParsed({
-    requestId: nextRequestId++, originInstance: 'graph-w9',
-    unit: {
-      unitId: `label-${edgeId}`, domain: 'lineage', scopeId: ['__main__'], command: 'edge-label',
-      forward: { kind: 'edge-label', workspaceId: workspace, folderId: '__main__', edgeId, expected: lineageEdgeStateOf(edge), label },
-      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-    }
-  })
-  expect(moved.status).toBe('committed')
-  return `label-${edgeId}`
-}
+// [批二 C9] 图域正向样本迁 reader-history-scope-fixture（edge-label 真协调器件——同型见两域联验）
+const pushEdgeLabel = createEdgeLabelForward({
+  repos: () => repos, workspaceId: workspace, paperId, allocateRequestId: () => nextRequestId++, current: activeSource, submit: submitParsed
+})
 
 const pastIds = (): string[] => coordinator.getSnapshot(generation).past.map((item) => item.unitId)
 
@@ -173,14 +161,14 @@ describe('W9① 总评 paper-note-save', () => {
     expect(pastIds()).toEqual(['nA', 'nB', moveX, 'nC'])
     expect((await submitReverse('undo', 'nC', 4)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('B')
-    expect((await submitReverse('undo', moveX, 5)).status).toBe('committed')
+    expect((await submitReverse('undo', moveX, 5, 'graph-w9')).status).toBe('committed')
     expect(repos.lineageHistory.getEdge('edge-x')!.label).toBe('初始名')
     expect((await submitReverse('undo', 'nB', 6)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('A')
     expect(pastIds()).toEqual(['nA'])
     expect((await submitReverse('redo', 'nB', 7)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('B')
-    expect((await submitReverse('redo', moveX, 8)).status).toBe('committed')
+    expect((await submitReverse('redo', moveX, 8, 'graph-w9')).status).toBe('committed')
     expect(repos.lineageHistory.getEdge('edge-x')!.label).toBe('改X名')
     expect((await submitReverse('redo', 'nC', 9)).status).toBe('committed')
     expect(noteOf()?.contentMd).toBe('C')
@@ -287,13 +275,19 @@ describe('W9① 总评 paper-note-save', () => {
       forward: { kind: 'paper-note-save', workspaceId: workspace, paperId, contentMd: 'A', expectedRow: null },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect(() => topicHistoryRequestSchema.parse({ requestId: 99, unit: lineageUnit })).toThrow()
+    // 负例带合法固定来源背景：toThrow 归因于 lineage 域混入总评命令，非缺身份
+    expect(() => topicHistoryRequestSchema.parse({ requestId: 99, unit: lineageUnit, originInstance: 'tab-w9', source: activeSource() })).toThrow()
     // noteId 与 annotationId 双填/缺填：两个和解成员都 strict 拒绝
+    // （负例同样带信封背景身份；actualEndRow 造真实 Note 行——schema 要求合法行，
+    // 空行会提前抛并遮蔽目标混形/缺填的原保护）
+    const backgroundRow = repos.notes.upsert({ paperId, contentMd: '负例背景行' })
     const dual = (target: Record<string, unknown>): TopicHistoryRequest => ({
       requestId: nextRequestId++,
+      originInstance: 'tab-w9',
+      source: activeSource(),
       reconcile: {
         kind: 'text-local-reconcile', workspaceId: workspace, paperId, relatedUnitId: 'n1',
-        source: 'local-undo', actualEndRow: noteOf(), expectedHistoryVersion: 0, ...target
+        source: 'local-undo', actualEndRow: backgroundRow, expectedHistoryVersion: 0, ...target
       }
     })
     expect(() => topicHistoryRequestSchema.parse(dual({ noteId: 'x', annotationId: 'y' }))).toThrow()

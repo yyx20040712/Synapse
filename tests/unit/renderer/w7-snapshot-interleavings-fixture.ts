@@ -76,6 +76,7 @@ import {
 import { resetReaderStructureReconcileForTests } from '../../../src/renderer/features/reader/state/reader-structure-reconcile'
 import { resetNotesAuthoritativeLoadForTests } from '../../../src/renderer/features/notes/notes-authoritative-load'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 // [W11-T] W2 受控对象退役：夹具不再安装 W2 Window/commands；逆向宿主=真实
 // 全局入场槽（宿主件 w7-topic-snapshot-interleavings 经 runGlobalHistorySurface）。
 import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
@@ -144,6 +145,7 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
   const pendingDeliveries = new Map<number, () => void>()
   const broadcastOrder: string[] = []
   const coordinator = createTopicHistoryCoordinator({
+    ...rendererFixtureFolderPorts(target.repos),
     processEpoch: 'w7b-interleave-epoch',
     domainAdapters: new Map([
       ['reader', createReaderTopicAdapter({ repos: target.repos, currentWorkspaceId: () => WS })],
@@ -153,6 +155,7 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
     reconcileJudge: createReaderTextReconcileJudge()
   })
   const generation = coordinator.newSession(WS).sessionGeneration
+  installFixtureFolder(WS, generation, MAIN)
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: WS, acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
@@ -262,6 +265,7 @@ export function setupInterleavingsFixture(paperId = 'p-w7b'): InterleavingsHarne
 
 export function teardownInterleavingsFixture(h?: InterleavingsHarness | null): void {
   lineagePageUnmounted()
+  resetFixtureFolder()
   resetCommentIsolationForTests()
   resetReaderReverseForTests()
   resetGlobalHistorySurfaceForTests()

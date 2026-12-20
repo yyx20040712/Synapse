@@ -40,7 +40,7 @@ describe('W7a 夹删：域级冻结集', () => {
   }
 
   it('夹删：主题节点/悬浮笔记/域标签/graph meta/AI 触发器面入级联；幸存夹原样；异篇挂接键登记不当删键', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ folderId: 'f-y' })
     seedDomain(h)
     // 异篇挂接模拟（存量数据形态——撤域守卫触发器后直插跨夹挂接）
     h.db.prepare('DROP TRIGGER paper_tags_domain_guard').run()
@@ -75,7 +75,7 @@ describe('W7a 夹删：域级冻结集', () => {
   })
 
   it('F2：夹根零变化→事务内删除核验抛错回滚（零清史零双播零 evict，夹仍在）', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ folderId: 'f-x' })
     seedDomain(h)
     await createViaHistory(h, 1, 'p-x1')
     const snapBefore = h.coordinator.getSnapshot(h.generation)
@@ -99,7 +99,7 @@ describe('W7a 夹删：域级冻结集', () => {
   })
 
   it('第二篇删除异常整 tx 回滚：栈/version/拒绝表全不变（evict 零调用）', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ folderId: 'f-x' })
     seedDomain(h)
     await createViaHistory(h, 1, 'p-x1')
     const snapBefore = h.coordinator.getSnapshot(h.generation)
@@ -157,7 +157,8 @@ describe('W7a 挂起窗与故障锁', () => {
     const snapMid = h.coordinator.getSnapshot(h.generation)
     expect(snapMid.future.map((u) => u.unitId)).toEqual([])
     const frozenRedo = await h.coordinator.submit(h.generation, {
-      requestId: 90, direction: 'redo' as const, expectedUnitId: doomedId, expectedHistoryVersion: snapMid.version
+      requestId: 90, source: h.source, originInstance: 'tab-p-d',
+      direction: 'redo' as const, expectedUnitId: doomedId, expectedHistoryVersion: snapMid.version
     })
     expect(frozenRedo.status).toBe('rejected')
     expect(count(h, 'annotations', ' WHERE paper_id=?', 'p-d')).toBe(0)
@@ -168,13 +169,14 @@ describe('W7a 挂起窗与故障锁', () => {
     expect(h.lineageChanged).toHaveBeenCalledTimes(1)
     // 双播后直接向 main 新 requestId 发旧 redo：拒绝、无重建
     const lateRedo = await h.coordinator.submit(h.generation, {
-      requestId: 91, direction: 'redo' as const, expectedUnitId: doomedId, expectedHistoryVersion: snapMid.version
+      requestId: 91, source: h.source, originInstance: 'tab-p-d',
+      direction: 'redo' as const, expectedUnitId: doomedId, expectedHistoryVersion: snapMid.version
     })
     expect(lateRedo.status).toBe('rejected')
     expect(count(h, 'annotations', ' WHERE paper_id=?', 'p-d')).toBe(0)
     // 同号已提交重试不重放：原 create 同载荷返原终态，p-k 行数不变
     const retry = await h.coordinator.submit(h.generation, {
-      requestId: 1,
+      requestId: 1, source: h.source, originInstance: 'tab-p-k',
       unit: {
         unitId: keepId, domain: 'reader', scopeId: ['p-k'], command: 'annotation-create',
         forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-k', input: annInput('c') },
@@ -203,17 +205,20 @@ describe('W7a 挂起窗与故障锁', () => {
     // 锁定期：新请求入口未登记拒绝（W7 返工 F3——锁在协调器内复核）
     const frozen = await h.coordinator.submit(h.generation, {
       requestId: 9, direction: 'undo' as const, expectedUnitId: createId,
+      source: h.source, originInstance: 'tab-p-f',
       expectedHistoryVersion: h.coordinator.getSnapshot(h.generation).version
     })
     expect(frozen).toMatchObject({ status: 'rejected', reason: 'history-fault', unrecorded: true })
     expect(h.coordinator.resumePublish(h.generation)).toEqual({ status: 'committed' })
     expect(await h.coordinator.submit(h.generation, {
       requestId: 10, direction: 'undo' as const, expectedUnitId: createId,
+      source: h.source, originInstance: 'tab-p-f',
       expectedHistoryVersion: h.coordinator.getSnapshot(h.generation).version
     })).toMatchObject({ status: 'rejected', reason: 'history-fault' })
     // 已提交账本仍可同号核对（锁不遮蔽已提交事实；同号同载荷=原冻结版本）
     const retry = await h.coordinator.submit(h.generation, {
       requestId: 2, direction: 'undo' as const, expectedUnitId: createId,
+      source: h.source, originInstance: 'tab-p-f',
       expectedHistoryVersion: 1
     })
     expect(retry).toMatchObject({ status: 'committed', committedVersion: 2 })

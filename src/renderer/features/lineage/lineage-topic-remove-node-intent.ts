@@ -9,8 +9,10 @@
 import { lineageEdgeStateOf } from '@shared/history/lineage-edge-contract'
 import type { LineageRemoveNodeIntent } from '@shared/history/lineage-remove-node-contract'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
+import type { FolderContext } from '@shared/history/folder-context'
 import type { TopicHistoryClientState } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import { removeNodeCascadeSets } from './lineage-history-commands'
 import type { LineageNode } from '@shared/models/lineage'
 import type { LineageSession } from './lineage-session-registry'
@@ -21,12 +23,16 @@ export interface TopicRemoveNodeGesture {
   row: LineageNode
 }
 
-/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代） */
+/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代；
+ *  [T6.3-B] source=手势冻结刻的已核实活动夹上下文，null=未核实——提交面
+ *  占号前拒绝） */
 export interface FrozenTopicRemoveNodeIntent {
   payload: LineageRemoveNodeIntent
   epochAtFreeze: number
   generation: number
   folderId: string
+  /** [T6.3-B] 接纳刻冻结的已核实活动夹上下文；null=未核实（提交面取号前拒绝）。 */
+  source: FolderContext | null
   session: TopicHistoryClientState | null
   request?: { generation: string; request: TopicHistoryRequest }
 }
@@ -50,5 +56,5 @@ export function freezeTopicRemoveNodeIntent(gesture: TopicRemoveNodeGesture, ses
     expectedCascadeEdges: sets.related.map((e) => lineageEdgeStateOf(e)),
     expectedSurvivingViaEdges: sets.surviving.map((e) => lineageEdgeStateOf(e))
   }
-  return { payload, epochAtFreeze: session.invalidationEpoch, generation: session.sessionGeneration, folderId: session.folderId, session: null }
+  return { payload, epochAtFreeze: session.invalidationEpoch, generation: session.sessionGeneration, folderId: session.folderId, source: currentRendererHistorySource(), session: null }
 }

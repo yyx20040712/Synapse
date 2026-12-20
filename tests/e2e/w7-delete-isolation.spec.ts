@@ -26,14 +26,14 @@ import { topicSnapshot } from './helpers/w8-history-fixture'
 import {
   annotationRowsOf,
   armBroadcastRecorder,
-  freezeRedoTarget,
+  freezeReverseTarget,
   launchIsolation,
   readBroadcastOrder,
   scalarQuery,
   seedGraph,
   seedPaperPdf,
   setupStage,
-  submitRedoViaBridge
+  submitFrozenReverse
 } from './w7-lifecycle-env'
 
 const PAPER_A = 'w7-paper-a'
@@ -130,7 +130,7 @@ test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 
     await highlightOnce(win, TITLE_A)
     // A 为活动 tab：撤销到 future（future=[A-create]，past=[B-create] 可撤）
     await undoToFuture(win)
-    const frozen = await freezeRedoTarget(win)
+    const frozen = await freezeReverseTarget(win, 'redo', PAPER_A)
     await armBroadcastRecorder(win)
     await gotoLibrary(win)
     const rowA = win.locator('.lib-row', { hasText: TITLE_A })
@@ -168,7 +168,7 @@ test('W7a 篇删旅程：真撤到 future→真删→双播序→新号旧 redo 
       expect(await readStackCounts(win)).toEqual({ past: 1, future: 0 })
     }).toPass({ timeout: 10_000 })
     // 隔离桥新 requestId 发旧 redo：拒绝、零重建
-    const redo = await submitRedoViaBridge(win, frozen, 900001)
+    const redo = await submitFrozenReverse(win, frozen, 900001)
     expect(redo.status).toBe('rejected')
     expect(await annotationRowsOf(userData, PAPER_A)).toHaveLength(0)
     // B 可撤（受控逆向真实执行——同夹幸存行真实入口激活既有 B tab 后断言真实计数）
@@ -326,7 +326,7 @@ test('W7a 夹删旅程：主题节点随域灭＋存活邻图原样＋双播序�
     await enterFolderFor(win, FOLDER_X, TITLE_X)
     await highlightOnce(win, TITLE_X)
     await undoToFuture(win)
-    const frozen = await freezeRedoTarget(win)
+    const frozen = await freezeReverseTarget(win, 'redo', PAPER_X)
     await armBroadcastRecorder(win)
     await gotoLibrary(win)
     const rowX = win.locator('.lib-fn-row', { hasText: FOLDER_X_NAME })
@@ -362,7 +362,7 @@ test('W7a 夹删旅程：主题节点随域灭＋存活邻图原样＋双播序�
     expect(await scalarQuery(userData, 'SELECT COUNT(*) c FROM lineage_edges WHERE id = ?', ['w7-edge-x'])).toBe(0)
     expect(await annotationRowsOf(userData, PAPER_X)).toHaveLength(0)
     // 隔离桥新号旧 redo：拒绝、零重建
-    const redo = await submitRedoViaBridge(win, frozen, 900002)
+    const redo = await submitFrozenReverse(win, frozen, 900002)
     expect(redo.status).toBe('rejected')
     expect(await annotationRowsOf(userData, PAPER_X)).toHaveLength(0)
     // [T6.2] 已删夹的标签不再构成工作。原进程先验淘汰结果，再直入幸存夹，不定稿。

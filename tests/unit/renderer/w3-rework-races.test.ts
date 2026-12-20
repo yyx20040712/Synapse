@@ -25,11 +25,13 @@ import {
   topicHistorySnapshotSchema
 } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
+// [T6.3-B 旧合约接线] 局部真实主端两半（renderer 安装＋主端四字段核实/live repos）。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 type SubmitCall = { requestId: number }
 
 beforeEach(() => { lineagePageMounted() })
-afterEach(() => { lineagePageUnmounted() })
+afterEach(() => { lineagePageUnmounted(); resetFixtureFolder() })
 
 function installApi(input: {
   generation: string
@@ -105,9 +107,11 @@ function fixture(folderId = '__main__') {
       'lineage',
       createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })
     ]]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(repos)
   })
   const generation = coordinator.newSession('default').sessionGeneration
+  installFixtureFolder('default', generation, folderId)
   return { db, repos, coordinator, generation, folderId }
 }
 

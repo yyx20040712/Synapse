@@ -30,6 +30,8 @@ import {
   dbRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+// [T6.3-B 旧合约补接线] 直接构造逆向请求的信封来源 C 读取口（夹具已核 store 现值）
+import { currentFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { topicHistoryResponseSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
@@ -123,7 +125,16 @@ describe('W4 隔离批注 comment 写', () => {
     expect(forward.after.comment).toBe('C')
     // 撤销补写 C 回实读行 B
     const undo = topicHistoryResponseSchema.parse(
-      await coordinator.submit(generation, { requestId: 3, direction: 'undo', expectedUnitId: secondUnit.unitId, expectedHistoryVersion: 2 })
+      await coordinator.submit(generation, {
+        requestId: 3,
+        direction: 'undo',
+        expectedUnitId: secondUnit.unitId,
+        expectedHistoryVersion: 2,
+        // [T6.3-B] 直接构造的逆向请求补信封身份：实例=原正向冻结 tab 实例、
+        // 来源=夹具已核 C（store 现值——不从请求反推）
+        originInstance: tabInstanceId,
+        source: currentFixtureFolder()
+      })
     )
     expect(undo.status).toBe('committed')
     expect(dbRow(row.id).comment).toBe('B')
@@ -244,7 +255,11 @@ describe('W4 隔离批注 comment 写', () => {
         requestId: submitCalls.length + 10,
         direction: 'undo',
         expectedUnitId: coordinator.getSnapshot(generation).past[0]!.unitId,
-        expectedHistoryVersion: 3
+        expectedHistoryVersion: 3,
+        // [T6.3-B] 直接构造的逆向请求补信封身份：实例=原正向冻结 tab 实例、
+        // 来源=夹具已核 C（store 现值——不从请求反推）
+        originInstance: tabInstanceId,
+        source: currentFixtureFolder()
       })
     )
     expect(undo.status).toBe('committed')

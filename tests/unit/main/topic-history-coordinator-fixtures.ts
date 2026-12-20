@@ -6,8 +6,16 @@ import type { SqliteDb } from '../../../src/main/db/connection'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import type {
   TopicHistoryDomainAdapter,
+  TopicHistoryRequest,
   TopicHistoryUnit
 } from '../../../src/shared/history/topic-contract'
+import {
+  PROBE_ORIGIN_INSTANCE,
+  PROBE_WORKSPACE_ID,
+  currentProbeFolder,
+  installProbeSession,
+  probeScopePorts
+} from './topic-probe-source'
 
 let db: SqliteDb
 
@@ -194,37 +202,64 @@ export function makeHarness(processEpoch = 'epoch-1'): Harness {
     ['reader', createProbeAdapter(control)],
     ['lineage', createProbeAdapter(control)]
   ])
+  // [T6.3-B] 严格来源门接线：来源核按本 harness 协调器独立取其安装（互不可见）
   const coordinator = createTopicHistoryCoordinator({
     processEpoch,
     domainAdapters: adapters,
-    withTransaction: <T>(fn: () => T): T => db.transaction(fn)()
+    withTransaction: <T>(fn: () => T): T => db.transaction(fn)(),
+    ...probeScopePorts(() => coordinator)
   })
   return { control, coordinator }
 }
 
-export function newSession(harness: Harness): string {
-  return harness.coordinator.newSession('workspace-1').sessionGeneration
+/** 新会话并安装本代活动夹（来源构造按夹具实际课题与该代精确映射——换代即重装）。 */
+export function newSession(harness: Harness, workspaceId: string = PROBE_WORKSPACE_ID): string {
+  return installProbeSession(harness.coordinator, workspaceId)
 }
 
-export function requestOf(
-  requestId: number,
-  unit: TopicHistoryUnit
-): {
-  requestId: number
-  unit: TopicHistoryUnit
-} {
-  return { requestId, unit }
+/** [T6.3-B] 正向请求构造：顶层来源=当前已安装夹；信封实例沿用单元声明实例
+ * （冻结/截止/双身份负例不改签），未声明单元用标准实例（正向盖章与逆向信封
+ * 同值——实例等值通过）。 */
+export function requestOf(requestId: number, unit: TopicHistoryUnit): TopicHistoryRequest {
+  return {
+    requestId,
+    originInstance: unit.sourceInstance ?? PROBE_ORIGIN_INSTANCE,
+    source: currentProbeFolder(),
+    unit
+  }
 }
 
+/** [T6.3-B] 逆向请求构造：来源同上；信封实例默认标准实例，撤销声明了其他来
+ * 源实例的单元时显式传入该实例（与实顶登记身份等值）。 */
 export function undoRequest(
   requestId: number,
   unitId: string,
-  expectedHistoryVersion: number
-): {
-  requestId: number
-  direction: 'undo'
-  expectedUnitId: string
-  expectedHistoryVersion: number
-} {
-  return { requestId, direction: 'undo', expectedUnitId: unitId, expectedHistoryVersion }
+  expectedHistoryVersion: number,
+  originInstance: string = PROBE_ORIGIN_INSTANCE
+): TopicHistoryRequest {
+  return {
+    requestId,
+    direction: 'undo',
+    expectedUnitId: unitId,
+    expectedHistoryVersion,
+    originInstance,
+    source: currentProbeFolder()
+  }
+}
+
+/** [T6.3-B] 逆向（redo）请求构造：与 undoRequest 同一信封规则。 */
+export function redoRequest(
+  requestId: number,
+  expectedUnitId: string,
+  expectedHistoryVersion: number,
+  originInstance: string = PROBE_ORIGIN_INSTANCE
+): TopicHistoryRequest {
+  return {
+    requestId,
+    direction: 'redo',
+    expectedUnitId,
+    expectedHistoryVersion,
+    originInstance,
+    source: currentProbeFolder()
+  }
 }

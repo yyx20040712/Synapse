@@ -14,6 +14,7 @@ import {
   makeHarness,
   makeUnit,
   newSession,
+  redoRequest,
   requestOf,
   setTopicHistoryFixtureDb,
   undoRequest,
@@ -103,12 +104,7 @@ describe('W11 片 K 容量主链（合成探针域）', () => {
     expect(trimmedUndo.status).toBe('rejected')
     for (let step = 0; step < 64; step += 1) {
       const snap = harness.coordinator.getSnapshot(generation)
-      const response = await harness.coordinator.submit(generation, {
-        requestId: ++rid,
-        direction: 'redo',
-        expectedUnitId: snap.future[0]!.unitId,
-        expectedHistoryVersion: snap.version
-      })
+      const response = await harness.coordinator.submit(generation, redoRequest(++rid, snap.future[0]!.unitId, snap.version))
       expect(response.status).toBe('committed')
       expect(harness.coordinator.acknowledgeThrough(generation, rid)).toBe(true)
       expect(totalOf(harness, generation).total).toBe(64)
@@ -137,7 +133,8 @@ describe('W11 片 K 容量主链（合成探针域）', () => {
     expect(db.prepare(`SELECT value FROM history_probe WHERE id = 'u64'`).get()).toEqual({ value: null })
     expect(db.prepare(`SELECT value FROM history_probe WHERE id = 'u1'`).get()).toEqual({ value: 'value1' })
 
-    const small = harness.coordinator.newSession('workspace-2').sessionGeneration
+    // 第二会话经夹具安装（后续请求按 workspace-2 与该代精确构造来源）
+    const small = newSession(harness, 'workspace-2')
     rid = 0
     for (let i = 1; i <= 10; i += 1) {
       await commitForward(harness, small, ++rid, makeUnit(`s${i}`, `v${i}`, 'reader'))
@@ -169,15 +166,9 @@ describe('W11 片 K 容量主链（合成探针域）', () => {
     expect(duplicate.status).toBe('committed')
     expect(duplicate.committedVersion).toBe(first.committedVersion)
     const before = harness.coordinator.getSnapshot(generation)
-    const failed = await harness.coordinator.submit(generation, {
-      requestId: ++rid,
-      unit: { ...makeUnit('f', 'F'), command: 'rollback' }
-    })
+    const failed = await harness.coordinator.submit(generation, requestOf(++rid, { ...makeUnit('f', 'F'), command: 'rollback' }))
     expect(failed.status).toBe('failed')
-    const noop = await harness.coordinator.submit(generation, {
-      requestId: ++rid,
-      unit: { ...makeUnit('n', 'N'), command: 'noop' }
-    })
+    const noop = await harness.coordinator.submit(generation, requestOf(++rid, { ...makeUnit('n', 'N'), command: 'noop' }))
     expect(noop.status).toBe('no_change')
     harness.control.gates.set(rid + 1, { resolve: () => undefined })
     const pending = harness.coordinator.submit(generation, requestOf(rid + 1, makeUnit('c', 'C', 'lineage')))

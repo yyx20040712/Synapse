@@ -59,6 +59,11 @@ import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/hi
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import type { FloatingNote, LineageAnchor, LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+// [T6.3-B 旧合约接线·B-fixture-3b] 局部真实主端两半：主端四字段核实＋live repos；
+// renderer 半按本夹具唯一种子夹 FOLDER 固定安装已核来源（FOLDER_B=空他图视图，
+// 仅 showOther 的测试级会话激活，无正向写、不换装已核范围——迟到旧夹回执语义
+// 的主端接收面保持 FOLDER）。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 export const FOLDER = 'folder-edge'
 export const FOLDER_B = 'folder-edge-b'
@@ -102,7 +107,8 @@ export async function setupEdgeScope(): Promise<void> {
   holdSubmit = false; releaseSubmit = null; failPreMainIds = []; failNextArmed = 0; rejectNextReason = null; submitCalls.length = 0
   coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
   window.apiHistoryIsolation = {
@@ -144,6 +150,7 @@ export async function setupEdgeScope(): Promise<void> {
   resetTopicHistoryClientForTests()
   setReaderHistoryWorkspaceId('default')
   await window.apiHistoryIsolation.start()
+  installFixtureFolder('default', generation, FOLDER)
   lineagePageMounted()
 }
 
@@ -151,6 +158,7 @@ export function teardownEdgeScope(): void {
   resetLineageSessionsForTests()
   lineagePageUnmounted()
   db.close()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
   resetTopicHistoryClientForTests()

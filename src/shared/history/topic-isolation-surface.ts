@@ -23,7 +23,13 @@ import type { Result } from '../app-error'
 import type { TopicHistoryRequest } from './topic-contract'
 // W9⑧：单元/信封基座自本件迁 topic-forward-unit-base（surface 与
 // lineage-surface-members 双方引用的独立基座件——本件公开 API 经再导出逐位保留）
-import { topicForwardUnitBaseSchema, topicHistoryUnitSchema, topicPendingInverseSchema } from './topic-forward-unit-base'
+import {
+  topicForwardRequestBaseSchema,
+  topicForwardUnitBaseSchema,
+  topicHistoryUnitSchema,
+  topicPendingInverseSchema
+} from './topic-forward-unit-base'
+import { folderContextSchema } from './folder-context'
 
 export { topicHistoryChangeSchema, topicHistoryUnitSchema } from './topic-forward-unit-base'
 
@@ -33,63 +39,48 @@ export const topicHistoryRequestSchema = z.union([
   // lineage-surface-members 及各 lineage-*-contract 分文件；来源实例=图会话
   // 身份、pending 逆side=main 结算面重建，构造器头注同口径）
   ...LINEAGE_GRAPH_FORWARD_MEMBERS,
+  // [T6.3-B] 信封基座（topicForwardRequestBase——requestId+originInstance+顶层
+  // 严格必填 source；comment-save 等成员同型）
+  topicForwardRequestBaseSchema.extend({
+    unit: topicForwardUnitBaseSchema.extend({
+      domain: z.literal('reader'),
+      command: z.literal('annotation-create'),
+      scopeId: z.tuple([z.string().min(1)]),
+      forward: readerAnnotationCreateDraftSchema,
+      inverse: topicPendingInverseSchema
+    }).strict()
+  }).strict(),
+  topicForwardRequestBaseSchema.extend({
+    unit: topicForwardUnitBaseSchema.extend({
+      domain: z.literal('reader'),
+      command: z.literal('annotation-comment-save'),
+      scopeId: z.tuple([z.string().min(1)]),
+      forward: readerAnnotationCommentSaveDraftSchema,
+      inverse: topicPendingInverseSchema
+    }).strict()
+  }).strict(),
+  topicForwardRequestBaseSchema.extend({
+    unit: topicForwardUnitBaseSchema.extend({
+      domain: z.literal('reader'),
+      command: z.literal('paper-note-save'),
+      scopeId: z.tuple([z.string().min(1)]),
+      forward: readerNoteSaveDraftSchema,
+      inverse: topicPendingInverseSchema
+    }).strict()
+  }).strict(),
+  topicForwardRequestBaseSchema.extend({
+    unit: topicForwardUnitBaseSchema.extend({
+      domain: z.literal('reader'), command: z.literal('annotation-delete'),
+      scopeId: z.tuple([z.string().min(1)]), forward: readerAnnotationDeleteChangeSchema, inverse: topicPendingInverseSchema
+    }).strict()
+  }).strict(),
   z
     .object({
       requestId: z.number().int().min(1),
-      // W7d/R3-补编：来源实例身份必填（意图创建时绑定、冻结载荷携带；缺省拒绝）
+      // [T6.3-B] 和解补必填来源实例与顶层来源 C（不在 reconcile 载荷内——载荷
+      // source 仍是 local-undo/local-redo 方向来源；strict 拒绝混形）
       originInstance: z.string().min(1),
-      unit: topicForwardUnitBaseSchema.extend({
-        domain: z.literal('reader'),
-        command: z.literal('annotation-create'),
-        scopeId: z.tuple([z.string().min(1)]),
-        forward: readerAnnotationCreateDraftSchema,
-        inverse: topicPendingInverseSchema
-      }).strict()
-    })
-    .strict(),
-  z
-    .object({
-      requestId: z.number().int().min(1),
-      originInstance: z.string().min(1),
-      unit: topicForwardUnitBaseSchema.extend({
-        domain: z.literal('reader'),
-        command: z.literal('annotation-comment-save'),
-        scopeId: z.tuple([z.string().min(1)]),
-        forward: readerAnnotationCommentSaveDraftSchema,
-        inverse: topicPendingInverseSchema
-      }).strict()
-    })
-    .strict(),
-  z
-    .object({
-      requestId: z.number().int().min(1),
-      // W9①：总评普通写经 W1（每次实际保存恰一条单元）；来源实例=原打开篇的
-      // tab 实例（同 W4 口径——无受控写身份零意图零分配）。
-      originInstance: z.string().min(1),
-      unit: topicForwardUnitBaseSchema.extend({
-        domain: z.literal('reader'),
-        command: z.literal('paper-note-save'),
-        scopeId: z.tuple([z.string().min(1)]),
-        forward: readerNoteSaveDraftSchema,
-        inverse: topicPendingInverseSchema
-      }).strict()
-    })
-    .strict(),
-  z
-    .object({
-      requestId: z.number().int().min(1),
-      // W9③：独立批注删除正向（A2 批准 strict 成员）——冻结整行 expected 随载荷
-      //（main 事务内严格比对非空实读行、删后核缺席）；来源实例=原打开篇 tab 实例。
-      originInstance: z.string().min(1),
-      unit: topicForwardUnitBaseSchema.extend({
-        domain: z.literal('reader'), command: z.literal('annotation-delete'),
-        scopeId: z.tuple([z.string().min(1)]), forward: readerAnnotationDeleteChangeSchema, inverse: topicPendingInverseSchema
-      }).strict()
-    })
-    .strict(),
-  z
-    .object({
-      requestId: z.number().int().min(1),
+      source: folderContextSchema,
       reconcile: z
         .object({
           kind: z.literal('text-local-reconcile'),
@@ -116,6 +107,9 @@ export const topicHistoryRequestSchema = z.union([
   z
     .object({
       requestId: z.number().int().min(1),
+      // [T6.3-B] 同批注和解信封（originInstance+顶层 source 必填）
+      originInstance: z.string().min(1),
+      source: folderContextSchema,
       // W9①：总评目标的局部文本和解（A2 批准的原 text-local-reconcile 严格分支
       // ——不新建协议；noteId 与 annotationId 两成员互斥，strict 拒绝伪填）。
       reconcile: z
@@ -148,6 +142,8 @@ export const topicHistoryRequestSchema = z.union([
       // 图会话身份，lane 携带既有 sessionGeneration 过门）。作用域边界只有
       // reader 关页一条；lineage 的来源实例仍必填
       originInstance: z.string().min(1),
+      // [T6.3-B] 顶层来源 C（strict 必填；main 核实顶真实 sourceInstance 等值）
+      source: folderContextSchema,
       direction: z.enum(['undo', 'redo']),
       expectedUnitId: z.string().min(1),
       expectedHistoryVersion: z.number().int().min(0)

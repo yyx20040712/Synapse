@@ -30,6 +30,7 @@ import { getConflictState, resolveGhostFolderDecision } from '../../../src/rende
 import { toAppError } from '../../../src/shared/app-error'
 import { createFloatingNotesService } from '../../../src/main/services/lineage/floating-notes.service'
 import { createFoldersService } from '../../../src/main/services/folders.service'
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { seedFolder, seedPaper } from '../../utils/lineage-history-db'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -40,13 +41,19 @@ import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/
 
 /** 用户草稿提交=课题链唯一路由（source 'user'——runTopicNoteIntent 过页门）：
  *  本格装真协调器桥（复用夹具真库真 adapter——普通队列写与用户草稿课题链
- *  同库落行，两径实况并存），草稿经真实 floating-note-edit 单元提交。 */
+ *  同库落行，两径实况并存），草稿经真实 floating-note-edit 单元提交。
+ *  [T6.3-B] 来源门前提（公用 renderer-fixture-folder——drag-topic-world 同
+ *  装配）：协调器展开 rendererFixtureFolderPorts，并经 installFixtureFolder
+ *  真通道安装本例四项 ctx（requireCurrent 对照已安装 ctx——不从请求反推）；
+ *  缺端口=submit 入口与任务起步两次准入按 source-missing 过早拒绝。 */
 function installRealCoordinatorBridge(r: ReturnType<typeof rig>): void {
   const coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos: r.repos, currentWorkspaceId: () => 'ws-1' })]]),
-    withTransaction: <T,>(fn: () => T): T => r.repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => r.repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(r.repos)
   })
   const generation = coordinator.newSession('ws-1').sessionGeneration
+  installFixtureFolder('ws-1', generation, MAIN)
   const snapOf = (): unknown => topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation))
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: 'ws-1', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: snapOf() } }),
@@ -122,6 +129,7 @@ afterEach(() => {
   lineagePageUnmounted()
   delete window.apiHistoryIsolation
   resetTopicHistoryClientForTests()
+  resetFixtureFolder()
 })
 
 describe('remap 时有打开的草稿（真实组件×运行期普通队列——D2 首分支）', () => {

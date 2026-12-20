@@ -48,6 +48,10 @@ import {
   startRealCommentWrite,
   waitForCommentWriteHeld
 } from '../../utils/w11-t-finalize-io'
+// [T6.3-B 旧合约补接线] 协议试件的信封来源 C：经生产通道安装已核活动夹（真实
+// IO 世界自装真实代际 C；本件 stub 桥用本世界 generation 常量——装配单源=
+// tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, currentFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { resetTopicFinalizeViewForTests, getTopicFinalizeView } from '../../../src/renderer/app/topic-finalize/result-store'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -113,6 +117,8 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  // [T6.3-B] prepare 接纳刻冻结的已核活动夹 C（真实 IO 世界再按其真实代际换装）
+  installFixtureFolder('default', generation)
 })
 
 afterEach(() => {
@@ -122,6 +128,8 @@ afterEach(() => {
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   resetTopicFinalizeViewForTests()
+  // [T6.3-B] 已核 C 随夹具拆装复位（closeFinalizeIoWorlds 同源复位——双保险）
+  resetFixtureFolder()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   configureReaderHistoryBackend('off' as any)
   delete window.apiHistoryIsolation
@@ -428,6 +436,10 @@ describe('W5a-3 课题全局定稿状态机', () => {
     const bridge = window.apiHistoryIsolation!
     const forwardRequest: TopicHistoryRequest = {
       requestId: 2,
+      // [T6.3-B] 直接构造的正向请求补信封身份：实例=本篇已种子 tab（真实实例）、
+      // 来源=当前已核 C（store 现值，不从请求反推）
+      originInstance: 'i1',
+      source: currentFixtureFolder(),
       unit: {
         unitId: 'fwd-1', domain: 'reader', scopeId: ['p-1'], command: 'annotation-create',
         forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-1', input: {} },

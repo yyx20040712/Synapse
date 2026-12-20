@@ -27,6 +27,8 @@ import { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-is
 import { TOPIC_HISTORY_EVICTED_CHANNEL } from '../../../src/shared/history/topic-isolation-surface'
 import { TOPIC_HISTORY_SCOPE_BOUNDARY_CHANNEL, topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { fixtureSource } from '../../utils/history-folder-fixture'
+import { installProbeSession, probeScopePorts } from './topic-probe-source'
 import type { TopicHistoryDomainAdapter } from '../../../src/shared/history/topic-contract'
 
 const submitCalls: unknown[][] = []
@@ -128,7 +130,8 @@ describe('W11 片 A：隔离 IPC 入站负格', () => {
       direction: 'undo' as const,
       expectedUnitId: 'unit-1',
       expectedHistoryVersion: 0,
-      originInstance: 'tab-1'
+      originInstance: 'tab-1',
+      source: fixtureSource('next', 'gen:stale-old', 'folder-1')
     }
     const result = (await submit(undefined, { generation: 'gen:stale-old', request })) as {
       ok: true; data: { status: string; currentGeneration: string }
@@ -232,7 +235,7 @@ const nodeMovePayload = (x: number, y: number | null) => ({
 
 /**
  * W12-E2 03 两个信封构造器：合法保留成员（edge-label，W9④ 在册）与退役
- * node-move 用同一信封形状（requestId/originInstance/unit 五键＋domain/
+ * node-move 用同一信封形状（requestId、originInstance、source、unit 及其 domain/
  * scopeId/forward/inverse）——两格唯一差异是成员（command＋载荷／逆side），
  * 准入失败可精确定位到成员面；不用空对象、不错写 generation。
  */
@@ -242,6 +245,7 @@ function retainedMemberEnvelope(generation: string): { generation: string; reque
     request: {
       requestId: 2,
       originInstance: generation,
+      source: fixtureSource('ws-1', generation, 'folder-1'),
       unit: {
         unitId: 'unit-edge-label-1',
         domain: 'lineage',
@@ -267,6 +271,7 @@ function retiredNodeMoveEnvelope(generation: string): { generation: string; requ
     request: {
       requestId: 3,
       originInstance: generation,
+      source: fixtureSource('ws-1', generation, 'folder-1'),
       unit: {
         unitId: 'unit-node-move-1',
         domain: 'lineage',
@@ -329,6 +334,7 @@ describe('W12-E2 03：真实 submit handler＋真协调器（适配器/事务触
     }
     coordinator = createTopicHistoryCoordinator({
       processEpoch: 'epoch-w12e2-03',
+      ...probeScopePorts(() => coordinator),
       domainAdapters: new Map([
         ['reader', adapter],
         ['lineage', adapter]
@@ -338,7 +344,7 @@ describe('W12-E2 03：真实 submit handler＋真协调器（适配器/事务触
         return fn()
       }
     })
-    generation = coordinator.newSession('ws-1').sessionGeneration
+    generation = installProbeSession(coordinator, 'ws-1')
     registerTopicHistoryIsolationIpc({
       coordinator,
       workspaceId: () => 'ws-1',

@@ -12,6 +12,9 @@ import {
   resetTopicHistoryClientForTests,
   submitPreparedTopicAnnotationCreate
 } from '../../../src/renderer/shared/history/topic-history-client'
+// [T6.3-B 旧合约接线] prepare 接纳刻需已核活动夹来源：本件 mock 桥不设主端核，
+// renderer 半经 topic-source-fixture 显式安装（独立 session 代＋固定主图范围）。
+import { resetFixtureFolder, installFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 const generation = 'client-gen:1'
 const calls: string[] = []
@@ -136,11 +139,13 @@ beforeEach(() => {
   setReaderHistoryWorkspaceId('default')
   expect(currentReaderHistoryWorkspaceId()).toBe('default')
   installApi()
+  installFixtureFolder('default', generation, '__main__')
 })
 
 afterEach(() => {
   resetTopicHistoryClientForTests()
   resetReaderHistoryBackendForTests()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
 })
 

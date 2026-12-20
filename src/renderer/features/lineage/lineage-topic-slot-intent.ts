@@ -13,8 +13,10 @@ import type { LineageEdgeState } from '@shared/history/lineage-edge-contract'
 import { lineageEdgeStateOf } from '@shared/history/lineage-edge-contract'
 import type { LineageSlotRerouteIntent } from '@shared/history/lineage-slot-reroute-contract'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
+import type { FolderContext } from '@shared/history/folder-context'
 import type { TopicHistoryClientState } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import { frameViaClearEdges } from './lineage-history-commands'
 import type { LineageSession } from './lineage-session-registry'
 
@@ -25,12 +27,16 @@ export interface SlotRerouteGesture {
   dragId: string
 }
 
-/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代） */
+/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代；
+ *  [T6.3-B] source=dragEnd 冻结刻的已核实活动夹上下文，null=未核实——提交
+ *  面占号前拒绝） */
 export interface FrozenTopicSlotRerouteIntent {
   payload: LineageSlotRerouteIntent
   epochAtFreeze: number
   generation: number
   folderId: string
+  /** [T6.3-B] 接纳刻冻结的已核实活动夹上下文；null=未核实（提交面取号前拒绝）。 */
+  source: FolderContext | null
   session: TopicHistoryClientState | null
   request?: { generation: string; request: TopicHistoryRequest }
 }
@@ -56,5 +62,5 @@ export function freezeTopicSlotRerouteIntent(gesture: SlotRerouteGesture, sessio
     order: [...gesture.nodeIds],
     expectedViaEdges
   }
-  return { payload, epochAtFreeze: session.invalidationEpoch, generation: session.sessionGeneration, folderId: session.folderId, session: null }
+  return { payload, epochAtFreeze: session.invalidationEpoch, generation: session.sessionGeneration, folderId: session.folderId, source: currentRendererHistorySource(), session: null }
 }

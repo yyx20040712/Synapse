@@ -25,6 +25,8 @@ import { freshSession } from '../../../src/renderer/features/lineage/lineage-ses
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import { prepareTopicHistoryUnitReverse, resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
+// [T6.3-B 旧合约接线] mock 桥不设主端核；renderer 半按固定图夹显式安装已核来源。
+import { resetFixtureFolder, installFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 import type { SessionEntry } from '../../../src/renderer/features/lineage/lineage-session-registry'
@@ -90,11 +92,13 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installApi()
+  installFixtureFolder('default', generation, 'graph-a')
 })
 
 afterEach(() => {
   resetTopicHistoryClientForTests()
   resetReaderHistoryBackendForTests()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
 })
 

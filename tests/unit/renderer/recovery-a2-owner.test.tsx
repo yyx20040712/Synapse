@@ -12,9 +12,10 @@
  * 世界（全部真件）：w9-edge-scope-fixture 同库双图（FOLDER=A、FOLDER_B=B）＋真 SQLite 与
  * 课题协调器；悬浮笔记编辑与写失败告警=真组件。
  *
- * 门后直调：A 未解决时课题切换门拦住用户切图（verdict=blocked、真实图入口拒绝、活动图不变），
- * 这个状态用户到不了。本件沿 lineage-note-focus-boundaries「直调不过门」先例，先断言门确实
- * 拦，再直接调 store.setFolder 核对门后不变量；不构造任何用户可达的绕行路径。
+ * A 未解决时真实入口拦住切图，用户可留在原夹重试。门后隔离另测：只在 A 未提交、
+ * 历史为空且已验证真实拦截后，受控安装 B 并直调 store.setFolder。此状态用户到不了。
+ * 返回 A 后，原回滚命令仍属进入 B 之前的来源，不能借新序号重写或清掉 B 的历史。
+ * 普通队列不经课题历史，保留原有门后重试对照，不据此推断允许跨夹编辑。
  *
  * 面划分（约束取舍）：真实图切换走选夹链统一入口（requestFolderNavigation
  * kind='picker'——nav-graph-picker 同型 reselect），按真实工作事实判定。A 未解决
@@ -39,7 +40,7 @@
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   api,
   bypassSql,
@@ -54,25 +55,24 @@ import {
   seedNote,
   setupEdgeScope,
   show,
+  snap,
   teardownEdgeScope
 } from './w9-edge-scope-fixture'
 
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
-import { makeFolderContext } from './folder-scope-fixture'
+import { currentFixtureFolder, installFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { CLEAN_FOLDER_WORK, makeFolderWorkBridge } from './local-entry-fixture'
 
 // [T6.2 §6 真实图入口装桩] 真实门需已核 C（library.store ctx）与可计数来源查询面：
 // 洁净事实桥显式装配（makeFolderWorkBridge 单点——来源 C 四键 CAS）；本地在途先判
 // 时两桩都应零调用（零 folderWork 与 select——本地待写拦在来源检查之前）。
-const OWNER_CTX = makeFolderContext({ workspaceId: 'default', generation: 'w9-a2-owner:1', folderId: FOLDER, folderEpoch: 0 })
-const folderWork = vi.fn(makeFolderWorkBridge(OWNER_CTX, CLEAN_FOLDER_WORK))
+const folderWork = vi.fn(makeFolderWorkBridge(currentFixtureFolder, CLEAN_FOLDER_WORK))
 const folderContext = vi.fn()
 makeApiStub({ workspaces: { folderWork, folderContext } })
 
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, topicSwitchGateVerdict } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
 import { dismissFolderNotice } from '../../../src/renderer/app/FolderNavigationNotice'
-import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import { LineageWriteErrorAlert } from '../../../src/renderer/features/lineage/LineageWriteErrorAlert'
 import { noteDraftSnapshot, setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -132,6 +132,7 @@ async function type(id: string, value: string): Promise<void> {
 /** 门后直调 store.setFolder（非用户入口），等目标图的活动投影就绪（有界微任务轮转） */
 async function switchDirectly(folderId: string): Promise<void> {
   await act(async () => {
+    installFixtureFolder('default', snap().currentGeneration, folderId, currentFixtureFolder().folderEpoch + 1)
     state().setFolder(folderId)
     for (let i = 0; i < 40 && state().folderId === folderId && state().status !== 'ready'; i += 1) await settle()
   })
@@ -207,8 +208,8 @@ const queueFlavor: Flavor = {
   }
 }
 
-/** A 产生待写→真实落库失败→门拦用户→门后直调切到 B */
-async function strandedALeavesBehindGate(flavor: Flavor): Promise<void> {
+/** A 产生待写→真实落库失败→门拦用户。仅隔离对照继续直调到 B。 */
+async function blockDeparture(flavor: Flavor, mode: 'stay' | 'isolate'): Promise<void> {
   await flavor.pend()
   const resumeDb = await flavor.fail()
   try {
@@ -234,6 +235,9 @@ async function strandedALeavesBehindGate(flavor: Flavor): Promise<void> {
     expect(lineageRegistry.activeFolder(), '门拦下切换').toBe(FOLDER)
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    expect(snap().past).toHaveLength(0)
+    expect(snap().future).toHaveLength(0)
+    if (mode === 'stay') return
     await switchDirectly(FOLDER_B)
   } finally {
     resumeDb()
@@ -290,8 +294,9 @@ beforeEach(async () => {
   folderContext.mockClear()
   toastStoreSpy.mockClear()
   dismissFolderNotice()
-  useLibraryStore.setState(createLibraryStoreInitialState())
-  useLibraryStore.getState().installActiveContext(OWNER_CTX)
+  expect(currentFixtureFolder()).toEqual({
+    workspaceId: 'default', generation: snap().currentGeneration, folderId: FOLDER, folderEpoch: 0
+  })
   useWorkspaceStore.setState({
     items: [{ id: 'default', name: '默认课题', createdAt: '2026-01-01T00:00:00Z', paperCount: 3 }],
     currentId: 'default',
@@ -329,9 +334,26 @@ afterEach(async () => {
   teardownEdgeScope()
 })
 
+describe('原夹重试', () => {
+  it.each([textFlavor, queueFlavor])('$name：真实切图被拦，A 保留失败稿，原地重试才落库', async (flavor) => {
+    const source = currentFixtureFolder()
+    await blockDeparture(flavor, 'stay')
+    expect(currentFixtureFolder()).toEqual(source)
+    flavor.assertStranded()
+    expect(noteTextOf(NOTE_A)).toBe(A_TEXT)
+    await aResolves()
+    expect(snap().past.map(unit => unit.scopeId)).toEqual(flavor === textFlavor ? [[FOLDER]] : [])
+    expect(dbNote(NOTE_B)?.content).toBe('乙旧')
+    expect(dbNode(NODE_B1)?.id).toBe(NODE_B1)
+  })
+})
+
 describe('双图隔离：A 未解决时门后切到 B', () => {
   it.each([textFlavor, queueFlavor])('$name：A 的未解决态跨离场保持、B 的编辑照常落库、A 的错误独存', async (flavor) => {
-    await strandedALeavesBehindGate(flavor)
+    const submit = vi.spyOn(window.apiHistoryIsolation!, 'submit')
+    onTestFinished(() => { submit.mockRestore() })
+    const source = currentFixtureFolder()
+    await blockDeparture(flavor, 'isolate')
     const aError = entryData(FOLDER).lastWriteError
     // B 删节点：未打桩的课题链照常落库
     await removeBNode(NODE_B1)
@@ -350,15 +372,39 @@ describe('双图隔离：A 未解决时门后切到 B', () => {
     expect(errorText()).toBeNull()
     flavor.assertStranded()
     expect(entryData(FOLDER).lastWriteError, 'B 的成功不清 A 的错误').toBe(aError)
-    // 切回 A：错误与未落库正文都还在
+    // 切回 A：错误与未落库正文都还在。B 的成功不能被 A 的迟到重试改写。
+    const history = snap()
+    expect(history.past.map(unit => unit.scopeId)).toEqual([[FOLDER_B], [FOLDER_B]])
     await switchDirectly(FOLDER)
     expect(errorText()?.startsWith('保存失败：'), '回到 A 错误告警仍在').toBe(true)
     expect(noteTextOf(NOTE_A), 'A 的未落库正文仍显示').toBe(A_TEXT)
-    await aResolves()
+    expect(currentFixtureFolder()).toEqual({ ...source, folderEpoch: 2 })
+    if (flavor === textFlavor) {
+      await act(async () => {
+        state().retrySave()
+        await settle()
+      })
+      const attempts = submit.mock.calls.flatMap(([{ request }]) =>
+        'unit' in request && request.unit.scopeId[0] === FOLDER ? [request] : [])
+      expect(attempts).toHaveLength(2)
+      const [first, retry] = attempts
+      expect(first).toMatchObject({ source })
+      expect(retry).toMatchObject({ source, originInstance: first!.originInstance })
+      expect(retry!.requestId).toBeGreaterThan(first!.requestId)
+      expect(entryData(FOLDER).forwardWrite?.kind).toBe('conflict')
+      expect(entryData(FOLDER).lastWriteError).toBe('source-scope-conflict')
+      expect(dbNote(NOTE_A)?.content).toBe('甲旧')
+      expect(noteTextOf(NOTE_A)).toBe(A_TEXT)
+    } else {
+      await aResolves()
+    }
+    expect(snap()).toEqual(history)
+    expect(dbNode(NODE_B1) === null).toBe(true)
+    expect(dbNote(NOTE_B)?.content).toBe(B_TEXT)
   })
 
   it('B 的结构动作单独不构成待写；真实正文草稿在场时结构动作照常落库、草稿保留；B 落定后落库，A 仍搁浅', async () => {
-    await strandedALeavesBehindGate(queueFlavor)
+    await blockDeparture(queueFlavor, 'isolate')
     expect(pendingOfB(), 'B 没有待写').toEqual([0, null, null])
     // 结构动作：即时落库，落库后 B 没有未落库写
     await removeBNode(NODE_B1)
@@ -385,7 +431,10 @@ describe('双图隔离：A 未解决时门后切到 B', () => {
     queueFlavor.assertStranded()
     expect(errorText()).toBeNull()
     // 收尾：切回 A，A 自己重试落库
+    const history = snap()
     await switchDirectly(FOLDER)
     await aResolves()
+    expect(snap()).toEqual(history)
+    expect(dbNote(NOTE_B)?.content).toBe(B_TEXT)
   })
 })

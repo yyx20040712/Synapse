@@ -31,6 +31,7 @@ import {
   folderScopeOf,
   F_JIA,
   F_YI,
+  installCleanFolderWorkBridge,
   installWorld,
   MAIN,
   mountElement,
@@ -137,6 +138,7 @@ describe('[B2] 目录读面消费语义守卫（全程保持绿——实现批�
   })
 
   it('失效重取失败不消费失效沿：后续成功 reload 发现当前夹消失才核主图并读一次', async () => {
+    installCleanFolderWorkBridge()
     await bootToFolderCurrent(F_JIA)
     const reads = plainReadScopes().length
     const checks = resolveCalls().length

@@ -63,6 +63,9 @@ import {
 } from './lineage-history-stale-fixture'
 import { seedFolder, seedPaper } from '../../utils/lineage-history-db'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+// [T6.3-B 旧合约接线·B-fixture-3b] D3 真桥两半（renderer 安装＋主端四字段核实/
+// live repos）：已核夹由各例按其 seedSession 的图夹显式指定，不从待测请求反推。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 setupStaleExitFixture()
 
@@ -322,11 +325,12 @@ describe('[B5 §6.3 R4] 过期历史丢弃出口三模式可达（browse/focus �
 // 级联全真），可达性取证归本批 D3 探针记录）。课题链拒绝面无每顶丢弃出口、
 // 拒因文案为通用 reason（「conditional-write-conflict」）——旧 UI「真实消息/
 // 标记/确认/丢顶」义务无课题链等强出口，呈主控裁（本批零产品改动）。
-function installTopicBridgeOverRig(): void {
+function installTopicBridgeOverRig(folderId: string): void {
   const r = rig()
   const coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos: r.repos, currentWorkspaceId: () => 'default' })]]),
-    withTransaction: <T,>(fn: () => T): T => r.repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => r.repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(r.repos)
   })
   const generation = coordinator.newSession('default').sessionGeneration
   window.apiHistoryIsolation = {
@@ -342,6 +346,7 @@ function installTopicBridgeOverRig(): void {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   resetTopicHistoryClientForTests()
+  installFixtureFolder('default', generation, folderId)
   lineagePageMounted()
 }
 function AppProbe(): null { useGlobalHistoryShortcuts(); return null }
@@ -379,6 +384,7 @@ const topicSnap = (): { version: number; past: number; future: number } => {
 describe('[D3 新面] 课题链真 remove 顶×测试层分叉（真按键拒绝/版本两侧不变/重复不越顶/恢复前提可撤）', () => {
   afterEach(() => {
     lineagePageUnmounted()
+    resetFixtureFolder()
     delete window.apiHistoryIsolation
     resetTopicHistoryClientForTests()
     resetGlobalHistoryCommandForTests()
@@ -389,7 +395,7 @@ describe('[D3 新面] 课题链真 remove 顶×测试层分叉（真按键拒绝
     seedPaper(rig().db, 'p-c')
     seedNode(rig(), 'C', 'p-c')
     seedSession('__main__')
-    installTopicBridgeOverRig()
+    installTopicBridgeOverRig('__main__')
     // 真 remove 顶：课题链正向（页在场——真实用户手势同径）
     act(() => {
       state().removeNode('C')
@@ -432,7 +438,7 @@ describe('[D3 新面] 课题链真 remove 顶×测试层分叉（真按键拒绝
     seedPaper(rig().db, 'p-e', 'f-y')
     seedNode(rig(), 'E', 'p-e', 'f-y')
     seedSession('f-y')
-    installTopicBridgeOverRig()
+    installTopicBridgeOverRig('f-y')
     act(() => {
       state().removeNode('E')
     })

@@ -33,6 +33,9 @@ import { createTopicHistoryCoordinator } from '../../../src/main/services/histor
 import { installNoteTopicBridgeFromAssembly, resetNoteTopicBridgeForTests } from '../../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { resetNoteAuthorityForTests } from '../../../src/renderer/features/notes/notes-authority'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { createTestDb } from '../../utils/fixtures'
 import { seedPaper } from '../../utils/lineage-history-db'
 import type { SqliteDb } from '../../../src/main/db/connection'
@@ -81,9 +84,13 @@ beforeEach(() => {
     processEpoch: 'op-notes-host-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T,>(fn: () => T): T => worldRepos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(worldRepos)
   })
   const generation = coord.newSession(WS).sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（裸预写/总评正向 prepare 冻结同一现值）
+  installFixtureFolder(WS, generation)
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: WS, acknowledgedRequestId: coord.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coord.getSnapshot(generation)) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
@@ -129,6 +136,8 @@ afterEach(() => {
   clearStack(P)
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.setState({ noteByPaper: {} })
+  // [T6.3-B] 已核 C 随世界拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   realDb.close()
 })
 

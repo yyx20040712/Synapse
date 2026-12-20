@@ -12,6 +12,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -31,6 +33,8 @@ let nextRequestId: number
 
 const workspace = 'default'
 const paperId = 'p-1'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const activeSource = (): FolderContext => fixtureSource(workspace, generation, '__main__')
 
 /** 冻结段锚（X0）：与后文「真库改锚」字段逐项可区分 */
 function anchorInput(comment: string): AnnotationInput {
@@ -71,7 +75,8 @@ beforeEach(() => {
     processEpoch: 'w9-anno-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...fixtureFolderPorts(repos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
   nextRequestId = 1
@@ -113,7 +118,7 @@ async function submitCommentSave(
   const requestId = forceRequestId ?? nextRequestId
   if (forceRequestId === undefined) nextRequestId += 1
   const unit = commentSaveUnit(annotationId, before, { ...before, comment: afterComment }, unitId ?? `w9b-${requestId}`)
-  return submitParsed({ requestId, unit, originInstance: 'tab-w9b' })
+  return submitParsed({ requestId, unit, originInstance: 'tab-w9b', source: activeSource() })
 }
 
 async function submitReverse(
@@ -126,7 +131,8 @@ async function submitReverse(
     direction,
     expectedUnitId,
     expectedHistoryVersion,
-    originInstance: 'tab-w9b'
+    originInstance: 'tab-w9b',
+    source: activeSource()
   })
 }
 

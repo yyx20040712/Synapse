@@ -32,6 +32,8 @@ import {
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
+// [T6.3-B 旧合约接线] 局部真实主端两半（renderer 安装＋主端四字段核实/live repos）。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -86,7 +88,7 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'w2-selection-'))
   db = openDatabase(join(directory, 'test.db')); migrate(db); seedPaper(db, 'p-1')
   repos = createRepos(db)
-  coordinator = createTopicHistoryCoordinator({ processEpoch: 'selection', domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]), withTransaction: fn => repos.withTransaction(fn) })
+  coordinator = createTopicHistoryCoordinator({ processEpoch: 'selection', domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]), withTransaction: fn => repos.withTransaction(fn), ...rendererFixtureFolderPorts(repos) })
   generation = coordinator.newSession('default').sessionGeneration
   resetTopicHistoryClientForTests(); requests.length = 0
   window.apiHistoryIsolation = {
@@ -104,6 +106,7 @@ beforeEach(() => {
   resetReaderHistoryBackendForTests()
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
+  installFixtureFolder('default', generation, '__main__')
   useReaderStore.setState({
     tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-old' }) },
     order: ['p-1'],
@@ -124,6 +127,7 @@ afterEach(() => {
   rangeStub = null
   resetTabLanes()
   resetReaderHistoryBackendForTests()
+  resetFixtureFolder()
 })
 
 

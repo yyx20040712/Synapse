@@ -14,6 +14,9 @@ import { createTopicHistoryCoordinator } from '../../../src/main/services/histor
 import { prepareTopicAnnotationCreate, submitPreparedTopicAnnotationCreate, prepareTopicHistoryReverseFromTop, submitPreparedTopicHistoryReverse, resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { readTopicReverseTop } from '../../../src/renderer/shared/history/topic-reverse-top'
 import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+// [T6.3-B 旧合约接线] 局部真实主端两半：renderer 安装已核来源（种子行同夹
+// '__main__'）＋协调器四字段核实与 live repos 读口（topic-source-fixture 单点）。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 let root: string
 let db: ReturnType<typeof openDatabase>
 let repos: ReturnType<typeof createRepos>
@@ -23,7 +26,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'w2-races-'))
   db = openDatabase(join(root, 'test.db')); migrate(db)
   seedPaper(db, 'a'); seedPaper(db, 'b'); repos = createRepos(db)
-  coordinator = createTopicHistoryCoordinator({ processEpoch: 'race', domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]), withTransaction: fn => repos.withTransaction(fn) })
+  coordinator = createTopicHistoryCoordinator({ processEpoch: 'race', domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]), withTransaction: fn => repos.withTransaction(fn), ...rendererFixtureFolderPorts(repos) })
   generation = coordinator.newSession('default').sessionGeneration
   resetTopicHistoryClientForTests(); configureReaderHistoryBackend('reader')
   window.apiHistoryIsolation = {
@@ -33,8 +36,9 @@ beforeEach(() => {
     acknowledge: async req => ({ ok: true, data: { ok: coordinator.acknowledgeThrough(req.generation, req.requestId) } }),
     cancel: async () => ({ ok: true as const, data: { generation: 'g', requestId: 1, status: 'cancelled' as const, currentGeneration: 'g', currentVersion: 0 } }),
   }
+  installFixtureFolder('default', generation, '__main__')
 })
-afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); delete window.apiHistoryIsolation; resetTopicHistoryClientForTests() })
+afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); resetFixtureFolder(); delete window.apiHistoryIsolation; resetTopicHistoryClientForTests() })
 async function prepare(paperId: string) {
   const result = await prepareTopicAnnotationCreate({ workspaceId: 'default', paperId, originInstance: 'tab-w2', annotation: { page: 0, kind: 'highlight', color: 'yellow', quoteText: 'visible quote', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [], comment: '' } })
   if (!result.done) throw new Error('prepare failed')

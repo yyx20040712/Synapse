@@ -28,6 +28,9 @@ import { resetCommentIsolationForTests } from '../../src/renderer/features/reade
 // W11 片 A：业务面（总评 tab 实例桥）不再随测试驱动安装函数附带——夹具与生产
 // 组合根同形，显式经业务装配单件安装
 import { installNoteTopicBridgeFromAssembly } from '../../src/renderer/features/reader/state/note-topic-bridge-assembly'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=renderer-fixture-folder——严格四字段比较＋live 仓储）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from './renderer-fixture-folder'
 import type { TopicHistoryRequest } from '../../src/shared/history/topic-contract'
 import type { TopicHistoryEvictedEvent } from '../../src/shared/history/topic-isolation-surface'
 import type { Annotation } from '../../src/shared/models/annotation'
@@ -107,9 +110,13 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
     processEpoch: 'w4-renderer-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction,
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（renderer 来源读口经 library.store 读同值）
+  installFixtureFolder('default', generation)
   releaseReaderEntry = knobs.bindReaderEntry?.(db, generation)
   window.apiHistoryIsolation = {
     start: async () => ({
@@ -201,6 +208,8 @@ export function teardownW4IsolationFixture(): void {
   releaseReaderEntry = undefined
   evictedListeners.length = 0
   resetCommentIsolationForTests()
+  // [T6.3-B] 已核 C 随夹具拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')

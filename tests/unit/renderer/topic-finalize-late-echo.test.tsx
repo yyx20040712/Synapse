@@ -9,6 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import { makeApiStub } from '../../utils/api-client-mock'
 makeApiStub({})
+// [T6.3-B 旧合约补接线] 协议试件的信封来源 C：经生产通道安装已核活动夹（真实
+// 世界代际=本世界 generation 常量＋固定主图夹；装配单源=tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 import {
   peekTopicHistorySession,
@@ -124,12 +127,16 @@ beforeEach(() => {
     acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
     cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
   } as unknown as NonNullable<typeof window.apiHistoryIsolation>
+  // [T6.3-B] prepare 接纳刻冻结的已核活动夹 C（生产读口经 library.store 读本值）
+  installFixtureFolder('default', generation)
 })
 
 afterEach(() => {
   resetTopicHistoryClientForTests()
   resetTopicFinalizeBoundaryForTests()
   resetReaderHistoryBackendForTests()
+  // [T6.3-B] 已核 C 随夹具拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   delete (window as unknown as { api?: unknown }).api
   delete window.apiHistoryIsolation
 })
@@ -393,9 +400,12 @@ describe('W5r1 迟到回显按定稿边界判读', () => {
     })
     if (!prepared.done) throw new Error('prepare 失败')
     // 强制使用同一 unitId（迟到回执=同一冻结载荷的同号核账重试形态）
+    const envelope = prepared.prepared.request
+    if (!('unit' in envelope.request)) throw new Error('预期为正向新增标注请求')
     const lateOutcome = await client.submitPreparedTopicAnnotationCreate({
       session: prepared.prepared.session,
-      request: { generation, request: { requestId: prepared.prepared.request.request.requestId, unit } },
+      // 保留原号、原实例及冻结的文件夹来源。
+      request: { ...envelope, request: { ...envelope.request, unit } },
       unitId: unit.unitId
     })
     expect(lateOutcome.done).toBe(true)

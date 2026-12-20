@@ -13,7 +13,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase, type SqliteDb } from '../../../src/main/db/connection'
 import { migrate } from '../../../src/main/db/migrate'
+import { createRepos } from '../../../src/main/db/repos'
 import { createTopicScopeBoundaryService } from '../../../src/main/services/history/topic-scope-boundary'
+import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
+import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import type { TopicScopeBoundaryRequest } from '../../../src/shared/history/topic-scope-boundary'
 import {
   createProbeAdapter,
@@ -22,7 +25,10 @@ import {
   type Harness,
   type ProbeControl
 } from './topic-history-coordinator-fixtures'
-import type { TopicHistoryRequest, TextLocalReconcileJudge } from '../../../src/shared/history/topic-contract'
+import { REAL_MAIN_FOLDER_ID, currentProbeFolder, installProbeSession, probeFolderPorts, probeScopePorts } from './topic-probe-source'
+import { seedPaper } from '../../utils/lineage-history-db'
+import type { TopicHistoryRequest, TopicHistoryUnit, TextLocalReconcileJudge } from '../../../src/shared/history/topic-contract'
+import { topicHistoryRequestSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { singleKindKey, type TopicEntityDeps } from '../../../src/shared/history/topic-entity-deps'
 
@@ -45,6 +51,7 @@ afterEach(() => {
 /** 自带 reconcile 判定的协调器夹具（真实探针适配器＋真实 SQLite 事务）。 */
 function makeJudgedHarness(judge: TextLocalReconcileJudge): Harness {
   const control: ProbeControl = { gates: new Map(), executions: [], transactionErrors: [] }
+  // [T6.3-B] 严格来源门接线：requireCurrent 按本 harness 协调器独立取其安装
   const coordinator = createTopicHistoryCoordinator({
     processEpoch: 'boundary-epoch',
     domainAdapters: new Map([
@@ -52,7 +59,8 @@ function makeJudgedHarness(judge: TextLocalReconcileJudge): Harness {
       ['lineage', createProbeAdapter(control)]
     ]),
     withTransaction: <T>(fn: () => T): T => db.transaction(fn)(),
-    reconcileJudge: judge
+    reconcileJudge: judge,
+    ...probeScopePorts(() => coordinator)
   })
   return { control, coordinator }
 }
@@ -95,23 +103,26 @@ function withScopeDeps(unit: ReturnType<typeof makeUnit>): ReturnType<typeof mak
   return { ...unit, entityDeps: deps }
 }
 
-/** 携来源实例身份的正向请求（身份缺省=不携带——lineage 正向 W7c 前形态）。 */
+/** [T6.3-B] 携来源实例身份的正向请求：严格来源门下信封 originInstance＋顶层
+ * source 一律必填（原「身份缺省=不携带」的 W7c 前形态构造已随来源门退役），
+ * 来源按夹具实际课题与该代安装。 */
 function forwardReq(requestId: number, unitId: string, originInstance: string, domain: 'reader' | 'lineage' = 'reader'): TopicHistoryRequest {
-  return { requestId, unit: withScopeDeps(makeUnit(unitId, 'v1', domain)), ...(originInstance === '' ? {} : { originInstance }) }
+  return { requestId, originInstance, source: currentProbeFolder(), unit: withScopeDeps(makeUnit(unitId, 'v1', domain)) }
 }
 
 function reverseReq(requestId: number, expectedUnitId: string, expectedHistoryVersion: number, originInstance: string): TopicHistoryRequest {
-  return { requestId, direction: 'undo', expectedUnitId, expectedHistoryVersion, originInstance }
+  return { requestId, direction: 'undo', expectedUnitId, expectedHistoryVersion, originInstance, source: currentProbeFolder() }
 }
 
 describe('topic-scope-boundary（W7d 单相边界）', () => {
   it('commit 清除旧实例 reader 双侧并登记截止集；lineage 域单元不动；迟到旧实例意图拒绝零写', async () => {
     const fault = { current: false }
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     expect((await harness.coordinator.submit(generation, forwardReq(1, 'old-past', 'inst-old'))).status).toBe('committed')
-    // 跨图对照：lineage 域单元（folder-1 scope）不属 reader 边界清除面
-    expect((await harness.coordinator.submit(generation, forwardReq(2, 'stay-lineage', '', 'lineage'))).status).toBe('committed')
+    // 跨图对照：lineage 域单元（folder-1 scope）不受 reader 边界清除面影响——
+    // 与 inst-old 同名实例亦不清（expire-scope 按域限定，实例同名不跨域命中）
+    expect((await harness.coordinator.submit(generation, forwardReq(2, 'stay-lineage', 'inst-old', 'lineage'))).status).toBe('committed')
     expect((await harness.coordinator.submit(generation, forwardReq(3, 'old-future', 'inst-old'))).status).toBe('committed')
     // 旧实例自身的撤销（LIFO 顶）：old-future 入 future 侧（commit 需双侧命中）
     expect((await harness.coordinator.submit(generation, reverseReq(4, 'old-future', 3, 'inst-old'))).status).toBe('committed')
@@ -129,11 +140,30 @@ describe('topic-scope-boundary（W7d 单相边界）', () => {
     expect(harness.control.executions).toEqual([
       'forward:old-past', 'forward:stay-lineage', 'forward:old-future', 'undo:old-future'
     ])
+    // 原「身份缺省=W7c 前形态」正向的负例形态随严格来源门收敛到 schema：除此
+    // 被测字段外完全有效的 strict 信封+单元（真实 edge-label 载荷；source 独立
+    // 字面量不依赖夹具安装态），缺信封 originInstance 被拒；同件补回该字段即被
+    // 接受（对照——排除其他缺失主键的提前遮蔽，不只认 false）。
+    const noInstanceDraft = {
+      requestId: 6,
+      source: { workspaceId: 'workspace-1', generation: 'schema-no-inst:1', folderId: 'folder-1', folderEpoch: 0 },
+      unit: {
+        unitId: 'u-no-inst', domain: 'lineage', scopeId: ['folder-1'], command: 'edge-label',
+        forward: {
+          kind: 'edge-label', workspaceId: 'workspace-1', folderId: 'folder-1', edgeId: 'e-1',
+          expected: { id: 'e-1', fromNode: 'n', toNode: 'n2', label: '原', dashed: false, color: '#1e3a8a', via: null, fromAnchor: null, toAnchor: null },
+          label: '新'
+        },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+      }
+    }
+    expect(topicHistoryRequestSchema.safeParse(noInstanceDraft).success).toBe(false)
+    expect(topicHistoryRequestSchema.safeParse({ ...noInstanceDraft, originInstance: 'inst-lineage' }).success).toBe(true)
   })
 
   it('来源实例等值不误清新实例单元：commit 后同篇新实例可提交可撤销，结算面登记 sourceInstance', async () => {
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     expect((await harness.coordinator.submit(generation, forwardReq(1, 'old-unit', 'inst-old'))).status).toBe('committed')
     const service = makeService(harness, { current: false })
     expect(service.apply(boundaryReq({ sessionGeneration: generation }))).toMatchObject({ phase: 'committed' })
@@ -148,54 +178,97 @@ describe('topic-scope-boundary（W7d 单相边界）', () => {
   })
 
   it('grant 摘除（真实 reconcile removed 资格）：commit 后重挂资格不再可用', async () => {
-    const judge: TextLocalReconcileJudge = (input) =>
-      input.actualEndRow === 'undo-end' ? { kind: 'unit-before' } : { kind: 'unrelated' }
-    const harness = makeJudgedHarness(judge)
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
-    expect((await harness.coordinator.submit(generation, forwardReq(1, 'grant-src', 'inst-old'))).status).toBe('committed')
+    // [裁决 2026-12-18] 原字符串 judge／合成 write-* 单元造数换真实链：同一 db
+    // 挂真实 reader adapter＋真实和解判定＋活仓储来源门——removed 锚、原件与
+    // 重挂尝试全部取自真实回执，不以合成单元冒充真实批注。workspace-1/paper-1/
+    // inst-old/grant-src 参数固定；原期望版本 3、拒绝原因与空栈断言保留。
+    const repos = createRepos(db)
+    const adapter = createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'workspace-1' })
+    // [T6.3-B] 实库来源门接线（requireCurrent 按本协调器独立取安装）
+    const coordinator = createTopicHistoryCoordinator({
+      processEpoch: 'boundary-real-grant',
+      domainAdapters: new Map([['reader', adapter]]),
+      withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+      reconcileJudge: createReaderTextReconcileJudge(),
+      ...probeFolderPorts(repos, () => coordinator)
+    })
+    const generation = installProbeSession(coordinator, 'workspace-1', REAL_MAIN_FOLDER_ID)
+    seedPaper(db, 'paper-1')
+    const row = repos.annotations.insert('paper-1', {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: '边界锚',
+      prefixText: '', suffixText: '', startOffset: 0, endOffset: 1,
+      rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: 'A'
+    })
+    // 真实 comment 保存正向（提交 v1；信封 inst-old——结算盖章与和解/重挂同实例）
+    const saveUnit: TopicHistoryUnit = {
+      unitId: 'grant-src', domain: 'reader', scopeId: ['paper-1'], command: 'annotation-comment-save',
+      forward: {
+        kind: 'annotation-comment-save', workspaceId: 'workspace-1', paperId: 'paper-1',
+        annotationId: row.id, before: row, after: { ...row, comment: 'B' }
+      },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+    }
+    expect((await coordinator.submit(generation, { requestId: 1, originInstance: 'inst-old', source: currentProbeFolder(), unit: saveUnit })).status).toBe('committed')
+    // 局部撤销的物理写先落库（旁路 update 回实际前值——和解结算本体零 SQL 写）
+    const undoEndRow = { ...row, updatedAt: '2026-01-02T00:00:00.000Z' }
+    repos.annotations.update(undoEndRow)
     // 真实 removed：和解判定 unit-before → 移栈并登记资格（响应携带锚与原载荷）
-    const reconcile = await harness.coordinator.submit(generation, {
+    const reconcile = await coordinator.submit(generation, {
       requestId: 2,
+      originInstance: 'inst-old',
+      source: currentProbeFolder(),
       reconcile: {
         kind: 'text-local-reconcile',
         workspaceId: 'workspace-1',
         paperId: 'paper-1',
-        annotationId: 'a-1',
+        annotationId: row.id,
         relatedUnitId: 'grant-src',
         source: 'local-undo',
-        actualEndRow: 'undo-end',
+        actualEndRow: undoEndRow,
         expectedHistoryVersion: 1
       }
     })
     expect(reconcile).toMatchObject({ status: 'committed' })
     expect(reconcile.reconcile?.outcome).toBe('removed')
-    const service = makeService(harness, { current: false })
+    // 真实移除原件与锚精确——status 拒绝若来自错误目标或载荷在此显式失败
+    expect(reconcile.reconcile?.removedAnchor).toEqual({ side: 'past', predecessorUnitId: null })
+    expect(reconcile.reconcile?.removedUnit).toMatchObject({
+      unitId: 'grant-src', command: 'annotation-comment-save', sourceInstance: 'inst-old'
+    })
+    const control: ProbeControl = { gates: new Map(), executions: [], transactionErrors: [] }
+    const service = makeService({ control, coordinator }, { current: false })
     expect(service.apply(boundaryReq({ sessionGeneration: generation }))).toMatchObject({ phase: 'committed' })
-    // 资格已随边界摘除：同载荷重挂被拒（reconcile-remount-grant-missing）
-    const remount = await harness.coordinator.submit(generation, {
+    expect(service.evictCalls).toEqual(['expire-scope:inst-old'])
+    // 用移除回执的同一锚、同一原件、同一实例重做重挂。局部重做的物理写先落库
+    // （实库写回 redo 目标值并断言真实回写成功）——漏摘资格时不得因旧库值与内
+    // 存构造值不符让拒绝「看似正确」：actualEndRow 取实库回读行，非内存后值。
+    const redoEndRow = { ...row, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' }
+    repos.annotations.update(redoEndRow)
+    const writtenBack = repos.annotations.findById(row.id)
+    expect(writtenBack).toMatchObject({ id: row.id, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' })
+    const remount = await coordinator.submit(generation, {
       requestId: 3,
+      originInstance: 'inst-old',
+      source: currentProbeFolder(),
       reconcile: {
         kind: 'text-local-reconcile',
         workspaceId: 'workspace-1',
         paperId: 'paper-1',
-        annotationId: 'a-1',
+        annotationId: row.id,
         relatedUnitId: 'grant-src',
         source: 'local-redo',
-        actualEndRow: 'v1-end',
+        actualEndRow: writtenBack!,
         expectedHistoryVersion: 3,
-        remount: {
-          anchor: { side: 'past', predecessorUnitId: null },
-          unit: { ...withScopeDeps(makeUnit('grant-src', 'v1')), sourceInstance: 'inst-old' }
-        }
+        remount: { anchor: reconcile.reconcile!.removedAnchor!, unit: reconcile.reconcile!.removedUnit! }
       }
     })
     expect(remount).toMatchObject({ status: 'rejected', reason: 'reconcile-remount-grant-missing' })
-    expect(harness.coordinator.getSnapshot(generation).past).toHaveLength(0)
+    expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
   })
 
   it('同 boundaryId 丢回执核账补发与重复 commit 幂等：返原终态、不删后来同篇新单元', async () => {
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     expect((await harness.coordinator.submit(generation, forwardReq(1, 'old-unit', 'inst-old'))).status).toBe('committed')
     const service = makeService(harness, { current: false })
     const first = service.apply(boundaryReq({ sessionGeneration: generation }))
@@ -212,7 +285,7 @@ describe('topic-scope-boundary（W7d 单相边界）', () => {
 
   it('未 commit 零清（单相无 cancel 相位——不提交即零副作用）；epoch 按 scope 推进', async () => {
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     expect((await harness.coordinator.submit(generation, forwardReq(1, 'kept', 'inst-old'))).status).toBe('committed')
     const service = makeService(harness, { current: false })
     // 未 commit：栈原样（零清除零截止登记）
@@ -228,13 +301,13 @@ describe('topic-scope-boundary（W7d 单相边界）', () => {
 
   it('workspace 不匹配与换代后旧代 boundaryId stale：零清除零 evict', async () => {
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     expect((await harness.coordinator.submit(generation, forwardReq(1, 'old-unit', 'inst-old'))).status).toBe('committed')
     const fault = { current: false }
     const service = makeService(harness, fault)
     expect(service.apply(boundaryReq({ sessionGeneration: generation, workspaceId: 'other-ws' }))).toMatchObject({ phase: 'stale' })
     // 换代（第二次 newSession）；旧代 boundaryId 一律 stale——零 evict 零清除
-    const nextGeneration = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const nextGeneration = installProbeSession(harness.coordinator, 'workspace-1')
     expect(service.apply(boundaryReq({ sessionGeneration: generation }))).toMatchObject({ phase: 'stale' })
     expect(harness.coordinator.getSnapshot(nextGeneration).version).toBe(0)
     expect(service.evictCalls).toEqual([])
@@ -245,7 +318,7 @@ describe('topic-scope-boundary（W7d 单相边界）', () => {
 
   it('historyFault 锁定期边界提交 failed 零清除', () => {
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     const fault = { current: true }
     const service = makeService(harness, fault)
     expect(service.apply(boundaryReq({ sessionGeneration: generation }))).toMatchObject({ phase: 'failed', reason: 'history-fault' })
@@ -254,7 +327,7 @@ describe('topic-scope-boundary（W7d 单相边界）', () => {
 
   it('runner 准入接线：commit 后旧实例迟到逆向信封按意图身份拒绝（零 SQL；新实例信封不受影响）', async () => {
     const harness = makeJudgedHarness(() => ({ kind: 'unrelated' }))
-    const generation = harness.coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(harness.coordinator, 'workspace-1')
     expect((await harness.coordinator.submit(generation, forwardReq(1, 'old-unit', 'inst-old'))).status).toBe('committed')
     const service = makeService(harness, { current: false })
     service.apply(boundaryReq({ sessionGeneration: generation }))

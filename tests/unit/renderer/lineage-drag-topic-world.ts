@@ -31,6 +31,10 @@ import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/hi
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+// [T6.3-B 旧合约接线·B-fixture-3b] 局部真实主端两半：主端四字段核实＋live repos；
+// renderer 半按本世界会话夹（remap 件='__main__'，常规拖族件=DRAG_FOLDER——
+// papers/节点同夹）固定安装已核来源；showDragGraph 保持测试级投影激活不动。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 export const DRAG_FOLDER = 'folder-drag'
 
@@ -89,7 +93,8 @@ export async function setupDragTopicWorld(opts?: { folder?: string }): Promise<v
   releaseSubmit = null
   coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
   window.apiHistoryIsolation = {
@@ -111,6 +116,7 @@ export async function setupDragTopicWorld(opts?: { folder?: string }): Promise<v
   setReaderHistoryWorkspaceId('default')
   resetTopicHistoryClientForTests()
   await window.apiHistoryIsolation.start()
+  installFixtureFolder('default', generation, worldFolder)
   lineagePageMounted()
 }
 
@@ -119,6 +125,7 @@ export function teardownDragTopicWorld(): void {
   lineagePageUnmounted()
   resetGlobalHistoryCommandForTests()
   db.close()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
   resetTopicHistoryClientForTests()

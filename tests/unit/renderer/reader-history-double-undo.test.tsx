@@ -27,6 +27,9 @@ import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setRe
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import {
   topicHistoryCancelResSchema,
   topicHistoryResponseSchema,
@@ -82,6 +85,8 @@ afterEach(() => {
   resetReaderHistoryBackendForTests()
   resetTabLanes()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  // [T6.3-B] 已核 C 随世界拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   vi.useRealTimers()
   vi.clearAllMocks()
 })
@@ -96,9 +101,13 @@ function installWorldTopicBridge(workspaceId: string): void {
     processEpoch: 'u3-double-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T,>(fn: () => T): T => world.repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(world.repos)
   })
   const gen = coord.newSession(workspaceId).sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（正向写 prepare 冻结同一现值）
+  installFixtureFolder(workspaceId, gen)
   forwardSubmits = []
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId, acknowledgedRequestId: coord.getAcknowledgedRequestId(gen)!, snapshot: topicHistorySnapshotSchema.parse(coord.getSnapshot(gen)) } }),

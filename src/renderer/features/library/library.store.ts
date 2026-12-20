@@ -36,6 +36,7 @@
 import { create } from 'zustand'
 import { api, ApiClientError, unwrap } from '../../api/client'
 import { requestOpenPaper } from '../../shared/open-paper-bus'
+import { installRendererHistorySourceReader } from '../../shared/history/renderer-history-source'
 import { installLibraryStarProjection, mergeStarProjection, starWatermark } from './library-star-projection'
 import type { FolderContext } from '@shared/history/folder-context'
 import type { LibraryQuery, PaperSummary } from '@shared/models/paper'
@@ -324,3 +325,10 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
 installLibraryStarProjection((paperId, starred) => {
   useLibraryStore.getState().patchPaperStarred(paperId, starred)
 })
+
+// [T6.3-B] 活动夹唯一状态源接入历史来源读口：读取恒经本 store 现值 ctx，不另存
+// 副本——同夹重核（installActiveContext unchanged 分支不改 ctx）读到同值；真实
+// 换装后读到新值；未核实（首核失败 ctx 仍 null）或读口未装配为 null，意图面在
+// 取号前拒绝。重核失败窗（flagContextError/failContextVerify）不改 ctx：保留最后
+// 一次已核值，过期由 main 准入复核拒绝，不伪造、不提前清除。
+installRendererHistorySourceReader(() => useLibraryStore.getState().ctx)

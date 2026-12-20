@@ -150,7 +150,7 @@ function grantFor(unit: TopicHistoryUnit, predecessorUnitId: string | null): [st
 
 function requestRecord(status: TopicRequestRecord['status']): TopicRequestRecord {
   return {
-    request: { requestId: 1, direction: 'undo', expectedUnitId: 'u-x', expectedHistoryVersion: 1 },
+    request: { requestId: 1, direction: 'undo', expectedUnitId: 'u-x', expectedHistoryVersion: 1, source: SOURCE, originInstance: 'tab-a' },
     status,
     response: createDeferredResponse()
   }

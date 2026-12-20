@@ -19,7 +19,9 @@ export const stubApi = makeApiStub({
   workspaces: {
     list: vi.fn(),
     // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：组合根
-    // ready 只能由真实核实链到达——设置页（Rail→设置→数据与网络）照旧可挂载
+    // ready 只能由真实核实链到达——设置页（Rail→设置→数据与网络）照旧可挂载。
+    // [T6.3-B] 夹代由各档 setup 经 resetGateCommonEnv 显式固定（缺省 host-gen），
+    // 不读 renderer 现值、不设回退成功。
     folderContext: vi.fn(
       makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
     )
@@ -75,9 +77,13 @@ export async function clickImport(): Promise<void> {
   await settle()
 }
 
-/** 两档共用的挂载环境复位（stub 默认值/window 面/store 复位/文案 spy 清零）。 */
-export function resetGateCommonEnv(): void {
+/** 两档共用的挂载环境复位（stub 默认值/window 面/store 复位/文案 spy 清零）；
+ *  宿主夹代由调用档显式传入固定（隔离档=其已知会话代，regular 缺省原值）。 */
+export function resetGateCommonEnv(hostGeneration = 'host-gen'): void {
   vi.clearAllMocks()
+  stubApi.workspaces.folderContext.mockImplementation(
+    makeFolderBridge({ workspaceId: 'default', generation: hostGeneration, folderId: '__main__', folderEpoch: 0 })
+  )
   stubApi.snapshot.importFromFile.mockResolvedValue(NOOP_OK)
   stubApi.snapshot.getSyncKey.mockResolvedValue({ ok: true, data: { bundle: 'owner:k'.repeat(4), fingerprint: 'f'.repeat(64) } })
   stubApi.snapshot.listPeerKeys.mockResolvedValue({ ok: true, data: { peers: [] } })

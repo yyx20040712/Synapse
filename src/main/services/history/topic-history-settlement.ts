@@ -16,6 +16,7 @@ import type { TopicHistoryStack } from './topic-history-stack'
 import { releaseUnusableRemountGrants } from './topic-history-capacity'
 import { zeroWriteFactOf } from './topic-history-write-fact'
 import { isReconcileRequest, type TopicRequestRecord, type TopicSessionState } from './topic-history-state'
+import { reconcileTargetBindingConflict } from './topic-reconcile-gate'
 
 export interface PreparedTopicSettlement {
   direction: TopicHistoryDomainInput['direction']
@@ -138,6 +139,14 @@ export function runReconcileSettlement(input: {
       isSameTopicHistoryUnit(grant.unit, payload.remount.unit)
     if (!grantUsable) {
       return { status: 'rejected', reason: 'reconcile-remount-grant-missing' }
+    }
+    // [T6.3-B/b-fix] 资格全等通过后、插回前：以真实 grant.unit 核载荷
+    // paperId/目标类型/ID——伪造外层目标不能借合法资格重挂（判定单源=
+    // topic-reconcile-gate 的目标绑定）；grant-missing/state-conflict/原锚
+    // 缺失与未命中 no_change 旧序不变。
+    const bindingConflict = reconcileTargetBindingConflict(payload, grant.unit)
+    if (bindingConflict !== null) {
+      return { status: 'rejected', reason: bindingConflict }
     }
     const judgement = judge({
       relatedUnit: payload.remount.unit,

@@ -20,6 +20,8 @@ import type {
 } from '../../../shared/history/topic-contract'
 import { unwrap } from '../../api/client'
 import { observePreparingWrite } from '../navigation-input'
+import { noteTopicTabInstanceId } from './note-topic-ports'
+import { currentRendererHistorySource } from './renderer-history-source'
 import {
   acknowledgeReady,
   allocateTopicHistoryRequestId,
@@ -55,7 +57,10 @@ export async function prepareTopicAnnotationCommentSave(input: {
   /** W7d/R3-补编：意图创建时绑定的来源实例（TabState.instanceId；strict 必填，
    *  main 结算面登记为单元 sourceInstance——截止集等值匹配的传输面）。 */
   originInstance: string
-}): Promise<{ done: true; prepared: PreparedTopicAnnotationCommentSave } | { done: false; reason: TopicHistoryFailureReason }> {
+}): Promise<{ done: true; prepared: PreparedTopicAnnotationCommentSave } | { done: false; reason: TopicHistoryFailureReason; detail?: string }> {
+  // [T6.3-B] 接纳刻冻结已核实的活动夹上下文（第一次等待之前）；缺失=取号前拒绝
+  const source = currentRendererHistorySource()
+  if (source === null) return { done: false, reason: 'unavailable', detail: 'history-source-missing' }
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return { done: false, reason: 'stale' }
   const requestId = allocateTopicHistoryRequestId(session)
@@ -78,7 +83,7 @@ export async function prepareTopicAnnotationCommentSave(input: {
     done: true,
     prepared: {
       session,
-      request: { generation: session.generation, request: { requestId, unit, originInstance: input.originInstance } },
+      request: { generation: session.generation, request: { requestId, unit, originInstance: input.originInstance, source } },
       unitId: unit.unitId
     }
   }
@@ -133,6 +138,10 @@ function toIpcOutcome(outcome: TopicHistoryReconcileOutcome): TopicHistoryIpcRec
  * 时刻的权威投影版本；版本冲突刷新快照后以新请求号重试一次（幂等：移栈结果
  * 由协调器按单元现状裁决，重挂同号只插一次）。W9①：目标分型扩总评——
  * annotationId（批注）与 noteId（总评）恰居其一，缺填/双填拒绝。
+ * [T6.3-B] 信封身份（顶层已核实活动夹上下文 + 真实来源实例）在派发入口同步
+ * 读取并冻结：版本冲突重试换号不换身份（不改签）；缺失=第一次占号之前拒绝
+ * （零占号零提交）。来源实例=该篇 tab 实例（组合端口，与正向信封同源——
+ * main 核原件实例等值，跨实例不得移除/改指/重挂原件）。
  */
 export function submitTopicTextLocalReconcile(input: Parameters<typeof reconcileText>[0]): Promise<TopicTextReconcileOutcome> {
   return observePreparingWrite(reconcileText(input))
@@ -151,6 +160,15 @@ async function reconcileText(input: {
     unit: TopicHistoryUnit
   }
 }): Promise<TopicTextReconcileOutcome> {
+  const originInstance = noteTopicTabInstanceId(input.paperId)
+  const folderSource = currentRendererHistorySource()
+  if (originInstance === undefined || folderSource === null) {
+    return {
+      done: false,
+      reason: 'unavailable',
+      detail: originInstance === undefined ? 'history-origin-instance-missing' : 'history-source-missing'
+    }
+  }
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return { done: false, reason: 'stale' }
   if ((input.annotationId === undefined) === (input.noteId === undefined)) {
@@ -162,6 +180,8 @@ async function reconcileText(input: {
     const requestId = allocateTopicHistoryRequestId(session)
     const request: TopicHistoryRequest = {
       requestId,
+      originInstance,
+      source: folderSource,
       reconcile: {
         kind: 'text-local-reconcile',
         workspaceId: input.workspaceId,

@@ -22,6 +22,13 @@ import {
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
+import {
+  PROBE_ORIGIN_INSTANCE,
+  REAL_MAIN_FOLDER_ID,
+  currentProbeFolder,
+  installProbeSession,
+  probeFolderPorts
+} from './topic-probe-source'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
 import type {
   TopicHistoryDomainAdapter,
@@ -248,13 +255,15 @@ function makeReconcileHarness(): ReconcileHarness {
     currentWorkspaceId: () => workspace
   })
   let requestSeq = 0
+  // [T6.3-B] 实库来源门接线（requireCurrent 按本协调器独立取安装）
   const coordinator = createTopicHistoryCoordinator({
     processEpoch: 'w5-finalize-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => made.repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...probeFolderPorts(made.repos, () => coordinator)
   })
-  const generation = coordinator.newSession(workspace).sessionGeneration
+  const generation = installProbeSession(coordinator, workspace, REAL_MAIN_FOLDER_ID)
   return {
     db: made.db,
     repos: made.repos,
@@ -289,6 +298,9 @@ async function saveCommentUnit(
   }
   const response = await harness.coordinator.submit(harness.generation, {
     requestId: Number(unit.unitId.split('-')[1]),
+    // [T6.3-B] 信封实例与后续和解信封同值——结算盖章与原件实例等值核通过
+    originInstance: PROBE_ORIGIN_INSTANCE,
+    source: currentProbeFolder(),
     unit
   })
   if (response.status !== 'committed') throw new Error(`comment 保存失败：${response.status}`)
@@ -305,6 +317,9 @@ function reconcileInput(harness: ReconcileHarness, input: {
 }): TopicHistoryRequest {
   return {
     requestId: harness.nextRequestId(),
+    // [T6.3-B] 和解信封：顶层来源 C＋原件实例（与保存正向的盖章实例同值）
+    originInstance: PROBE_ORIGIN_INSTANCE,
+    source: currentProbeFolder(),
     reconcile: {
       kind: 'text-local-reconcile',
       workspaceId: workspace,
@@ -359,12 +374,14 @@ describe('W5 重挂资格表与定稿边界', () => {
       const anchor = removed.reconcile?.removedAnchor
       const removedUnit = removed.reconcile?.removedUnit
       expect(anchor).toEqual({ side: 'past', predecessorUnitId: null })
-      // 定稿前同区间重挂仍通过（资格消费）
+      // 定稿前同区间重挂仍通过（资格消费）。局部重做的物理写先于和解落库
+      // （和解合约正常路径——端态指纹按实库行核，结算本体零 SQL 写）
+      harness.repos.annotations.update({ ...row, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' })
       const remount = await harness.coordinator.submit(harness.generation, reconcileInput(harness, {
         annotationId: row.id,
         relatedUnitId: unit.unitId,
         source: 'local-redo',
-        actualEndRow: { ...row, comment: 'B' },
+        actualEndRow: { ...row, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' },
         expectedHistoryVersion: 2,
         remount: { anchor: anchor!, unit: removedUnit! }
       }))

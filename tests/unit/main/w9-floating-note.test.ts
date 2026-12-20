@@ -13,6 +13,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedFolder, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import { lineageDenials } from './lineage-rejection-fixture'
+import { evictTargetKeepingPeerSettled } from './w9-peer-history-fixture'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -26,6 +29,7 @@ import type { TopicEntityKey } from '../../../src/shared/history/topic-entity-de
 let db: Db
 let repos: Repos
 let generation: string
+let source: ReturnType<typeof fixtureSource>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
 let nextRequestId: number
 
@@ -43,10 +47,12 @@ beforeEach(() => {
   repos.lineage.upsertNode({ id: 'n0', paperId: 'p0', title: '节点零', year: 2026, month: 1, slot: 0, folderId: FOLDER, x: null, y: null })
   const adapter = createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })
   coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => source),
     domainAdapters: new Map([['lineage', adapter]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
   })
   generation = coordinator.newSession(WS).sessionGeneration
+  source = fixtureSource(WS, generation, FOLDER)
   nextRequestId = 1
 })
 
@@ -60,7 +66,7 @@ function submitParsed(request: TopicHistoryRequest) {
 
 function unitRequest(command: string, forward: TopicHistoryUnit['forward'], unitId: string, requestId = nextRequestId++): TopicHistoryRequest {
   return {
-    requestId, originInstance: String(generation),
+    requestId, originInstance: String(generation), source,
     unit: { unitId, domain: 'lineage', command, scopeId: [FOLDER], forward, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } satisfies TopicHistoryUnit
   }
 }
@@ -68,7 +74,7 @@ function unitRequest(command: string, forward: TopicHistoryUnit['forward'], unit
 async function submitReverse(direction: 'undo' | 'redo', unitId: string) {
   return submitParsed({
     requestId: nextRequestId++, direction, expectedUnitId: unitId,
-    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation)
+    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation), source
   })
 }
 
@@ -157,26 +163,33 @@ describe('W9⑥ 悬浮笔记合约（往返面）', () => {
     expect(() =>
       topicHistoryRequestSchema.parse(unitRequest('floating-note-remove', { ...removePayload('fn-s', { id: 'fn-s', folderId: FOLDER, x: 1, y: 1, content: '', createdAt: '', updatedAt: '' }), dashed: true }, 'u-x3'))
     ).toThrow()
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
     // workspace 终检：载荷 workspaceId≠当前工作区拒绝
     const foreign = { ...addPayload('fn-w', '异工作区'), workspaceId: 'other' }
-    expect((await submitParsed(unitRequest('floating-note-add', foreign, 'u-ws'))).status).toBe('rejected')
+    expect((await expectBoth(unitRequest('floating-note-add', foreign, 'u-ws'), 'workspace-stale')).status).toBe('rejected')
     expect(noteRow('fn-w')).toBeNull()
     // scope 终检：scopeId≠载荷 folderId 拒绝
     const badScope: TopicHistoryRequest = {
-      requestId: nextRequestId++, originInstance: String(generation),
+      requestId: nextRequestId++, originInstance: String(generation), source,
       unit: { unitId: 'u-scope', domain: 'lineage', command: 'floating-note-add', scopeId: [FOLDER_B], forward: addPayload('fn-s2', '错 scope'), inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } satisfies TopicHistoryUnit
     }
-    expect((await submitParsed(badScope)).status).toBe('rejected')
+    expect((await expectBoth(badScope, 'scope-conflict')).status).toBe('rejected')
     expect(noteRow('fn-s2')).toBeNull()
   })
 
   it('幽灵 folder 拒绝（域归属存在性）；W7a 删夹足迹键下笔记单元整项清除仍失效，另一图不受累', async () => {
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
+    // 旧请求的 scopeId 仍为 FOLDER，载荷另指不存在的夹，故图适配器先拒范围不符。
     const ghost = { ...addPayload('fn-g', '死夹笔记'), folderId: 'f-ghost' }
-    expect((await submitParsed(unitRequest('floating-note-add', ghost, 'u-ghost'))).status).toBe('rejected')
+    expect((await expectBoth(unitRequest('floating-note-add', ghost, 'u-ghost'), 'scope-conflict')).status).toBe('rejected')
     expect(noteRow('fn-g')).toBeNull()
-    // 另一图无关单元先在栈（另图自备节点与实边——n0 属主夹）
+    // 主夹目标真实提交在先：删夹足迹键（graph+floating-note）命中的单元
+    expect((await submitParsed(unitRequest('floating-note-add', addPayload('fn-k', '删夹前笔记'), 'u-k'))).status).toBe('committed')
+    const noteUnitId = topUnit().unitId
+    // 旁夹自备节点与实边（种子行走 repo 公开面——n0 属主夹）
     repos.lineage.upsertNode({ id: 'n-b', paperId: null, title: '另图主题节点', year: 2026, month: 1, slot: 0, folderId: FOLDER_B, x: null, y: null })
-    // [批二 C7] 异图对照单元换保留成员 edge-label（FOLDER_B scope——对照语义不变）
+    // [批二 C7] 异图对照成员保留 edge-label（FOLDER_B scope）；[V02b 单夹分层]
+    // 改由旁夹独立来源真实结算（不再要求旁夹单元经主夹来源成功跨夹写）
     repos.lineage.upsertNode({ id: 'n-b2', paperId: null, title: '另图第二节点', year: 2026, month: 1, slot: 1, folderId: FOLDER_B, x: null, y: null })
     const otherEdge = repos.lineage.upsertEdge({ id: 'e-note-b', fromNode: 'n-b', toNode: 'n-b2', label: '另图边' })
     const labelUnit: TopicHistoryUnit = {
@@ -184,17 +197,18 @@ describe('W9⑥ 悬浮笔记合约（往返面）', () => {
       forward: { kind: 'edge-label', workspaceId: WS, folderId: FOLDER_B, edgeId: 'e-note-b', expected: lineageEdgeStateOf(otherEdge), label: '另图改名' },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await submitParsed({ requestId: nextRequestId++, originInstance: String(generation), unit: labelUnit })).status).toBe('committed')
-    expect((await submitParsed(unitRequest('floating-note-add', addPayload('fn-k', '删夹前笔记'), 'u-k'))).status).toBe('committed')
-    const noteUnitId = topUnit().unitId
-    const outcome = coordinator.evict(generation, {
-      kind: 'delete-entities',
-      keys: [singleKindKey('folder', FOLDER), singleKindKey('graph', FOLDER), singleKindKey('floating-note', 'fn-k')]
+    // 旁夹独立来源真实结算并置底插入，随后按本题删夹足迹键（graph+floating-note
+    // 命中 fn-k）真实淘汰；共用助手核对精确移除、版本、旁夹原行与旧号拒因
+    await evictTargetKeepingPeerSettled({
+      repos, target: coordinator, generation, workspaceId: WS, peerFolderId: FOLDER_B,
+      unit: labelUnit, targetUnitId: noteUnitId, getPeerRow: () => repos.lineageHistory.getEdge('e-note-b'),
+      evict: () => coordinator.evict(generation, {
+        kind: 'delete-entities',
+        keys: [singleKindKey('folder', FOLDER), singleKindKey('graph', FOLDER), singleKindKey('floating-note', 'fn-k')]
+      }),
+      submitOldIdUndo: () => submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: noteUnitId, expectedHistoryVersion: version(), originInstance: String(generation), source })
     })
-    expect(outcome.status).toBe('evicted')
-    expect(outcome.removedPastUnitIds).toContain(noteUnitId)
-    expect(outcome.removedPastUnitIds).not.toContain('u-label-other')
-    expect((await submitParsed({ requestId: nextRequestId++, direction: 'undo', expectedUnitId: noteUnitId, expectedHistoryVersion: version(), originInstance: String(generation) })).status).toBe('rejected')
+    expect(repos.lineageHistory.getEdge('e-note-b')).toMatchObject({ label: '另图改名' }) // 旁夹实写生效且原行幸存
     expect(noteRow('fn-k')).not.toBeNull() // 拒恢复语义不伪造删行——库行原样
   })
 })

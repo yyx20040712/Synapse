@@ -15,16 +15,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import { createSubmitParsed } from './reader-history-scope-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
-import {
-  topicHistoryRequestSchema,
-  topicHistoryResponseSchema,
-  topicHistorySubmitReqSchema
-} from '../../../src/shared/history/topic-isolation-surface'
+import { topicHistoryRequestSchema } from '../../../src/shared/history/topic-isolation-surface'
+import type { topicHistoryResponseSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
-import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 
 let db: Db
 let realRepos: Repos
@@ -38,6 +37,8 @@ let insertArmed: boolean
 
 const workspace = 'default'
 const paperId = 'p-1'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const activeSource = (): FolderContext => fixtureSource(workspace, generation, '__main__')
 
 function anchorInput(comment: string): AnnotationInput {
   return { page: 0, kind: 'highlight', color: 'yellow', quoteText: '删除探针引文', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment }
@@ -69,7 +70,9 @@ beforeEach(() => {
     processEpoch: 'w9-del-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // 实库读口走 realRepos（绕开本件 verifyVoid 注入——门只读真实行）
+    ...fixtureFolderPorts(realRepos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
   nextRequestId = 1
@@ -77,16 +80,15 @@ beforeEach(() => {
 
 afterEach(() => db.close())
 
-function submitParsed(request: TopicHistoryRequest): Promise<ReturnType<typeof topicHistoryResponseSchema.parse>> {
-  const parsed = topicHistoryRequestSchema.parse(request)
-  topicHistorySubmitReqSchema.parse({ generation, request: parsed })
-  return coordinator.submit(generation, parsed).then((response) => topicHistoryResponseSchema.parse(response))
-}
+// [T6.3-B] 传输面提交信封迁 reader-history-scope-fixture（沿传输面校验：请求体与
+// 信封都过 schema——IPC 白名单同口径）
+const submitParsed = createSubmitParsed(() => coordinator, () => generation)
 
 async function submitCreate(comment: string): Promise<Annotation> {
   const response = await submitParsed({
     requestId: nextRequestId++,
     originInstance: 'tab-w9d',
+    source: activeSource(),
     unit: {
       unitId: `w9d-create-${nextRequestId}`,
       domain: 'reader',
@@ -104,6 +106,7 @@ async function submitCommentSave(annotationId: string, before: Annotation, after
   const response = await submitParsed({
     requestId: nextRequestId++,
     originInstance: 'tab-w9d',
+    source: activeSource(),
     unit: {
       unitId: `w9d-save-${nextRequestId}`,
       domain: 'reader',
@@ -120,6 +123,7 @@ async function submitDelete(row: Annotation): Promise<ReturnType<typeof topicHis
   return submitParsed({
     requestId: nextRequestId++,
     originInstance: 'tab-w9d',
+    source: activeSource(),
     unit: {
       unitId: `w9d-delete-${nextRequestId - 1}`,
       domain: 'reader',
@@ -137,7 +141,8 @@ async function submitReverse(direction: 'undo' | 'redo', expectedUnitId: string)
     direction,
     expectedUnitId,
     expectedHistoryVersion: coordinator.getSnapshot(generation).version,
-    originInstance: 'tab-w9d'
+    originInstance: 'tab-w9d',
+    source: activeSource()
   })
 }
 
@@ -181,9 +186,11 @@ describe('W9③ 独立批注删除合约（正向与改指）', () => {
     expect(requireRow(row.id)).toEqual(bypassed)
     expect(coordinator.getSnapshot(generation).version).toBe(1)
     expect(() =>
+      // 负例带合法固定来源背景：toThrow 归因于 delete 载荷缺 annotation 实读行（strict），非缺身份
       topicHistoryRequestSchema.parse({
         requestId: nextRequestId++,
         originInstance: 'tab-w9d',
+        source: activeSource(),
         unit: {
           unitId: 'w9d-del-malformed',
           domain: 'reader',
@@ -195,9 +202,11 @@ describe('W9③ 独立批注删除合约（正向与改指）', () => {
       })
     ).toThrow()
     const other = await submitCreate('C')
+    // 错 ID 负例带真实来源：拒绝仍发生在 adapter 的错 ID 核（不被 source 门提前拦截）
     const mismatch = await submitParsed({
       requestId: nextRequestId++,
       originInstance: 'tab-w9d',
+      source: activeSource(),
       unit: {
         unitId: 'w9d-del-mismatch',
         domain: 'reader',

@@ -12,9 +12,10 @@
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
+import { bindReaderEntryFixture } from './reader-entry-fixture'
 
 // ai_sessions 桩（paper 档形状——AI 页签用例断言面，沿 outline-aside.test
 // 旧配方迁移；覆盖缺省桩同键后写者胜）
@@ -84,7 +85,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   stubApi.notes.get.mockResolvedValue({ ok: true, data: null })
   useReaderStore.setState({
-    tabs: { 'p-1': makeTab('p-1', { annotations: [ann('a-x', 7)], totalPages: 20 }) },
+    tabs: {
+      'p-1': makeTab('p-1', { instanceId: 'instance-p-1', folderId: 'f', annotations: [ann('a-x', 7)], totalPages: 20 })
+    },
     order: ['p-1'],
     activeId: 'p-1',
     researchOpen: true,
@@ -146,6 +149,10 @@ describe('B1 ResearchAside —— 右栏研究面板宿主', () => {
   })
 
   it('片段单击定位（INV-20 单入口）：FragmentNotesList 条目点击→locateAnchor→setPage(该标注页)', async () => {
+    onTestFinished(bindReaderEntryFixture({
+      activeFolderId: 'f',
+      owns: (id, folder) => id === 'p-1' && folder === 'f'
+    }))
     mount(<ResearchAside />)
     act(() => {
       tabsOf()[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

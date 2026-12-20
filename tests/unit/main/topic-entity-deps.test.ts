@@ -25,6 +25,8 @@ import {
   topicEntityKeySchema
 } from '../../../src/shared/history/topic-entity-deps'
 import { topicHistorySnapshotSchema, topicHistoryUnitSchema } from '../../../src/shared/history/topic-isolation-surface'
+import { requestOf, redoRequest, undoRequest } from './topic-history-coordinator-fixtures'
+import { REAL_MAIN_FOLDER_ID, installProbeSession, probeFolderPorts } from './topic-probe-source'
 
 let rootDir: string
 let db: SqliteDb
@@ -40,15 +42,17 @@ beforeEach(() => {
   migrate(db)
   seedPaper(db, 'p-1')
   repos = createRepos(db)
+  // [T6.3-B] 实库来源门接线（requireCurrent 按本协调器独立取安装）
   coordinator = createTopicHistoryCoordinator({
     processEpoch: 'deps-epoch',
     domainAdapters: new Map([
       ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => workspace })],
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => workspace })]
     ]),
-    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+    ...probeFolderPorts(repos, () => coordinator)
   })
-  generation = coordinator.newSession(workspace).sessionGeneration
+  generation = installProbeSession(coordinator, workspace, REAL_MAIN_FOLDER_ID)
 })
 
 afterEach(() => {
@@ -74,15 +78,15 @@ describe('G 生产适配器实写后的 entityDeps', () => {
       forward: { kind: 'annotation-create', workspaceId: workspace, paperId: 'p-1', input: annotationInput('first') },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    const created = await coordinator.submit(generation, { requestId: 1, unit: forward })
+    const created = await coordinator.submit(generation, requestOf(1, forward))
     expect(created.status).toBe('committed')
     const firstId = (created.settledUnit?.forward as { annotation: { id: string } }).annotation.id
     expect(depTexts(created.settledUnit)).toEqual(
       [singleKindKey('paper', 'p-1'), singleKindKey('annotation', firstId)].map(entityKeySetId).sort()
     )
-    const undone = await coordinator.submit(generation, { requestId: 2, direction: 'undo', expectedUnitId: 'u-create', expectedHistoryVersion: 1 })
+    const undone = await coordinator.submit(generation, undoRequest(2, 'u-create', 1))
     expect(undone.status).toBe('committed')
-    const redone = await coordinator.submit(generation, { requestId: 3, direction: 'redo', expectedUnitId: 'u-create', expectedHistoryVersion: 2 })
+    const redone = await coordinator.submit(generation, redoRequest(3, 'u-create', 2))
     expect(redone.status).toBe('committed')
     const secondId = (redone.settledUnit?.forward as { annotation: { id: string } }).annotation.id
     expect(secondId).not.toBe(firstId)
@@ -95,14 +99,11 @@ describe('G 生产适配器实写后的 entityDeps', () => {
   it('W4 comment-save 登记 paper+annotation+comment（同 annotationId）', async () => {
     const before = repos.annotations.insert('p-1', annotationInput('before-text'))
     const after = { ...before, comment: 'after-text' }
-    const response = await coordinator.submit(generation, {
-      requestId: 1,
-      unit: {
-        unitId: 'u-comment', domain: 'reader', scopeId: ['p-1'], command: 'annotation-comment-save',
-        forward: { kind: 'annotation-comment-save', workspaceId: workspace, paperId: 'p-1', annotationId: before.id, before, after },
-        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-      }
-    })
+    const response = await coordinator.submit(generation, requestOf(1, {
+      unitId: 'u-comment', domain: 'reader', scopeId: ['p-1'], command: 'annotation-comment-save',
+      forward: { kind: 'annotation-comment-save', workspaceId: workspace, paperId: 'p-1', annotationId: before.id, before, after },
+      inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+    }))
     expect(response.status).toBe('committed')
     expect(depTexts(response.settledUnit)).toEqual(
       [
@@ -119,12 +120,14 @@ describe('G 生产适配器实写后的 entityDeps', () => {
       seedPaper(lineage.db, 'p-1')
       const node = lineage.repos.lineage.upsertNode({ id: 'n-paper', paperId: 'p-1', title: '有Paper卡', year: 2026, month: 1, slot: 0, x: null, y: null })
       const themeNode = lineage.repos.lineage.upsertNode({ id: 'n-theme', paperId: null, title: '主题节点', year: 2026, month: 1, slot: 1, x: null, y: null, folderId: node.folderId })
+      // [T6.3-B] 本例独立库同接实库来源门（读口按该库活取；按本协调器独立取安装）
       const scoped = createTopicHistoryCoordinator({
         processEpoch: 'deps-lineage',
         domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos: lineage.repos, currentWorkspaceId: () => workspace })]]),
-        withTransaction: <T>(fn: () => T): T => lineage.repos.withTransaction(fn)
+        withTransaction: <T>(fn: () => T): T => lineage.repos.withTransaction(fn),
+        ...probeFolderPorts(lineage.repos, () => scoped)
       })
-      const gen = scoped.newSession(workspace).sessionGeneration
+      const gen = installProbeSession(scoped, workspace, REAL_MAIN_FOLDER_ID)
       // deps 面=slotRerouteEntityKeys（lineage-topic-slot-reroute.ts）：graph＋涉及
       // node＋条件 paper（paperId 非空才加）——expectedViaEdges 空=零 edge/pair 键
       const intent = {
@@ -135,13 +138,10 @@ describe('G 生产适配器实写后的 entityDeps', () => {
         order: [themeNode.id, node.id],
         expectedViaEdges: []
       }
-      const moved = await scoped.submit(gen, {
-        requestId: 1,
-        unit: {
-          unitId: 'u-slot-deps', domain: 'lineage', scopeId: [node.folderId], command: 'slot-reroute',
-          forward: intent, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-        }
-      })
+      const moved = await scoped.submit(gen, requestOf(1, {
+        unitId: 'u-slot-deps', domain: 'lineage', scopeId: [node.folderId], command: 'slot-reroute',
+        forward: intent, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+      }))
       expect(moved.status).toBe('committed')
       expect(depTexts(moved.settledUnit)).toEqual(
         [

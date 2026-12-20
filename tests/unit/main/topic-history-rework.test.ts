@@ -8,10 +8,12 @@ import {
   makeHarness,
   makeUnit,
   newSession,
+  redoRequest,
   requestOf,
   setTopicHistoryFixtureDb,
   undoRequest
 } from './topic-history-coordinator-fixtures'
+import { installProbeSession, probeScopePorts } from './topic-probe-source'
 
 let db: SqliteDb
 
@@ -24,12 +26,14 @@ beforeEach(() => {
 afterEach(() => db.close())
 
 function start(adapter: TopicHistoryDomainAdapter) {
+  // [T6.3-B] 独立协调器同接来源门（requireCurrent 按本协调器独立取安装）
   const coordinator = createTopicHistoryCoordinator({
     processEpoch: 'review',
     domainAdapters: new Map([['reader', adapter]]),
-    withTransaction: (callback) => db.transaction(callback)()
+    withTransaction: (callback) => db.transaction(callback)(),
+    ...probeScopePorts(() => coordinator)
   })
-  return { coordinator, generation: coordinator.newSession('workspace').sessionGeneration }
+  return { coordinator, generation: installProbeSession(coordinator, 'workspace') }
 }
 
 describe('W1 实现评审回归', () => {
@@ -79,9 +83,7 @@ describe('W1 实现评审回归', () => {
     await coordinator.submit(generation, undoRequest(2, 'a', 1))
     expect(coordinator.getSnapshot(generation).future[0]?.inverse.redo.expectedValue)
       .toBe('SQLite 实际撤销结果')
-    const redo = await coordinator.submit(generation, {
-      requestId: 3, direction: 'redo', expectedUnitId: 'a', expectedHistoryVersion: 2
-    })
+    const redo = await coordinator.submit(generation, redoRequest(3, 'a', 2))
     expect(redo).toMatchObject({ status: 'committed', currentVersion: 3 })
     expect(db.prepare('SELECT value FROM history_probe').get()).toEqual({ value: 'A' })
   })
@@ -101,7 +103,8 @@ describe('W1 实现评审回归', () => {
     const harness = makeHarness()
     const old = newSession(harness)
     const oldReceipt = await harness.coordinator.submit(old, requestOf(1, makeUnit('old', '旧')))
-    const generation = harness.coordinator.newSession('new').sessionGeneration
+    // 新代请求按新代安装来源（精确映射——不沿用旧代上下文）
+    const generation = newSession(harness, 'new')
     const projection = new TopicHistoryProjection()
     projection.rebind(harness.coordinator.getSnapshot(generation))
     const receipt = await harness.coordinator.submit(generation, requestOf(1, makeUnit('a', 'A')))

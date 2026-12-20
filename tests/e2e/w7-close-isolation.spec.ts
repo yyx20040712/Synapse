@@ -5,12 +5,20 @@
  * B 可撤→重开 A 旧撤不可用/新建可撤）与独立重启例（同一临时库新进程：业务
  * 行在、history 空、旧代命令 stale——真进程重启非页面重载）。[W11-T] 逆向走
  * 真实用户路径（真实 U钮/U键——w11-t-history-controls 单源）。断言一律真实
- * 文本＋真实库回读＋隔离桥权威快照。
+ * 文本＋真实库回读＋隔离桥权威快照。[T6.3-B] 重启例 undo 信封=重启前冻结的
+ * 原顶/真实实例/真实夹 C（旧顶核实为 A），重启后只换新请求号直发。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
-import { annotationRowsOf, launchIsolation, seedPaperPdf, setupStage } from './w7-lifecycle-env'
+import {
+  annotationRowsOf,
+  freezeReverseTarget,
+  launchIsolation,
+  seedPaperPdf,
+  setupStage,
+  submitFrozenReverse
+} from './w7-lifecycle-env'
 import { expectStackCounts, pressReaderUndoKey, readerUndoButton } from './helpers/w11-t-history-controls'
 
 const PAPER_A = 'w7c-paper-a'
@@ -125,13 +133,9 @@ test('W7d 独立重启例：同库新进程业务行在、history 空、旧代�
     await highlightOnce(win, TITLE_B)
     await gotoLibrary(win)
     await highlightOnce(win, TITLE_A)
-    const oldGeneration = await win.evaluate(async () => {
-      const api = window.apiHistoryIsolation
-      if (api === undefined) throw new Error('隔离桥缺失')
-      const started = await api.start()
-      if (!started.ok) throw new Error(started.error.message)
-      return started.data.snapshot.generation
-    })
+    // [T6.3-B] 重启前冻结原顶与真实来源；代际单源=source.generation（原变量名）
+    const frozenUndo = await freezeReverseTarget(win, 'undo', PAPER_A)
+    const oldGeneration = frozenUndo.source.generation
     // 真关 A（确认窗→「关闭」）
     await clickTabClose(win, TITLE_A)
     await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
@@ -166,23 +170,8 @@ test('W7d 独立重启例：同库新进程业务行在、history 空、旧代�
       expect(counts.past).toBe(0)
       expect(counts.future).toBe(0)
       expect(counts.generation).not.toBe(oldGeneration)
-      // 旧代命令 stale：重启前代际的逆向信封直接拒绝
-      const stale = await win2.evaluate(async (gen) => {
-        const api = window.apiHistoryIsolation
-        if (api === undefined) throw new Error('隔离桥缺失')
-        const res = await api.submit({
-          generation: gen,
-          request: {
-            requestId: 900003,
-            direction: 'undo' as const,
-            expectedUnitId: 'w7d-old-unit',
-            expectedHistoryVersion: 1,
-            originInstance: 'e2e-bridge-probe'
-          }
-        })
-        if (!res.ok) throw new Error(res.error.message)
-        return { status: res.data.status, reason: res.data.reason }
-      }, oldGeneration)
+      // 旧代信封 stale：冻结值携新号直发
+      const stale = await submitFrozenReverse(win2, frozenUndo, 900003)
       expect(stale.status).toBe('stale')
     } finally {
       await restarted.close()

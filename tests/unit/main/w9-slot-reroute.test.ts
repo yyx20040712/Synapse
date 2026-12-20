@@ -17,6 +17,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedFolder, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { lineageDenials } from './lineage-rejection-fixture'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -29,6 +31,7 @@ let db: Db
 let realRepos: Repos
 let repos: Repos
 let generation: string
+let source: ReturnType<typeof fixtureSource>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
 let nextRequestId: number
 let outerTxCount: number
@@ -89,6 +92,7 @@ beforeEach(() => {
   } as unknown as Repos
   const adapter = createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })
   coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => source),
     domainAdapters: new Map([['lineage', adapter]]),
     withTransaction: <T>(fn: () => T): T => {
       if (txDepth === 0) outerTxCount += 1 // 只计协调器外层（嵌套 unit() 直走 repos.withTransaction 不计）
@@ -101,6 +105,7 @@ beforeEach(() => {
     }
   })
   generation = coordinator.newSession(WS).sessionGeneration
+  source = fixtureSource(WS, generation, FOLDER)
   nextRequestId = 1
 })
 
@@ -114,7 +119,7 @@ function submitParsed(request: TopicHistoryRequest) {
 
 function rerouteRequest(forward: TopicHistoryUnit['forward'], unitId: string, requestId = nextRequestId++, scopeId = FOLDER): TopicHistoryRequest {
   return {
-    requestId, originInstance: String(generation),
+    requestId, originInstance: String(generation), source,
     unit: { unitId, domain: 'lineage', command: 'slot-reroute', scopeId: [scopeId], forward, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } satisfies TopicHistoryUnit
   }
 }
@@ -122,7 +127,7 @@ function rerouteRequest(forward: TopicHistoryUnit['forward'], unitId: string, re
 async function submitReverse(direction: 'undo' | 'redo', unitId: string) {
   return submitParsed({
     requestId: nextRequestId++, direction, expectedUnitId: unitId,
-    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation)
+    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation), source
   })
 }
 
@@ -291,11 +296,12 @@ describe('W9⑦ 拖放重排合约（复合项往返面）', () => {
     expect(() => topicHistoryRequestSchema.parse(rerouteRequest({ ...reroutePayload(['n2', 'n0', 'n3', 'n1']), dashed: true }, 'u-x1'))).toThrow()
     // order 越集（次月成员混入——不接收任意最终图）
     expect(() => topicHistoryRequestSchema.parse(rerouteRequest(reroutePayload(['n2', 'n0', 'n4', 'n1']), 'u-x2'))).toThrow()
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
     // workspace 终检
     const foreign = rerouteRequest({ ...reroutePayload(['n2', 'n0', 'n3', 'n1']), workspaceId: 'other' }, 'u-x3')
-    expect((await submitParsed(foreign)).status).toBe('rejected')
+    expect((await expectBoth(foreign, 'workspace-stale')).status).toBe('rejected')
     // scope 终检（scopeId≠载荷 folderId）
-    expect((await submitParsed(rerouteRequest(reroutePayload(['n2', 'n0', 'n3', 'n1']), 'u-x4', nextRequestId++, FOLDER_B))).status).toBe('rejected')
+    expect((await expectBoth(rerouteRequest(reroutePayload(['n2', 'n0', 'n3', 'n1']), 'u-x4', nextRequestId++, FOLDER_B), 'scope-conflict')).status).toBe('rejected')
     expect(version()).toBe(base)
     expect(repos.lineageHistory.getNode('nB')).not.toBeNull()
   })

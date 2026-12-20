@@ -21,6 +21,7 @@ import {
   setTopicHistoryFixtureDb,
   undoRequest
 } from './topic-history-coordinator-fixtures'
+import { installProbeSession, probeScopePorts } from './topic-probe-source'
 import { singleKindKey, type TopicEntityDeps, type TopicEntityKey } from '../../../src/shared/history/topic-entity-deps'
 import type { TopicHistoryDomain, TopicHistoryDomainAdapter, TopicHistoryDomainInput, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
@@ -107,8 +108,9 @@ describe('协调器集成：三次准入与生命周期防线', () => {
     // 新实例（同篇重开）单元可提交，且撤销成功——G 放行用例
     const newUnit = depUnit('new-unit', deps(paperP), { sourceInstance: 'inst-new' })
     expect((await harness.coordinator.submit(generation, requestOf(3, newUnit))).status).toBe('committed')
-    // 清除事件曾推进版本：撤销按当前权威版本（旧单元 1 → 清除 2 → 新单元 3）
-    const undone = await harness.coordinator.submit(generation, undoRequest(4, 'new-unit', 3))
+    // 清除事件曾推进版本：撤销按当前权威版本（旧单元 1 → 清除 2 → 新单元 3）；
+    // 信封实例与 new-unit 登记来源实例等值（结算盖章沿用其声明值）
+    const undone = await harness.coordinator.submit(generation, undoRequest(4, 'new-unit', 3, 'inst-new'))
     expect(undone.status).toBe('committed')
     expect(db.prepare('SELECT value FROM history_probe WHERE id = ?').get('new-unit')).toEqual({ value: null })
     // expire-scope 未登记永久键：无身份单元照常提交
@@ -145,12 +147,14 @@ describe('协调器集成：三次准入与生命周期防线', () => {
         }
       }
     }
+    // [T6.3-B] 独立协调器同接来源门（requireCurrent 按本协调器独立取安装）
     const coordinator = createTopicHistoryCoordinator({
       processEpoch: 'late-deps',
       domainAdapters: new Map([['reader', lateDepsAdapter]]),
-      withTransaction: <T>(fn: () => T): T => db.transaction(fn)()
+      withTransaction: <T>(fn: () => T): T => db.transaction(fn)(),
+      ...probeScopePorts(() => coordinator)
     })
-    const generation = coordinator.newSession('workspace-1').sessionGeneration
+    const generation = installProbeSession(coordinator, 'workspace-1')
     coordinator.evict(generation, { kind: 'delete-entities', keys: [singleKindKey('paper', 'gone')] })
     const response = await coordinator.submit(generation, requestOf(1, depUnit('sneaky', deps(paperP))))
     expect(response).toMatchObject({ status: 'rejected', reason: 'history-entity-missing' })

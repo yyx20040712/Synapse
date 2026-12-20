@@ -28,6 +28,7 @@ import { prepareTopicAnnotationCreate } from '../../../src/renderer/shared/histo
 import { toOperationInput } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { prepareWorkspaceSwitch } from '../../../src/renderer/app/workspace-switch'
 import { runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 const CONFIRMED = '已核实保存结果，请再次选择目标课题'
 const FINALIZE_PENDING = '课题定稿结果待核对，请先再次执行定稿完成核对'
@@ -43,6 +44,7 @@ afterEach(() => {
   vi.useRealTimers()
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
+  resetFixtureFolder()
 })
 
 describe('F-FOLDERFLOW-01 待核定稿阻断（busy=false 的未核账定稿不代确认）', () => {

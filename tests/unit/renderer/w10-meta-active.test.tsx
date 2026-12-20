@@ -65,6 +65,10 @@ import {
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 import { readLineageGraph } from '../../../src/main/services/lineage/lineage-graph-read.service'
 import type { PaperMetaPatch } from '@shared/models/paper'
+// [T6.3-B 旧合约接线·B-fixture-3b] 主端半：四字段核实＋live repos（renderer 半
+// 已在 beforeEach 经真实 store 公布通道安装已核 ws-meta 主图夹——种子行同夹）。
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 let reposInst: ReturnType<typeof createRepos>, notesSvc: ReturnType<typeof createNotesService>, readerSvc: ReturnType<typeof createReaderService>
@@ -144,9 +148,11 @@ function installMetaTopicBridge(workspace: string): void {
     processEpoch: 'w10-meta-renderer-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T,>(fn: () => T): T => reposInst.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...fixtureFolderPorts(reposInst, () => fixtureSource(workspace, gen, '__main__'))
   })
   const gen = coord.newSession(workspace).sessionGeneration
+  installFixtureFolder(workspace, gen)
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: workspace, acknowledgedRequestId: coord.getAcknowledgedRequestId(gen)!, snapshot: topicHistorySnapshotSchema.parse(coord.getSnapshot(gen)) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
@@ -221,6 +227,7 @@ afterEach(async () => {
   if (metaBridgeUp) {
     metaBridgeUp = false
     resetNoteTopicBridgeForTests()
+    resetFixtureFolder()
     delete window.apiHistoryIsolation
   }
   metaSubmitCommands = []

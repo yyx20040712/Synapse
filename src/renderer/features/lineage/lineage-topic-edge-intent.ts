@@ -12,8 +12,10 @@ import {
   type LineageEdgeState
 } from '@shared/history/lineage-edge-contract'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
+import type { FolderContext } from '@shared/history/folder-context'
 import type { TopicHistoryClientState } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import type { LineageSession } from './lineage-session-registry'
 
 /** 命令层手势原参（lineage-edit-commands 薄传——冻结在 lane.edge 薄壳完成）。
@@ -28,12 +30,16 @@ export type TopicEdgeGesture =
   | { command: 'delete'; edgeId: string; row: LineageEdge }
 
 /** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代）。
- *  [W9⑤] 载荷并集扩入 edge-style（lineage-style-contract 子型——④五子型行为零变） */
+ *  [W9⑤] 载荷并集扩入 edge-style（lineage-style-contract 子型——④五子型行为零变）
+ *  [T6.3-B] source=意图同步接纳刻冻结的已核实活动夹上下文（submit 信封顶层
+ *  同源发送；null=冻结刻无已核实活动夹——提交面在占号前拒绝，不默认主图）。 */
 export interface FrozenTopicEdgeIntent {
   payload: LineageEdgeIntentPayload | LineageEdgeStylePayload
   epochAtFreeze: number
   generation: number
   folderId: string
+  /** [T6.3-B] 接纳刻冻结的已核实活动夹上下文；null=未核实（提交面取号前拒绝）。 */
+  source: FolderContext | null
   session: TopicHistoryClientState | null
   request?: { generation: string; request: TopicHistoryRequest }
 }
@@ -56,7 +62,7 @@ export function freezeTopicEdgeIntent(gesture: TopicEdgeGesture, session: Lineag
           : gesture.command === 'reconnect'
             ? { kind: 'edge-reconnect', ...common, expected: expectedOf(gesture.row), end: gesture.next.end, node: gesture.next.node, anchor: gesture.next.anchor }
             : { kind: 'edge-delete', ...common, expected: expectedOf(gesture.row) }
-  return { payload, epochAtFreeze: session.invalidationEpoch, generation, folderId, session: null }
+  return { payload, epochAtFreeze: session.invalidationEpoch, generation, folderId, source: currentRendererHistorySource(), session: null }
 }
 
 export { prepareForward as prepareTopicEdgeIntent, submitForward as submitPreparedTopicEdgeIntent } from './lineage-forward-request'

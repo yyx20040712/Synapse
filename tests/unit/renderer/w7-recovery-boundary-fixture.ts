@@ -4,11 +4,22 @@
  * 回执挂起（旧图请求已提交但回执未交付）。HISTORY_ISOLATION_BUILD 的模块桩由
  * 各测试文件自持（vi.mock 文件本地作用域）。
  *
- * 图恢复载入/接管/替换专用流程随磁盘恢复域退役（R23）：本夹具不再装配恢复宿主
- * 或恢复流程，只保留普通写史、reader 关页真边界与旧图回执挂起面。
+ * [V02b] 单夹前提：前置=合法单夹真实写（reader 标注＋主图改名→撤销）。真实代
+ * 的固定 MAIN 双侧安装——renderer 经唯一公布通道 installActiveContext 装入
+ * （读口=library.store 模块装配，恒读 store 现值）；协调器写前来源核与领域归
+ * 属核共用实仓读口 fixtureFolderPorts（requireCurrent+folderHistoryReads 同
+ * 源，固定 MAIN 未装=fail-closed 拒绝，不默认主图）。旁夹存量原件只在旁夹自
+ * 己的会话真实结算（tests/utils/settled-history-fixture 的 createPeerHistory
+ * —不借目标会话跨夹写），由 insertSettledPeerStock 在用例前置完成后按原顺序
+ * 插回目标栈首；旧图回执题只用 MAIN 单夹。图恢复载入/接管/替换专用流程随磁盘
+ * 恢复域退役（R23）：本夹具不装配恢复宿主或恢复流程。
  */
 import { expect } from 'vitest'
 import { makeLineageDb, seedPaper } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import { createPeerHistory, insertPeerHistory } from '../../utils/settled-history-fixture'
+import type { Repos } from '../../../src/main/db/repos'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -19,13 +30,14 @@ import {
   topicHistoryCancelResSchema
 } from '../../../src/shared/history/topic-isolation-surface'
 import { topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
-import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
+import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageGlobalHistoryPort } from '../../../src/renderer/features/lineage/lineage-global-history-port'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import {
   configureReaderHistoryBackend,
   resetReaderHistoryBackendForTests,
@@ -63,6 +75,7 @@ export interface BoundaryCall {
 
 export interface RecoveryBoundaryHarness {
   db: { close(): void }
+  repos: Repos
   coordinator: ReturnType<typeof createTopicHistoryCoordinator>
   generation: string
   boundaryCalls: BoundaryCall[]
@@ -78,16 +91,29 @@ const annInput = {
   rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
 }
 
+/** 库句柄由夹具自踪：setup 建库即登记、teardown 取走即闭——前置失败时
+ * afterEach 仍安全复位，不再以缺失句柄的二次错误遮蔽真实失败。 */
+let activeDb: { close(): void } | undefined
+
 export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHarness> {
   const made = makeLineageDb()
+  activeDb = made.db
   const { db, repos } = made
   seedPaper(db, 'p-reader')
   repos.lineage.upsertNode({ id: 'A1', paperId: null, title: '节点A1', year: 2026, month: 1, slot: 0, x: 1, y: 1 })
   repos.lineage.upsertNode({ id: 'B1', paperId: null, title: '节点B1', year: 2026, month: 1, slot: 0, x: 1, y: 1 })
-  // 旁图节点归属真实第二图（upsertNode 缺省入主图——与主测同法改归属）
+  // 旁图实库行（真实第二图夹——V02b 起旁夹历史只在旁夹会话结算，旁图不再经
+  // 目标会话写史；upsertNode 缺省入主图——与主测同法改归属）
   repos.withTransaction(() => {
     db.prepare('INSERT INTO collections (id, name, position) VALUES (?, ?, 0)').run(OTHER, '旁图')
     db.prepare('UPDATE lineage_nodes SET folder_id = ? WHERE id = ?').run(OTHER, 'B1')
+  })
+  // [V02b] 写前来源核与领域归属核＝实仓读口（requireCurrent+folderHistoryReads
+  // 同源；固定 MAIN 未装=fail-closed，与生产 source-missing 同向）
+  const installed: { ctx: FolderContext | null } = { ctx: null }
+  const sourcePorts = fixtureFolderPorts(repos, () => {
+    if (installed.ctx === null) throw new Error('固定 MAIN 活动夹未安装（fail-closed）')
+    return installed.ctx
   })
   const coordinator = createTopicHistoryCoordinator({
     processEpoch: 'w7c-renderer',
@@ -95,9 +121,16 @@ export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHa
       ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => WS })],
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })]
     ]),
-    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+    requireCurrent: sourcePorts.requireCurrent,
+    folderHistoryReads: sourcePorts.folderHistoryReads
   })
   const generation = coordinator.newSession(WS).sessionGeneration
+  // [V02b] 真实代的固定 MAIN：renderer 经唯一公布通道装入（读口恒读 store 现值）；
+  // 协调器写前核同一值（实仓在场一并核实——错代/越界由 main 拒绝）
+  const fixedMain = fixtureSource(WS, generation, MAIN)
+  installed.ctx = fixedMain
+  useLibraryStore.getState().installActiveContext(fixedMain)
   const boundaryCalls: BoundaryCall[] = []
   const ackCalls: number[] = []
   const holdRequestIds = new Set<number>()
@@ -145,7 +178,7 @@ export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHa
   lineagePageMounted()
   await ensureTopicHistorySession()
 
-  // 建置顺序沿全局 LIFO：旁图与 reader 先入 past，目标位移最后推入、随后撤顶
+  // 建置顺序沿全局 LIFO：reader 先入 past，目标位移最后推入、随后撤顶
   // 入 future（forward 清 future——末位撤销才保得住双侧形态）
   useLineageStore.setState({
     nodes: [graphNode('A1')], edges: [], floatingNotes: [], lineTypeNames: defaultLineTypeNames(),
@@ -153,12 +186,6 @@ export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHa
     undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, needsReload: false, saveStatus: 'clean', lastWriteError: null
   })
   useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
-  // 旁图真实 W1 单元（对照面——reader 边界不清图域；[W12-E1②] 建栈手势换保留成员
-  // line-type-names（node-move 专链退役——域限定对照面不变）
-  lineageRegistry.ensure(OTHER)
-  lineageRegistry.update(OTHER, { nodes: [graphNode('B1', OTHER)], status: 'ready' })
-  lineageRegistry.lane(OTHER).commands.saveLineTypeNames(NAMES_OTHER)
-  await lineageRegistry.lane(OTHER).save()
   // W2 reader 单元（同夹域限定保留面——真实 reader 适配器实写；sourceInstance=
   // tab-recovery-probe，供 reader 关页真边界清除）
   const readerPrepared = await prepareTopicAnnotationCreate({ workspaceId: WS, paperId: 'p-reader', originInstance: 'tab-recovery-probe', annotation: annInput })
@@ -181,6 +208,7 @@ export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHa
 
   return {
     db,
+    repos,
     coordinator,
     generation,
     boundaryCalls,
@@ -192,7 +220,27 @@ export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHa
   }
 }
 
-export async function teardownRecoveryBoundaryHarness(dbHandle: { close(): void }): Promise<void> {
+/**
+ * [V02b] 旁夹存量原件：旁夹在自己的会话真实结算一件行名正写（原实例=旁夹会话
+ * 代——旁夹图会话身份），前置完成后按原顺序插回目标栈首（afterId=null）。只
+ * 构造存量反例：不走目标会话跨夹写（写前归属核对异夹零写拒绝），不动目标账
+ * 本与连续确认（insertPeerHistory 自核两面前后相等）。
+ */
+export async function insertSettledPeerStock(harness: RecoveryBoundaryHarness): Promise<void> {
+  const peer = createPeerHistory(harness.repos, WS, OTHER)
+  const peerGeneration = peer.snapshot().generation
+  await peer.forward({
+    unitId: crypto.randomUUID(),
+    domain: 'lineage',
+    scopeId: [OTHER],
+    command: 'line-type-names',
+    forward: { kind: 'line-type-names', workspaceId: WS, folderId: OTHER, expected: defaultLineTypeNames(), names: NAMES_OTHER },
+    inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+  } satisfies TopicHistoryUnit, peerGeneration)
+  insertPeerHistory(harness.coordinator, harness.generation, peer, null)
+}
+
+export async function teardownRecoveryBoundaryHarness(): Promise<void> {
   lineagePageUnmounted()
   resetLineageSessionsForTests()
   resetTopicScopeBoundaryForTests()
@@ -200,7 +248,11 @@ export async function teardownRecoveryBoundaryHarness(dbHandle: { close(): void 
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
   resetReaderHistoryBackendForTests()
-  dbHandle.close()
+  // [V02b] 固定 MAIN 复位：读口恢复未核实=null（不残留测试活动夹）
+  useLibraryStore.setState({ ctx: null, ctxState: 'idle', ctxError: null, pendingFolderId: null })
+  const dbHandle = activeDb
+  activeDb = undefined
+  dbHandle?.close()
 }
 
 export { WS, MAIN, OTHER, graphNode as makeNode }

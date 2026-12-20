@@ -25,6 +25,10 @@ import {
 import { prepareTopicEdgeIntent, submitPreparedTopicEdgeIntent } from '../../../src/renderer/features/lineage/lineage-topic-edge-intent'
 import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-contract'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
+import { currentRendererHistorySource } from '../../../src/renderer/shared/history/renderer-history-source'
+// [T6.3-B 旧合约接线] 局部真实主端两半（renderer 安装＋主端四字段核实/live repos；
+// 种子篇与节点缺省夹='__main__'——固定范围与之同夹）。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 let root: string
 let db: ReturnType<typeof openDatabase>
@@ -66,9 +70,11 @@ beforeEach(() => {
       }],
       ['lineage', lineage]
     ]),
-    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
+  installFixtureFolder('default', generation, '__main__')
   holdReaderReverse = false
   resolveHeld = null
   releaseForwardA = null
@@ -106,6 +112,7 @@ afterEach(() => {
   resolveHeld?.()
   db.close()
   rmSync(root, { recursive: true, force: true })
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
   resetTopicHistoryClientForTests()
   resetReaderHistoryBackendForTests()
@@ -129,6 +136,11 @@ async function prepareUndoOrThrow(input: Parameters<typeof prepareTopicHistoryUn
   return prepared.prepared
 }
 
+/** 图会话身份：图正向意图 generation 与图 undo/redo originInstance 同源——
+ *  [T6.3-B] 逆向原顶 sourceInstance 等值核：undo/redo 必须来自建单元的同一
+ *  图会话实例（生产=String(identity.sessionGeneration)，本格直接构造同径）。 */
+const GRAPH_SESSION = 1
+
 it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { timeout: 20_000 }, async () => {
   const forwardA = submitPreparedTopicAnnotationCreate(await prepareAnnotation())
   await vi.waitFor(() => expect(repos.annotations.listByPaper('annotation-a')).toHaveLength(1))
@@ -148,7 +160,8 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
 
   const move = await prepareTopicEdgeIntent({
     payload: { kind: 'edge-label', workspaceId: 'default', folderId: node.folderId, edgeId: 'edge-b', expected: lineageEdgeStateOf(edge), label: '改B名' },
-    epochAtFreeze: 0, generation: 1, folderId: node.folderId, session: null
+    // [T6.3-B] 直接构造意图按生产冻结件同径补已核来源（接纳刻读活动夹唯一状态源）
+    epochAtFreeze: 0, generation: GRAPH_SESSION, folderId: node.folderId, session: null, source: currentRendererHistorySource()
   })
   expect(move.done).toBe(true)
   if (!move.done) return
@@ -172,7 +185,7 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   expect(repos.annotations.findById(oldAnnotationId)).not.toBeNull()
   expect(coordinator.getSnapshot(generation).past.at(-1)?.scopeId).toEqual([node.folderId])
 
-  const undoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'undo', originInstance: 'graph-order' })
+  const undoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'undo', originInstance: String(GRAPH_SESSION) })
   expect((await submitPreparedTopicHistoryUnitReverse(undoB)).done).toBe(true)
   expect(repos.lineageHistory.getEdge('edge-b')!.label).toBe('原名')
   const undoA = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'reader', scopeId: 'annotation-a', direction: 'undo', originInstance: 'tab-order' })
@@ -184,7 +197,7 @@ it('迟到的 A 撤销不越过 B，权威顺序支持两步撤销与重做', { 
   const rebuilt = repos.annotations.listByPaper('annotation-a')
   expect(rebuilt).toHaveLength(1)
   expect(rebuilt[0]!.id).not.toBe(oldAnnotationId)
-  const redoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'redo', originInstance: 'graph-order' })
+  const redoB = await prepareUndoOrThrow({ workspaceId: 'default', domain: 'lineage', scopeId: node.folderId, direction: 'redo', originInstance: String(GRAPH_SESSION) })
   expect((await submitPreparedTopicHistoryUnitReverse(redoB)).done).toBe(true)
   expect(repos.lineageHistory.getEdge('edge-b')!.label).toBe('改B名')
   expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 6, past: [expect.anything(), expect.anything()], future: [] })

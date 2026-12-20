@@ -3,8 +3,9 @@
  * →生产 lineage adapter→strict response；迁移库真库，w9-edge-reject 同链路）。
  * 契约：
  * - 缺夹/实际归属不符在业务写与 no_change 同值早退前拒绝；业务条件失败沿用全
- *   域统一 conditional-write-conflict（拒因序 workspace-stale→scope-conflict
- *   保留，不新增拒因），登记真实终态：版本不动、双侧不进（含非空 future）、
+ *   域统一 conditional-write-conflict；[T6.3] 来源不符由协调器先拒，再用同一
+ *   单元核适配器原拒因序 workspace-stale→scope-conflict→条件冲突。两层均验
+ *   版本不动、双侧不进（含非空 future）、
  *   total_changes 零增、原行与时间戳不动、删事件零落；
  * - 判据=原始键实读 repo.nodeBelongsToFolder（原始节点夹非空且相等＋绑定文献
  *   papers.folder_id 一致＋无文献存量节点保留）；展示读投影（空 folder_id 映
@@ -17,6 +18,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedFolder, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import { lineageDenials } from './lineage-rejection-fixture'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { createPapersService } from '../../../src/main/services/library.service'
@@ -32,6 +35,7 @@ import type { TopicHistoryDomainInput, TopicHistoryDomainResult, TopicHistoryReq
 let db: Db
 let repos: Repos
 let generation: string
+let source: ReturnType<typeof fixtureSource>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
 let nextRequestId: number
 
@@ -60,10 +64,12 @@ beforeEach(() => {
       VALUES (?, NULL, ?, 2026, 1, ?, NULL, ?, ?)`).run(id, `库外主题${slot}`, slot, NOW, NOW)
   }
   coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => source),
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
   })
   generation = coordinator.newSession(WS).sessionGeneration
+  source = fixtureSource(WS, generation, A)
   nextRequestId = 1
 })
 
@@ -75,15 +81,24 @@ function submitParsed(request: TopicHistoryRequest): Promise<TopicHistoryRespons
   return coordinator.submit(generation, parsed).then((r) => topicHistoryResponseSchema.parse(r))
 }
 
+// [T6.3] 只有空闲夹具可以更换来源。带历史的冒认负例仍提交原夹身份。
+function selectEmpty(folderId: string): void {
+  expect(coordinator.readFolderHistory(source)).toMatchObject({
+    hasHistory: false, hasRecoverableRemount: false, hasInFlight: false
+  })
+  expect(repos.folders.findById(folderId)).not.toBeNull()
+  source = fixtureSource(WS, generation, folderId, source.folderEpoch + 1)
+}
+
 function fwd(folderId: string, command: string, forward: Record<string, unknown>, unitId: string): TopicHistoryRequest {
   return {
-    requestId: nextRequestId++, originInstance: String(generation),
+    requestId: nextRequestId++, originInstance: String(generation), source,
     unit: { unitId, domain: 'lineage', command, scopeId: [folderId], forward, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } satisfies TopicHistoryUnit
   }
 }
 
 function rev(direction: 'undo' | 'redo', expectedUnitId: string): TopicHistoryRequest {
-  return { requestId: nextRequestId++, direction, expectedUnitId, expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation) }
+  return { requestId: nextRequestId++, direction, expectedUnitId, expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation), source }
 }
 
 const changes = (): number => (db.prepare('SELECT total_changes() AS c').get() as { c: number }).c
@@ -106,6 +121,7 @@ function makeHeldCoordinator(): { held: ReturnType<typeof createTopicHistoryCoor
   let releaseAdmit!: () => void
   const gate = new Promise<void>((resolve) => { releaseAdmit = resolve })
   const held = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => fixtureSource(WS, heldGen, A)),
     domainAdapters: new Map([['lineage', {
       admit: (request: TopicHistoryRequest): Promise<void> => {
         enterAdmit()
@@ -173,15 +189,17 @@ describe('T6-A 边族：声明甲实际乙（写前且同值早退前拒绝）',
 
 describe('T6-A 悬浮笔记与色行名', () => {
   it('乙内合法新增→编辑/移除声明甲拒绝；同值编辑不绕过；乙行夹属与内容不动', async () => {
+    selectEmpty(B)
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
     expect((await submitParsed(fwd(B, 'floating-note-add', { kind: 'floating-note-add', workspaceId: WS, folderId: B, noteId: 'note', x: 1, y: 2, content: '乙注' }, 'u-fn-a'))).status).toBe('committed')
     const note0 = repos.lineageHistory.getFloatingNote('note')!
     expect(note0.folderId).toBe(B)
     const frozen = floatingNoteStateOf(note0)
     const c0 = changes()
     // 新增保护层：旧实现编辑会把乙行同 id 迁到声明甲并写穿（红证）
-    expectRejected(await submitParsed(fwd(A, 'floating-note-edit', { kind: 'floating-note-edit', workspaceId: WS, folderId: A, noteId: 'note', expected: frozen, x: 9, y: 9, content: '越夹改' }, 'u-fn-e')), 'conditional-write-conflict')
-    expectRejected(await submitParsed(fwd(A, 'floating-note-edit', { kind: 'floating-note-edit', workspaceId: WS, folderId: A, noteId: 'note', expected: frozen, x: 1, y: 2, content: '乙注' }, 'u-fn-same')), 'conditional-write-conflict') // 同值不绕过
-    expectRejected(await submitParsed(fwd(A, 'floating-note-remove', { kind: 'floating-note-remove', workspaceId: WS, folderId: A, noteId: 'note', expected: frozen }, 'u-fn-r')), 'conditional-write-conflict')
+    await expectBoth(fwd(A, 'floating-note-edit', { kind: 'floating-note-edit', workspaceId: WS, folderId: A, noteId: 'note', expected: frozen, x: 9, y: 9, content: '越夹改' }, 'u-fn-e'), 'conditional-write-conflict')
+    await expectBoth(fwd(A, 'floating-note-edit', { kind: 'floating-note-edit', workspaceId: WS, folderId: A, noteId: 'note', expected: frozen, x: 1, y: 2, content: '乙注' }, 'u-fn-same'), 'conditional-write-conflict') // 同值不绕过
+    await expectBoth(fwd(A, 'floating-note-remove', { kind: 'floating-note-remove', workspaceId: WS, folderId: A, noteId: 'note', expected: frozen }, 'u-fn-r'), 'conditional-write-conflict')
     expect(changes()).toBe(c0)
     expect(ver()).toBe(1)
     const after = repos.lineageHistory.getFloatingNote('note')!
@@ -189,14 +207,16 @@ describe('T6-A 悬浮笔记与色行名', () => {
   })
 
   it('色行名：不存在夹拒绝且零 KV 写（声明夹存活=新增检查，旧实现写穿）；同值 no_change；主图改名仍按 id 真写', async () => {
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
     const names = defaultLineTypeNames()
     names[0] = '新行名'
     const c0 = changes()
-    expectRejected(await submitParsed(fwd('f-missing', 'line-type-names', { kind: 'line-type-names', workspaceId: WS, folderId: 'f-missing', expected: defaultLineTypeNames(), names }, 'u-ln-x')), 'conditional-write-conflict')
+    await expectBoth(fwd('f-missing', 'line-type-names', { kind: 'line-type-names', workspaceId: WS, folderId: 'f-missing', expected: defaultLineTypeNames(), names }, 'u-ln-x'), 'conditional-write-conflict')
     expect(changes()).toBe(c0)
     expect(ver()).toBe(0)
     expect(db.prepare('SELECT value FROM lineage_graph_meta WHERE key = ?').get(lineTypeNamesKey('f-missing'))).toBeUndefined()
     expect((await submitParsed(fwd(A, 'line-type-names', { kind: 'line-type-names', workspaceId: WS, folderId: A, expected: defaultLineTypeNames(), names: defaultLineTypeNames() }, 'u-ln-same'))).status).toBe('no_change')
+    selectEmpty(MAIN)
     repos.folders.rename(MAIN, '主图新名')
     expect((await submitParsed(fwd(MAIN, 'line-type-names', { kind: 'line-type-names', workspaceId: WS, folderId: MAIN, expected: defaultLineTypeNames(), names }, 'u-ln-main'))).status).toBe('committed')
     expect(ver()).toBe(1)
@@ -206,6 +226,7 @@ describe('T6-A 悬浮笔记与色行名', () => {
 
 describe('T6-A 复合面：raw NULL 声明主图（投影不作授权证据）', () => {
   it('remove-node 删点与 slot-reroute 重排拒绝零写；实乙节点删点既有守卫为对照', async () => {
+    selectEmpty(MAIN)
     const rawRow = (): number => (db.prepare('SELECT COUNT(*) AS n FROM lineage_nodes WHERE id = ?').get('n-main') as { n: number }).n
     const c0 = changes()
     // 拒因统一 conditional-write-conflict；红证区分判定层：remove-node ①=原始
@@ -215,6 +236,7 @@ describe('T6-A 复合面：raw NULL 声明主图（投影不作授权证据）',
     expectRejected(await submitParsed(fwd(MAIN, 'slot-reroute', { kind: 'slot-reroute', workspaceId: WS, folderId: MAIN, dragId: 'd-main', nodeId: 'n-main', frame: { year: 2026, month: 1 }, expectedSlots: [{ nodeId: 'n-main', slot: 0 }, { nodeId: 'n-main2', slot: 1 }], order: ['n-main2', 'n-main'], expectedViaEdges: [] }, 'u-sr-main')), 'conditional-write-conflict')
     expect((db.prepare('SELECT slot FROM lineage_nodes WHERE id = ?').get('n-main') as { slot: number }).slot).toBe(0)
     expect((db.prepare('SELECT slot FROM lineage_nodes WHERE id = ?').get('n-main2') as { slot: number }).slot).toBe(1)
+    selectEmpty(A)
     expectRejected(await submitParsed(fwd(A, 'remove-node', { kind: 'remove-node', workspaceId: WS, folderId: A, nodeId: 'n3', frame: { year: 2026, month: 1 }, expectedCascadeEdges: [], expectedSurvivingViaEdges: [] }, 'u-rn-b')), 'conditional-write-conflict') // 实乙节点声明甲=既有守卫对照（旧已拒）
     expect(changes()).toBe(c0)
     expect(ver()).toBe(0)
@@ -226,7 +248,7 @@ describe('T6-A admit 等待与账本', () => {
     repos.lineage.upsertEdge({ id: 'e-h', fromNode: 'n-theme', toNode: 'n0', label: '原label' })
     const frozen = lineageEdgeStateOf(repos.lineageHistory.getEdge('e-h')!)
     const { held, heldGen, entered, release, heldSubmit } = makeHeldCoordinator()
-    const pending = heldSubmit({ requestId: 1, originInstance: String(heldGen), unit: { unitId: 'u-hold', domain: 'lineage', command: 'edge-label', scopeId: [A], forward: { kind: 'edge-label', workspaceId: WS, folderId: A, edgeId: 'e-h', expected: frozen, label: '移动后改名' }, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } })
+    const pending = heldSubmit({ requestId: 1, originInstance: String(heldGen), source: fixtureSource(WS, heldGen, A), unit: { unitId: 'u-hold', domain: 'lineage', command: 'edge-label', scopeId: [A], forward: { kind: 'edge-label', workspaceId: WS, folderId: A, edgeId: 'e-h', expected: frozen, label: '移动后改名' }, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } })
     await entered
     repos.papers.setFolderId('p0', B) // repo 直写（非正式移动——节点不随迁）：仅制造 papers 行与节点失配
     const c1 = changes() // 直写本身计入释放前基线
@@ -244,7 +266,7 @@ describe('T6-A admit 等待与账本', () => {
     const move = createPapersService({ repos })
     const { held, heldGen, entered, release, heldSubmit } = makeHeldCoordinator()
     // originInstance 取 heldGen（经 fwd 会误用全局 coordinator 代——held 会话请求身份须自洽）
-    const pending = heldSubmit({ requestId: nextRequestId++, originInstance: String(heldGen), unit: { unitId: 'u-mv', domain: 'lineage', command: 'edge-draw', scopeId: [A], forward: { kind: 'edge-draw', workspaceId: WS, folderId: A, edgeId: 'e-mv', fromNode: 'n4', toNode: 'n0', label: '移后画边', dashed: false, color: '#c07a2a', fromAnchor: null, toAnchor: null }, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } })
+    const pending = heldSubmit({ requestId: nextRequestId++, originInstance: String(heldGen), source: fixtureSource(WS, heldGen, A), unit: { unitId: 'u-mv', domain: 'lineage', command: 'edge-draw', scopeId: [A], forward: { kind: 'edge-draw', workspaceId: WS, folderId: A, edgeId: 'e-mv', fromNode: 'n4', toNode: 'n0', label: '移后画边', dashed: false, color: '#c07a2a', fromAnchor: null, toAnchor: null }, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } })
     await entered
     await move.moveFolder({ paperId: 'p4', toFolderId: B }) // 正式移动服务：papers 行+节点行真实随迁
     await move.moveFolder({ paperId: 'p0', toFolderId: B })
@@ -294,10 +316,11 @@ describe('T6-A admit 等待与账本', () => {
   it('旧拒因保留与条件不符拒绝对照；逆向恢复缺席实体合法；复原后他夹新身份冒认复原端不得写', async () => {
     seedEdgeB()
     const frozenB = lineageEdgeStateOf(repos.lineageHistory.getEdge('e')!)
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
     const staleWs = fwd(A, 'edge-draw', { kind: 'edge-draw', workspaceId: 'other-ws', folderId: A, edgeId: 'e-w', fromNode: 'n1', toNode: 'n2', label: 'x', dashed: false, color: '#c07a2a', fromAnchor: null, toAnchor: null }, 'u-ws')
-    expectRejected(await submitParsed(staleWs), 'workspace-stale')
+    await expectBoth(staleWs, 'workspace-stale')
     const scopeClash: TopicHistoryRequest = { ...fwd(A, 'edge-label', { kind: 'edge-label', workspaceId: WS, folderId: B, edgeId: 'e', expected: frozenB, label: 'x' }, 'u-sc') }
-    expectRejected(await submitParsed(scopeClash), 'scope-conflict')
+    await expectBoth(scopeClash, 'scope-conflict')
     const c0 = changes()
     expectRejected(await submitParsed(fwd(A, 'edge-label', { kind: 'edge-label', workspaceId: WS, folderId: A, edgeId: 'e', expected: { ...frozenB, label: '过期' }, label: 'y' }, 'u-stale')), 'conditional-write-conflict') // 条件不符拒绝对照（stale expected——非事务回滚语义）
     expect(changes()).toBe(c0)
@@ -313,7 +336,7 @@ describe('T6-A admit 等待与账本', () => {
     // 复原后他夹以新身份冒认复原两端：expected 与真实行全符仍不得写
     // （新增保护层——旧实现以乙声明写甲复原边，红证）
     const c1 = changes()
-    expectRejected(await submitParsed(fwd(B, 'edge-label', { kind: 'edge-label', workspaceId: WS, folderId: B, edgeId: 'e-r', expected: lineageEdgeStateOf(repos.lineageHistory.getEdge('e-r')!), label: '冒认改名' }, 'u-claim')), 'conditional-write-conflict')
+    await expectBoth(fwd(B, 'edge-label', { kind: 'edge-label', workspaceId: WS, folderId: B, edgeId: 'e-r', expected: lineageEdgeStateOf(repos.lineageHistory.getEdge('e-r')!), label: '冒认改名' }, 'u-claim'), 'conditional-write-conflict')
     expect(changes()).toBe(c1)
     expect(repos.lineageHistory.getEdge('e-r')).toMatchObject({ label: '复原边' })
     expect(ver()).toBe(2)

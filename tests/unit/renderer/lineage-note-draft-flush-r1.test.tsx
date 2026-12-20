@@ -41,6 +41,8 @@ import {
 import {
   bindFolderWorkBridge,
   bindPickerHostBridge,
+  confirmPickerFolderGone,
+  pickerResolveCount,
   verifyPickerHostFolder,
   waitForActiveGraph
 } from './lineage-picker-host'
@@ -59,7 +61,9 @@ stubApiEvents({
 })
 
 import { act } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { currentFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { lineageFolderReconcile } from '../../../src/renderer/features/lineage/lineage-folder-reconcile'
 import { runQuitFlush } from '../../../src/renderer/app/quit-flush'
 import { switchViewWithFlush } from '../../../src/renderer/app/view-flush'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -296,7 +300,9 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
     expect(upsQueue()).toHaveLength(0)
   })
 
-  it('[R1②→B4 L2 §2.6 #42/#40] S4 后台删夹：未决写（草稿/Q）=kept 不回退不静默清；落库 clean 后→清会话+回退主图', async () => {
+  it('[R1②→B4 L2 §2.6 #42/#40] S4 目录缺少旧图：草稿未决时 kept，错误投影不能写入', async () => {
+    const refresh = vi.spyOn(lineageFolderReconcile, 'onFoldersRefreshed')
+    onTestFinished(() => { refresh.mockRestore() })
     // [T6.1 局部夹具] 两拉清单均含已核 FOLDER（已核 C 在册=活夹清单有效沿，
     // 删夹处置按 #42/#40 对 f-gone 判——不误触过期清单重核分支）
     seedFoldersTwoPulls(
@@ -315,7 +321,7 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
     mountPickerWithNotes()
     await settle()
     await seedAndShow('fn-c2', '基线', 'f-gone')
-    useLineageStore.getState().setFolder('f-gone')
+    act(() => { useLineageStore.getState().setFolder('f-gone') })
     await settle()
     const graphCallsAtS4 = (api.lineage.graph as ReturnType<typeof vi.fn>).mock.calls.length
     editDraft('fn-c2', 'S4 草稿')
@@ -328,23 +334,62 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
     expect(state().status).toBe('ready')
     expect((api.lineage.graph as ReturnType<typeof vi.fn>).mock.calls.length).toBe(graphCallsAtS4)
     expect(noteDraftPending()).toBe(true)
+    expect(refresh).toHaveReturnedWith('kept')
+    expect(currentFixtureFolder().folderId).toBe(FOLDER)
+    const before = snap()
+    act(() => { noteElOf('fn-c2')!.querySelector('textarea')!.blur() })
+    await settle()
+    expect(upsQueue()).toHaveLength(1)
+    expect(state().lastWriteError).toBe('source-scope-conflict')
+    expect(dbNote('fn-c2')?.content).toBe('基线')
+    expect(noteElOf('fn-c2')?.querySelector('.tl-note-text')?.textContent).toBe('S4 草稿')
+    expect(snap()).toEqual(before)
+    expect(state().folderId).toBe('f-gone')
+  })
+
+  it('[R1②→B4 L2 §2.6 #42/#40] S4 原夹仍在时保稿并落库，核实已删且 clean 后清会话、回退主图', async () => {
+    // 目录暂缺不等于库行已删：主端首核和第一次重核均确认原夹。
+    seedFolderRow('f-gone', '将删图')
+    seedNote('fn-c2', '基线', 100, 100, 'f-gone')
+    const main = { id: '__main__', name: '主图' }
+    seedFoldersTwoPulls([main, { id: 'f-gone', name: '将删图' }], [main])
+    bindPickerHostBridge({ folders: ['__main__', 'f-gone'], folderId: 'f-gone', generation: snap().currentGeneration })
+    await verifyPickerHostFolder('f-gone')
+    mountPickerWithNotes()
+    await settle()
+    const source = currentFixtureFolder()
+    const reads = api.lineage.graph.mock.calls.length
+    const resolves = pickerResolveCount()
+    editDraft('fn-c2', 'S4 草稿')
+    act(() => { foldersChangedCb!() })
+    await settle()
+    expect(pickerResolveCount()).toBe(resolves + 1)
+    expect(currentFixtureFolder()).toEqual(source)
+    expect(state().folderId).toBe('f-gone')
+    expect(state().status).toBe('ready')
+    expect(api.lineage.graph).toHaveBeenCalledTimes(reads)
+    expect(noteDraftPending()).toBe(true)
+    expect(upsQueue()).toHaveLength(0)
     // 收口提交（课题链）仍=未决写面→kept（提交落库不随 folders.changed 丢）
-    act(() => {
-      ;(noteElOf('fn-c2')!.querySelector('textarea') as HTMLTextAreaElement).blur()
-    })
+    act(() => { noteElOf('fn-c2')!.querySelector('textarea')!.blur() })
     await settle()
     expect(upsQueue()).toHaveLength(1)
     expect(dbNote('fn-c2')).toMatchObject({ content: 'S4 草稿' }) // 提交已落库
     expect(state().folderId).toBe('f-gone')
     // 落库 clean 后再刷新清单→清会话+回退主图
-    await state().save()
+    await act(async () => { await state().save() })
     await settle()
     expect(state().saveStatus).toBe('clean')
+    expect(lineageRegistry.entry('f-gone') !== undefined).toBe(true)
+    confirmPickerFolderGone('f-gone')
     act(() => {
       foldersChangedCb!()
     })
     await settle()
+    expect(pickerResolveCount()).toBe(resolves + 2)
+    expect(currentFixtureFolder()).toEqual({ ...source, folderId: '__main__', folderEpoch: 1 })
     expect(state().folderId).toBe('__main__')
+    expect(lineageRegistry.entry('f-gone') === undefined).toBe(true)
   })
 
   it('[S5a] 纯 dirty 无会话（fire no-op）：folders.changed 后 load 仍跳过——暂存图保留', async () => {

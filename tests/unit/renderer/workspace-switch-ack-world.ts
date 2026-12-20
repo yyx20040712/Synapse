@@ -7,10 +7,12 @@
  * prepareWorkspaceSwitch 真实入口、桥调用记录、投影公开读面
  * （queryRequest/continuousAcknowledgementRequestId）、toast-store
  * 直连 spy（makeApiStub 注入）。不 import 被测新增件（红证相位零依赖）。
+ * [T6.3-B] 已核活动夹经 renderer-fixture-folder 装配：每例重装、用后 teardown 复位。
  */
 import { expect, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import {
   topicHistoryResponseSchema,
   topicHistorySnapshotSchema
@@ -258,6 +260,10 @@ export function setupAckWorld(): void {
     undoStack: [],
     redoStack: []
   })
+  // [T6.3-B] 每例复位重装已核活动夹（代=world.generation 与 mock 桥同源；
+  // 缺装=写链 fail-closed，不默认成功）。
+  resetFixtureFolder()
+  installFixtureFolder('default', world.generation)
   installAckWorldBridge()
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')

@@ -9,8 +9,10 @@ import type { WriteAction } from '@shared/models/lineage-edit'
 import type { FloatingNote } from '@shared/models/lineage'
 import { floatingNoteStateOf, type FloatingNoteIntentPayload } from '@shared/history/lineage-floating-note-contract'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
+import type { FolderContext } from '@shared/history/folder-context'
 import type { TopicHistoryClientState } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import { currentNoteWriteSource, type NoteWriteSourceContext } from './lineage-note-draft-identity'
 import type { LineageSession } from './lineage-session-registry'
 
@@ -20,13 +22,18 @@ export type TopicNoteGesture =
   | { command: 'edit'; row: FloatingNote; editsText?: boolean; x: number; y: number; content: string }
   | { command: 'remove'; row: FloatingNote }
 
-/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代） */
+/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代；
+ *  [T6.3-B] source=意图冻结刻（residual 交接=交接调用刻）的已核实活动夹
+ *  上下文，null=未核实——提交面占号前拒绝；原编辑会话的图代/结构代越界
+ *  仍由准入拒绝） */
 export interface FrozenTopicNoteIntent {
   payload: FloatingNoteIntentPayload
   epochAtFreeze: number | undefined
   generation: number
   folderId: string
   workspaceId: string
+  /** [T6.3-B] 冻结刻已核实的活动夹上下文；null=未核实（提交面取号前拒绝）。 */
+  source: FolderContext | null
   session: TopicHistoryClientState | null
   request?: { generation: string; request: TopicHistoryRequest }
 }
@@ -51,7 +58,7 @@ export function freezeTopicNoteIntent(gesture: TopicNoteGesture, session: Lineag
       : gesture.command === 'edit'
         ? { kind: 'floating-note-edit', ...common, expected: floatingNoteStateOf(gesture.row), x: gesture.x, y: gesture.y, content: gesture.content }
         : { kind: 'floating-note-remove', ...common, expected: floatingNoteStateOf(gesture.row) }
-  return { payload, epochAtFreeze, generation, folderId, workspaceId, session: null }
+  return { payload, epochAtFreeze, generation, folderId, workspaceId, source: currentRendererHistorySource(), session: null }
 }
 
 export { prepareForward as prepareTopicNoteIntent, submitForward as submitPreparedTopicNoteIntent } from './lineage-forward-request'

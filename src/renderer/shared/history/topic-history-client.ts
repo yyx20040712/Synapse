@@ -357,17 +357,27 @@ export async function submitPreparedTopicHistoryReverse(prepared: PreparedTopicH
 export async function submitPreparedTopicHistoryUnitReverse(
   prepared: PreparedTopicHistoryUnitReverse
 ): Promise<TopicHistoryUnitOutcome> {
-  const request = prepared.request ?? {
-    generation: prepared.session.generation,
-    request: {
-      requestId: allocateTopicHistoryRequestId(prepared.session),
-      direction: prepared.direction,
-      expectedUnitId: prepared.expectedUnitId,
-      expectedHistoryVersion: prepared.expectedHistoryVersion,
-      originInstance: prepared.originInstance
-    } satisfies TopicHistoryRequest
+  // [T6.3-B] 信封顶层的已核实活动夹上下文=prepare 接纳刻冻结值；运行期缺失
+  // =占号前拒绝（零意图零占号零提交，不得默认主图）。已派发原件（prepared.
+  // request 在场）按同号同载荷重发核账——原冻结上下文/原实例不改签。
+  let request = prepared.request
+  if (request === undefined) {
+    if (prepared.source === undefined) {
+      return { done: false, reason: 'stale', detail: 'history-source-missing' }
+    }
+    request = {
+      generation: prepared.session.generation,
+      request: {
+        requestId: allocateTopicHistoryRequestId(prepared.session),
+        direction: prepared.direction,
+        expectedUnitId: prepared.expectedUnitId,
+        expectedHistoryVersion: prepared.expectedHistoryVersion,
+        originInstance: prepared.originInstance,
+        source: prepared.source
+      } satisfies TopicHistoryRequest
+    }
+    prepared.request = request
   }
-  prepared.request = request
   const response = await unwrap(api().submit(request))
   await observeAndRefresh(prepared.session, response).catch(() => undefined)
   if (response.currentGeneration !== prepared.session.generation) return { done: false, reason: 'stale' }

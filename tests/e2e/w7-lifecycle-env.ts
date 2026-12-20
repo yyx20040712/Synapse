@@ -4,6 +4,9 @@
  * 种子＋结构双播顺序探针＋隔离桥快照冻结＋活库查态。常规档 launch 由各常规
  * spec 自持（w7-regular-env 单源）——③-B 起两档包目录均由选择协议固定布局
  * 派生（historyActiveRuntime），串行入口=scripts/run-history-e2e.mjs。
+ * [T6.3-B] 逆向冻结/直发单源：删除/关页/重启前经真实桥取原顶＋真实实例＋
+ * 同代真实夹 C——之后不补签；直发={...冻结, 新请求号}，generation 单源在
+ * source.generation。
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
@@ -12,6 +15,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
+import type { TopicHistoryReverseRequest } from '../../src/shared/history/topic-contract'
 import { liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
 import { historyActiveRuntime } from '../utils/history-e2e-case'
@@ -103,46 +107,64 @@ export async function readBroadcastOrder(win: Page): Promise<string[]> {
   })
 }
 
-export interface FrozenRedo {
-  generation: string
-  version: number
-  futureUnitId: string
-}
+/** [T6.3-B] 冻结信封=逆向请求减请求号；generation 单源在 source.generation。 */
+export type FrozenReverse = Omit<TopicHistoryReverseRequest, 'requestId'>
 
-/** 隔离桥冻结：取当前代际/版本与 redo 顶（未来侧首个单元）。 */
-export async function freezeRedoTarget(win: Page): Promise<FrozenRedo> {
-  return win.evaluate(async () => {
+/** 隔离桥冻结（T6.3-B）：破坏性操作前经真实 start/snapshot 取 direction 侧顶
+ *  （undo=past LIFO 末位 / redo=future 首位）及其真实 sourceInstance，同刻
+ *  folderContext(resolve) 真实夹 C；代际/课题等值与顶 scope（expectedScopeId
+ *  给定时）不符即抛——删除/关页/重启后不得再取。 */
+export async function freezeReverseTarget(
+  win: Page,
+  direction: 'undo' | 'redo',
+  expectedScopeId?: string
+): Promise<FrozenReverse> {
+  return win.evaluate(async ({ direction, expectedScopeId }) => {
     const api = window.apiHistoryIsolation
     if (api === undefined) throw new Error('隔离桥缺失')
     const started = await api.start()
     if (!started.ok) throw new Error(started.error.message)
-    const generation = started.data.snapshot.generation
-    const snapshot = await api.snapshot({ generation })
+    const snapshot = await api.snapshot({ generation: started.data.snapshot.generation })
     if (!snapshot.ok || snapshot.data.status !== 'active') throw new Error('课题历史会话过期')
-    const unit = snapshot.data.future[0]
-    if (unit === undefined) throw new Error('future 顶缺失（撤销未落）')
-    return { generation, version: snapshot.data.version, futureUnitId: unit.unitId }
-  })
+    const unit =
+      direction === 'redo'
+        ? snapshot.data.future[0]
+        : snapshot.data.past[snapshot.data.past.length - 1]
+    if (unit === undefined) throw new Error(direction === 'redo' ? 'future 顶缺失（撤销未落）' : 'past 顶缺失（撤销未落）')
+    if (expectedScopeId !== undefined && unit.scopeId[0] !== expectedScopeId) throw new Error('顶单元 scope 与预期篇不符')
+    const sourceInstance = unit.sourceInstance
+    if (sourceInstance === undefined) throw new Error('顶单元来源实例缺席（身份未知——不得伪造）')
+    const resolved = await window.api.workspaces.folderContext({
+      kind: 'resolve',
+      workspaceId: started.data.workspaceId
+    })
+    if (!resolved.ok) throw new Error(resolved.error.message)
+    if (resolved.data.generation !== started.data.snapshot.generation) throw new Error('真实夹与历史会话不同代')
+    if (resolved.data.workspaceId !== started.data.workspaceId) throw new Error('真实夹课题不符')
+    return {
+      direction,
+      expectedUnitId: unit.unitId,
+      expectedHistoryVersion: snapshot.data.version,
+      originInstance: sourceInstance,
+      source: resolved.data
+    }
+  }, { direction, expectedScopeId })
 }
 
-/** 隔离桥直发（新 requestId——不偷业务号；返回 main 终态响应）。W7d：逆向
- *  信封 originInstance 为 strict 必填——探针直发携独立探针身份（不属于任何
- *  真实 tab 实例，不参与截止集匹配）。 */
-export async function submitRedoViaBridge(win: Page, frozen: FrozenRedo, requestId: number): Promise<{ status: string; reason?: string }> {
-  const request = {
-    requestId,
-    direction: 'redo' as const,
-    expectedUnitId: frozen.futureUnitId,
-    expectedHistoryVersion: frozen.version,
-    originInstance: 'e2e-bridge-probe'
-  }
-  return win.evaluate(async (payload) => {
+/** 隔离桥直发冻结信封（T6.3-B）：generation 单源=frozen.source.generation，
+ *  请求={...frozen, requestId}——新请求号，不伪造、不事后补签。 */
+export async function submitFrozenReverse(
+  win: Page,
+  frozen: FrozenReverse,
+  requestId: number
+): Promise<{ status: string; reason?: string }> {
+  return win.evaluate(async ({ frozen, requestId }) => {
     const api = window.apiHistoryIsolation
     if (api === undefined) throw new Error('隔离桥缺失')
-    const res = await api.submit({ generation: payload.generation, request: payload.request })
+    const res = await api.submit({ generation: frozen.source.generation, request: { ...frozen, requestId } })
     if (!res.ok) throw new Error(res.error.message)
     return { status: res.data.status, reason: res.data.reason }
-  }, { generation: frozen.generation, request })
+  }, { frozen, requestId })
 }
 
 export async function annotationRowsOf(userData: string, paperId: string): Promise<Array<{ id: string }>> {

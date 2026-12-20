@@ -108,6 +108,18 @@ export function bindPickerHostBridge(seed: { folders: readonly string[]; folderI
   folderWorkStub.mockReset()
 }
 
+export const pickerResolveCount = (): number =>
+  folderContextStub.mock.calls.filter(([req]) => req.kind === 'resolve').length
+
+/** 模拟主端已确认当前夹消失。页面只能从下一次真实 resolve 回执得知回退。 */
+export function confirmPickerFolderGone(folderId: string): void {
+  if (cur.folderId !== folderId || folderId === '__main__' || !knownFolders.includes('__main__')) {
+    throw new Error('不能从指定夹回退到主图')
+  }
+  knownFolders = knownFolders.filter(id => id !== folderId)
+  cur = { ...cur, folderId: '__main__', folderEpoch: cur.folderEpoch + 1 }
+}
+
 /** [T6.2 F6 对照] workspaces.folderWork 只读事实桥（显式装配）。严格核对完整来源
  *  expected 四键（与 folderContext 桥同一实夹状态机+绑定沿代对齐）与目标在册；
  *  事实由调用方显式给：自然干净正例=全假显式装，原「无凭证」只读签负例迁移=

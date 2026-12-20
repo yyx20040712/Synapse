@@ -4,6 +4,7 @@
  */
 
 import type { TopicEntityDeps } from './topic-entity-deps'
+import type { FolderContext } from './folder-context'
 
 export type TopicHistoryDomain = 'reader' | 'lineage'
 export type TopicHistoryDirection = 'forward' | 'undo' | 'redo'
@@ -48,7 +49,16 @@ export interface TopicHistoryForwardRequest {
    * 的单元字段不作清除判据。strict schema 在两域正向成员均必填拒绝缺省；TS 侧
    * 可选=非产品合成夹具不强制契约硬迁（生产构造点两域均必填）。
    */
-  originInstance?: string
+  /** W7d/R3-补编：来源实例身份必填（TS 生产请求同样必带；缺省主端拒绝）。 */
+  originInstance: string
+  /**
+   * [T6.3-B] 写前来源核的活动夹上下文（意图创建时绑定的已核实 C；strict
+   * schema 顶层必填拒绝缺省，混入 reconcile 载荷同样拒绝）。main 在入口登记
+   * 冻结后同步核 C（错代/越界=可确认拒绝终态），领域接纳前后与最外事务再核；
+   * cloneRequest 随冻结载荷深拷贝，canonical 等值区分来源。TS 生产请求必带
+   * ——主端缺失按 source-missing 拒绝，不为旧调用兼容。
+   */
+  source: FolderContext
 }
 
 export interface TopicHistoryReverseRequest {
@@ -56,8 +66,14 @@ export interface TopicHistoryReverseRequest {
   direction: 'undo' | 'redo'
   expectedUnitId: string
   expectedHistoryVersion: number
-  /** W7d/R3-补编：同正向——提交该逆向意图的来源实例身份（strict schema 必填）。 */
-  originInstance?: string
+  /** W7d/R3-补编：同正向——提交该逆向意图的来源实例身份（TS 生产请求必带）。 */
+  originInstance: string
+  /**
+   * [T6.3-B] 同正向顶层来源 C（strict 必填；TS 生产请求必带）。逆向在原
+   * commandQueue 选真实顶/版本后，main 另核实顶真实 sourceInstance 与
+   * originInstance 等值。
+   */
+  source: FolderContext
 }
 
 /** W4 局部文本撤销的和解命令：零 SQL 写，结算本体在协调器栈内执行。
@@ -65,6 +81,17 @@ export interface TopicHistoryReverseRequest {
  *  一（IPC strict 按 noteSchema/annotationSchema 分成员拒绝混填/缺填）。 */
 export interface TopicHistoryReconcileRequest {
   requestId: number
+  /**
+   * [T6.3-B] 和解补必填来源实例身份（同正向信封口径——跨实例不得移除、改指
+   * 或重挂原件；strict schema 与 TS 生产请求均必填）。
+   */
+  originInstance: string
+  /**
+   * [T6.3-B] 请求顶层来源 C（strict 必填；不在 reconcile 载荷内——载荷的
+   * source 字段仍是 local-undo/local-redo 方向来源）。commandQueue 结算前核
+   * C、原件实例、scope/课题/篇/目标类型和 ID 归属。
+   */
+  source: FolderContext
   reconcile: {
     kind: 'text-local-reconcile'
     workspaceId: string

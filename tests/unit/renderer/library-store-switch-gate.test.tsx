@@ -64,6 +64,7 @@ import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-
 import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { topicFinalizeCredential } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { OPEN_LINEAGE_EVENT } from '../../../src/renderer/shared/open-lineage-bus'
+import { ensureTopicHistorySession } from '../../../src/renderer/shared/history/topic-history-client'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { FilterBar } from '../../../src/renderer/features/library/FilterBar'
@@ -169,6 +170,9 @@ describe('W6a 真实 store 夹具：定稿后放行与同值路径（验收 #5/#
 
 describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替代真实入口）', () => {
   it('真实落库且 IO clean 后点异夹仍被拦：W1 严查写冻结携最新值与 expected+pending 清零（独立查态）→真实行点击→query 等价+零 load+toast', async () => {
+    // 先绑定历史桥，让首核和总评写入使用同一代，避免把代际冲突误判为未定稿拦截。
+    await ensureTopicHistorySession()
+    await bootToFolderCurrent(MAIN)
     // 真实写路径（[W9①] 隔离档总评落库经 W1 paper-note-save）：notes load→edit
     // →flushAllNow→W1 冻结载荷携最新正文与严查 expected、回显时戳被消费（IO
     // clean）；api.notes.save 零调用（零降级）。随后真实入口点击被拦
@@ -194,7 +198,6 @@ describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替
       '回显消费：savedAt=settledUnit 回显行 updatedAt（真实回执）'
     ).toBe('t2')
     expect(useNotesStore.getState().noteByPaper['p-w6lib']?.pending, '独立查态：IO clean（pending 清）').toBe(false)
-    await bootToFolderCurrent(MAIN)
     // [T6.2] 拦截前提=真实落库对应的主端未定稿历史事实（W1 已提交单元计入主端
     // 历史栈，完整来源 C CAS+目标实存核）；不以缺桥错误或存量冒充工作。
     installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
@@ -207,6 +210,7 @@ describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替
     expect(useLibraryStore.getState().query, 'IO clean 后被拦——query 前后等价').toEqual(queryBefore)
     expect(plainReadScopes(), '零 load IPC（首读之外）').toEqual([folderScopeOf(MAIN)])
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(W6A_TEXT, 'info')
   })
 
   it('F-1 组合负例 A（T=G≠C）：旧投影缓存同值不豁免——右键图缓存目标仍按 T≠C 拒绝，query/选中/C/广播/图读/激活全零', async () => {

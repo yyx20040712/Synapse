@@ -18,6 +18,9 @@ import { lineageEdgeStateOf } from '../../../src/shared/history/lineage-edge-con
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+
+const source = () => fixtureSource(WS, generation, A)
 let db: Db
 let repos: Repos
 let generation: string
@@ -50,6 +53,7 @@ beforeEach(() => {
     repos.lineage.upsertNode({ id, paperId, title: `乙文${id}`, year: 2026, month: 1, slot: 0, folderId: B, x: null, y: null })
   }
   coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, source),
     domainAdapters: new Map([
       ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => WS })],
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })]
@@ -75,7 +79,7 @@ async function saveComment(row: Annotation, afterComment: string): Promise<Topic
     forward: { kind: 'annotation-comment-save', workspaceId: WS, paperId: PAPER, annotationId: row.id, before: row, after: { ...row, comment: afterComment } },
     inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
   }
-  const response = await submitParsed({ requestId, unit, originInstance: 'tab-rem' })
+  const response = await submitParsed({ requestId, unit, originInstance: 'tab-rem', source: source() })
   if (response.status !== 'committed') throw new Error(`comment 保存失败：${response.status}`)
   const settled = coordinator.getSnapshot(generation).past.find((c) => c.unitId === unit.unitId)
   if (settled === undefined) throw new Error('结算单元缺失')
@@ -88,7 +92,7 @@ function reconcileRequest(input: {
   remount?: { anchor: { side: 'past'; predecessorUnitId: string | null }; unit: TopicHistoryUnit }
 }): TopicHistoryRequest {
   return {
-    requestId: nextRequestId++,
+    requestId: nextRequestId++, originInstance: 'tab-rem', source: source(),
     reconcile: {
       kind: 'text-local-reconcile', workspaceId: WS, paperId: PAPER,
       annotationId: input.annotationId, relatedUnitId: input.relatedUnitId, source: input.source,
@@ -126,7 +130,7 @@ describe('T6-A 重挂资格与判属共存', () => {
     const frozen = lineageEdgeStateOf(repos.lineageHistory.getEdge('e')!)
     const c0 = changes()
     const cross = await submitParsed({
-      requestId: nextRequestId++, originInstance: String(generation),
+      requestId: nextRequestId++, originInstance: String(generation), source: source(),
       unit: { unitId: 'u-cross', domain: 'lineage', command: 'edge-label', scopeId: [A], forward: { kind: 'edge-label', workspaceId: WS, folderId: A, edgeId: 'e', expected: frozen, label: '改于乙' }, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } }
     })
     expect(cross.status).toBe('rejected')

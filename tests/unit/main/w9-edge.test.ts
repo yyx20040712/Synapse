@@ -13,6 +13,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedFolder, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -32,6 +34,8 @@ let breakUpsertEdge: boolean
 
 const WS = 'default'
 const FOLDER = 'f-w9e'
+// [T6.3-B] 已安装的活动夹 C（本件固定图夹 FOLDER；实库行 beforeEach 已造——不从请求反推许可）
+const activeSource = (): FolderContext => fixtureSource(WS, generation, FOLDER)
 
 function node(id: string, paperId: string | null, title: string, folderId = FOLDER): void {
   realRepos.lineage.upsertNode({ id, paperId, title, year: 2026, month: 1, slot: 0, folderId, x: null, y: null })
@@ -70,7 +74,9 @@ beforeEach(() => {
   const adapter = createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })
   coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', adapter]]),
-    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+    // 实库读口走 realRepos（本件写失败注入只包 lineage 写——门只读真实行）
+    ...fixtureFolderPorts(realRepos, activeSource)
   })
   generation = coordinator.newSession(WS).sessionGeneration
   nextRequestId = 1
@@ -86,7 +92,7 @@ function submitParsed(request: TopicHistoryRequest) {
 
 function edgeRequest(command: string, forward: TopicHistoryUnit['forward'], unitId: string, requestId = nextRequestId++): TopicHistoryRequest {
   return {
-    requestId, originInstance: String(generation),
+    requestId, originInstance: String(generation), source: activeSource(),
     unit: { unitId, domain: 'lineage', command, scopeId: [FOLDER], forward, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } satisfies TopicHistoryUnit
   }
 }
@@ -111,7 +117,8 @@ const labelPayload = (edgeId: string, row: LineageEdge, label: string) =>
 async function submitReverse(direction: 'undo' | 'redo', unitId: string) {
   return submitParsed({
     requestId: nextRequestId++, direction, expectedUnitId: unitId,
-    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation)
+    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation),
+    source: activeSource()
   })
 }
 

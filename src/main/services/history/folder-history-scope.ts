@@ -125,6 +125,45 @@ export function inspectFolderHistory(
   }
 }
 
+/**
+ * [T6.3-B/b-review] 写前整栈归属核（inspectFolderHistory 的归属部分——不含
+ * publishFault 门、不产出聚合标志）：双侧逐单元归属 + 可恢复资格状态与来源
+ * 归属（anyRecoverableGrant 原判定复用，布尔结果弃用——聚合标志不是拒因）。
+ * 正向 pushForward 清 future、和解重挂容量裁决摘资格：本夹新写若栈内/资格链
+ * 存在异夹归属项，提交会清掉或挤出异夹有效工作——必须在业务写前（正向/逆向
+ * 领域执行面）与和解实际变动前拒绝。同夹有效工作（本夹历史/资格/在途）与
+ * 自身在途不是拒因；违规以 FolderHistoryScopeError 冲突上抛，零写零变。
+ */
+export function assertStackOwnership(
+  session: TopicSessionState,
+  source: FolderContext,
+  reads: FolderHistoryReads
+): void {
+  const memo = createMemo(reads)
+  const snapshot = session.stack.snapshot()
+  for (const unit of [...snapshot.past, ...snapshot.future]) {
+    assertStackUnitOwnership(session, unit, source, memo)
+  }
+  anyRecoverableGrant(session, source, snapshot, memo)
+}
+
+/**
+ * [T6.3-B] 写前归属核（正向声明单元/逆向实顶/结算与替换项在实际写前共用）：
+ * 复用本件栈单元归属核与可恢复资格核的同一纯判定（scopeId 唯一、领域实夹、
+ * 载荷一致、可信图键），一次调用内按篇/夹去重实读。违规以 FolderHistoryScope
+ * Error 冲突上抛——调用面转零写拒绝，不产生库/双侧/版本/资格/发布副作用。
+ * 不消费工作事实聚合（hasInFlight/hasHistory/资格标志不参与判定——合法正向
+ * 不被误拦），也不核 publishFault（该门在判定入口另有处置）。
+ */
+export function assertUnitsOwnership(
+  source: FolderContext,
+  units: readonly TopicHistoryUnit[],
+  reads: FolderHistoryReads
+): void {
+  const memo = createMemo(reads)
+  for (const unit of units) assertUnitOwnershipCore(unit, source, memo)
+}
+
 /** 载荷身份与来源一致性（只核顶层声明字段——缺字段不证伪，混形必拒） */
 function assertPayloadConsistent(
   unit: TopicHistoryUnit,

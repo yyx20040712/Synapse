@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
   it('正侧：W2 建批注撤到 future＋邻端存活边改名在 past→删篇双侧清除、邻端单元原序可撤、级联/FTS/删事件落账、标签定义保留', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ folderId: 'f-a' })
     h.db.prepare("INSERT INTO collections (id, name, position) VALUES ('f-a','甲夹',1)").run()
     seedPaperRow(h, 'p-a', 'f-a', '文献p-a')
     seedPaperRow(h, 'p-keep', 'f-a')
@@ -44,7 +44,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
       forward: edgeLabelPayload('f-a', keepEdge, '存活改名'),
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 9, unit: keepUnit })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 9, unit: keepUnit, source: h.source, originInstance: 'graph-a' })).status).toBe('committed')
     // W2 真建批注→真撤到 future
     const createId = await createViaHistory(h, 1, 'p-a')
     expect((await undoTop(h, 2, createId)).status).toBe('committed')
@@ -91,7 +91,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
       forward: { kind: 'annotation-comment-save', workspaceId: 'default', paperId: 'p-c', annotationId: before.id, before, after: { ...before, comment: '二评' } },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 2, unit: commentUnit })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 2, unit: commentUnit, source: h.source, originInstance: 'tab-p-c' })).status).toBe('committed')
     // 只撤 comment-save 层（批注行在场=删除事务实读可取 annotation/comment 键）
     expect((await undoTop(h, 3, 'u-comment')).status).toBe('committed')
     expect(count(h, 'annotations')).toBe(1)
@@ -108,6 +108,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
   it('未入库边照样清：边行已撤出库后，合成历史单元（两端 node 声明与 N 相交）随篇删命中', async () => {
     const h = makeHarness({ probeReader: true })
     seedPaperRow(h, 'p-e')
+    seedPaperRow(h, 'paper-1') // 合成单元归另一篇，不能靠删除该篇命中。
     const nA = h.repos.lineage.upsertNode({ paperId: 'p-e', title: '节点E', year: null, x: 1, y: 1, folderId: '__main__' })
     const nB = h.repos.lineage.upsertNode({ paperId: null, title: '主题B', year: null, x: 2, y: 2, folderId: '__main__' })
     const edge = h.repos.lineage.upsertEdge({ fromNode: nA.id, toNode: nB.id, label: '先撤边' })
@@ -122,7 +123,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
       forward: { id: 'ghost-edge', value: 'GHOST', expectedValue: null },
       inverse: { undo: { id: 'ghost-edge', value: null, expectedValue: 'GHOST' }, redo: { id: 'ghost-edge', value: 'GHOST', expectedValue: null } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 1, unit: ghost })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 1, unit: ghost, source: h.source, originInstance: 'tab-paper-1' })).status).toBe('committed')
     await expect(h.papers.delete({ paperId: 'p-e' })).resolves.toEqual({ ok: true })
     expect(h.evictOutcomes[0]).toMatchObject({ status: 'evicted', removedPastUnitIds: ['ghost-edge'] })
     expect(h.coordinator.getSnapshot(h.generation).past).toHaveLength(0)
@@ -138,7 +139,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
     const a = h.repos.lineage.upsertNode({ paperId: 'p-d3-a', title: '正式淘汰甲', year: 2024, x: 1, y: 1, folderId: '__main__' })
     const b = h.repos.lineage.upsertNode({ paperId: 'p-d3-b', title: '正式淘汰乙', year: 2024, x: 2, y: 2, folderId: '__main__' })
     const remove = (nodeId: string, unitId: string, requestId: number) => h.coordinator.submit(h.generation, {
-      requestId,
+      requestId, source: h.source, originInstance: 'graph-main',
       unit: {
         unitId, domain: 'lineage', scopeId: ['__main__'], command: 'remove-node',
         forward: {

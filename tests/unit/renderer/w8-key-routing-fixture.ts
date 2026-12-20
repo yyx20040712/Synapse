@@ -108,6 +108,9 @@ import { makeTab } from '../../utils/factories'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { unregisterKeymap } from '../../../src/renderer/shared/keymap'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+// [T6.3-B 旧合约接线·B-fixture-3b] 主端半：四字段核实＋live repos 读口（renderer
+// 半已由本件 installCommandFolder 经真实 store 公布通道安装已核 FOLDER_A 夹）。
+import { rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 import { useGlobalHistoryShortcuts } from '../../../src/renderer/app/topic-history/global-history-shortcuts'
 import { useReaderShortcuts } from '../../../src/renderer/features/reader/view/ReaderShortcuts'
 import { useLineageHistoryShortcuts } from '../../../src/renderer/features/lineage/use-lineage-history-shortcuts'
@@ -161,7 +164,8 @@ export async function setupW8Keys(): Promise<void> {
       ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })],
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]
     ]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
   releaseReaderEntry = bindHistoryReader(db, generation, FOLDER_A)

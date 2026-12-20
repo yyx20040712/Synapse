@@ -3,13 +3,17 @@
  */
 import type {
   TopicHistoryEvent,
+  TopicHistoryForwardRequest,
+  TopicHistoryReconcileRequest,
   TopicHistoryReconcileOutcome,
   TopicHistoryRequest,
   TopicHistoryRequestStatus,
   TopicHistoryResponse,
+  TopicHistoryReverseRequest,
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
 import { freezeTopicHistoryUnit } from '../../../shared/history/topic-contract'
+import type { FolderContext } from '../../../shared/history/folder-context'
 import type { TopicHistoryStack } from './topic-history-stack'
 
 export const TERMINAL_STATUSES: readonly TopicHistoryRequestStatus[] = [
@@ -118,19 +122,33 @@ export function requestUnitId(request: TopicHistoryRequest): string {
   return request.expectedUnitId
 }
 
+/**
+ * [T6.3-B] 顶层来源 C 的深拷贝（冻结形状——同号 cloneRequest 冻结来源与身份，
+ * canonical 等值区分不同来源；调用方后改原对象不串账本）。TS 生产请求必带
+ * source；运行时缺省（未迁移合成夹具）保持键缺席，不产生 undefined 幽灵键。
+ */
+function cloneSource(source: FolderContext): FolderContext | undefined {
+  return source === undefined ? undefined : Object.freeze({ ...source })
+}
+
 export function cloneRequest(request: TopicHistoryRequest): TopicHistoryRequest {
   if (isForwardRequest(request)) {
     return {
       requestId: request.requestId,
       unit: freezeTopicHistoryUnit(request.unit),
       // W7d/R3-补编：来源实例身份随冻结载荷携带（同号同载荷比较与 admit/结算
-      // 登记都读克隆件；缺省成员不产生形状差异）
-      ...(request.originInstance === undefined ? {} : { originInstance: request.originInstance })
-    }
+      // 登记都读克隆件；运行时缺省成员不落键——不产生 undefined 幽灵键）
+      ...(request.originInstance === undefined ? {} : { originInstance: request.originInstance }),
+      // [T6.3-B] 顶层来源 C 随冻结载荷深拷贝（canonical 等值区分来源）
+      ...(request.source === undefined ? {} : { source: cloneSource(request.source) })
+    } as TopicHistoryForwardRequest
   }
   if (isReconcileRequest(request)) {
     return {
       requestId: request.requestId,
+      // [T6.3-B] 和解信封的来源实例与顶层来源 C 同规则冻结
+      ...(request.originInstance === undefined ? {} : { originInstance: request.originInstance }),
+      ...(request.source === undefined ? {} : { source: cloneSource(request.source) }),
       reconcile: {
         ...request.reconcile,
         ...(request.reconcile.remount === undefined ? {} : {
@@ -140,10 +158,13 @@ export function cloneRequest(request: TopicHistoryRequest): TopicHistoryRequest 
           }
         })
       }
-    }
+    } as TopicHistoryReconcileRequest
   }
   if (isFinalizeRequest(request)) {
     return { requestId: request.requestId, finalize: { ...request.finalize } }
   }
-  return { ...request }
+  return {
+    ...request,
+    ...(request.source === undefined ? {} : { source: cloneSource(request.source) })
+  } as TopicHistoryReverseRequest
 }

@@ -60,6 +60,7 @@ import {
 } from '../../shared/history/topic-history-client'
 import { settleTopicFinalizeIntent } from '../../shared/history/topic-finalize-intent-registry'
 import { noteTopicTabInstanceId } from '../../shared/history/note-topic-ports'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import { readerNoteSaveChangeSchema } from '@shared/history/reader-topic-contract'
 import type {
@@ -262,8 +263,12 @@ async function settlePriorOriginal(
  */
 export async function writeNoteViaTopic(input: NoteTopicWriteInput): Promise<Note | null> {
   const originInstance = noteTopicTabInstanceId(input.paperId)
-  // 无前驱时沿原顺序：实例缺席 fail-closed 在会话启动之前（零意图零分配）
+  // [T6.3-B] 接纳刻冻结已核实的活动夹上下文（第一次等待之前读取；会话等待
+  // 与前驱结算窗内活动夹变化不回读新值——提交仍用此处冻结值）
+  const folderSource = currentRendererHistorySource()
+  // 无前驱时沿原顺序：实例/来源缺席 fail-closed 在会话启动之前（零意图零分配）
   if (!originals.has(input.paperId) && originInstance === undefined) throw new Error('总评隔离写缺少 tab 实例身份')
+  if (!originals.has(input.paperId) && folderSource === null) throw new Error('总评隔离写缺少已核实活动夹来源')
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) throw new Error('总评隔离写课题已变化')
   // 无未决前驱不进入核实（同步判空）；会话等待（无前驱首写的惰性 start()）与
@@ -277,6 +282,9 @@ export async function writeNoteViaTopic(input: NoteTopicWriteInput): Promise<Not
   // 成功回喂路径回显）
   if (prior !== null && prior.revision === input.revision && prior.content === input.content) return prior.row
   if (originInstance === undefined) throw new Error('总评隔离写缺少 tab 实例身份')
+  // [T6.3-B] 前驱了结后的新号路径同样要求已核实的活动夹上下文（取号前拒绝；
+  // 已接收的复领走原冻结请求，不经此处）
+  if (folderSource === null) throw new Error('总评隔离写缺少已核实活动夹来源')
   // 新修订：前驱结算行先回显（权威基线、因果基线与宿主未保存标记），本笔以其为基线
   prior?.echo(prior.row)
   // 前驱已结算：按其回显推进后的因果基线冻结本笔 expected
@@ -296,7 +304,7 @@ export async function writeNoteViaTopic(input: NoteTopicWriteInput): Promise<Not
     },
     inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
   }
-  const request: TopicHistoryRequest = { requestId, unit, originInstance }
+  const request: TopicHistoryRequest = { requestId, unit, originInstance, source: folderSource }
   originals.set(input.paperId, {
     generation: session.generation,
     workspaceId: input.workspaceId,

@@ -24,6 +24,7 @@ import { peekTopicHistorySession } from '../../../src/renderer/shared/history/to
 import { prepareWorkspaceSwitch, clearAllMemoryHistoryForSwitch } from '../../../src/renderer/app/workspace-switch'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
+import { resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 const CONFIRMED = '已核实保存结果，请再次选择目标课题'
 const CONFIRM_FAILED = '保存结果核实未完成，请稍后重试切换课题'
@@ -36,6 +37,7 @@ beforeEach(() => {
 afterEach(() => {
   configureReaderHistoryBackend('off')
   delete window.apiHistoryIsolation
+  resetFixtureFolder()
 })
 
 describe('F-FOLDERFLOW-01 补核主路（真实入口=prepareWorkspaceSwitch；严格桥回包观察）', () => {

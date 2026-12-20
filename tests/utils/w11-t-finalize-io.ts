@@ -29,6 +29,9 @@
  */
 import { makeTab } from './factories'
 import { makeLineageDb, seedPaper, type Db, type Repos } from './lineage-history-db'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=renderer-fixture-folder——严格四字段比较＋live 仓储）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from './renderer-fixture-folder'
 import { createReaderTopicAdapter } from '../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../src/main/services/history/topic-history-coordinator'
@@ -130,9 +133,13 @@ export function setupFinalizeIoWorld(): FinalizeIoWorld {
     processEpoch: 'w11t-finalize-io-epoch',
     domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]),
     withTransaction,
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(repos)
   })
   const generation = coordinator.newSession('default').sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（参与者写 prepare 冻结同一现值）
+  installFixtureFolder('default', generation)
   const world: WorldState = { db, repos, coordinator, generation, submits: [], commentTargets: new Map() }
   openWorlds.push(world)
   currentWorld = world
@@ -200,6 +207,8 @@ export function closeFinalizeIoWorlds(): void {
   for (const world of openWorlds) world.db.close()
   openWorlds.length = 0
   currentWorld = null
+  // [T6.3-B] 已核 C 随世界拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
 }
 
 function sqlQuote(value: string): string {

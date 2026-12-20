@@ -24,6 +24,8 @@ import {
   insertAnnotation,
   seedStoreRow
 } from '../../utils/w4-isolation-fixture'
+// [T6.3-B 旧合约补接线] 直接构造逆向请求的信封来源 C 读取口（夹具已核 store 现值）
+import { currentFixtureFolder } from '../../utils/renderer-fixture-folder'
 import {
   prepareTopicAnnotationCreate,
   submitPreparedTopicAnnotationCreate,
@@ -157,7 +159,9 @@ describe('W11 片 E 截深与迟到回显（真实 main 截断）', () => {
       direction: 'undo',
       expectedUnitId: prepared.prepared.unitId,
       expectedHistoryVersion: 1,
-      originInstance: 'tab-cap'
+      // [T6.3-B] 直接构造的逆向请求补信封来源 C（实例=原正向冻结实例不改签）
+      originInstance: 'tab-cap',
+      source: currentFixtureFolder()
     })
     expect(undone.status, `undo reason=${undone.reason ?? 'n/a'}`).toBe('committed')
     expect(repos.annotations.listByPaper(paperId)).toHaveLength(0)
@@ -182,7 +186,9 @@ describe('W11 片 E 截深与迟到回显（真实 main 截断）', () => {
       direction: 'undo',
       expectedUnitId: prepared.prepared.unitId,
       expectedHistoryVersion: 1,
-      originInstance: 'tab-cap'
+      // [T6.3-B] 直接构造的逆向请求补信封来源 C（实例=原正向冻结实例不改签）
+      originInstance: 'tab-cap',
+      source: currentFixtureFolder()
     })
     expect(undone.status, `undo reason=${undone.reason ?? 'n/a'}`).toBe('committed')
     const rebuilt = repos.annotations.insert(paperId, draftInput('rebuilt-new'))

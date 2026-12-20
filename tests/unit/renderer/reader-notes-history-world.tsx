@@ -20,6 +20,9 @@ import { makeTab } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import { createNotesService } from '../../../src/main/services/notes.service'
 import { createRepos, type Repos } from '../../../src/main/db/repos'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=tests/utils/renderer-fixture-folder——严格四字段比较＋live 仓储）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -138,9 +141,13 @@ export function setupWorld(): void {
     processEpoch: 'notes-history-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T,>(fn: () => T): T => worldRepos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(worldRepos)
   })
   const generation = coord.newSession(WORLD_WS).sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（正向写 prepare 冻结同一现值）
+  installFixtureFolder(WORLD_WS, generation)
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true as const, data: { workspaceId: WORLD_WS, acknowledgedRequestId: coord.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coord.getSnapshot(generation)) } }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
@@ -189,6 +196,8 @@ export function teardownWorld(): void {
   resetTopicHistoryClientForTests()
   resetTabLanes()
   clearAllTextHistory()
+  // [T6.3-B] 已核 C 随世界拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   realDb.close()
 }
 

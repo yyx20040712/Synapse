@@ -10,6 +10,8 @@ import { createRepos, type Repos } from '../../../src/main/db/repos'
 import { openDatabase, type SqliteDb } from '../../../src/main/db/connection'
 import { migrate } from '../../../src/main/db/migrate'
 import { seedPaper } from '../../utils/lineage-history-db'
+import { readerHistoryPorts, readerHistorySource } from './reader-history-scope-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
 import type {
   TopicHistoryDomainInput,
@@ -24,6 +26,8 @@ let generation: string
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
 
 const workspace = 'default'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const activeSource = (): FolderContext => readerHistorySource(workspace, generation)
 
 function input(comment = 'first'): AnnotationInput {
   return {
@@ -52,11 +56,11 @@ function forwardUnit(paperId = 'p-1'): TopicHistoryUnit {
 }
 
 function undoRequest(requestId: number, expectedUnitId: string, expectedHistoryVersion: number) {
-  return { requestId, direction: 'undo' as const, expectedUnitId, expectedHistoryVersion }
+  return { requestId, direction: 'undo' as const, expectedUnitId, expectedHistoryVersion, originInstance: 'tab-w2', source: activeSource() }
 }
 
 function redoRequest(requestId: number, expectedUnitId: string, expectedHistoryVersion: number) {
-  return { requestId, direction: 'redo' as const, expectedUnitId, expectedHistoryVersion }
+  return { requestId, direction: 'redo' as const, expectedUnitId, expectedHistoryVersion, originInstance: 'tab-w2', source: activeSource() }
 }
 
 beforeEach(() => {
@@ -73,7 +77,8 @@ beforeEach(() => {
   coordinator = createTopicHistoryCoordinator({
     processEpoch: 'w2-epoch',
     domainAdapters: new Map([['reader', adapter]]),
-    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+    ...readerHistoryPorts(repos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
 })
@@ -85,7 +90,7 @@ afterEach(() => {
 
 async function createForward(): Promise<{ response: TopicHistoryResponse; unit: TopicHistoryUnit }> {
   const unit = forwardUnit()
-  const response = await coordinator.submit(generation, { requestId: 1, unit })
+  const response = await coordinator.submit(generation, { requestId: 1, unit, originInstance: 'tab-w2', source: activeSource() })
   return { response, unit }
 }
 
@@ -213,7 +218,7 @@ describe('W2 批注新增隔离历史', () => {
 
   it('同一请求号同一载荷只提交一次并只插一行', async () => {
     const unit = forwardUnit()
-    const request = { requestId: 1, unit }
+    const request = { requestId: 1, unit, originInstance: 'tab-w2', source: activeSource() }
     const [first, second] = await Promise.all([
       coordinator.submit(generation, request),
       coordinator.submit(generation, { ...request, unit: { ...unit } })
@@ -251,10 +256,10 @@ describe('W2 批注新增隔离历史', () => {
 
   it('同篇第二个正向清重做；旧栈顶撤销拒绝不影响当前端态', async () => {
     const first = forwardUnit()
-    await coordinator.submit(generation, { requestId: 1, unit: first })
+    await coordinator.submit(generation, { requestId: 1, unit: first, originInstance: 'tab-w2', source: activeSource() })
     await coordinator.submit(generation, undoRequest(2, first.unitId, 1))
     const second = forwardUnit()
-    const secondResponse = await coordinator.submit(generation, { requestId: 3, unit: second })
+    const secondResponse = await coordinator.submit(generation, { requestId: 3, unit: second, originInstance: 'tab-w2', source: activeSource() })
     expect(secondResponse).toMatchObject({ status: 'committed', currentVersion: 3 })
     const snapshot = coordinator.getSnapshot(generation)
     expect(snapshot.future).toHaveLength(0)
@@ -317,12 +322,14 @@ describe('W2 批注新增隔离历史', () => {
     coordinator = createTopicHistoryCoordinator({
       processEpoch: 'workspace-stale',
       domainAdapters: new Map([['reader', adapter]]),
-      withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn)
+      withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
+      // 来源门照常接线：C 合格后拒绝仍发生在 adapter 的 workspace 核（观察点不变）
+      ...readerHistoryPorts(repos, activeSource)
     })
     generation = coordinator.newSession(workspace).sessionGeneration
     const unit = forwardUnit()
     current = 'other'
-    const forward = await coordinator.submit(generation, { requestId: 1, unit })
+    const forward = await coordinator.submit(generation, { requestId: 1, unit, originInstance: 'tab-w2', source: activeSource() })
     expect(forward).toMatchObject({ status: 'rejected', reason: 'workspace-stale' })
     expect(repos.annotations.countByPaper('p-1')).toBe(0)
   })
@@ -330,7 +337,7 @@ describe('W2 批注新增隔离历史', () => {
 
 it('SQLite 写失败归为 failed，事务与历史均不变化', async () => {
   db.pragma('query_only = ON')
-  const response = await coordinator.submit(generation, { requestId: 1, unit: forwardUnit() })
+  const response = await coordinator.submit(generation, { requestId: 1, unit: forwardUnit(), originInstance: 'tab-w2', source: activeSource() })
   expect(response.status).toBe('failed')
   expect(repos.annotations.countByPaper('p-1')).toBe(0)
   expect(coordinator.getSnapshot(generation).version).toBe(0)

@@ -43,6 +43,8 @@ import {
 import { bindHistoryReader } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
+// [T6.3-B 旧合约补接线] 直接构造请求的信封来源 C 读取口（夹具已核 store 现值）
+import { currentFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests, type GlobalHistoryReaderPort } from '../../../src/renderer/app/topic-history/global-history-command'
 import { runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -184,7 +186,10 @@ it('① 读顶与 prepare 间另一写推进：仍冻结旧 id/版本，main 拒
       advanced = true
       await coordinator.submit(req.generation, {
         requestId: 900001,
-        originInstance: 'probe-advance',
+        // [T6.3-B] 直接构造的推进写补信封身份：实例=该篇已种子 tab（真实实例）、
+        // 来源=夹具已核 C（store 现值——不从请求反推）
+        originInstance: 'tab-q',
+        source: currentFixtureFolder(),
         unit: {
           unitId: 'probe-unit',
           domain: 'reader',

@@ -7,16 +7,22 @@
  */
 import type { LineTypeNamesIntentPayload } from '@shared/history/lineage-style-contract'
 import type { TopicHistoryRequest } from '@shared/history/topic-contract'
+import type { FolderContext } from '@shared/history/folder-context'
 import type { TopicHistoryClientState } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import type { LineageSession } from './lineage-session-registry'
 
-/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代） */
+/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代；
+ *  [T6.3-B] source=接纳刻冻结的已核实活动夹上下文，null=未核实——提交面
+ *  占号前拒绝） */
 export interface FrozenTopicLineNamesIntent {
   payload: LineTypeNamesIntentPayload
   epochAtFreeze: number
   generation: number
   folderId: string
+  /** [T6.3-B] 接纳刻冻结的已核实活动夹上下文；null=未核实（提交面取号前拒绝）。 */
+  source: FolderContext | null
   session: TopicHistoryClientState | null
   request?: { generation: string; request: TopicHistoryRequest }
 }
@@ -32,6 +38,7 @@ export function freezeTopicLineNamesIntent(names: string[], session: LineageSess
     epochAtFreeze: session.invalidationEpoch,
     generation: session.sessionGeneration,
     folderId,
+    source: currentRendererHistorySource(),
     session: null
   }
 }

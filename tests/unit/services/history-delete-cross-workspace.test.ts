@@ -23,6 +23,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { singleKindKey } from '../../../src/shared/history/topic-entity-deps'
 import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 import { createTestDb } from '../../utils/fixtures'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
+import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import { createRepos, type Repos } from '../../../src/main/db/repos'
 import { createHistoryDeleteFootprintRepo } from '../../../src/main/db/repos/history-delete-footprint.repo'
 import { createHistoryDeletePort, type HistoryDeleteEvictBinding } from '../../../src/main/services/history/history-delete-boundary'
@@ -37,10 +40,12 @@ const PID = 'paper-x' // 两课题同 ID 行
 /** 撤销薄包装（fixture undoTop 同型——本件自建协调器用）。 */
 function undoOn(
   coordinator: ReturnType<typeof createTopicHistoryCoordinator>,
-  generation: string, requestId: number, expectedUnitId: string, expectedHistoryVersion: number
+  source: FolderContext, requestId: number, expectedUnitId: string, expectedHistoryVersion: number
 ) {
-  return coordinator.submit(generation, {
-    requestId, direction: 'undo' as const, expectedUnitId, expectedHistoryVersion
+  const originInstance = coordinator.getSnapshot(source.generation).past.find(u => u.unitId === expectedUnitId)?.sourceInstance
+  if (!originInstance) throw new Error('原单元没有来源实例')
+  return coordinator.submit(source.generation, {
+    requestId, direction: 'undo' as const, expectedUnitId, expectedHistoryVersion, source, originInstance
   })
 }
 /** 行数直查（db 直用——本件自建库不经 Harness）。 */
@@ -70,7 +75,9 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
         return (current.repos as unknown as Record<PropertyKey, unknown>)[prop]
       }
     }) as unknown as Repos
+    let installed: FolderContext
     const coordinator = createTopicHistoryCoordinator({
+      ...fixtureFolderPorts(reposFacade, () => installed),
       processEpoch: 'fixr2',
       domainAdapters: new Map([
         ['reader', createReaderTopicAdapter({ repos: reposFacade, currentWorkspaceId: () => current.workspaceId })]
@@ -87,13 +94,17 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
         forward: { kind: 'annotation-create', workspaceId, paperId, input: annInput() },
         inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
       }
-      const res = await coordinator.submit(generation, { requestId, unit })
+      const res = await coordinator.submit(generation, {
+        requestId, unit, originInstance: `tab-${paperId}`, source: installed
+      })
       if (res.status !== 'committed') throw new Error(`正向失败：${res.status}/${res.reason}`)
       return unit.unitId
     }
 
     // ── A 活跃期：同 paperId 真实行＋真实正向入史（A 栈非空）──
     const genA = coordinator.newSession('ws-a').sessionGeneration
+    const sourceA = fixtureSource('ws-a', genA, MAIN_GRAPH_ID)
+    installed = sourceA
     seedPaperOn(dbA, PID)
     const unitA = await submitForward(genA, 1, 'ws-a', PID)
     const verA = coordinator.getSnapshot(genA).version
@@ -105,6 +116,8 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
     current.repos = reposB
     current.workspaceId = 'ws-b'
     const genB = coordinator.newSession('ws-b').sessionGeneration
+    const sourceB = fixtureSource('ws-b', genB, MAIN_GRAPH_ID)
+    installed = sourceB
 
     // ── B 活跃期：同 paperId 真实行＋B 自己的真实可撤历史（B 栈非空、版本在途；
     //    paper-x 双批注单元——其一留作活跃删除的在册键判别，另立异 id 幸存
@@ -150,21 +163,17 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
     expect(countOn(dbB, 'annotations', ' WHERE paper_id=?', 'paper-y')).toBe(1)
     expect(coordinator.getSnapshot(genB).past.map((u) => u.unitId)).toEqual([unitB1, unitB2, unitY])
     expect(coordinator.getSnapshot(genB).version).toBe(verB)
-    expect(await coordinator.submit(genB, {
-      requestId: 20,
-      unit: {
-        unitId: 'probe-genb-paper', domain: 'reader', scopeId: ['probe-paper'],
-        command: 'annotation-create', entityDeps: { forward: [singleKindKey('paper', PID)], inverse: [singleKindKey('paper', PID)] },
-        forward: { kind: 'annotation-create', workspaceId: 'ws-b', paperId: 'no-such-paper', input: annInput() },
-        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-      } as TopicHistoryUnit
-    })).toMatchObject({ status: 'rejected', reason: 'unit-payload-conflict' })
+    const live = { coordinator, generation: genB, source: sourceB }
+    const paperProbe = { scopePaper: 'paper-y', unitId: 'probe-genb-paper' }
+    expect(await probe(live, 20, [singleKindKey('paper', PID)], paperProbe))
+      .toMatchObject({ status: 'rejected', reason: 'unit-payload-conflict' })
 
     // ── 交付②（前移，fix-r3）：旧代命令（冻结 genA 信封）在 B 同 ID 行/栈
     //    （unitB1/unitB2/unitY）/版本全在场时提交——stale 零写且 B 面零变化
     //    （面 1 变异=冻结代命令落到活跃代→top 冲突 rejected 而非 stale→本段红）──
     const stale = await coordinator.submit(genA, {
-      requestId: 40, direction: 'undo' as const, expectedUnitId: unitA, expectedHistoryVersion: verA
+      requestId: 40, source: sourceA, originInstance: `tab-${PID}`,
+      direction: 'undo' as const, expectedUnitId: unitA, expectedHistoryVersion: verA
     })
     expect(stale.status).toBe('stale')
     expect(countOn(dbB, 'papers', ' WHERE id=?', PID)).toBe(1)
@@ -177,9 +186,9 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
 
     // B 历史仍真实可撤销（栈 LIFO：unitY→unitB2——同键 paper-x 撤销仍可执行，
     // unitB1 的批注行保持在场=活跃删除的在册键源）
-    expect((await undoOn(coordinator, genB, 21, unitY, coordinator.getSnapshot(genB).version))).toMatchObject({ status: 'committed' })
+    expect((await undoOn(coordinator, sourceB, 21, unitY, coordinator.getSnapshot(genB).version))).toMatchObject({ status: 'committed' })
     expect(countOn(dbB, 'annotations', ' WHERE paper_id=?', 'paper-y')).toBe(0)
-    expect((await undoOn(coordinator, genB, 22, unitB2, coordinator.getSnapshot(genB).version))).toMatchObject({ status: 'committed' })
+    expect((await undoOn(coordinator, sourceB, 22, unitB2, coordinator.getSnapshot(genB).version))).toMatchObject({ status: 'committed' })
     expect(countOn(dbB, 'annotations', ' WHERE paper_id=?', PID)).toBe(1)
 
     // ── 交付③：活跃 B 清史入口（活绑定删除——真实 tx 落 B 库，evict 按当前代
@@ -204,23 +213,10 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
     await expect(livePapers.delete({ paperId: PID })).resolves.toEqual({ ok: true })
     expect(countOn(dbB, 'papers', ' WHERE id=?', PID)).toBe(0)
     // 拒绝键按 B 库实读登记：paper 键＋B 侧批注键（面 2 判别）；幸存单元/行原样
-    expect(await coordinator.submit(genB, {
-      requestId: 30,
-      unit: {
-        unitId: 'probe-genb-paper', domain: 'reader', scopeId: ['probe-paper'],
-        command: 'annotation-create', entityDeps: { forward: [singleKindKey('paper', PID)], inverse: [singleKindKey('paper', PID)] },
-        forward: { kind: 'annotation-create', workspaceId: 'ws-b', paperId: 'no-such-paper', input: annInput() },
-        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-      } as TopicHistoryUnit
-    })).toMatchObject({ status: 'rejected', reason: 'history-entity-missing' })
-    expect(await coordinator.submit(genB, {
-      requestId: 31,
-      unit: {
-        unitId: 'probe-genb-anno', domain: 'reader', scopeId: ['probe-paper'],
-        command: 'annotation-create', entityDeps: { forward: [singleKindKey('annotation', annoB1)], inverse: [singleKindKey('annotation', annoB1)] },
-        forward: { kind: 'annotation-create', workspaceId: 'ws-b', paperId: 'no-such-paper', input: annInput() },
-        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-      } as TopicHistoryUnit
+    expect(await probe(live, 30, [singleKindKey('paper', PID)], paperProbe))
+      .toMatchObject({ status: 'rejected', reason: 'history-entity-missing' })
+    expect(await probe(live, 31, [singleKindKey('annotation', annoB1)], {
+      scopePaper: 'paper-y', unitId: 'probe-genb-anno'
     })).toMatchObject({ status: 'rejected', reason: 'history-entity-missing' })
     // 同键单元（unitB1 已撤→past 空；unitB2 在 future 同键命中）随删除清出、
     // 幸存单元 unitY（paper-y 键不相交）在 future 原样
@@ -228,7 +224,8 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
     expect(coordinator.getSnapshot(genB).future.map((u) => u.unitId)).toEqual([unitY])
     expect(countOn(dbB, 'annotations', ' WHERE paper_id=?', 'paper-y')).toBe(0)
     expect((await coordinator.submit(genB, {
-      requestId: 32, direction: 'redo' as const, expectedUnitId: unitY, expectedHistoryVersion: coordinator.getSnapshot(genB).version
+      requestId: 32, source: sourceB, originInstance: 'tab-paper-y',
+      direction: 'redo' as const, expectedUnitId: unitY, expectedHistoryVersion: coordinator.getSnapshot(genB).version
     }))).toMatchObject({ status: 'committed' })
     expect(countOn(dbB, 'annotations', ' WHERE paper_id=?', 'paper-y')).toBe(1)
 
@@ -263,7 +260,7 @@ describe('W11-L fix-r2 异课题同 ID（真 SQLite 双课题装配）', () => {
     expect(b.coordinator.getSnapshot(b.generation).version).toBe(verB)
     // B 侧 paper 键探针不误中（A 侧删除拒绝键不跨课题——键未登记→admission
     // 放行、探针载荷门拒 unit-payload-conflict）
-    expect(await probe(b, 5, [singleKindKey('paper', PID)])).toMatchObject({
+    expect(await probe(b, 5, [singleKindKey('paper', PID)], { scopePaper: PID })).toMatchObject({
       status: 'rejected', reason: 'unit-payload-conflict'
     })
     // 新课题同 ID 历史真实可撤销（数据＋历史双证明）

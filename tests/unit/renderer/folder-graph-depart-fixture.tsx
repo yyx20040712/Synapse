@@ -22,6 +22,13 @@
  * 顺序契约：测试文件先 import 本件、后 import 被测模块（api-client-mock 同款）。
  * 本件 vi.mock 注册：HISTORY_ISOLATION_BUILD=true＋fireLineageNoteCommit 计数
  * （透传 actual——只观察「路由提交不重复 flush」，不改收口行为）。
+ *
+ * [T6.3-B] 来源门前提（lineage-drag-topic-world 同款接线）：协调器展开公用
+ * renderer-fixture-folder 的 rendererFixtureFolderPorts——submit 入口与领域
+ * 任务起步两次准入的 requireCurrent/folderHistoryReads 核对照 store 已安装
+ * ctx（App 真实 resolve→installActiveContext，经用例的 makeFolderBridge 载荷
+ * ——不从请求反推归属）；teardown resetFixtureFolder 复位。缺端口=协调器按
+ * source-missing 过早拒绝（故障注入与原拒绝语义不变）。
  */
 import { expect, vi } from 'vitest'
 import type * as noteDraftModule from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -36,6 +43,7 @@ vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATIO
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 /** App 宿主 api 桩（lineage-drag-quit-page-orchestration 同款分节；graph 由
  *  用例 beforeEach 接 graphPayload 真库读口，其余保持可解析缺省形状） */
 export const stubApi = makeApiStub({
@@ -156,7 +164,9 @@ export async function setupDepartWorld(): Promise<void> {
   holdSubmit = false; releaseSubmit = null; submitCalls.length = 0
   coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    // [T6.3-B] 写前来源核端口（renderer-plan 离场件与 drag-topic-world 同装配）
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
   window.apiHistoryIsolation = {
@@ -196,6 +206,7 @@ export function teardownDepartWorld(): void {
   resetLineageSessionsForTests()
   resetGlobalHistoryCommandForTests()
   db.close()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
   resetTopicHistoryClientForTests()

@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
 
 import { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-isolation'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { fixtureSource } from '../../utils/history-folder-fixture'
 import { ok } from '../../../src/shared/app-error'
 import { topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
 
@@ -85,7 +86,8 @@ describe('W2 隔离 IPC binding', () => {
         direction: 'undo' as const,
         expectedUnitId: 'unit-1',
         expectedHistoryVersion: 0,
-        originInstance: 'tab-1'
+        originInstance: 'tab-1',
+        source: fixtureSource('next', 'random-next:2', 'folder-1')
       }
     }
     const submitted = await submit(undefined, request)
@@ -135,7 +137,8 @@ describe('W2 隔离 IPC binding', () => {
         direction: 'undo' as const,
         expectedUnitId: 'unit-1',
         expectedHistoryVersion: 0,
-        originInstance: 'tab-1'
+        originInstance: 'tab-1',
+        source: fixtureSource('next', 'random-next:2', 'folder-1')
       }
     }
     const cancelled = await cancel(undefined, request)

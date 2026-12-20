@@ -34,6 +34,9 @@ import {
   resetTopicFinalizeCoordinatorForTests,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+// [T6.3-B 旧合约接线·B-fixture-3b] 局部真实主端两半（renderer 安装＋主端四字段
+// 核实/live repos；种子篇与节点同夹 FOLDER）；定稿请求不核来源（生产同豁免）。
+import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 const FOLDER = 'folder-capture'
 const PAPER = 'p-reader'
@@ -86,7 +89,8 @@ beforeEach(() => {
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })],
       ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]
     ]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    ...rendererFixtureFolderPorts(repos)
   })
   const generation = coordinator.newSession('default').sessionGeneration
   submitCalls = []
@@ -131,6 +135,7 @@ beforeEach(() => {
   resetLineageSessionsForTests()
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  installFixtureFolder('default', generation, FOLDER)
   lineagePageMounted()
   lineageRegistry.activate(FOLDER)
   useLineageStore.setState({
@@ -152,6 +157,7 @@ afterEach(() => {
   resetTopicFinalizeCoordinatorForTests()
   resetCommentIsolationForTests()
   resetTabLanes()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
   resetReaderHistoryBackendForTests()

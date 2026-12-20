@@ -12,6 +12,8 @@ import { openDatabase, type SqliteDb } from '../../../src/main/db/connection'
 import { migrate } from '../../../src/main/db/migrate'
 import { createRepos } from '../../../src/main/db/repos'
 import { seedPaper } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { TOPIC_HISTORY_COMMITTED_ZERO_WRITE } from '../../../src/shared/history/topic-contract'
@@ -19,6 +21,9 @@ import { topicHistoryResponseSchema } from '../../../src/shared/history/topic-is
 import type { TopicHistoryRequest, TopicHistoryResponse } from '../../../src/shared/history/topic-contract'
 
 const paperId = 'p-1'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const folderId = '__main__'
+const activeSource = (): FolderContext => fixtureSource('default', generation, folderId)
 let db: SqliteDb
 let repos: ReturnType<typeof createRepos>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
@@ -33,7 +38,8 @@ beforeEach(() => {
   repos = createRepos(db)
   coordinator = createTopicHistoryCoordinator({
     domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]),
-    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
+    withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
+    ...fixtureFolderPorts(repos, activeSource)
   })
   generation = coordinator.newSession('default').sessionGeneration
 })
@@ -55,6 +61,7 @@ function forwardSave(unitId: string, requestId: number, before: { id: string }, 
   return {
     requestId,
     originInstance: 'tab-r11',
+    source: activeSource(),
     unit: {
       unitId, domain: 'reader', command: 'annotation-comment-save', scopeId: [paperId],
       forward: { kind: 'annotation-comment-save', workspaceId: 'default', paperId, annotationId: before.id, before: before as never, after: after as never },
@@ -67,7 +74,7 @@ function forwardSave(unitId: string, requestId: number, before: { id: string }, 
 }
 
 function reverse(direction: 'undo' | 'redo', requestId: number, expectedUnitId: string, expectedHistoryVersion: number): TopicHistoryRequest {
-  return { requestId, direction, expectedUnitId, expectedHistoryVersion, originInstance: 'tab-r11' }
+  return { requestId, direction, expectedUnitId, expectedHistoryVersion, originInstance: 'tab-r11', source: activeSource() }
 }
 
 async function send(request: TopicHistoryRequest): Promise<TopicHistoryResponse> {

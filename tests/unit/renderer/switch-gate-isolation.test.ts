@@ -46,6 +46,8 @@ import {
   topicHistorySnapshotSchema
 } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
+import { fixtureSource } from '../../utils/history-folder-fixture'
+import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
   peekTopicHistorySession,
   resetTopicHistoryClientForTests
@@ -226,6 +228,9 @@ describe('W6 隔离档 verdict 矩阵', () => {
     const bridge = window.apiHistoryIsolation!
     const forwardRequest: TopicHistoryRequest = {
       requestId: 2,
+      // [T6.3-B] strict 顶层来源与实例按本件夹具固定（实例=i1、主图夹、代=generation）
+      originInstance: 'i1',
+      source: fixtureSource('default', generation, MAIN_GRAPH_ID),
       unit: {
         unitId: 'fwd-w6', domain: 'reader', scopeId: ['p-fwd'], command: 'annotation-create',
         forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-fwd', input: {} },
@@ -373,6 +378,8 @@ describe('W6 裁决 13：空课题豁免（verdict 第零级——无任何可�
     const bridge = window.apiHistoryIsolation!
     const forwardRequest: TopicHistoryRequest = {
       requestId: 2,
+      originInstance: 'i1',
+      source: fixtureSource('default', generation, MAIN_GRAPH_ID),
       unit: {
         unitId: 'fwd-empty', domain: 'reader', scopeId: ['p-w1side'], command: 'annotation-create',
         forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-w1side', input: {} },

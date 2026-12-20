@@ -34,6 +34,9 @@ import { createRepos, type Repos } from '../../../src/main/db/repos'
 import type { SqliteDb } from '../../../src/main/db/connection'
 import { createReaderService } from '../../../src/main/services/reader.service'
 import { createNotesService } from '../../../src/main/services/notes.service'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋本世界实夹 FOLDER_ID；装配单源=tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
@@ -164,6 +167,8 @@ function resetRenderModules(): void {
   useNotesStore.getState().resetEditStateForTests()
   useNotesStore.setState({ noteByPaper: {}, noteReadOkByPaper: {}, noteAuthorityUnsettledByPaper: {} })
   useReaderStore.setState(createReaderStoreInitialState())
+  // [T6.3-B] 已核 C 随世界装配/拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   useLineageViewStore.getState().resetForWorkspace()
   unregisterKeymap('topic-history-global')
 }
@@ -199,9 +204,14 @@ export async function setupReaderScopeWorld() {
     withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn),
     reconcileJudge: createReaderTextReconcileJudge(),
     onEvicted: (event) => { evictedHub.emit(event) },
-    isHistoryFaulted: () => historyFault
+    isHistoryFaulted: () => historyFault,
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(repos)
   })
   const generation = coordinator.newSession(WORKSPACE_ID).sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代＋本世界实夹安装（mountUi 的 installCommandFolder
+  // 同夹重核同值——序号不变，装配单一身份）
+  installFixtureFolder(WORKSPACE_ID, generation, FOLDER_ID)
   const scopeBoundaryService = createTopicScopeBoundaryService({
     isGenerationActive: (gen) => coordinator.getSnapshot(gen).status === 'active',
     currentWorkspaceId: () => WORKSPACE_ID, isHistoryFaulted: () => historyFault,

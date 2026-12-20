@@ -11,6 +11,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
@@ -53,9 +56,13 @@ beforeEach(() => {
     processEpoch: 'w5r2-recovery-epoch',
     domainAdapters: new Map([['reader', readerAdapter], ['lineage', lineageAdapter]]),
     withTransaction,
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(made.repos)
   })
   realGeneration = coordinator.newSession(workspace).sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（renderer create prepare 冻结同一现值）
+  installFixtureFolder(workspace, realGeneration)
   snapshotFailed = false
   resetReaderHistoryBackendForTests()
   resetTopicHistoryClientForTests()
@@ -98,6 +105,8 @@ afterEach(() => {
   resetTopicFinalizeCoordinatorForTests()
   resetTopicFinalizeViewForTests()
   resetReaderHistoryBackendForTests()
+  // [T6.3-B] 已核 C 随世界拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
   made.db.close()
 })
