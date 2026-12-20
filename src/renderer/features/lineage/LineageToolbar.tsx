@@ -5,11 +5,14 @@
  * 手动建点路径全退役删除（A11 组成员收窄——节点唯一来源=入库/移动两路，INV-NEW-1）。
  *
  * [B4 L1 / 设计稿 §10.1/§10.4/§11.2] 拆件+状态面：
- * - 保存钮=LineageSaveButton 纯受控件（IO+U 聚合四态；Q0 且 U1 仍可点；finalize/history/reconcile
- *   在途禁用）；
- * - 撤销/重做=LineageHistoryButtons 纯受控件（canUndo/canRedo=#12 no-op 判据；在途仅作 busy 指示——
- *   点击按 #13d 排队）；
- * - 命令状态单源=use-lineage-command-state（HistoryCommandState）——本件调用一次喂保存/历史两组，
+ * - 保存槽与撤销/重做钮（[Task 8 / R22] 由 app/WorkspaceCommands 承接，三视图共用）：
+ *   · 保存槽=FolderFinalizeButton 的图页形态（graphSaving 非 undefined）：文件夹定稿
+ *     入口。普通保存在途（IO saving）只显 spinner、不禁用；只有定稿在途或冻结才禁用
+ *     （finalize 在途禁用的原语义保留）。受控锚沿承：data-testid=lineage-save-btn、
+ *     .lg-btn.save、.spinner。原 LineageSaveButton 件随承接退役。
+ *   · 撤销/重做=WorkspaceHistoryButtons surface=lineage：课题级方向可执行态
+ *     （canUndo/canRedo；在途仅作 busy 指示）。原 LineageHistoryButtons 件随承接退役。
+ * - 命令状态单源=use-lineage-command-state（HistoryCommandState）——本件调用一次，
  *   Page 不另推导一份可用性；
  * - 工具组锁定面沿承：同会话 saving（任一在途写）=选择/线型交互钮禁用（INV-94 编辑锁）；
  *   Ctrl+Z/Y/Shift+Z/S 快捷键三模式生效面=use-lineage-history-shortcuts（页面接线）。
@@ -27,40 +30,31 @@
  * - 三模式常驻：保存/撤销重做/缩放三模式同一判据；编辑工具 browse/focus 只禁用不消失（非 edit 整组
  *   消失与 drag-hint 三态文案随 §3.5 退役）。
  * - 1024×768 横滚=原生横向滚动（§3.2 三层：.lg-toolbar-shell／.lg-toolbar-scroll〔role=toolbar、可键盘
- *   聚焦〕／.lg-toolbar 不折行）；不做第二排/溢出菜单/窗口最小宽度。
+ *   聚焦〕／.lg-toolbar 不折行）；不做第二排/溢出菜单/窗口最小宽度。命令钮的可见提示经
+ *   command-tooltip 渲染在横滚容器之外，不被裁剪。
  * - 图名=父栏槽位（folders 单源经编排注入，真实图名属保留的数据文案；LineageModeBar 不再承载）。
  * - 写失败告警=LineageWriteErrorAlert，横滚容器的兄弟节点（不占工具控件轨道、不触发 flex-wrap）。
  * - 左右侧栏开关=LineagePaneToggles（受控——页面组合层 use-lineage-pane-controls 同一对象喂开关与宿主）。
  *
- * [W11 片 F→W12-E2 02d 唯一语义] 主保存钮承载全课题定稿（title/sr-only=「定稿
- * 课题」＋清双侧说明；W5 薄钮 LineageFinalizeButton 退役删除——一个清楚标明范
- * 围的图命令/结果行），命令=runTopicGlobalFinalize 单飞（与图页/悬浮笔记框
- * Ctrl+S 同一状态机）；saveActiveFolder/undo/redo 旧调用面删除。
+ * [W11 片 F→W12-E2 02d 唯一语义] 主保存槽承载定稿当前文件夹（title/sr-only=「定稿当前
+ * 文件夹」＋清双侧说明；W5 薄钮 LineageFinalizeButton 退役删除——一个清楚标明范
+ * 围的图命令/结果行），命令=requestFolderFinalize（与图页/悬浮笔记框 Ctrl+S 同一
+ * 入口函数，再到 runTopicGlobalFinalize 单飞）；saveActiveFolder/undo/redo 旧调用面删除。
  * 结果行=LineageFinalizeResultLine 只读呈现（原 W5b 槽位沿承）。
  */
 import { LineageEditTools } from './LineageEditTools'
-import { LineageSaveButton } from './LineageSaveButton'
-import { LineageHistoryButtons } from './LineageHistoryButtons'
 import { LineageModeBar, LineageFocusClearButton } from './LineageModeBar'
 import { LineagePaneToggles } from './LineagePaneToggles'
 import { LineageWriteErrorAlert } from './LineageWriteErrorAlert'
 import { LineageFinalizeResultLine } from './lineage-finalize-ui'
 import { LineageZoomControls } from './LineageZoomControls'
 import { useLineageCommandState } from './use-lineage-command-state'
-import { runTopicGlobalFinalize } from '../../app/topic-finalize/finalize-coordinator'
-import { useTopicFinalizeView } from '../../app/topic-finalize/result-store'
-import { quitWriteBlocked } from '../../app/quit-closing-gate'
-import { folderCommandsBlocked, useFolderCommandsBlocked } from '../../app/folder-command-state'
-import { useTopicToolbarHistory } from '../../app/topic-history/use-topic-history-toolbar'
+import { useFolderCommandsBlocked } from '../../app/folder-command-state'
+import { FolderFinalizeButton, WorkspaceHistoryButtons } from '../../app/WorkspaceCommands'
 import type { LineagePaneControls } from './use-lineage-pane-controls'
 
 export function LineageToolbar(props: { graphName: string; panes: LineagePaneControls }): JSX.Element {
   const command = useLineageCommandState()
-  // [W11 片 U→W12-E2 02d 唯一语义] 撤销/重做=课题级方向可执行态＋runGlobalHistory
-  // 同一入场槽（与 W8 键面同头；B8 store undo/redo/saveActiveFolder 调用面删除）。
-  const topic = useTopicToolbarHistory()
-  // 主保存钮=全课题定稿单飞（busy 投影同源=定稿结果 store，与结果行同一状态机呈现）。
-  const finalizeBusy = useTopicFinalizeView().kind === 'busy'
   const panes = props.panes
   const blocked = useFolderCommandsBlocked()
   return (
@@ -70,26 +64,9 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
         <div className="lg-toolbar" data-testid="lineage-toolbar">
           <LineageModeBar />
           <span className="lg-sep" />
-          {/* 主保存钮=定稿模式（可用性/文案按全课题定稿面） */}
-          <LineageSaveButton
-            state={command.saveState}
-            canSave={command.canSave}
-            finalize={{ busy: finalizeBusy, frozen: blocked || quitWriteBlocked() }}
-            onSave={() => {
-              if (!folderCommandsBlocked()) void runTopicGlobalFinalize()
-            }}
-          />
-          <LineageHistoryButtons
-            canUndo={topic.canUndo}
-            canRedo={topic.canRedo}
-            busy={topic.busy}
-            onUndo={() => {
-              topic.run('undo')
-            }}
-            onRedo={() => {
-              topic.run('redo')
-            }}
-          />
+          {/* 主保存槽=定稿当前文件夹（图页形态：普通保存在途只显 spinner，不禁用） */}
+          <FolderFinalizeButton graphSaving={command.saveState === 'saving'} />
+          <WorkspaceHistoryButtons surface="lineage" />
           <span className="lg-sep" />
           <LineageEditTools />
           <span className="lg-sep" />
@@ -108,7 +85,7 @@ export function LineageToolbar(props: { graphName: string; panes: LineagePaneCon
       {/* 写失败告警=滚动区外的兄弟节点（§3.2：不占工具控件轨道，工具控件行 top/height 不因告警出现而变） */}
       <LineageWriteErrorAlert />
       {/* [W5b→片 F] 课题定稿结果行=同一 .lg-toolbar-shell 槽的独立只读行（主控裁决 1
-          第三案：零 store 三字段写、零 retrySave 复用；定稿命令入口=主保存钮；
+          第三案：零 store 三字段写、零 retrySave 复用；定稿命令入口=主保存槽；
           idle/busy 不渲染） */}
       <LineageFinalizeResultLine />
     </div>

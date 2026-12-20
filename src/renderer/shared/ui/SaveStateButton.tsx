@@ -20,10 +20,14 @@
  *   对应）；type=button（Tab 聚焦/Enter/Space 触发=原生 button 语义；disabled
  *   态浏览器原生不可聚焦不可激活）。鼠标按下不转移焦点，避免失焦普通写抢先
  *   禁用后续 click。
+ * - [Task 8 / R20] 可见提示：传 tip 即在指针停驻或键盘聚焦时显示真实
+ *   role=tooltip（宿主=command-tooltip；全局单例、渲染在工具栏之外、禁用态同样
+ *   可见）。提示文字不进入按钮 textContent；不传 tip 的消费方行为不变。
  *
  * ── 接口层 ──
  * - export function SaveStateButton(props: { state: SaveUiState; busy?: boolean;
- *     testId?: string; className?: string; onClick(): void }): JSX.Element
+ *     testId?: string; className?: string; disabled?: boolean; labelOverride?: string;
+ *     tip?: readonly string[]; onClick(): void }): JSX.Element
  *
  * ── 架构层 ──
  * - 皮肤走 theme-buttons.css .syn-btn-<variant> 类（静态+hover 同层先例）+
@@ -35,8 +39,12 @@
  *   四态全格/disabled 不可操作/editor 集成 A1·A4·A5·busy/N-1 逃生径）。
  */
 import { ICON_CHECK, ICON_RETRY, ICON_SAVE } from '../icons'
+import { useCommandTip } from './command-tooltip'
 import { keepNativeButtonSpace } from './native-button-keys'
 import { deriveSaveButtonView, type SaveUiState } from '../save-status'
+
+/** 未传 tip 时不显示提示（空文字＝不显示）。 */
+const NO_TIP: readonly string[] = []
 
 /** 图标名→JSX（模块级单例常量——icons.tsx 形态同源） */
 const ICONS: Record<'save' | 'check' | 'retry', JSX.Element> = {
@@ -56,42 +64,49 @@ export function SaveStateButton(props: {
   className?: string
   /** [B6] 显式命令门优先；未传时沿用四态视图禁用——显示态仍由 state 单源 */
   disabled?: boolean
-  /** [W5b] 范围标明覆盖（裁决 10 立面修订·用户裁决 2026-12-01：隔离档传
-   *  「定稿本篇」只改 title/aria-label 与 sr-only 态语——按钮可见面恒纯图标
-   *  （含 failed 态：可见「重试」也退 sr-only），定稿入口不显示可见汉字；
-   *  常规构建不传——四态语义与图标不变）。 */
+  /** [W5b 裁决 10、R07] 范围名称覆盖 title、aria-label 和 sr-only 态语。
+   *  阅读器传「保存本篇」，按钮可见面恒为图标（含 failed 态：「重试」也退
+   *  sr-only）。实际写入问题另有可见文字；未传时沿用通用四态语义与图标。 */
   labelOverride?: string
+  /** [Task 8 / R20] 可见提示的各行文字（名称与有效快捷键）；不传则不显示。 */
+  tip?: readonly string[]
   onClick(): void
 }): JSX.Element {
   const { state, busy = false, testId, className, onClick } = props
   const view = deriveSaveButtonView(busy ? 'saving' : state)
   const title = props.labelOverride ?? view.title
+  const commandTip = useCommandTip()
+  const { ref: tipRef } = commandTip.bind(props.tip ?? NO_TIP)
   return (
-    <button
-      type="button"
-      data-testid={testId}
-      disabled={props.disabled ?? view.disabled}
-      title={title}
-      aria-label={title}
-      aria-live="polite"
-      className={`syn-btn-${view.variant} syn-icon-btn rounded border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50${className !== undefined ? ` ${className}` : ''}`}
-      onMouseDown={(event) => event.preventDefault()}
-      onKeyDown={keepNativeButtonSpace}
-      onClick={onClick}
-    >
-      {view.spinner && (
-        <span aria-hidden="true" className="inline-block animate-spin">
-          ⟳
-        </span>
-      )}
-      {!view.spinner && ICONS[view.icon]}
-      <span
-        className={
-          view.visibleText && props.labelOverride === undefined ? '' : 'sr-only'
-        }
+    <>
+      <button
+        ref={tipRef}
+        type="button"
+        data-testid={testId}
+        disabled={props.disabled ?? view.disabled}
+        title={title}
+        aria-label={title}
+        aria-live="polite"
+        className={`syn-btn-${view.variant} syn-icon-btn rounded border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50${className !== undefined ? ` ${className}` : ''}`}
+        onMouseDown={(event) => event.preventDefault()}
+        onKeyDown={keepNativeButtonSpace}
+        onClick={onClick}
       >
-        {props.labelOverride ?? view.text}
-      </span>
-    </button>
+        {view.spinner && (
+          <span aria-hidden="true" className="inline-block animate-spin">
+            ⟳
+          </span>
+        )}
+        {!view.spinner && ICONS[view.icon]}
+        <span
+          className={
+            view.visibleText && props.labelOverride === undefined ? '' : 'sr-only'
+          }
+        >
+          {props.labelOverride ?? view.text}
+        </span>
+      </button>
+      {commandTip.node}
+    </>
   )
 }

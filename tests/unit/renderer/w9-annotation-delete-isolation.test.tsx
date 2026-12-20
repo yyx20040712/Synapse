@@ -27,7 +27,8 @@ import {
   coordinator,
   insertAnnotation,
   seedStoreRow,
-  dbRow
+  dbRow,
+  tabInstanceId
 } from '../../utils/w4-isolation-fixture'
 import { bindHistoryReader } from './reader-entry-fixture'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -42,7 +43,10 @@ import type { TopicHistorySnapshot, TopicHistoryUnit } from '../../../src/shared
 import { peekTopicHistorySession, type TopicHistorySubmitResponseData } from '../../../src/renderer/shared/history/topic-history-client'
 import { listCommentAssociationUnitIds } from '../../../src/renderer/features/reader/interact/annotation-comment-reconcile'
 import { dispatchCommentSave, dispatchCommentTextReconcile } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
-import { resetRetainedTopicAnnotationDeletesForTests } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
+import { resetRetainedTopicAnnotationDeletesForTests, peekRetainedTopicAnnotationDelete } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
+import { readFolderPaperWrites, type FolderPaperWrites } from '../../../src/renderer/features/reader/state/folder-paper-writes'
+import { useFolderPaperWrites } from '../../../src/renderer/features/reader/state/use-folder-paper-writes'
+import { makeTab } from '../../utils/factories'
 import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
 import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
@@ -56,6 +60,21 @@ const deleteIpc = vi.fn()
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+/** [Task 8 / A] 投影探针的根（挂载后不重复渲染——读到的都是上次渲染值，更新只来自订阅） */
+let probeRoot: Root | null = null
+let projection: FolderPaperWrites = { state: 'saved', issues: [] }
+function Probe(): null {
+  projection = useFolderPaperWrites('__main__')
+  return null
+}
+function mountProbe(): void {
+  if (probeRoot === null) probeRoot = createRoot(document.createElement('div'))
+  act(() => { probeRoot!.render(<Probe />) })
+}
+/** act 内排空：被扣住的流程其订阅更新留在 act 队列里，排空后才完成渲染 */
+async function drainProbe(): Promise<void> {
+  await act(async () => { for (let i = 0; i < 400; i += 1) await Promise.resolve() })
+}
 
 function mountActions(): AnnotationPopupActions {
   let actions: AnnotationPopupActions | null = null
@@ -102,6 +121,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  act(() => { probeRoot?.unmount() })
+  probeRoot = null
   delete (window as unknown as Record<string, unknown>).api
   resetRetainedTopicAnnotationDeletesForTests() // [B3] 结果未知保留面为进程级单槽
   resetReaderReverseForTests()
@@ -304,5 +325,98 @@ describe('W9③ 独立删除隔离回执', () => {
     repos.annotations.delete(rebuilt.id)
     const lagged = await annotationDeleteReverseApply({ unit, response: response('committed', 3, 4), direction: 'undo', snapshot: snapshotOf(4), generation })
     expect(lagged).toEqual({ type: 'none' })
+  })
+
+  // ── [Task 8 / A] 文件夹写投影对删除的只读反馈（R21）：上面各用例的写行为义务不变，此处只追加观察点 ──
+  /** 当前夹投影的问题行（篇、标题、原因、档位） */
+  const writeIssues = (): string[][] =>
+    readFolderPaperWrites('__main__').issues.map((issue) => [issue.paperId, issue.title, issue.message, issue.state])
+  /** 投影按已打开 tab 取篇：本件其余用例只种 tabs（按篇寻址），观察点补上打开顺序 */
+  const openForProjection = (): void => { useReaderStore.setState({ order: [paperId] }) }
+
+  it('删除结果未知：按原篇原实例呈报待确认（不是已保存）；原号核账成功后回到已保存', async () => {
+    const row = insertAnnotation('A')
+    seedStoreRow(row)
+    openForProjection()
+    mountProbe()
+    expect(projection.state).toBe('saved')
+    failIds = new Set([1])
+    await menuDelete(row)
+    // 既有事实：原号保留、不置脏、行仍呈现
+    expect(submitCalls).toEqual([1, 1])
+    expect(peekRetainedTopicAnnotationDelete(row.id)).not.toBeNull()
+    expect(useReaderStore.getState().tabs[paperId]?.dirty).toBe(false)
+    expect(readFolderPaperWrites('__main__').state).toBe('unknown')
+    expect(writeIssues()).toEqual([[paperId, 'p-1', '删除结果未知——按原请求核账，请重试删除以确认', 'unknown']])
+    // 订阅：未决出现后探针随之更新（没有重新渲染探针）
+    expect(projection.state).toBe('unknown')
+    // 用户按提示重试原动作：同号核账落定，原号释放
+    failIds = new Set()
+    await menuDelete(row)
+    expect(submitCalls).toEqual([1, 1, 1])
+    expect(peekRetainedTopicAnnotationDelete(row.id)).toBeNull()
+    expect(readFolderPaperWrites('__main__').state).toBe('saved')
+    expect(writeIssues()).toEqual([])
+    expect(projection.state).toBe('saved')
+  })
+
+  it('删除结果未知的原号只随原篇原实例呈报：换实例或旁夹不计', async () => {
+    const row = insertAnnotation('A')
+    seedStoreRow(row)
+    openForProjection()
+    failIds = new Set([1])
+    await menuDelete(row)
+    expect(readFolderPaperWrites('__main__').state).toBe('unknown')
+    // 同篇关闭重开＝新实例：旧实例的原号不计
+    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: 'tab-reopened', annotations: [row] }) } })
+    expect(readFolderPaperWrites('__main__').state).toBe('saved')
+    // 原实例移到旁夹：当前夹不计，旁夹可见
+    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__other__', instanceId: tabInstanceId, annotations: [row] }) } })
+    expect(readFolderPaperWrites('__main__').state).toBe('saved')
+    expect(readFolderPaperWrites('__other__').state).toBe('unknown')
+  })
+
+  it('删除明确失败仍是失败，不并入待确认', async () => {
+    const row = insertAnnotation('A')
+    seedStoreRow(row)
+    openForProjection()
+    repos.annotations.update({ ...dbRow(row.id), comment: '旁路值' })
+    await menuDelete(row)
+    expect(useReaderStore.getState().tabs[paperId]?.dirty).toBe(true)
+    expect(peekRetainedTopicAnnotationDelete(row.id)).toBeNull()
+    expect(readFolderPaperWrites('__main__').state).toBe('failed')
+    expect(writeIssues()).toEqual([[paperId, 'p-1', '标注写失败', 'failed']])
+  })
+
+  it('删除提交在途为保存中（订阅送达），落定后回到已保存', async () => {
+    const row = insertAnnotation('A')
+    seedStoreRow(row)
+    openForProjection()
+    mountProbe()
+    const bridge = window.apiHistoryIsolation!
+    const innerSubmit = bridge.submit.bind(bridge)
+    let release: (() => void) | null = null
+    window.apiHistoryIsolation = {
+      ...bridge,
+      submit: async (req) => {
+        await new Promise<void>((resolve) => { release = resolve })
+        return innerSubmit(req)
+      }
+    }
+    // 删除流程不包进未完成的 act（订阅更新会被压到流程结束才渲染）：入口通知落在 act 之外
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const deleting = Promise.resolve(mountActions().deleteAnnotation(row))
+    confirmSpy.mockRestore()
+    for (let i = 0; i < 20000 && release === null; i += 1) await Promise.resolve()
+    expect(release, '删除提交未到达桥').not.toBeNull()
+    await drainProbe()
+    expect(readFolderPaperWrites('__main__').state).toBe('saving')
+    expect(projection.state).toBe('saving')
+    release!()
+    await act(async () => { await deleting })
+    expect(submitCalls).toEqual([1])
+    await drainProbe()
+    expect(readFolderPaperWrites('__main__').state).toBe('saved')
+    expect(projection.state).toBe('saved')
   })
 })

@@ -77,7 +77,9 @@ export function LineageWriteErrorAlert(): JSX.Element | null {
   const lastWriteErrorSource = useLineageStore((s) => s.lastWriteErrorSource)
   const issue = useLineageStore((s) => s.forwardWrite)
   const reverseUnknown = useLineageStore((s) => s.reverseUnknown)
-  const alert = writeErrorAlert({ saveStatus, lastWriteError, lastWriteErrorSource, reverseUnknown })
+  const alert = writeErrorAlert({
+    saveStatus, lastWriteError, lastWriteErrorSource, reverseUnknown, forwardUnknown: issue?.kind === 'unknown'
+  })
   if (alert.kind !== 'alert') return null
   return (
     <div className="lg-save-error" role="alert" data-testid="lineage-save-error">

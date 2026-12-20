@@ -6,7 +6,7 @@
  * 禁用）、busy/quit 冻结禁用、点击恰一次 finalize IPC 且零 saveActiveFolder 落
  * 库；图页 Ctrl+S（含悬浮笔记框内）与主钮同一单飞（已有待写先 drain 成功再恰
  * 一 finalize——成功清双侧/队列/U 按修订，零旧 fireCommit+saveActiveFolder）。
- * reader「定稿本篇」可见实字恒在、命令仍为本篇 finalizeTab；结果行按真实结果
+ * reader「保存本篇」可见实字恒在、命令仍为本篇 finalizeTab；结果行按真实结果
  * 渲染（idle/busy 不渲染）、W5 薄钮退役不渲染。backend off 不再产生旧语义
  * （第二 describe 以 off 世界锁唯一语义）。
  */
@@ -250,7 +250,7 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
     textarea.remove()
   })
 
-  it('reader「定稿本篇」恒以 title+sr-only 承载且命令仍为本篇保存', async () => {
+  it('reader「保存本篇」恒以 title+sr-only 承载且命令仍为本篇保存', async () => {
     useReaderStore.setState({
       tabs: { 'p-1': makeTab('p-1', { status: 'ready' }) },
       order: ['p-1'],
@@ -259,9 +259,37 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
     await render(<ReaderToolbarCommands />)
     const button = host!.querySelector('[data-testid="reader-toolbar-save"]')
     expect(button).not.toBeNull()
-    expect(button!.getAttribute('title')).toBe('定稿本篇')
-    expect(button!.textContent).toContain('定稿本篇')
-    expect(button!.querySelector('span.sr-only')?.textContent).toBe('定稿本篇')
+    expect(button!.getAttribute('title')).toBe('保存本篇')
+    expect(button!.textContent).toContain('保存本篇')
+    expect(button!.querySelector('span.sr-only')?.textContent).toBe('保存本篇')
+  })
+
+  it('[Task 8] 图主钮与图页 Ctrl+S 经同一真实链路各发出一次定稿；已被其他监听消费的 Ctrl+S 零发令', async () => {
+    setIdleCleanNotReady()
+    await render(<><LineageToolbar graphName="主图" panes={PANES} /><ShortcutHost /></>)
+    const waitSubmitted = async (count: number): Promise<void> => {
+      await act(async () => {
+        await vi.waitFor(() => expect(submitted).toHaveLength(count), { timeout: 2000, interval: 10 })
+      })
+      await act(async () => {
+        await vi.waitFor(() => expect(getTopicFinalizeView().kind).not.toBe('busy'), { timeout: 3000, interval: 10 })
+      })
+    }
+    await act(async () => {
+      saveButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await waitSubmitted(1)
+    const consumed = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+    consumed.preventDefault()
+    await act(async () => {
+      document.body.dispatchEvent(consumed)
+    })
+    expect(submitted, '已消费的 Ctrl+S 不发令').toHaveLength(1)
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+    })
+    await waitSubmitted(2)
+    expect(mocks.fireCommit, '两路均不预提交草稿').not.toHaveBeenCalled()
   })
 })
 
@@ -270,7 +298,7 @@ describe('W12-E2 02d：off 世界同唯一语义（档位不再分域）', () =>
     configureReaderHistoryBackend('off')
   })
 
-  it('结果行按真实结果渲染（idle 不渲染）；W5 薄钮零在场；reader「定稿本篇」恒在', async () => {
+  it('结果行按真实结果渲染（idle 不渲染）；W5 薄钮零在场；reader「保存本篇」恒在', async () => {
     await render(<LineageFinalizeResultLine />)
     expect(host!.querySelector('[data-testid="lineage-finalize-result"]')).toBeNull()
     useReaderStore.setState({
@@ -281,8 +309,8 @@ describe('W12-E2 02d：off 世界同唯一语义（档位不再分域）', () =>
     await render(<ReaderToolbarCommands />)
     const button = host!.querySelector('[data-testid="reader-toolbar-save"]')
     expect(button).not.toBeNull()
-    expect(button!.getAttribute('title')).toBe('定稿本篇')
-    expect(button!.textContent).toContain('定稿本篇')
+    expect(button!.getAttribute('title')).toBe('保存本篇')
+    expect(button!.textContent).toContain('保存本篇')
     expect(host!.querySelector('[data-testid="lineage-finalize-btn"]')).toBeNull()
   })
 

@@ -108,7 +108,9 @@ function joinKeyboardFlight(direction: 'undo' | 'redo'): Promise<boolean> | null
   return null
 }
 
-export function runGlobalHistory(direction: 'undo' | 'redo', context: GlobalHistoryContext): Promise<boolean> {
+export function runGlobalHistory(
+  direction: 'undo' | 'redo', context: GlobalHistoryContext, reconcileOnly = false
+): Promise<boolean> {
   // 首次 await 之前同步捕获（计划 S3「装配与竞态」；S2 增可见图身份）。
   const workspaceId = currentReaderHistoryWorkspaceId()
   const epochAtEntry = currentReaderAuthorityEpoch()
@@ -142,6 +144,7 @@ export function runGlobalHistory(direction: 'undo' | 'redo', context: GlobalHist
       const lineageReconciled = await context.lineage.reconcileUnresolved(direction)
       if (lineageReconciled !== null) return lineageReconciled
     }
+    if (reconcileOnly) return false
     const top = await readTopicReverseTop(direction)
     if (!top.done) return false
     const selected = top.top.selected

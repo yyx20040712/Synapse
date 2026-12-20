@@ -78,7 +78,13 @@ import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { tabWriteBlocked } from '../state/tab-closing-gate'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import type { PreparedTopicAnnotationCreate } from '../../../shared/history/topic-history-client'
-import { saveSelectionViaTopicHistory } from './selection-isolation-save'
+import {
+  releaseSelectionCreateRead,
+  saveSelectionViaTopicHistory,
+  selectionCreateAwaitingVerify,
+  selectionCreateKey,
+  SELECTION_CREATE_PENDING
+} from './selection-isolation-save'
 
 // 纯函数页盒遍历（F-02）在 selection-geometry.ts——F-A4 拆件，导出面经本文件再导出（票面 §2）
 export { closestPageRoot, pageIndexOf } from './selection-geometry'
@@ -122,6 +128,9 @@ export function SelectionLayer(props: {
     }
     // 依赖=挂载盒+文献（F-02：page 不再参与——锚定根动态；挂载盒引用变化已覆盖锚定页切换重挂清理）
   }, [pageRoot, paperId])
+
+  // [Task 8 / A] 选区创建未决读口随组件卸载释放（不留已卸载组件的保留请求引用）
+  useEffect(() => () => { releaseSelectionCreateRead(paperId) }, [paperId])
 
   /** 按当前色+kind 落库（page=选区所在页 0 基——F-02）；成功后清选区刷新 store */
   async function save(kind: AnnotationKind): Promise<void> {
@@ -180,7 +189,13 @@ export function SelectionLayer(props: {
       // 旧 tab 回执不写重开的同篇标签；失败提示也先复核同一实例。
       if (frozenInstanceId === undefined || useReaderStore.getState().tabs[paperId]?.instanceId === frozenInstanceId) {
         useReaderStore.getState().markTabDirty(paperId)
-        showToast(e instanceof ApiClientError ? e.message : SAVE_FAILED, 'error')
+        // [Task 8 / A] 本次请求已派发、回执未知且原号保留 ≠ 明确失败：只换提示文字
+        // （置脏与保留原请求的既有行为不变；文案与文件夹写投影对同一原件同一条）；
+        // 明确失败沿用原提示
+        const pendingCreate = selectionCreateAwaitingVerify(
+          paperId, frozenInstanceId, selectionCreateKey({ workspaceId: frozenWorkspaceId, instanceId: frozenInstanceId, paperId, frozenInput })
+        )
+        showToast(pendingCreate ? SELECTION_CREATE_PENDING : e instanceof ApiClientError ? e.message : SAVE_FAILED, 'error')
       }
     } finally {
       setBusy(false)

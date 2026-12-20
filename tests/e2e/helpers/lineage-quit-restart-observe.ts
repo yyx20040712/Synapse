@@ -292,7 +292,7 @@ export async function deleteNote(win: Page, id: string): Promise<void> {
 }
 /** 写失败后的留驻态：告警在场、重试钮为指定实字、失败稿只读可见（无编辑器） */
 export async function expectFailedDraft(win: Page, id: string, text: string, retryLabel: string): Promise<void> {
-  await expect(win.getByTestId('lineage-save-error'), '写失败告警在场').toContainText('保存失败：')
+  await expect(win.getByTestId('lineage-save-error'), '写失败告警在场').toContainText(retryLabel === '重试原操作' ? '保存结果待确认：' : '保存失败：')
   await expect(win.getByTestId('lineage-save-retry')).toHaveText(retryLabel)
   await expect(noteEditor(win, id), '失败稿只读：无编辑器').toHaveCount(0)
   await expect(noteText(win, id), '失败稿留驻可见').toHaveText(text)

@@ -146,7 +146,7 @@ describe('W6 真实入口（行/选图/卡的 W6 门面——已核 C 经 w6-ent
 
 describe('W6 文案三常量（界面裁决原文逐字——裁决书已决 3；busy 出口内分流的数据面互异保留）', () => {
   it('W6a/W6c 与 W6b 文案有别；busy 三面共用且与 REQUIRED 族互异', () => {
-    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先到脉络图定稿当前文件夹，再切换')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先在文献库、阅读器或脉络图定稿当前文件夹，再切换')
     expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).toBe('请先定稿当前文件夹，再切换')
     expect(TOPIC_SWITCH_FINALIZE_BUSY).toBe('定稿进行中，请稍候')
     expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).not.toBe(TOPIC_SWITCH_FINALIZE_REQUIRED)

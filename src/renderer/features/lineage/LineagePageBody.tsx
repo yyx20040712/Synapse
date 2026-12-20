@@ -38,8 +38,8 @@
  *   （侧板跳转三回调与星标回调=LineagePage 组合根的编排体，经 props 透传——跳转接缝三方
  *   头注锚定〔LineagePage+LineageSidePanel+open-paper-bus〕仍指 LineagePage，不随本件迁移）
  */
-import { useEffect, useState, type SyntheticEvent } from 'react'
-import { topicFinalizeBusy } from '../../app/topic-finalize/finalize-coordinator'
+import { useEffect, useState } from 'react'
+import { useFinalizeInputGuard } from '../../app/topic-finalize/use-finalize-input-guard'
 import { useFolderCommandsBlocked } from '../../app/folder-command-state'
 import { RetryButton } from '../../shared/ui/RetryButton'
 import { useLineageStore } from './lineage.store'
@@ -62,19 +62,8 @@ export type LineagePageBodyProps = Pick<
 /** 图名兜底（folders 未落定期/主图——folders 单源缺省值） */
 const DEFAULT_GRAPH_NAME = '主图'
 
-/** R15 只拦新手势。不能用 inert 让已开的空笔记失焦，也不拦原拖拽落位和写入回执。 */
-function blockEditDuringFinalize(event: SyntheticEvent | Event): void {
-  if (!topicFinalizeBusy()) return
-  if (event.target instanceof Element && event.target.closest('.nav-graph')) return
-  event.preventDefault()
-  event.stopPropagation()
-}
-
 export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
-  useEffect(() => {
-    document.addEventListener('beforeinput', blockEditDuringFinalize, true)
-    return () => document.removeEventListener('beforeinput', blockEditDuringFinalize, true)
-  }, [])
+  const inputGuard = useFinalizeInputGuard()
   // React 18 通过空字符串传递 inert。只隔离原图操作区，保留编辑节点和选图入口。
   const readOnly = useFolderCommandsBlocked() ? { inert: '' } : {}
   const status = useLineageStore((s) => s.status)
@@ -115,13 +104,7 @@ export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
 
   return (
     // min-w-0：外层页面不设最小宽度——工具栏横滚只发生在 .lg-toolbar-scroll（§3.2），不撑宽 body/画布/侧栏
-    <div className="flex h-full min-w-0 flex-col"
-      onPointerDownCapture={blockEditDuringFinalize}
-      onClickCapture={blockEditDuringFinalize}
-      onDoubleClickCapture={blockEditDuringFinalize}
-      onContextMenuCapture={blockEditDuringFinalize}
-      onKeyDownCapture={blockEditDuringFinalize}
-    >
+    <div className="flex h-full min-w-0 flex-col" {...inputGuard}>
       {/* [B5 §3.1/§3.2] 单排工具栏=稳定外壳首子（三态常驻；写失败告警=其内横滚容器的兄弟节点） */}
       <LineageToolbar graphName={graphName} panes={panes} />
       <div className="flex min-h-0 min-w-0 flex-1 gap-1 p-1">

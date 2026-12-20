@@ -47,6 +47,7 @@
  * - 剪贴板失败 toast 即动作型反馈；禁止静默吞错；禁止 any；文件 ≤200 行
  */
 import { readerDocumentBlocked } from '../state/useActiveTab'
+import { topicFinalizeBusy } from '../../../app/topic-finalize/finalize-coordinator'
 import { useEffect } from 'react'
 import { registerKeymap, unregisterKeymap } from '../../../shared/keymap'
 import { showToast } from '../../../shared/ui/Toast'
@@ -99,7 +100,11 @@ export function useReaderShortcuts(actions: ReaderShortcutActions): void {
     // （无档位分支；撤销/重做按钮命令走 useTopicToolbarHistory 课题头）。
     const bindings: readonly KeyBinding[] = [
       { key: 'c', ctrl: true, preventDefault: true, handler: copySelection },
-      { key: 's', ctrl: true, preventDefault: true, handler: save },
+      { key: 's', ctrl: true, handler: (event) => {
+        if (event.isComposing || event.defaultPrevented) return
+        event.preventDefault()
+        if (!topicFinalizeBusy()) save()
+      } },
       // 滚动步键 preventDefault：阻断原生滚动/空格翻页默认行为——统一滚动步长
       // 由动作面执行（F-03 语义迁移：步长常量 SCROLL_STEP_RATIO 单源）
       ...PAGE_KEYS.map(

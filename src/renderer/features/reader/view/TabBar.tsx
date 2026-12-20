@@ -10,8 +10,9 @@
  *   loading 态 spinner、error 态红字、关闭叉（closeTab）
  * - [B4-A R2 §10.1→R21] 灰点=tab.unfinalized（U 轴单源——「未征得主动确认」
  *   非「未落库」；idle-flush 落库后灰点仍在，显式保存清）；旧
- *   annoDirty||notesPending 双源灰点语义退役；title/aria-label 共用同一 R21
- *   提示常量
+ *   annoDirty||notesPending 双源灰点语义退役；灰点与其可见提示=TabDirtyDot
+ *   拆件（title/aria-label 共用同一 R21 提示常量，[Task 8] 指针停驻或键盘
+ *   聚焦标签时显示真实 role=tooltip）
  * - 点击 tab 体 = requestReaderTabActivation(id)（[T6.2] 同夹保留同步 flush-first
  *   激活——换 tab 暂停非卸载；跨夹先经统一进入判定核准，签自身 folderId 作目标
  *   提示；缺失身份不放行不从当前夹猜）
@@ -57,10 +58,8 @@ import { commitReaderScopeClosedInstance } from '../../../shared/history/topic-s
 // [T6.2] 旧签激活核准门（同夹同步 flush-first/跨夹核准/缺失身份不猜）+真关 D2 候选
 import { requestReaderTabActivation, resumeAfterActiveClose } from '../reader-navigation'
 import { CloseTabDialogHost } from './CloseTabDialogHost'
+import { TabDirtyDot } from './TabDirtyDot'
 import type { TabState } from '../state/reader.store'
-
-/** [R21] 灰点提示单源（title 与 aria-label 共用；只表示尚未主动确认，不表示未落库） */
-const TAB_UNFINALIZED_HINT = '本篇有新修改，尚未主动确认。'
 
 /** tab 项标题：title 优先（文献名——缺陷②）；空 title 兜底 fileName 去扩展名
  *  （防御位）；loading/error 态的占位文案 */
@@ -196,15 +195,8 @@ export function TabBar(): JSX.Element | null {
               }
             }}
           >
-            {unfinalized && (
-              <span
-                title={TAB_UNFINALIZED_HINT}
-                aria-label={TAB_UNFINALIZED_HINT}
-                data-testid="tab-dirty-dot"
-                // [T3-P4] 6px 圆灰点（.rdr-dirty-dot）
-                className="rdr-dirty-dot"
-              />
-            )}
+            {/* [B4-A R2 §10.1] 灰点=未定稿轴（idle-flush 落库不清；显式保存清） */}
+            {unfinalized && <TabDirtyDot />}
             <span className="truncate">{title}</span>
             <button
               type="button"

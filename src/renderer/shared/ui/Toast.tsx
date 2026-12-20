@@ -2,7 +2,7 @@
  * [SR-UI-03] Toast —— 全局通知（已实现）
  *
  * 用法：任意组件 `showToast(err.message, 'error')`（err 为 ApiClientError 时
- * message 已是中文）；App 根部挂一次 `<ToastHost />` 负责渲染（右上角堆叠）。
+ * message 已是中文）；App 根部挂一次 `<ToastHost />` 负责渲染（默认右上角，业务页避开公共命令）。
  *
  * - info/success 3.5s 自动消失，error 6s（错误文案需要更长阅读时间）
  * - 同文案同 kind 在场折叠（INV-134）：重复弹不叠卡、重置全程停留计时
@@ -36,7 +36,7 @@ const CARD_STYLE: CSSProperties = {
   boxShadow: 'var(--shadow-2)'
 }
 
-/** 挂在 App 根部：订阅通知队列，右上角堆叠渲染（可手动 × 关闭） */
+/** 挂在 App 根部：订阅通知队列，按当前页面堆叠渲染（可手动 × 关闭） */
 export function ToastHost(): JSX.Element {
   const [list, setList] = useState<ToastItem[]>(getToastItems)
 
@@ -45,9 +45,9 @@ export function ToastHost(): JSX.Element {
   if (list.length === 0) return <></>
 
   return (
-    // 容器穿透（pointer-events-none）：右上 320px 常驻区域不得拦截底层 UI 的点击
+    // 容器穿透（pointer-events-none）：320px 通知区不得拦截底层 UI 的点击
     // （此前无卡片处也挡），卡片自身恢复可交互（× 关闭按钮）
-    <div className="pointer-events-none fixed right-4 top-4 z-(--z-pop) flex w-80 flex-col gap-2">
+    <div className="toast-stack pointer-events-none fixed right-4 top-4 z-(--z-pop) flex w-80 flex-col gap-2">
       {list.map((item) => (
         <ToastCard key={item.id} item={item} onClose={() => dismiss(item.id)} />
       ))}

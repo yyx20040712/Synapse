@@ -35,6 +35,7 @@ import {
   type DraftWriteAttempt
 } from './annotation-draft-retry'
 import { COMMENT_SAVE_PENDING, hasPendingCommentSave } from './annotation-comment-receipt'
+import { notifyDraftIo } from './draft-io-state'
 import { useTextDraftRegistryBinding } from './use-text-draft-registry-binding'
 import {
   TextController,
@@ -230,10 +231,14 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
         if (ctl.target.kind === 'annotation-comment' && key?.annotationId === ctl.target.annotationId) markDraftEdited(key)
         useReaderStore.getState().markTabUnfinalized(ctl.target.paperId)
       },
-      onChange: () => setView((prev) => {
-        const next = ctl.view()
-        return prev !== null && prev.key === key && sameView(prev.value, next) ? prev : { key, value: next }
-      })
+      // [Task 8 / A] 保存态不在任何 store：状态变更后发布只读通知（文件夹写投影据此重读）
+      onChange: () => {
+        notifyDraftIo(ctl.target.paperId)
+        setView((prev) => {
+          const next = ctl.view()
+          return prev !== null && prev.key === key && sameView(prev.value, next) ? prev : { key, value: next }
+        })
+      }
     })
     if (opts.initialPersisted === false) ctl.syncExternal(initial, false)
     holderRef.current = { key, ctl }
@@ -276,7 +281,9 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       paperId: ctl!.target.paperId,
       prepare: (start) => ctl!.flushPendingRaw(start),
       admission: () => optsRef.current.notesRawCommandAdmission?.(ctl!.target.paperId) ?? true,
-      captureStart: () => ctl!.capturePreflightStart()
+      captureStart: () => ctl!.capturePreflightStart(),
+      // [Task 8 / A] 只读保存态读点（文件夹写投影；view() 同一快照，不另持状态）
+      saveState: () => ctl!.view().saveState
     }),
     freezeStructure: () => ctl?.freezeForStructure() ?? null,
     retry: detachedRetry === undefined ? undefined : {

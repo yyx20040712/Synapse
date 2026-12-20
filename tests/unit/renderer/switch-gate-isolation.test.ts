@@ -310,7 +310,7 @@ describe('W6 隔离档真实入口（工作前提=真实本地待写——已核
   })
 
   it('文案三常量逐字断言（裁决书已决 3）', () => {
-    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先到脉络图定稿当前文件夹，再切换')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先在文献库、阅读器或脉络图定稿当前文件夹，再切换')
     expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).toBe('请先定稿当前文件夹，再切换')
     expect(TOPIC_SWITCH_FINALIZE_BUSY).toBe('定稿进行中，请稍候')
   })

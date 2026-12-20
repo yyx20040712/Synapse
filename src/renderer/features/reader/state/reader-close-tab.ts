@@ -51,6 +51,9 @@
  * - export function noteCloseoutFailureReason(paperId): string（总评收口失败面文字，
  *   reader-finalize-port 再导出保持调用面）
  * - export function flushNotesForTab(paperId, options?, round?)（[L3b-r3] 可选写入轮次起点）
+ * - [Task 8 / A] 文件夹写投影的只读面（不写任何状态）：export const
+ *   ANNOTATION_WRITE_FAILED / export function tabNoteSaving(paperId): boolean /
+ *   subscribeTabNotes(listener): () => void / tabIoIssue(paperId): TabIoIssue | null
  *
  * ── 架构层 ──
  * - reader/state 域（reader.store/notes.store 经既有组合白名单消费——
@@ -80,8 +83,8 @@ import type { TabClosingState } from './tab-state'
 import type { TextFlushOptions } from './reader-text-controller-model'
 import type { TextTargetKey } from './reader-text-history'
 
-/** 无具体异常时的领域兜底文字（标注面——本文件内单源） */
-const ANNOTATION_WRITE_FAILED = '标注写失败'
+/** 无具体异常时的领域兜底文字（标注面——本文件内单源；Task 8 / A 起供写投影的离体稿兜底共用） */
+export const ANNOTATION_WRITE_FAILED = '标注写失败'
 const NOTE_SAVE_FAILED = '笔记保存失败'
 const NOTE_AWAITING_VERIFY = '笔记保存结果待确认'
 
@@ -163,6 +166,42 @@ export function tabNotePending(paperId: string): boolean {
  *  待核实不同于保存失败，不得报作「标注写失败」。 */
 export function tabNoteAwaitingVerify(paperId: string): boolean {
   return useNotesStore.getState().noteSaveAwaitingVerify(paperId)
+}
+
+/** [Task 8 / A] 该篇总评是否写在途（派发置位、结算复位）——文件夹写投影据此把
+ *  「已取号仍在传输」的普通在途与未决原请求分开。 */
+export function tabNoteSaving(paperId: string): boolean {
+  return useNotesStore.getState().noteByPaper[paperId]?.saving === true
+}
+
+/** [Task 8 / A] 总评草稿态变化订阅（noteByPaper 引用变化即通知）：文件夹写投影在
+ *  reader 域经本白名单面订阅，不直连 notes.store。只读，不写任何状态。 */
+export function subscribeTabNotes(listener: () => void): () => void {
+  return useNotesStore.subscribe((state, prev) => {
+    if (state.noteByPaper !== prev.noteByPaper) listener()
+  })
+}
+
+/** [Task 8 / A] 篇级 IO 问题的档位与真实原因（文件夹写投影消费） */
+export interface TabIoIssue {
+  state: 'failed' | 'unknown'
+  message: string
+}
+
+/**
+ * [Task 8 / A] 该篇未确认或失败的 IO（只读查态；无问题=null）。归档：未确认 > 失败。
+ * - 批注原请求未决（同实例待核实原件）→ 未确认；
+ * - 总评原请求未决且该篇总评不在途 → 未确认（在途即普通写，不按未决报）；
+ * - 其余经 tabFlushError（标注写失败／笔记保存失败）→ 失败。
+ * 离体失败稿不在此面（见 interact/annotation-draft-retry 的只读呈报面）。
+ */
+export function tabIoIssue(paperId: string): TabIoIssue | null {
+  if (commentAwaitingVerify(paperId)) return { state: 'unknown', message: COMMENT_SAVE_PENDING }
+  if (tabNoteAwaitingVerify(paperId) && !tabNoteSaving(paperId)) {
+    return { state: 'unknown', message: noteCloseoutFailureReason(paperId) }
+  }
+  const failure = tabFlushFailure(paperId)
+  return failure === null ? null : { state: 'failed', message: failure.error }
 }
 
 /**

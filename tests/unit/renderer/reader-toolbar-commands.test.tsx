@@ -202,9 +202,9 @@ describe('B6 阅读器工具栏命令', () => {
   it('保存钮恒载定稿范围实字（唯一档）；B8 旧栈不驱动撤/重钮态', async () => {
     mount()
     const save = button('reader-toolbar-save')
-    expect(save.getAttribute('title')).toBe('定稿本篇')
-    expect(save.textContent).toContain('定稿本篇')
-    expect(save.querySelector('span.sr-only')?.textContent).toBe('定稿本篇')
+    expect(save.getAttribute('title')).toBe('保存本篇')
+    expect(save.textContent).toContain('保存本篇')
+    expect(save.querySelector('span.sr-only')?.textContent).toBe('保存本篇')
     // 课题空（未绑定会话）→撤/重如实禁用；B8 旧栈入项不改钮态
     expect(button('reader-toolbar-undo').disabled).toBe(true)
     expect(button('reader-toolbar-redo').disabled).toBe(true)

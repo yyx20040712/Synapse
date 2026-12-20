@@ -179,7 +179,7 @@ test.describe('创建写结算与焦点', () => {
       expect(originalAdd.fwd).toMatchObject({ kind: 'floating-note-add', noteId: id, content: '' })
       expect(originalTrace.filter((e) => e.op === 'floating-note-add' && e.where === 'result')).toEqual([])
       const errorRow = win.getByTestId('lineage-save-error')
-      await expect(errorRow).toContainText('保存失败：')
+      await expect(errorRow).toContainText('保存结果待确认：')
       await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
       await expect(note.locator('textarea')).toHaveCount(0)
       expect(await note.evaluate((el) => ({ left: el.style.left, top: el.style.top }))).toEqual(position)

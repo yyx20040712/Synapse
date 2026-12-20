@@ -72,6 +72,7 @@ export function canRetrySave(source: LineageWriteErrorSource): boolean {
 
 /** 告警投影的输入（活动会话 IO 失败面的结构子集） */
 export interface WriteErrorAlertView {
+  forwardUnknown?: boolean
   reverseUnknown?: boolean
   saveStatus: LineageSaveStatus
   lastWriteError: string | null
@@ -96,7 +97,10 @@ export function writeErrorAlert(view: WriteErrorAlertView): WriteErrorAlert {
   }
   switch (view.lastWriteErrorSource) {
     case 'save':
-      return { kind: 'alert', text: `保存失败：${message}`, retrySave: true, dropStale: true }
+      return {
+        kind: 'alert', text: `${view.forwardUnknown ? '保存结果待确认' : '保存失败'}：${message}`,
+        retrySave: true, dropStale: true
+      }
     case 'history-undo':
       return { kind: 'alert', text: `撤销失败：${message}。历史栈未变化，重按撤销即可重试。`, retrySave: false, dropStale: true }
     case 'history-redo':

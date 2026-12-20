@@ -19,6 +19,9 @@
  *   裸失败和读不到结算行不获得重试资格。用户选择关页重试时仍逐条处理本篇失败。
  * - 离体资格（关闭复查的「本篇失败条目」）：已卸载 ∧ 身份仍活 ∧ 正文在场 ∧ 实际尝试
  *   过 ∧ 失败未恢复。未尝试 dirty 不获资格；总评键不建身份。
+ * - 只读呈报面（Task 8 / A）：peekDetachedDraftFailures 供文件夹写投影读取同一批
+ *   失败条目，peekMountedDraftFailure 读取重挂后挂在挂载身份上的失败原因；两者都
+ *   不带本件读面的惰性清理（撤失效身份、吸收文本代际基线）。
  * - 失效三段守卫：注册前（卸载交接）/实际 IPC 前/回执作用于 store 前——失效即撤可
  *   执行体并给出具体原因，只传回身份与原因，不留可重放载荷。
  * - tab 实例与目标在场的存活事实由宿主注入（本件不 import store——防
@@ -32,13 +35,14 @@
  *   releaseAnnotationDraftRetries
  * - export function beginDraftWriteAttempt / settleDraftWriteAttempt / detachedWriteVoided
  * - export function detachedDraftFailures / snapshotDetachedDraftEntries /
- *   retryDetachedDraftFailures
+ *   retryDetachedDraftFailures / peekDetachedDraftFailures / peekMountedDraftFailure
  */
 import type { Annotation } from '@shared/models/annotation'
 import { laneDrain } from '../../../shared/tab-write-lane'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import { textGeneration } from '../state/reader-text-history'
 import { annotationDraftSaved, annotationWriteGen, isAnnotationWriteLive, peekAnnotationDraft } from './annotation-draft-registry'
+import { notifyDraftIo } from './draft-io-state'
 
 export interface AnnotationDraftKey { paperId: string; annotationId: string; draftId: number }
 
@@ -118,17 +122,56 @@ function forget(rec: DraftRetryRecord): void {
   papers.get(rec.key.paperId)?.delete(rec.key.annotationId)
 }
 
-/** 身份存活：本件自持事实（当前身份/墓碑/写代际/文本代际/课题）＋宿主注入事实；null=活 */
-function livenessOf(rec: DraftRetryRecord, host?: DraftHostLiveness): string | null {
+/**
+ * 身份存活：本件自持事实（当前身份/墓碑/写代际/文本代际/课题）＋宿主注入事实；null=活。
+ * absorb=false 为只读评估（Task 8 / A 文件夹写投影）：尚未吸收文本代际基线的身份
+ * 此刻不比较也不写入——基线仍留给写路径的首次评估吸收，投影读取不改变它。
+ */
+function livenessOf(rec: DraftRetryRecord, host?: DraftHostLiveness, absorb = true): string | null {
   const { annotationId: id, paperId } = rec.key
   if (records.get(id) !== rec) return DETACHED_DRAFT_REASONS.stale
   if (!isAnnotationWriteLive(id, annotationWriteGen(id))) return DETACHED_DRAFT_REASONS.deleted
   if (annotationWriteGen(id) !== rec.gen) return DETACHED_DRAFT_REASONS.stale
   const textGen = textGeneration({ paperId, kind: 'annotation-comment', annotationId: id })
-  if (!rec.textGenKnown) { rec.textGen = textGen; rec.textGenKnown = true }
-  else if (textGen !== rec.textGen) return DETACHED_DRAFT_REASONS.stale
+  if (rec.textGenKnown) {
+    if (textGen !== rec.textGen) return DETACHED_DRAFT_REASONS.stale
+  } else if (absorb) {
+    rec.textGen = textGen
+    rec.textGenKnown = true
+  }
   if (currentReaderHistoryWorkspaceId() !== rec.workspaceId) return DETACHED_DRAFT_REASONS.workspace
   return host?.(rec.key, rec.instanceId) ?? null
+}
+
+/**
+ * 写体结果按身份结算（原 report 体内迁驻——行为零变）：真实结果首次生效；成功等值
+ * 清条目；失败记录真实原因与资格（裸失败不抹既有真实原因，未知事实粘性）。
+ */
+function applyDraftWriteOutcome(rec: DraftRetryRecord, outcome: DraftWriteOutcome): void {
+  rec.failed = !outcome.ok
+  // 裸失败（reason=null）不抹既有真实原因——共享在途收口的迟到同值结果
+  // （reportWriteOutcome 零原因回报）不得覆盖首发写已记录的可显示错误
+  rec.failure = outcome.ok ? null : (outcome.reason ?? rec.failure)
+  if (outcome.ok) {
+    rec.explicitFailure = false
+    annotationDraftSaved(rec.key.annotationId, outcome.comment)
+    return
+  }
+  // 未知事实一经出现即保留事实（后续普通失败不覆盖）；明确失败仅在无未知时获资格；
+  // stale 撤资格；裸失败不产生资格也不抹既有真实失败/未知事实。
+  if (outcome.failureKind === 'unknown') {
+    rec.unknown = true
+    rec.explicitFailure = false
+  } else if (outcome.failureKind === 'explicit') {
+    if (!rec.unknown) rec.explicitFailure = true
+  } else if (outcome.failureKind === 'stale') {
+    rec.explicitFailure = false
+  }
+}
+
+/** 离体条目的失败判定（写路径与只读投影共用）：实际尝试过且回执或草稿表记失败 */
+function isDetachedFailure(rec: DraftRetryRecord, body: ReturnType<typeof peekAnnotationDraft>): boolean {
+  return rec.attempted && (rec.failed || body?.failed === true)
 }
 
 function makeAttempt(rec: DraftRetryRecord, comment: string, detached: boolean, host: DraftHostLiveness | undefined): DraftWriteAttempt {
@@ -147,25 +190,9 @@ function makeAttempt(rec: DraftRetryRecord, comment: string, detached: boolean, 
     report: (outcome) => {
       if (settled || records.get(rec.key.annotationId) !== rec) return
       settled = true
-      rec.failed = !outcome.ok
-      // 裸失败（reason=null）不抹既有真实原因——共享在途收口的迟到同值结果
-      // （reportWriteOutcome 零原因回报）不得覆盖首发写已记录的可显示错误
-      rec.failure = outcome.ok ? null : (outcome.reason ?? rec.failure)
-      if (outcome.ok) {
-        rec.explicitFailure = false
-        annotationDraftSaved(rec.key.annotationId, outcome.comment)
-        return
-      }
-      // 未知事实一经出现即保留事实（后续普通失败不覆盖）；明确失败仅在无未知时获资格；
-      // stale 撤资格；裸失败不产生资格也不抹既有真实失败/未知事实。
-      if (outcome.failureKind === 'unknown') {
-        rec.unknown = true
-        rec.explicitFailure = false
-      } else if (outcome.failureKind === 'explicit') {
-        if (!rec.unknown) rec.explicitFailure = true
-      } else if (outcome.failureKind === 'stale') {
-        rec.explicitFailure = false
-      }
+      applyDraftWriteOutcome(rec, outcome)
+      // [Task 8 / A] 身份的失败/未知事实变更后发布只读通知（文件夹写投影据此重读）
+      notifyDraftIo(rec.key.paperId)
     }
   }
 }
@@ -289,7 +316,7 @@ function detachedDraftEntries(
       forget(rec)
       continue
     }
-    const failed = rec.attempted && (rec.failed || body?.failed === true)
+    const failed = isDetachedFailure(rec, body)
     const dead = livenessOf(rec, host)
     if (dead !== null) {
       forget(rec)
@@ -316,6 +343,45 @@ export function detachedDraftFailures(paperId: string, host: DraftHostLiveness):
   return detachedDraftEntries(paperId, host)
     .filter((entry) => entry.deadReason === null)
     .map(({ key, comment, reason }) => ({ key, comment, reason }))
+}
+
+/**
+ * [Task 8 / A] 只读本篇离体失败条目（文件夹写投影消费）：与 detachedDraftFailures
+ * 同一失败与存活判定，但不撤身份、不清 papers 残键、不吸收文本代际基线，也不
+ * 返回正文。读取因此不改变此后写路径（关页、显式保存）的起点快照与结论——带惰性
+ * 清理的 detachedDraftFailures 会把起点已失效的失败身份先撤走，使显式保存少一次
+ * 该有的失败。在途重试中的身份（flight 非 null）结果未定，不计入。
+ */
+export function peekDetachedDraftFailures(
+  paperId: string,
+  host: DraftHostLiveness
+): Array<{ key: AnnotationDraftKey; reason: string | null }> {
+  const out: Array<{ key: AnnotationDraftKey; reason: string | null }> = []
+  for (const annotationId of papers.get(paperId) ?? []) {
+    const rec = records.get(annotationId)
+    if (rec === undefined || !rec.detached || rec.flight !== null) continue
+    const body = peekAnnotationDraft(annotationId)
+    if (body === null || !isDetachedFailure(rec, body)) continue
+    if (livenessOf(rec, host, false) !== null) continue
+    out.push({ key: rec.key, reason: rec.failure })
+  }
+  return out
+}
+
+/**
+ * [Task 8 / A] 只读本篇挂载期失败身份的真实原因（文件夹写投影消费）：失败稿重挂
+ * 后由挂载身份接管离体记录（detached=false），失败与原因落在挂载身份上——调用方
+ * 据控制器的 failed 态判定后从这里取同一份原因。只读：不撤身份、不吸收文本代际
+ * 基线；在途重试中的身份结果未定，不计入。无挂载失败身份=null。
+ */
+export function peekMountedDraftFailure(paperId: string, host: DraftHostLiveness): { key: AnnotationDraftKey; reason: string | null } | null {
+  for (const annotationId of papers.get(paperId) ?? []) {
+    const rec = records.get(annotationId)
+    if (rec === undefined || rec.detached || rec.flight !== null || !rec.failed) continue
+    if (livenessOf(rec, host, false) !== null) continue
+    return { key: rec.key, reason: rec.failure }
+  }
+  return null
 }
 
 /**

@@ -27,7 +27,7 @@ const TITLE_B = 'W6 乙文献'
 const FOLDER_ID = 'w6-folder-a'
 const FOLDER_NAME = 'W6 门夹'
 const FOLDER_B_NAME = 'W6 乙夹'
-const GATE_FOLDER_TEXT = '请先到脉络图定稿当前文件夹，再切换'
+const GATE_FOLDER_TEXT = '请先在文献库、阅读器或脉络图定稿当前文件夹，再切换'
 const GATE_GRAPH_TEXT = '请先定稿当前文件夹，再切换'
 
 async function launchRegular(userData: string, explicitLineage = false): Promise<ElectronApplication> {

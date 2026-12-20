@@ -20,6 +20,8 @@ import { SettingsPage } from '../features/settings/SettingsPage'
 import { LineagePage } from '../features/lineage/LineagePage'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
 import { ErrorBoundary } from './ErrorBoundary'
+import { WorkspaceBar } from './WorkspaceBar'
+import { useFinalizeInputGuard } from './topic-finalize/use-finalize-input-guard'
 import { clearAllMemoryHistoryForSwitch, prepareWorkspaceSwitch } from './workspace-switch'
 import { blockWorkspaceEntry, recheckWorkspaceEntry } from './workspace-entry'
 import { checkWorkspaceAfterFailure } from './useAppNavigation'
@@ -40,9 +42,13 @@ export interface ViewHostProps {
 }
 
 export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Element {
+  const { view } = props
+  const business = !props.guideHidden && (view === 'library' || view === 'reader' || view === 'lineage')
+  const inputGuard = useFinalizeInputGuard(view === 'library' || view === 'reader')
   return (
-    <main hidden={props.hidden} className="app-main min-w-0 flex-1 overflow-auto">
+    <main hidden={props.hidden} className={`app-main min-w-0 flex-1 overflow-auto${business ? ' workspace-main' : ''}`} {...inputGuard}>
       <ErrorBoundary>
+        {business && <WorkspaceBar view={view} />}
         {props.view === 'library' && <LibraryPage guideHidden={props.guideHidden} />}
         {props.view === 'reader' && (
           <Suspense fallback={<div data-reader-lazy="true" />}>

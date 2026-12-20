@@ -26,7 +26,7 @@
  *   接受——notes.store 模块级元数据同口径）
  */
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
-import type { RawPreflush, TextFlushOptions, TextPreflightStart } from '../state/reader-text-controller'
+import type { RawPreflush, TextFlushOptions, TextPreflightStart, TextSaveState } from '../state/reader-text-controller'
 
 /** 卸载期草稿快照：comment=最新未落盘值；failed=最近一次保存尝试是否失败（重挂载恢复态依据） */
 export interface AnnotationDraftSnapshot {
@@ -54,6 +54,9 @@ export interface AnnotationDraftRawPreflush {
   prepare(start?: TextPreflightStart): RawPreflush
   admission?(): boolean
   captureStart?(): TextPreflightStart
+  /** [Task 8 / A] 只读：控制器保存态快照（文件夹写投影消费——挂载控制器的
+   *  dirty/saving 不在任何 store）。只读取，不提交单元、不派发写。 */
+  saveState?(): TextSaveState
 }
 
 /** 卸载后可重试的最新草稿（重挂载恢复面） */
@@ -158,6 +161,15 @@ export function allDraftRawPreflushes(paperId: string): AnnotationDraftRawPreflu
  *  （不提交打开单元、不建复合任务、不逆写）；无总评参与的他篇操作/本篇 clean=false */
 export function draftRawPreflushBlocked(paperId: string): boolean {
   return allDraftRawPreflushes(paperId).some((h) => h.admission?.() === false)
+}
+
+/**
+ * [Task 8 / A] 该篇挂载控制器（批注编辑器与总评面板）的保存态快照——只读查态：
+ * dirty=空闲窗内尚未派发的待写，saving=已派发在途。无挂载控制器=空数组。
+ * 变更通知经 draft-io-state（控制器 onChange 与挂载/卸载两处发布）。
+ */
+export function mountedDraftSaveStates(paperId: string): TextSaveState[] {
+  return allDraftRawPreflushes(paperId).flatMap((h) => (h.saveState === undefined ? [] : [h.saveState()]))
 }
 
 /**

@@ -27,7 +27,7 @@ export function showFolderNotice(folderId: string, pending: boolean, graph: bool
   showToast(graph ? TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH : TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
 }
 
-/** 仅告知本次未切换；取消后不保留待执行目标。现有显式定稿仍只能从图页发起。 */
+/** 仅告知本次未切换；取消或从任一视图主动定稿均不续做旧请求。 */
 export function FolderNavigationNotice(): JSX.Element | null {
   const notice = useSyncExternalStore(subscribe, () => current)
   const name = useFolderCatalog((s) => s.folders?.find((f) => f.id === notice?.folderId)?.name)

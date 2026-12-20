@@ -1,7 +1,7 @@
 /**
  * W5 隔离验收：显式隔离构建 + 临时课题目录。真实工具栏与真实快捷键驱动课题
  * 全局定稿（不用新桥代按——桥只作 W1 snapshot/失败注入检查面）：范围实字可见
- * （定稿本篇/定稿当前文件夹+清双侧说明）、显式全局定稿清 W1 两侧且零新 SQL、逐篇保
+ * （保存本篇/定稿当前文件夹+清双侧说明）、显式全局定稿清 W1 两侧且零新 SQL、逐篇保
  * 存不清全局 future、失败注入呈现「当前文件夹未定稿」且可显式重试成功、定稿后文章
  * 与图的真实渲染文本不丢（旧数据不清）。
  */
@@ -140,11 +140,11 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     expect(bothSides.version).toBe(3)
 
     // W5b 范围标明（用户裁决 2026-12-01 翻案）：reader 保存钮=图标钮，
-    // 「定稿本篇」只以 title+sr-only 承载（无可见实字）
+    // 「保存本篇」只以 title+sr-only 承载（无可见实字）
     const readerSave = win.getByTestId('reader-toolbar-save')
-    await expect(readerSave).toHaveAttribute('title', '定稿本篇', { timeout: 5_000 })
-    expect(await readerSave.textContent()).toContain('定稿本篇')
-    await expect(readerSave.locator('span.sr-only')).toHaveText('定稿本篇')
+    await expect(readerSave).toHaveAttribute('title', '保存本篇', { timeout: 5_000 })
+    expect(await readerSave.textContent()).toContain('保存本篇')
+    await expect(readerSave.locator('span.sr-only')).toHaveText('保存本篇')
 
     // 去脉络：主保存钮（W11 片 F 隔离档定稿面——W5 薄钮退役）定稿当前文件夹文案可见+说明可发现（清双侧说明）
     await win.getByRole('button', { name: '脉络' }).click()
@@ -363,13 +363,13 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     const afterHighlight = await topicSnapshot(win)
     expect(afterHighlight.past).toEqual(['annotation-create'])
     expect(afterHighlight.future).toHaveLength(0)
-    // R 观察：label 恒「定稿本篇」（title+sr-only 实字——非四态旧语义）
+    // R 观察：label 恒「保存本篇」（title+sr-only 实字——非四态旧语义）
     const readerSave = win.getByTestId('reader-toolbar-save')
-    await expect(readerSave).toHaveAttribute('title', '定稿本篇', { timeout: 5_000 })
-    expect(await readerSave.textContent()).toContain('定稿本篇')
-    await expect(readerSave.locator('span.sr-only')).toHaveText('定稿本篇')
+    await expect(readerSave).toHaveAttribute('title', '保存本篇', { timeout: 5_000 })
+    expect(await readerSave.textContent()).toContain('保存本篇')
+    await expect(readerSave.locator('span.sr-only')).toHaveText('保存本篇')
     // R 真实写完成＋全局双侧不被清才证成功（逐篇保存不转接全局清史）。
-    // R 完成锚=U 轴灰点清（label 恒「定稿本篇」——旧四态 aria 已随 E2 退役；
+    // R 完成锚=U 轴灰点清（label 恒「保存本篇」——旧四态 aria 已随 E2 退役；
     // idle 落库不清灰点＝R2 契约，显式保存才清）
     const w5TabBar = win.getByRole('tablist', { name: '打开的文献' })
     await expect(w5TabBar.getByTestId('tab-dirty-dot')).toHaveCount(1, { timeout: 10_000 })

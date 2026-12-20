@@ -109,7 +109,7 @@ export async function expectWorkspaceNoteFailure(ctx: WorkspaceFailedNote): Prom
   await expect(note.locator('textarea'), '未知失败不开放可写框').toHaveCount(0)
   expect(await note.evaluate((el) => ({ left: el.style.left, top: el.style.top })), '失败稿保持原位置').toEqual(ctx.position)
   const error = ctx.win.getByTestId('lineage-save-error')
-  await expect(error).toContainText('保存失败：')
+  await expect(error).toContainText('保存结果待确认：')
   await expect(error).toContainText(ctx.message)
   await expect(ctx.win.getByTestId('lineage-save-retry')).toBeVisible()
 }

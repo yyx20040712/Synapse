@@ -31,6 +31,7 @@ import {
   type AnnotationDraftKey,
   type DetachedDraftWrite
 } from './annotation-draft-retry'
+import { notifyDraftIo } from './draft-io-state'
 
 /**
  * [B4-A R1 §11.1] 文本控制器挂载绑定（use-annotation-draft 的注册表接线——
@@ -99,12 +100,16 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
     const retryKey = retry === undefined ? null : bindAnnotationDraftRetry({ target: retry.target, instanceId: retry.tabInstanceId(), write: retry.write })
     if (retry !== undefined) retry.onBound(retryKey)
     const freezeStructure = d.freezeStructure
+    const rawPreflush = d.rawPreflush?.()
     registerDraftFlush(
       id,
       (options) => d.flush(options),
-      d.rawPreflush?.(),
+      rawPreflush,
       freezeStructure === undefined ? undefined : () => freezeStructure()
     )
+    // [Task 8 / A] 该篇挂载控制器集合变化（挂载/卸载）后发布只读通知
+    const paperId = rawPreflush?.paperId
+    if (paperId !== undefined) notifyDraftIo(paperId)
     return () => {
       // 先闭合单元+条件立存（链任务不随卸载消亡），再销毁控制器。
       // [W4 隔离] 带目标身份的宿主卸载收口：有未落库值时经同一收口边界立存
@@ -129,6 +134,7 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
         detachAnnotationDraftRetry(retryKey, residual ? d.getLastSaved() : null)
         retry.onBound(null)
       }
+      if (paperId !== undefined) notifyDraftIo(paperId)
     }
     // 依赖=草稿注册表键：target 变更换控制器——整段重挂（deps 其余成员随 key 闭包稳定）
   }, [deps.id])

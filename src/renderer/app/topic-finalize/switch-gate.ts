@@ -8,7 +8,7 @@ import { hasTopicFinalizeUnknownFlight, isCurrentFinalized, topicFinalizeBusy } 
 import { hasNoFinalizableWork } from './topic-work-empty'
 
 /** W6a/W6c 门文案（界面裁决原文） */
-export const TOPIC_SWITCH_FINALIZE_REQUIRED = '请先到脉络图定稿当前文件夹，再切换'
+export const TOPIC_SWITCH_FINALIZE_REQUIRED = '请先在文献库、阅读器或脉络图定稿当前文件夹，再切换'
 /** W6b 门文案（用户已在脉络图页——文案不指向当前页） */
 export const TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH = '请先定稿当前文件夹，再切换'
 /** busy 三面共用文案（预裁决 1） */

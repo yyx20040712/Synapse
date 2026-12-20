@@ -58,7 +58,7 @@ const PARTIAL_NOTE = 'W11-T partial 乙图悬浮笔记正文'
  *  范围隔离）＋注入/partial 结算不误伤异夹（行级幸存断言） */
 const PARTIAL_PAPER_MAIN = 'w11t-partial-paper-main'
 const PARTIAL_TITLE_MAIN = 'W11-T partial 异夹文献'
-const GATE_FOLDER_TEXT = '请先到脉络图定稿当前文件夹，再切换'
+const GATE_FOLDER_TEXT = '请先在文献库、阅读器或脉络图定稿当前文件夹，再切换'
 
 /** 旅程一夹具：同图两节点两篇（PDF 文本不同——papers.sha256 唯一约束）。 */
 export async function seedFinalizeRacesFixture(u: string): Promise<void> {

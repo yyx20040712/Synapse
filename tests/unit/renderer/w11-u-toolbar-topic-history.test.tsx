@@ -27,7 +27,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  leaveLineagePage, reverseSubmits, seedReaderTab, setupW8Keys,
+  leaveLineagePage, mountHooks, pressKey, reverseSubmits, seedReaderTab, setupW8Keys,
   submitCount, teardownW8Keys
 } from './w8-key-routing-fixture'
 import { counters } from './w8-key-routing-steps'
@@ -225,6 +225,37 @@ it('空顶/未绑定会话：两方向钮如实禁用（不静默可点）', asy
   mountReaderToolbar()
   expect(button('reader-toolbar-undo').disabled).toBe(true)
   expect(button('reader-toolbar-redo').disabled).toBe(true)
+})
+
+it.each(['undo', 'redo'] as const)('R15：夹定稿时有真实 %s 顶仍禁用按钮和全局键，结束后仅手动重选生效', async (direction) => {
+  const coordinator = await import('../../../src/renderer/app/topic-finalize/finalize-coordinator')
+  const { setTopicFinalizeView } = await import('../../../src/renderer/app/topic-finalize/result-store')
+  seedReaderTab(PAPER, 'inst-q')
+  await createOn(PAPER, 'inst-q')
+  if (direction === 'redo') await runGlobalHistorySurface('undo')
+  mountReaderToolbar()
+  const unbind = mountHooks(['app'])
+  const action = button(`reader-toolbar-${direction}`)
+  const before = submitCount()
+  expect(action.disabled).toBe(false)
+  const busy = vi.spyOn(coordinator, 'topicFinalizeBusy').mockReturnValue(true)
+  try {
+    act(() => setTopicFinalizeView({ kind: 'busy' }))
+    const disabled = action.disabled
+    act(() => { pressKey(document.body, { key: direction === 'undo' ? 'z' : 'y', ctrlKey: true }) })
+    await settle()
+    expect([disabled, submitCount() - before]).toEqual([true, 0])
+  } finally {
+    busy.mockRestore()
+    act(() => setTopicFinalizeView({ kind: 'idle' }))
+    unbind()
+  }
+  await settle()
+  expect(submitCount()).toBe(before)
+  expect(action.disabled).toBe(false)
+  act(() => action.click())
+  await settle()
+  expect(submitCount()).toBe(before + 1)
 })
 
 it('冻结（quit closing）：两方向钮禁用；解除后按课题态恢复', async () => {

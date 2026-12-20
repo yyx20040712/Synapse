@@ -1,6 +1,6 @@
 /**
- * [W11 片 U→W12-E2 02d 唯一语义] 工具栏撤销/重做的课题级方向可执行态（两工具
- * 栏同源消费；B8 命令态/命令入口回落面已删——钮态只用课题面）。派生=同代只读
+ * [W11 片 U→W12-E2 02d 唯一语义] 工具栏撤销/重做的课题级方向可执行态（三视图
+ * 同源消费；B8 命令态/命令入口回落面已删——钮态只用课题面）。派生=同代只读
  * 投影的顶（nextUndo/future.at(0)，与 readTopicReverseTop 同判据含开放命令集）
  * ＋原冻结／在途／可见图／原 tab 门——不另持 past/future、不为按钮各自选顶
  * （点击仍走 runGlobalHistory 同一入场槽权威读顶；态只是可执行性投影）。
@@ -9,7 +9,8 @@
  * - 冻结〔quit closing/conflict〕→ 两方向禁用（与 B8 按钮投影同谓词族；
  *   quit 用按钮投影视图 quitUserCommandFrozen；Task 4（R23）恢复冻结随常态
  *   恢复副本退役，不再订阅恢复状态）。
- * - 同向未决核账路径（reader pending／可见图 lane 的 running∨unknown）→ 保持
+ * - 定稿或换夹时禁用两方向，不发起新命令。既有操作仍可结算。
+ * - 其余情况下，同向未决核账路径（reader pending／可见图 lane 的 running∨unknown）保持
  *   可点——同向核账不能被双禁（点击经入场槽领取共享执行或原号核账）。
  * - 反向在途不静默失联（锁定口径）：在途≠反向钮禁用——有反向顶或反向核账路径
  *   时保持可点，点击命中入场槽安全拒绝（零写、栈不动）；无反向顶且无核账路径
@@ -26,6 +27,7 @@
  * 零改动（本件只读，不 push 不订阅结构事件）。
  */
 import { useFolderTransitionBlocked } from '../folder-command-state'
+import { useTopicFinalizeView } from '../topic-finalize/result-store'
 import { useSyncExternalStore } from 'react'
 import {
   peekTopicHistorySession
@@ -130,15 +132,16 @@ function directionExecutable(direction: 'undo' | 'redo'): boolean {
   return topicTopExecutable(direction)
 }
 
-/** 工具栏撤销/重做的课题级方向可执行态（hook——两工具栏同源消费；W12-E2 02d
+/** 工具栏撤销/重做的课题级方向可执行态（hook——三个视图同源消费；W12-E2 02d
  *  起唯一语义：缺桥/空顶经可执行态如实禁用，无 inactive 分支）。 */
 export function useTopicToolbarHistory(): TopicToolbarHistoryState {
   const changingFolder = useFolderTransitionBlocked()
+  const blocked = useTopicFinalizeView().kind === 'busy' || changingFolder
   useSyncExternalStore(subscribeToolbarHistorySources, readToolbarHistoryRevision)
   return {
     active: true,
-    canUndo: !changingFolder && directionExecutable('undo'),
-    canRedo: !changingFolder && directionExecutable('redo'),
+    canUndo: !blocked && directionExecutable('undo'),
+    canRedo: !blocked && directionExecutable('redo'),
     busy: peekGlobalHistorySurfaceFlight() !== null,
     run: runToolbarDirection
   }

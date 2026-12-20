@@ -25,7 +25,7 @@
  *   读投影真值单源=notes.store，loadFailed 只承载动作型失败显示——两账不互相猜测
  * - notes 面 dirty 投影（TABS-03 既有）零改动——pending 语义自动覆盖本编辑面
  * - [B6 F-ANNOSAVE-01] 面内保存钮退役；总评定稿=工具栏保存/Ctrl+S。
- *   本行只保留 IO 态文字反馈。
+ *   本行只保留 IO 态文字反馈；[Task 8 / A] 仅「保存失败且原请求未决」显示「笔记保存结果待确认」（真实回滚照旧）。
  * - [A2 F-CONTRACTA-01 2026-10-04] note.title 停用：标题输入框退役为静态
  *   「全文笔记」节标
  * - [B4-A R1 §10.3] textarea 内 ctrl+z/ctrl+y/ctrl+shift+z=文本值层 undo/redo、
@@ -59,6 +59,7 @@ import { FragmentNotesList } from './FragmentNotesList'
 import { useActiveTab } from '../state/useActiveTab'
 import { useAnnotationDraft } from '../interact/use-annotation-draft'
 import { useReaderNoteInput } from './use-reader-note-input'
+import { noteCloseoutFailureReason, tabNoteAwaitingVerify } from '../state/reader-close-tab'
 import { finalizeActiveTab } from '../state/reader-save-coordinator'
 import { matchTextLayerKey } from '../view/AnnotationEditorTextarea'
 import { normalizeTextRawWriteResult } from '../state/reader-text-controller-model'
@@ -173,7 +174,6 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
   }
 
   const inputStyle = { borderColor: 'var(--border)', background: 'var(--panel)' } // [flw-C] 控件态推导在 hook（disabled/readOnly——组词中冻结）
-
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-2 text-sm" data-testid="reader-notes-panel">
       <div className="flex items-center gap-2">
@@ -184,7 +184,7 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
         {/* [B6] 保留 IO 文字反馈；tab 定稿统一走工具栏保存/Ctrl+S */}
         {entry !== undefined && (
           <span aria-live="polite" className="shrink-0 text-xs" style={{ color: 'var(--text-dim)' }}>
-            {entry.saving ? '保存中' : entry.saveFailed ? '保存失败' : entry.pending ? '未保存' : '已保存'}
+            {entry.saving ? '保存中' : entry.saveFailed ? (tabNoteAwaitingVerify(paperId) ? noteCloseoutFailureReason(paperId) : '保存失败') : entry.pending ? '未保存' : '已保存'}
           </span>
         )}
       </div>

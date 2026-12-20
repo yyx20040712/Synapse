@@ -1,6 +1,6 @@
 /**
  * [W11 片 U] 课题全局历史单一命令装配面（组合根单点）。键面（global-history-
- * shortcuts）与两工具栏（reader/lineage）共用同一 GlobalHistoryContext 与同一
+ * shortcuts）与三个视图的工具栏共用同一 GlobalHistoryContext 与同一
  * runGlobalHistory 入场槽——不创建第二个可写头、不造每控件一个 flight；在途槽
  * 语义（同向 running 并入／同向 unknown 原号核账放行／反向安全拒绝）全部仍在
  * global-history-command（joinKeyboardFlight），本件零复制。context 构造自
@@ -16,6 +16,7 @@
  */
 import { folderTransitionBlocked } from '../folder-command-state'
 import { runGlobalHistory, type GlobalHistoryContext } from './global-history-command'
+import { topicFinalizeBusy } from '../topic-finalize/finalize-coordinator'
 import { runReaderReverseFromTop, reconcileUnresolvedReaderDispatches } from '../../features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../features/reader/state/reader.store'
 import { tabWriteBlocked } from '../../features/reader/state/tab-closing-gate'
@@ -23,7 +24,7 @@ import type { TabState } from '../../features/reader/state/tab-state'
 import { lineageGlobalHistoryPort } from '../../features/lineage/lineage-global-history-port'
 
 /**
- * [INV-50] tab → 可用实例纯选择器（命令起步快照、现时核对与两工具栏同源）：
+ * [INV-50] tab → 可用实例纯选择器（命令起步快照、现时核对与各视图工具栏同源）：
  * 关闭相位缺席或 none 可用；flushing/confirm/error 视同不可执行（返回
  * undefined）；无 tab/无实例同样 undefined。只读既有相位，不另立状态。
  */
@@ -36,7 +37,7 @@ export function usableReaderInstance(
   return tab.instanceId
 }
 
-/** 生产命令上下文（单源——键面与两工具栏同参；构造口径=global-history-shortcuts 原内联）。 */
+/** 生产命令上下文（单源——键面与各视图工具栏同参；构造口径=global-history-shortcuts 原内联）。 */
 type ReaderTabs = ReturnType<typeof useReaderStore.getState>['tabs']
 export const globalHistoryContext: GlobalHistoryContext = {
   reader: {
@@ -89,7 +90,8 @@ export function peekGlobalHistorySurfaceFlight(): { direction: 'undo' | 'redo' }
  */
 export function runGlobalHistorySurface(direction: 'undo' | 'redo'): Promise<boolean> {
   if (folderTransitionBlocked()) return Promise.resolve(false)
-  const command = runGlobalHistory(direction, globalHistoryContext)
+  // R15 在入口固定准入范围，定稿期间只能并入旧命令或核实原号，不得另取栈顶。
+  const command = runGlobalHistory(direction, globalHistoryContext, topicFinalizeBusy())
   if (surfaceFlight === null || surfaceFlight.promise !== command) {
     surfaceFlight = { direction, promise: command }
     notifySurfaceChanged()

@@ -144,7 +144,7 @@ async function expectEmptyLineageCanvas(win: Page): Promise<void> {
 
 /** [#70/#71] 创建即切和选卡都发生在课题页。取消只撤下本次提示，不重放切换。 */
 async function cancelBlockedWorkspaceSwitch(win: Page): Promise<void> {
-  await expect(win.getByText('请先到脉络图定稿当前文件夹，再切换', { exact: true })).toBeVisible()
+  await expect(win.getByText('请先在文献库、阅读器或脉络图定稿当前文件夹，再切换', { exact: true })).toBeVisible()
   const notice = win.getByTestId('folder-navigation-notice')
   await expect(notice.getByRole('status')).toHaveText(
     '「乙图」尚未切换。请等待正在处理的操作完成，或回到原文献或脉络图核实保存结果后再试。'

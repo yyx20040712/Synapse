@@ -100,7 +100,7 @@ beforeEach(() => {
   })
   useLineageStore.setState({
     nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
+    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, forwardWrite: null,
     queue: [], flushing: false, inflight: null, needsReload: false, undoStack: [], redoStack: [],
     unfinalized: false, editRevision: 0, folderId: '__main__'
   })
@@ -156,6 +156,18 @@ describe('[B5 §3.2/§6.2] 写失败告警只在 error 相位出现，且落在�
 })
 
 describe('[B5 §6.3 R4] 三模式可达：同一告警在 edit/browse/focus 均在场，动作钮条件只看失败来源', () => {
+  it('R21 图正向写丢回执：保留原原因和重试原操作，不误报已回滚', () => {
+    const message = '创建回执未到'
+    setState({
+      saveStatus: 'error', lastWriteErrorSource: 'save', lastWriteError: message,
+      forwardWrite: { action: 'create', noteId: 'note-q', kind: 'unknown', message }
+    })
+    mount('browse')
+    expect(alertEl()?.querySelector('.lg-save-error-text')?.textContent).toBe('保存结果待确认：创建回执未到')
+    expect(alertEl()?.querySelector('[data-testid="lineage-save-retry"]')?.textContent).toBe('重试原操作')
+    expect(alertEl()?.textContent).not.toContain('保存失败')
+  })
+
   it('save 来源：三模式告警在场＋保存重试在场（原「browse/focus slim 工具组无错误行」翻转）', () => {
     setState({ saveStatus: 'error', lastWriteError: '写入失败（单测夹具）', lastWriteErrorSource: 'save', queue: [] })
     for (const mode of ['edit', 'browse', 'focus'] as const) {

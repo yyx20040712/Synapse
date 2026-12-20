@@ -51,8 +51,10 @@ export function useAppNavigation() {
   // 裸侧栏恢复只允许当前夹的原实例，不按旧签的所属夹自动切走。
   function onRailView(next: ViewId): void {
     if (workspaceNavigationPending()) return changeView(next)
-    // 空阅读器不经过选篇判定。图页定稿时在取消原导航前统一拒绝侧栏切换。
-    if (view === 'lineage' && !canStartNavigation()) return
+    // 空阅读器不经过选篇判定。定稿时先拒绝业务切换，再考虑取消原导航。
+    // 从库查看设置不换工作范围；导入快照仍须由结构写门核实定稿回执。
+    const inspectSettings = view === 'library' && next === 'settings'
+    if (!inspectSettings && !canStartNavigation()) return
     cancelFolderNavigation(next === 'library' ? 'library' : 'other')
     if (next === 'reader' && view !== 'reader') restoreReaderFromRail(() => changeView(next))
     else changeView(next)

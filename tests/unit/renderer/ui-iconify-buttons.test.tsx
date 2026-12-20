@@ -326,6 +326,35 @@ describe('F-UIRES-02 批 B 脉络域', () => {
     // 原窗格内重复按钮退役：语义类零在场（nav-collapse-btn/nav-expand-btn/side-collapse-btn）
     expect(host!.querySelector('.nav-collapse-btn, .nav-expand-btn, .side-collapse-btn')).toBeNull()
   })
+
+  it('[Task 8] LineageToolbar：定稿钮与撤销、重做钮的图标 svg 均 aria-hidden；指针停驻时文档出现真实 role=tooltip，且不在工具栏子树内', () => {
+    useLineageStore.setState({
+      nodes: [], edges: [], lineTypeNames: ['', '', '', '', '', ''],
+      status: 'ready', error: null, saveStatus: 'dirty', lastWriteError: null,
+      queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
+    })
+    useLineageViewStore.setState({
+      mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+      tool: 'select',
+    currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
+    paletteFor: null
+    })
+    mount(<ToolbarHarness />)
+    expectSvg(host!.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')!, '定稿钮')
+    expectSvg(host!.querySelector<HTMLButtonElement>('[data-testid="lineage-undo"]')!, '撤销钮')
+    expectSvg(host!.querySelector<HTMLButtonElement>('[data-testid="lineage-redo"]')!, '重做钮')
+    const expected = [['lineage-save-btn', '定稿当前文件夹'], ['lineage-undo', 'Ctrl+Z'], ['lineage-redo', 'Ctrl+Shift+Z']] as const
+    for (const [testId, text] of expected) {
+      const btn = host!.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!
+      act(() => { btn.dispatchEvent(new Event('pointerenter')) })
+      const tips = document.querySelectorAll<HTMLElement>('[role="tooltip"]')
+      expect(tips.length, `${testId} 恰一个提示`).toBe(1)
+      expect(tips[0]?.textContent).toContain(text)
+      expect(host!.contains(tips[0]!), `${testId} 提示在工具栏子树之外`).toBe(false)
+      act(() => { btn.dispatchEvent(new Event('pointerleave')) })
+      expect(document.querySelectorAll('[role="tooltip"]').length, `${testId} 离开后提示消失`).toBe(0)
+    }
+  })
 })
 
 describe('F-UIRES-02 批 B 课题域+壳层', () => {

@@ -138,7 +138,7 @@ async function unresolvedThenReturnBaseline(paperId: string): Promise<void> {
   }).toEqual({
     dbText: CHANGED, draft: CHANGED, writes: 1,
     past: 1, future: 0, pending: true, failed: true,
-    display: '保存失败', distinctSent: 1, maxSent: 1,
+    display: '笔记保存结果待确认', distinctSent: 1, maxSent: 1,
     history: [1, true, 1], rendererUnsettled: true
   })
   expect(tabNoteAwaitingVerify(paperId)).toBe(true)

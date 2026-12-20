@@ -129,7 +129,7 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
     expect(failedId).not.toBeNull()
     const noteBefore = await failedNote.evaluate((el) => ({ left: el.style.left, top: el.style.top }))
     const errorRow = win.getByTestId('lineage-save-error')
-    await expect(errorRow).toContainText('保存失败：', { timeout: 15_000 })
+    await expect(errorRow).toContainText('保存结果待确认：', { timeout: 15_000 })
     await expect(errorRow).toContainText('模拟写库失败（e2e 桩）')
     await expect(win.getByTestId('lineage-save-retry')).toBeVisible()
     await expect(failedNote.locator('textarea')).toHaveCount(0)

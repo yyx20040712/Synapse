@@ -38,6 +38,7 @@ import { useReaderStore } from '../state/reader.store'
 import { textGeneration, type TextTargetKey } from '../state/reader-text-history'
 import { isAnnotationWriteLive } from './annotation-draft-registry'
 import type { DraftWriteAttempt } from './annotation-draft-retry'
+import { notifyDraftIo } from './draft-io-state'
 
 /** 双传无响应、原件待核实的用户可见文案（区别于确定失败文案）。 */
 export const COMMENT_SAVE_PENDING = '标注保存结果待确认'
@@ -102,6 +103,7 @@ function purgeStaleReceipts(): void {
   for (const [id, receipt] of [...pendingReceipts.entries()]) {
     if (session === null || receipt.generation !== session.generation || receipt.prepared.session !== session) {
       pendingReceipts.delete(id)
+      notifyDraftIo(receipt.paperId)
     }
   }
 }
@@ -144,6 +146,8 @@ export function registerCommentReceipt(prepared: PreparedTopicAnnotationCommentS
     }),
     verifyFlight: null
   })
+  // [Task 8 / A] 原件登记即「保存结果待确认」事实成立——发布只读通知
+  notifyDraftIo(change.data.paperId)
   return true
 }
 
@@ -167,10 +171,16 @@ export function peekBlockingCommentReceipt(annotationId: string, requestId: numb
  */
 export function dropCommentReceipt(annotationId: string, receipt?: PendingCommentReceipt): void {
   if (receipt === undefined) {
+    const current = pendingReceipts.get(annotationId)
     pendingReceipts.delete(annotationId)
+    if (current !== undefined) notifyDraftIo(current.paperId)
     return
   }
-  if (pendingReceipts.get(annotationId) === receipt) pendingReceipts.delete(annotationId)
+  if (pendingReceipts.get(annotationId) === receipt) {
+    pendingReceipts.delete(annotationId)
+    // [Task 8 / A] 原件了结——发布只读通知（文件夹写投影不再报未确认）
+    notifyDraftIo(receipt.paperId)
+  }
 }
 
 /** 本篇待核实原件清单（仅核销快照面消费；同工作区＋篇，实例可选过滤）。 */

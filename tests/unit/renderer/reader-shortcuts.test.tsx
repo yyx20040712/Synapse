@@ -12,6 +12,8 @@ import { guardedDescribe } from '../../utils/guard'
 
 import { showToast } from '../../../src/renderer/shared/ui/Toast'
 
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
 /** 挂载只调用本 hook 的探针组件；返回卸载句柄 */
 function mountShortcuts(actions: ReaderShortcutActions): () => void {
   const host = document.createElement('div')
@@ -122,6 +124,29 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     expect(shiftZ.defaultPrevented).toBe(false)
     expect(a.undo).not.toHaveBeenCalled()
     unmount()
+  })
+
+  it('R15 非编辑区 Ctrl+S：组词和已消费事件让行，夹定稿时不另接本篇保存', async () => {
+    const gate = await import('../../../src/renderer/app/topic-finalize/finalize-coordinator')
+    const busy = vi.spyOn(gate, 'topicFinalizeBusy').mockReturnValue(false)
+    const a = makeActions()
+    const unmount = mountShortcuts(a)
+    try {
+      const s = { key: 's', ctrlKey: true, cancelable: true }
+      const composing = key(document, { ...s, isComposing: true })
+      const consumed = new KeyboardEvent('keydown', s)
+      consumed.preventDefault()
+      document.dispatchEvent(consumed)
+      busy.mockReturnValue(true)
+      key(document, s)
+      busy.mockReturnValue(false)
+      expect([composing.defaultPrevented, a.save.mock.calls.length]).toEqual([false, 0])
+      key(document, s)
+      expect(a.save).toHaveBeenCalledTimes(1)
+    } finally {
+      unmount()
+      busy.mockRestore()
+    }
   })
 
   it('[B4-A R1] ctrl+s：显式保存=当前 tab finalize（非 editable 面）', () => {
