@@ -9,7 +9,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastSpy } from '../../utils/api-client-mock'
 import { deferred } from '../../utils/reader-note-raw-gates'
-import { makeFolderBridge } from './folder-scope-fixture'
+import { makeFolderBridge, makeFolderContext } from './folder-scope-fixture'
+import { flushAct, makeFolderWorkBridge } from './local-entry-fixture'
 
 const api = makeApiStub({
   workspaces: {
@@ -19,7 +20,11 @@ const api = makeApiStub({
     rename: vi.fn(),
     // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：ready
     // 只能由组合根真实核实链到达
-    folderContext: vi.fn()
+    folderContext: vi.fn(),
+    // [T6.2] 切卡门只读来源工作检查桥（blockWorkspaceEntry→readFolderWork）：
+    // 正例干净事实显式装配（makeFolderWorkBridge 单点——来源 C 四键 CAS）；
+    // 缺桥/错包负例归 workspace-switch-ack 族，本件不消费
+    folderWork: vi.fn()
   },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
   settings: { get: vi.fn() },
@@ -116,6 +121,13 @@ beforeEach(async () => {
   api.workspaces.folderContext.mockImplementation(
     makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
   )
+  // [T6.2] 来源工作正例事实（与 folderContext 桥同一 C——无历史/无重挂资格/
+  // 无在途；事实由本件显式给出，桥不预放行：switch 终核仍在主端语义内）
+  api.workspaces.folderWork.mockImplementation(
+    makeFolderWorkBridge(
+      makeFolderContext({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  )
   api.settings.get.mockResolvedValue(ok({ contactEmail: '', theme: 'light', uiScale: 'small' }))
   api.system.setQuitDirty.mockResolvedValue(ok({ ok: true }))
   api.system.windowControl.mockResolvedValue(ok({ ok: true, maximized: false }))
@@ -187,6 +199,8 @@ it('创建和随后切换期间都不能离页；冲突后可重选新课题，�
   const card = [...host.querySelectorAll<HTMLButtonElement>('.ws-card')].find(el => el.querySelector('.nm')?.textContent === c.name)
   if (!card) throw new Error('新建的课题没有保留')
   await act(async () => { card.click() })
+  // [T6.2] 门→prepare→recheck→switch 的真实异步链落定沿（显式 act 交接——断言零改）
+  await flushAct()
   expect(api.workspaces.create).toHaveBeenCalledTimes(1)
   expect(api.workspaces.switch.mock.calls.map(([req]) => req.id)).toEqual([c.id, c.id])
   expect(reload).toHaveBeenCalledTimes(1)

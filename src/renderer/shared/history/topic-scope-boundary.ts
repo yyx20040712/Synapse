@@ -49,6 +49,11 @@ const scopeChains = new Map<string, Promise<TopicScopeBoundaryOutcome>>()
  */
 const pendingBoundaries = new Map<string, Map<string, TopicScopeBoundaryRequest>>()
 
+/** 仅本轮仍在交接的请求，不把等待同范围续试的原件升级为全局锁。 */
+export function closingHistoryScope(): boolean {
+  return scopeChains.size > 0
+}
+
 export type TopicScopeBoundaryOutcome =
   | { phase: 'committed'; epoch: number; version: number }
   | { phase: 'stale' }

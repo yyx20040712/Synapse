@@ -274,25 +274,21 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     tab 实例语义回写（迟到回显不覆写新 tab）；收尾清选区按选区身份判定，保存成功
     后清理本次选区、自绘层与签名缓存，派发后 Esc 不豁免已提交结果。和解已提交但
 
-13. W6 的三类用户切换定稿门（形态 A）在唯一生产路径生效。单一判定点
-    `topicSwitchGateVerdict`（`src/renderer/app/topic-finalize/switch-gate.ts`）
-    不因缺桥或构建类型短路 pass。第零级空课题豁免：当前课题无可定稿对象
-    （`topic-work-empty.hasNoFinalizableWork`：reader tab、总评待写、脉络会话、
-    悬浮笔记草稿、在途历史意图五类全空，其中脉络会话按可定稿内容与待写承载判，
-    启动期物化的零内容 `__main__` 会话不算），且 W1 投影两侧零有效单元时直接
-    pass、不要求凭证；此后 flight 在途=busy、定稿凭证失配或缺失=blocked，优先序
-    为第零级→busy→blocked。W1 past 或 future 任一单侧非空即不豁免。
-    经 [ADR-0036](0036-active-folder-scope.md#主进程决定当前文件夹) 部分替代：
-    库页选夹、右键进图和图回库共用 `blockFolderScopeSwitchUnlessFinalized`，
-    图选择器使用 `blockGraphSwitchUnlessFinalized`。都按主进程已核实的来源夹判断，
-    不再同时比较库筛选和缓存图，图挂载只同步已核夹。此前右键组合预检和挂载时
-    再判断的做法退役。同夹重选不要求定稿，同图挂载满足复用条件时不重取。
-    课题卡与新建即切经
-    `workspace.store.switchTo` 的可选 `gate` 注入，在幂等之后、dirty 确认之前，
-    被拦返回 false 且零副作用零 IPC。文案为「请先到脉络图定稿课题，再切换」、
-    「请先定稿课题，再切换」和 busy 共用的「定稿进行中，请稍候」。内部收口不
-    消费门：删夹回退、folders.changed 选中夹消失回退、reconcile fallbackToMain、
-    open-lineage/open-library 总线消费。
+13. W6 原先要求选夹、选图和切课题都通过 `topicSwitchGateVerdict`。导航部分由
+    [ADR-0036](0036-active-folder-scope.md#切换前只结束来源夹的工作) 替代：应用按已核实
+    的来源夹检查工作，不能用缓存图、已打开的标签或课题定稿凭证代替。同夹重选不要求
+    定稿，同图挂载满足复用条件时不重取。只有核准的进入动作才可广播；目录和删除通知
+    只触发重核，不代表已切换。
+
+    `topicSwitchGateVerdict` 仍用于结构写。`hasNoFinalizableWork` 检查阅读器标签、总评
+    待写、脉络会话、悬浮笔记草稿和在途历史意图。启动期没有内容也没有待写的主图会话
+    不算参与者。五类全空且课题历史双侧为空时免凭证；仅有撤销或仅有重做均不豁免。
+    其余情况先判定稿在途，再核定稿凭证与课题代、历史版本、实例、修订和参与者。
+
+    选卡和新建即切在当前课题幂等判断之后、待写确认之前检查来源。被拦不发切库请求，
+    不删除已建课题。选夹或切课题提示「请先到脉络图定稿课题，再切换」，图选择器
+    提示「请先定稿课题，再切换」，定稿在途均提示「定稿进行中，请稍候」。文件夹切换
+    提示另列来源和处置办法；取消不重试写入，也不重新发起导航。
     `prepareWorkspaceSwitch` 等待总评、批注、悬浮笔记、全部图写与阅读器标签的
     写链。普通 Q/F、已接纳 `forwardWrite`、未决逆向、草稿或权威重读尚未解决时
     留在原课题，不自动重试失败稿。U、普通历史拒绝和裸 error 不单独构成 IO 脏。
@@ -502,7 +498,10 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     逆向回显=权威外部变化（bump 修订）；定位=只结算不导航（无既裁笔记定位面，
     不选代理不开编辑框）。已接 add/update/removeFloatingNote 不再写 B8 全局
     pushHistory；输入/合成→idle 保框（组词期不落片段，end 重新计时）、失焦/离场
-    按既有 closeEdit 提交实际定案值、空稿 idle 不删、空稿 blur 才回收。
+    按既有 closeEdit 提交实际定案值。空稿 idle 不删，真实失焦时回收。跨图交换前
+    在来源图处理原编辑会话；仅在[需求 R14](../design/2026-12-14_folder-workflow-requirements.md#31-统一入口判定r14)
+    的已定稿空笔记情形下只结束编辑，不删除原行。首次捕获的本地编辑标识仅用于辨别
+    此后是否重新开框或输入，不进入历史协议，不改变定稿判定。
 
 19. W9⑦ 在统一课题历史中接线拖放重排复合项（独立 `slot-reroute` 命令——
     非 W3 node-move(x,y)，载荷单源分文件 `lineage-slot-reroute-contract.ts`）：

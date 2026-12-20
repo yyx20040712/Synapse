@@ -100,7 +100,7 @@ export interface LibraryStore {
    * true=有换装/筛选挂起，须按最新 state 重读一次） */
   takeDeferredLoad(): boolean
   /** [T6.1-B] 同夹重选：不定稿不发 select，按原义归零偏移、清选中、刷新
-   *  （保留标签与筛选——sameFolderScope 同值语义） */
+   *  （按已核夹标识重选，保留标签与筛选） */
   reselectCurrentFolder(): void
 }
 
@@ -149,20 +149,6 @@ export function canUseLibraryRows(s: LibraryStore): boolean {
     s.error === null &&
     s.ctxError === null
   )
-}
-
-/** [F-DBCAMP-01 DB-4 / R1] folderScope 值级相等判别（kind+folderId 两字段）。
- *  [F-UNDOHIST-02 W6] W6a 定稿门的同值豁免键委托本单源（switch-gate 消费）。
- *  [T6.1-B] 本 store 的 query.folderScope 已恒为已核 C 派生（kind='folder'），
- *  全库态随虚拟行退役消亡——判别保留给门件与测试面。 */
-export function sameFolderScope(
-  a: LibraryQuery['folderScope'],
-  b: LibraryQuery['folderScope']
-): boolean {
-  if (a === b) return true
-  if (a === undefined || b === undefined) return false
-  if (a.kind !== b.kind) return false
-  return a.kind === 'folder' && b.kind === 'folder' ? a.folderId === b.folderId : true
 }
 
 export const useLibraryStore = create<LibraryStore>()((set, get) => {
@@ -249,8 +235,9 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     // 接同一谓词 canUseLibraryRows
     openPaper: (id) => {
       if (!canUseLibraryRows(get())) return
-      if (!get().papers.some((p) => p.id === id)) return
-      requestOpenPaper(id)
+      const paper = get().papers.find((p) => p.id === id)
+      if (!paper || paper.folderId !== get().ctx?.folderId) return
+      requestOpenPaper(id, paper.folderId)
     },
     // [v2 第二期] 会话选择记录（默认值推导只在 use-detail-open 挂载沿）
     setDetailOpen: (open) => {

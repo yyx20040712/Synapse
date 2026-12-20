@@ -142,28 +142,39 @@ async function expectEmptyLineageCanvas(win: Page): Promise<void> {
 
 // ── [B4 L2 / 设计稿 §2.5 #38、§12.3] 有未落库 reader＋多 folder 写时切换 ──
 
-const GATE_GRAPH_TEXT = '请先定稿课题，再切换'
-/** [#69-71 门编排] 异图 pick 守卫步：W6b 文案一次＋菜单收起＋图名不变（零
- *  setFolder）＋当前卡仍在——原「主图▾未切」实红面锁进断言（D1=A） */
+/** [#70/#71] 创建即切和选卡都发生在课题页。取消只撤下本次提示，不重放切换。 */
+async function cancelBlockedWorkspaceSwitch(win: Page): Promise<void> {
+  await expect(win.getByText('请先到脉络图定稿课题，再切换', { exact: true })).toBeVisible()
+  const notice = win.getByTestId('folder-navigation-notice')
+  await expect(notice.getByRole('status')).toHaveText(
+    '「乙图」尚未切换。请等待正在处理的操作完成，或回到原文献或脉络图核实保存结果后再试。'
+  )
+  await notice.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(notice).toHaveCount(0)
+}
+
+/** [#69] 异图 pick 守卫步：W6b 文案一次＋菜单收起＋图名不变（零 setFolder）＋当前卡仍在。 */
 async function expectGraphPickGated(win: Page, targetName: string, stayCardText: string): Promise<void> {
   const picker = win.getByTestId('lineage-nav-graph')
+  const original = await picker.textContent() ?? ''
+  const toast = win.getByText('请先定稿课题，再切换', { exact: true })
+  await expect(toast).toHaveCount(0)
   await picker.click()
   await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: targetName, exact: true }).click()
-  await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
+  await expect(toast).toBeVisible()
+  await expect(picker).toHaveText(original)
   await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: stayCardText }), '留原图（零 setFolder）').toBeVisible()
 }
-/** 甲乙两图 switchLineageGraph 语义的等价步（原 helper 不自动定稿——门在 picker
- *  守卫内，放行段=已封口/凭证有效后重点） */
+/** 只操作图选择器。是否要先处理编辑由各场景验证。 */
 async function pickGraph(win: Page, folderId: string, name: string): Promise<void> {
   await win.getByTestId('lineage-nav-graph').click()
   await win.getByTestId('lineage-nav-graph-menu').locator(`[data-folder-id="${folderId}"]`, { hasText: name }).click()
   await expect(win.getByTestId('lineage-nav-graph')).toContainText(name, { timeout: 5_000 })
 }
 /**
- * [B4 L2 §2.5 #38 / §12.3][W12-E3 #69 迁移] 成功链按门语义编排：主图聚焦集＋
- * 甲/乙各建悬浮笔记＋reader 笔记未落库→**分图封口**（每物化一图即重定稿换凭
- * 证——D1=A 捕获向量）＋reader 写随末次 S 落库→手动切（干净直切零确认）→
+ * [B4 L2 §2.5 #38 / §12.3][T6.2 #69] 主图只聚焦，不要求定稿。甲、乙各建悬浮笔记，
+ * 两次都先证有真实工作时不能跨夹，再显式定稿。reader 写随末次定稿落库，干净直切零确认。
  * reload 进新课题；旧课题库三处写全部落库（DB 回读）；切回旧课题后笔记正文与
  * 两条悬浮笔记真实文本在（回读）；内存史与 focusSet 全清。原「切换前全量
  * flush 承载落库」语义=U11 门后链（01b 已迁）。
@@ -196,17 +207,16 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   await expect(rootCard).toHaveClass(/focused/)
   await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
-  // [#69 门编排] 甲图 pick 先拦（W6b＋零 setFolder）→S(主图)→放行建笔 A
-  await expectGraphPickGated(win, L2_FOLDER_A.name, L2_PAPER.title)
-  await finalizeTopicS(win)
+  // 主图的聚焦不产生工作，不需要空定稿。
+  await expect(rootCard).toBeVisible()
   await pickGraph(win, L2_FOLDER_A.id, L2_FOLDER_A.name)
   await createNote(win, L2_NOTE_A)
-  // 乙图：物化甲后凭证失配再拦→S(甲图)→放行建笔 B
+  // 甲已有悬浮笔记修改，先验被拦及原图保留，再定稿、进入乙图。
   await expectGraphPickGated(win, L2_FOLDER_B.name, '甲图文献')
   await finalizeTopicS(win)
   await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
   await createNote(win, L2_NOTE_B)
-  // 回主图（乙物化再拦→S(乙图)）→reader 未落库写→末次 S 封口落库（capture 含打开篇）
+  // 乙已有笔记，回主图同样受限；随后 reader 的写由末次定稿处理。
   await expectGraphPickGated(win, '主图', '乙图文献')
   await finalizeTopicS(win)
   // [T6.1-B] 乙图定稿后从库双击主图篇：库已核乙夹（虚拟行退役后普通列表只查
@@ -263,15 +273,12 @@ test('[B4 L2 §2.5 #38] 有未落库 reader＋多 folder 写时切换：全部�
   await win.getByTestId('lineage-mode-edit').click()
   await expect(win.getByTestId('lineage-undo')).toBeDisabled()
   await expect(win.getByTestId('lineage-redo')).toBeDisabled()
-  // 甲/乙回读按门编排：S(主图)→甲放行→S(甲)→乙放行（reload 后无凭证——每图
-  // 物化即失配重拦，与首轮同径）
-  await expectGraphPickGated(win, L2_FOLDER_A.name, L2_PAPER.title)
-  await finalizeTopicS(win)
+  // 切回后的阅读器和图都只有已落库的内容，不用定稿换取回读。
+  await expect(rootCard).toBeVisible()
   await pickGraph(win, L2_FOLDER_A.id, L2_FOLDER_A.name)
   await expect(win.locator('.tl-note-text')).toHaveText(L2_NOTE_A)
   await expect(win.getByTestId('lineage-undo')).toBeDisabled()
-  await expectGraphPickGated(win, L2_FOLDER_B.name, '甲图文献')
-  await finalizeTopicS(win)
+  await expect(win.locator('.tl-card', { hasText: '甲图文献' })).toBeVisible()
   await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
   await expect(win.locator('.tl-note-text')).toHaveText(L2_NOTE_B)
   await expect(win.getByTestId('lineage-undo')).toBeDisabled()
@@ -308,14 +315,13 @@ test('[B4 L2 §2.5 #38] 切换前写失败（乙图悬浮笔记课题链 fail-ea
     await expect(rootCard).toBeVisible({ timeout: 10_000 })
     await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-select').click()
-    await expectGraphPickGated(win, L2_FOLDER_B.name, L2_PAPER.title)
-    await finalizeTopicS(win, app)
+    await expect(rootCard).toBeVisible()
     await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
     const note = await createFailedWorkspaceNote(app, win, userData, L2_FOLDER_B.id, L2_FAILED_NOTE, message)
 
     await setMarker(win)
     await createWorkspaceAndSwitch(win, L2_NEW_WS_FAIL)
-    await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
+    await cancelBlockedWorkspaceSwitch(win)
     expect(await marker(win), 'W6 门拦未 reload').toBe('before')
     expect(messages, '门拦零 confirm').toEqual([])
     await expect(railWsName(win)).toHaveText('默认课题')
@@ -368,8 +374,7 @@ test('[B4 L2 §2.5 #38] 无凭证切换必拦：零 confirm/prepare/switch/reloa
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-select').click()
-    await expectGraphPickGated(win, L2_FOLDER_B.name, L2_PAPER.title)
-    await finalizeTopicS(win, app)
+    await expect(win.locator('.tl-card', { hasText: L2_PAPER.title })).toBeVisible()
     await pickGraph(win, L2_FOLDER_B.id, L2_FOLDER_B.name)
     const note = await createFailedWorkspaceNote(app, win, userData, L2_FOLDER_B.id, L2_FAILED_NOTE, message)
 
@@ -378,7 +383,7 @@ test('[B4 L2 §2.5 #38] 无凭证切换必拦：零 confirm/prepare/switch/reloa
     await expect(page).toBeVisible({ timeout: 10_000 })
     await expectWorkspaceNoteNoAutomaticRetry(note)
     await page.locator('.ws-card', { hasText: cancelTarget }).click()
-    await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
+    await cancelBlockedWorkspaceSwitch(win)
     expect(await marker(win), 'W6 门拦零 reload').toBe('before')
     expect(messages, '门在 confirm 前，零取消对话框').toEqual([])
     await expect(railWsName(win)).toHaveText('默认课题')

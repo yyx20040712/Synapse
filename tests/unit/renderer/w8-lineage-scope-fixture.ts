@@ -46,6 +46,7 @@ import { prepareTopicAnnotationCreate, resetTopicHistoryClientForTests, submitPr
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 import type { LineageNode } from '../../../src/shared/models/lineage'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -56,6 +57,7 @@ const ANNOTATION = { page: 0, kind: 'highlight' as const, color: 'yellow' as con
 export type SubmitRecord = { requestId: number; direction?: 'undo' | 'redo'; expectedUnitId?: string; originInstance?: string }
 
 let root = ''
+let releaseReaderEntry: () => void
 let db!: SqliteDb
 let repos!: ReturnType<typeof createRepos>
 let coordinator!: ReturnType<typeof createTopicHistoryCoordinator>
@@ -98,6 +100,7 @@ export async function setupW8Scope(): Promise<void> {
     isHistoryFaulted: () => faulted
   })
   generation = coordinator.newSession('default').sessionGeneration
+  releaseReaderEntry = bindHistoryReader(db, generation, '__main__')
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req) => {
@@ -140,6 +143,7 @@ export async function setupW8Scope(): Promise<void> {
 export function teardownW8Scope(): void {
   resetLineageSessionsForTests()
   lineagePageUnmounted()
+  releaseReaderEntry()
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
@@ -223,7 +227,7 @@ export async function createOn(paperId: string, originInstance: string): Promise
 }
 
 export function seedReaderTab(paperId: string, instanceId: string): void {
-  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId }) }, order: [paperId], activeId: paperId })
+  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId }) }, order: [paperId], activeId: paperId })
 }
 
 export function holdPatchNodeOnce(release: { current: (() => void) | null }): void {

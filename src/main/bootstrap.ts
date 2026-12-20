@@ -34,7 +34,7 @@ import {
   type App
 } from 'electron'
 import { MANAGED_FILES_DIR, DB_FILE_NAME } from '../shared/constants'
-import type { FolderContext, FolderContextRequest } from '../shared/history/folder-context'
+import type { FolderContext, FolderContextRequest, FolderWork, FolderWorkRequest } from '../shared/history/folder-context'
 import { openDatabase } from './db/connection'
 import { migrate } from './db/migrate'
 import { createRepos } from './db/repos'
@@ -97,7 +97,8 @@ function composeWorkspacesHandlers(
 ) {
   return {
     ...workspaceService,
-    folderContext: (req: FolderContextRequest): Promise<FolderContext> => activeFolderScope.handle(req)
+    folderContext: (req: FolderContextRequest): Promise<FolderContext> => activeFolderScope.handle(req),
+    folderWork: (req: FolderWorkRequest): Promise<FolderWork> => activeFolderScope.readWork(req)
   }
 }
 

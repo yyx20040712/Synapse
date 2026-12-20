@@ -20,7 +20,8 @@
  *   效应/F-03 滚动进度 wiring 均留宿主），本件经 props 收值+set 函数回写
  *
  * ── 接口层 ──
- * - export function ReaderPageView(props: { paperId: string | null;
+ * - export function ReaderPageView(props: {
+  documentKey?: string | null paperId: string | null;
  *   tabStatus: string | undefined; page; totalPages; zoom; color;
  *   selectionMode; pageLayout; annotations; columnScroll; searchBox; pdfDoc;
  *   outlineOpen; onToggleOutline; scrollAreaRef; spProg; selectionMount;
@@ -30,6 +31,7 @@
  * - [B1 批] setOutlineOpen→onToggleOutline（toggle 语义收口 toolbar 开关）；
  *   researchOpen/setResearchOpen 自 store 内取（右栏开合=会话态）
  */
+import { useFolderTransitionBlocked } from '../../../app/folder-command-state'
 import { useEffect } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
 import type { Annotation } from '@shared/models/annotation'
@@ -50,6 +52,7 @@ import { useReaderStore } from '../state/reader.store'
 type ReaderStore = ReturnType<typeof useReaderStore.getState>
 
 export function ReaderPageView(props: {
+  documentKey?: string | null
   paperId: string | null
   /** active tab status 原料（tab 缺席=undefined——空态分支条件同源消费） */
   tabStatus: string | undefined
@@ -84,6 +87,7 @@ export function ReaderPageView(props: {
 }): JSX.Element {
   const { paperId, tabStatus, page, totalPages, zoom, color, selectionMode, pageLayout, annotations, columnScroll, searchBox, pdfDoc, outlineOpen, onToggleOutline, scrollAreaRef, spProg, selectionMount, setSelectionMount, fileUrl, setTotalPages, setPdfDoc, handleColumnReady, handlePdfError, fitWidth, setPage, setZoom, setColor, addAnnotation } = props
   // [B1 批] 右栏研究面板开合（会话态驻 store——切视图不清；toolbar 开关口）
+  const readOnly = useFolderTransitionBlocked() ? { inert: '' } : {}
   const researchOpen = useReaderStore((s) => s.researchOpen)
   const setResearchOpen = useReaderStore((s) => s.setResearchOpen)
   const noteHighlight = useReaderStore((s) => s.noteHighlight)
@@ -126,7 +130,7 @@ export function ReaderPageView(props: {
       onPointerDown={() => spProg.onUserTakeover()}
     >
       <div ref={setSelectionMount} className="relative">
-        <PdfDocProvider fileUrl={fileUrl} onDocInfo={(info) => setTotalPages(info.numPages)} onDocReady={setPdfDoc} onError={handlePdfError}>
+        <PdfDocProvider key={props.documentKey ?? fileUrl} fileUrl={fileUrl} onDocInfo={(info) => setTotalPages(info.numPages)} onDocReady={setPdfDoc} onError={handlePdfError}>
           {(doc) => (
             <PagesOverlay doc={doc} fileUrl={fileUrl} totalPages={totalPages} zoom={zoom} annotations={annotations}
               scrollContainerRef={scrollAreaRef} scrollRequest={columnScroll} layout={pageLayout}
@@ -145,46 +149,49 @@ export function ReaderPageView(props: {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <TabBar />
-      <ReaderToolbar page={page} totalPages={totalPages} zoom={zoom} color={color}
-        onNavigate={setPage} onZoom={setZoom} onColor={setColor} onFitWidth={fitWidth}
-        selectionMode={selectionMode}
-        onToggleSelectionMode={() => {
-          useReaderStore.getState().setSelectionMode(!selectionMode)
-        }}
-        pageLayout={pageLayout}
-        pageStep={pageLayout === 'double' ? 2 : 1}
-        onTogglePageLayout={() => {
-          useReaderStore.getState().setPageLayout(pageLayout === 'double' ? 'single' : 'double')
-        }}
-        outlineOpen={outlineOpen}
-        onToggleOutline={onToggleOutline}
-        researchOpen={researchOpen}
-        onToggleResearch={() => {
-          setResearchOpen(!researchOpen)
-        }}
-        searchBox={searchBox} />
-      <div className="flex min-h-0 flex-1">
-        {outlineOpen && (
-          // 左栏（SplitPane，宽度持久化）：main 槽传 null——主内容外置为稳定子节点；
-          // 开合唯一入口=toolbar 目录侧栏钮（[B1 批] 收起钮/浮动 chevron 退役）
-          <SplitPane paneId="reader-outline" side="left" defaultWidth={224} min={160} max={480}
-            children={{
-              pane: <OutlineAside pdfDoc={pdfDoc} />,
-              main: null
-            }} />
-        )}
-        {mainContent}
-        {researchOpen && (
-          // [B1 批] 右栏研究面板（AI 对话+笔记——ResearchAside；paneTestId
-          // 独立锚防 e2e strict-mode 与左栏多命中；开合唯一入口=toolbar
-          // 研究面板钮）
-          <SplitPane paneId="reader-research" side="right" defaultWidth={300} min={220} max={480}
-            paneTestId="reader-research-pane"
-            children={{
-              pane: <ResearchAside />,
-              main: null
-            }} />
-        )}
+      {/* 标题仍可连续改选；正文与工具栏在真实交换窗口不接受新操作。 */}
+      <div className="flex min-h-0 flex-1 flex-col" {...readOnly}>
+        <ReaderToolbar page={page} totalPages={totalPages} zoom={zoom} color={color}
+          onNavigate={setPage} onZoom={setZoom} onColor={setColor} onFitWidth={fitWidth}
+          selectionMode={selectionMode}
+          onToggleSelectionMode={() => {
+            useReaderStore.getState().setSelectionMode(!selectionMode)
+          }}
+          pageLayout={pageLayout}
+          pageStep={pageLayout === 'double' ? 2 : 1}
+          onTogglePageLayout={() => {
+            useReaderStore.getState().setPageLayout(pageLayout === 'double' ? 'single' : 'double')
+          }}
+          outlineOpen={outlineOpen}
+          onToggleOutline={onToggleOutline}
+          researchOpen={researchOpen}
+          onToggleResearch={() => {
+            setResearchOpen(!researchOpen)
+          }}
+          searchBox={searchBox} />
+        <div className="flex min-h-0 flex-1">
+          {outlineOpen && (
+            // 左栏（SplitPane，宽度持久化）：main 槽传 null——主内容外置为稳定子节点；
+            // 开合唯一入口=toolbar 目录侧栏钮（[B1 批] 收起钮/浮动 chevron 退役）
+            <SplitPane paneId="reader-outline" side="left" defaultWidth={224} min={160} max={480}
+              children={{
+                pane: <OutlineAside pdfDoc={pdfDoc} />,
+                main: null
+              }} />
+          )}
+          {mainContent}
+          {researchOpen && (
+            // [B1 批] 右栏研究面板（AI 对话+笔记——ResearchAside；paneTestId
+            // 独立锚防 e2e strict-mode 与左栏多命中；开合唯一入口=toolbar
+            // 研究面板钮）
+            <SplitPane paneId="reader-research" side="right" defaultWidth={300} min={220} max={480}
+              paneTestId="reader-research-pane"
+              children={{
+                pane: <ResearchAside />,
+                main: null
+              }} />
+          )}
+        </div>
       </div>
     </div>
   )

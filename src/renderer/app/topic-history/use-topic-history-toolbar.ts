@@ -25,6 +25,7 @@
  * 复位都经 reader store）。派发落定经入口在途清除沿重推导。W10 只读投影消费
  * 零改动（本件只读，不 push 不订阅结构事件）。
  */
+import { useFolderTransitionBlocked } from '../folder-command-state'
 import { useSyncExternalStore } from 'react'
 import {
   peekTopicHistorySession
@@ -132,11 +133,12 @@ function directionExecutable(direction: 'undo' | 'redo'): boolean {
 /** 工具栏撤销/重做的课题级方向可执行态（hook——两工具栏同源消费；W12-E2 02d
  *  起唯一语义：缺桥/空顶经可执行态如实禁用，无 inactive 分支）。 */
 export function useTopicToolbarHistory(): TopicToolbarHistoryState {
+  const changingFolder = useFolderTransitionBlocked()
   useSyncExternalStore(subscribeToolbarHistorySources, readToolbarHistoryRevision)
   return {
     active: true,
-    canUndo: directionExecutable('undo'),
-    canRedo: directionExecutable('redo'),
+    canUndo: !changingFolder && directionExecutable('undo'),
+    canRedo: !changingFolder && directionExecutable('redo'),
     busy: peekGlobalHistorySurfaceFlight() !== null,
     run: runToolbarDirection
   }

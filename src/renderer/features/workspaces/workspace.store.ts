@@ -66,9 +66,9 @@ export interface WorkspaceStore {
    * §2.5 #38）。
    * [B4-A R2 §2.5 #38] 确认通过后由 prepare（App 注入的 prepareWorkspaceSwitch）
    * 等待全量写入并复查。失败留旧课题，不弃改、不清史；通过才发 switch。
-   * [F-UNDOHIST-02 W6] gate=true=拦（返回 false 零副作用零 IPC）——调用序=
-   * 幂等后、confirm 前（App 注入 blockTopicSwitchUnlessFinalized；本 store
-   * 零 import 门件，回调注入保持「不 import reader/lineage/notes 域」契约）。
+   * [F-UNDOHIST-02 W6、T6.2] gate=true=拦。当前卡幂等后、confirm 前由
+   * App 只读核来源工作。未放行不发切换 IPC；全量准备后再复查。
+   * 本 store 保持回调注入，不 import reader/lineage/notes 域。
    * [W12-E2 02d] App 注入 clearAllMemoryHistoryForSwitch 作为 afterSwitch，
    * 仅在 switch 成功后、reload 前同步清史。未提供回调的调用方仍会 reload。
    */
@@ -77,7 +77,8 @@ export interface WorkspaceStore {
     opts: {
       dirty: boolean
       prepare?: () => Promise<boolean>
-      gate?: () => boolean
+      gate?: (targetId: string) => boolean | Promise<boolean>
+      recheck?: (targetId: string) => Promise<boolean>
       afterSwitch?: () => void
       onSwitchFailed?: () => Promise<void>
     }
@@ -155,17 +156,20 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
       await unwrap(api.workspaces.rename({ id, name }))
       set({ items: get().items.map((w) => (w.id === id ? { ...w, name } : w)) })
     },
-    switchTo: async (id, { dirty, prepare, gate, afterSwitch, onSwitchFailed }) => {
+    switchTo: async (id, { dirty, prepare, gate, recheck, afterSwitch, onSwitchFailed }) => {
       if (id === get().currentId) return false
-      // [F-UNDOHIST-02 W6] 定稿门（App 注入；幂等后、confirm 前——裁决书已决
-      // 门位）：true=拦（false 返回零副作用——confirm 弹窗不出现）
-      if (gate?.() === true) return false
+      // [F-UNDOHIST-02 W6] 幂等后、confirm 前。核实期间清单刷新也可能改变当前卡。
+      const source = get().currentId
+      if (gate && await gate(id)) return false
+      if (get().currentId !== source) return false
       // [B4-A R2 §2.5 #38/§17 终裁 6] IO dirty 才触发既有确认（U 单独不触发）；
       // 确认通过或无 IO 脏后必须全量 flush 成功才发 switch
       if (dirty && !window.confirm(SWITCH_DIRTY_TEXT)) return false
       // 全量 prepare（App 注入）：flush 失败=留旧课题（不 discard 不清史——
       // 用户重试保存后再切换；零副作用）
       if (prepare !== undefined && !(await prepare())) return false
+      if (recheck && await recheck(id)) return false
+      if (get().currentId !== source) return false
       try {
         await unwrap(api.workspaces.switch({ id }))
       } catch (error) {

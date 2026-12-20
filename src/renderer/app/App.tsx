@@ -26,6 +26,7 @@ import { UI_SCALE, type AppSettings } from '@shared/ipc/schemas'
 import { isGuideState, useWorkspaceStore } from '../features/workspaces/workspace.store'
 import { useLibraryStore } from '../features/library/library.store'
 import { AppHeader } from './AppHeader'
+import { FolderNavigationNotice } from './FolderNavigationNotice'
 import { Rail, type ViewId } from './Rail'
 import { useViewBridges } from './useViewBridges'
 import { useAppNavigation } from './useAppNavigation'
@@ -220,6 +221,7 @@ export function App(): JSX.Element {
         )}
       </div>
       </div>
+      {ready && <FolderNavigationNotice />}
       <ToastHost />
       {/* [F-VISFB-65 单元二] GHOST_FOLDER 降级询问（app 级——quit 交叠期任意
           视图可见；无待决渲染 null） */}

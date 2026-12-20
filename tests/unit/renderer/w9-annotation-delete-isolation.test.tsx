@@ -29,6 +29,7 @@ import {
   seedStoreRow,
   dbRow
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useAnnotationPopupActions, type AnnotationPopupActions } from '../../../src/renderer/features/reader/interact/annotation-popups-actions'
 import {
@@ -84,6 +85,7 @@ beforeEach(() => {
   failIds = new Set()
   deleteIpc.mockReset()
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef,
     submitCalls: () => submitCalls,
     submitCommands: () => submitCommands,

@@ -11,13 +11,22 @@
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastStoreSpy as toastSpy } from '../../utils/api-client-mock'
-import { makeTab } from '../../utils/factories'
+import { makeTab as seedTab } from '../../utils/factories'
+import { deferred } from '../../utils/reader-note-raw-gates'
+import { bindReaderEntryFixture } from './reader-entry-fixture'
+import { openFromBus } from '../../../src/renderer/features/reader/anchors/open-paper-anchor'
 import { locateAnchor, LOCATE_OPEN_TIMEOUT_MS } from '../../../src/renderer/features/reader/anchors/anchor-locate'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
-import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
+import { OPEN_PAPER_EVENT, requestOpenPaperAnchored, takePendingOpenPaper } from '../../../src/renderer/shared/open-paper-bus'
 import { guardedDescribe } from '../../utils/guard'
 
-makeApiStub({ reader: { saveProgress: vi.fn(async () => ({ ok: true, data: null })) } })
+const api = makeApiStub({ reader: {
+  open: vi.fn(), listAnnotations: vi.fn(async () => ({ ok: true, data: [] })),
+  saveProgress: vi.fn(async () => ({ ok: true, data: null }))
+} })
+const makeTab = (id: string, patch: Parameters<typeof seedTab>[1] = {}) =>
+  seedTab(id, { instanceId: `instance-${id}`, folderId: 'f', ...patch })
+let unbind: () => void
 const { scrollerMock } = vi.hoisted(() => ({ scrollerMock: vi.fn() }))
 // F-05：flashElement 滚动副作用替身（数学在 scroll-converge.test 锚定）
 vi.mock('../../../src/renderer/features/reader/state/scroll-converge', () => ({
@@ -51,10 +60,15 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null, noteHighlight: null })
-  useReaderStore.getState().openPaper = vi.fn(async () => undefined)
+  unbind = bindReaderEntryFixture({
+    activeFolderId: 'f',
+    owns: (id, folder) => folder === 'f' && ['p-1', 'p-7', 'p-x', 'p-9'].includes(id)
+  })
 })
 
 afterEach(() => {
+  unbind()
+  useReaderStore.getState().close()
   document.body.innerHTML = ''
   vi.useRealTimers()
 })
@@ -106,28 +120,44 @@ guardedDescribe('SR2-C-05', 'anchor-locate —— INV-20 三层防线', () => {
     mountTextLayer('cross view quote')
     const el5 = mountAnchorEl('a-5')
     const events: string[] = []
-    window.addEventListener(OPEN_PAPER_EVENT, (e) => events.push((e as CustomEvent).detail?.paperId))
-    const p = locateAnchor({ paperId: 'p-9', annotationId: 'a-5', anchor: anchorOf('cross view', 0) })
-    // opening：模拟异步打开落地（ReaderPage 真实路径——测试直接置 ready）
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60)
+    const gate = deferred()
+    api.reader.open.mockImplementationOnce(async () => {
+      await gate.promise
+      return { ok: true, data: { fileUrl: 'app-file://p-9', fileName: '9.pdf', title: '九', lastReadPage: 4 } }
     })
-    useReaderStore.setState((s) => ({
-      tabs: { ...s.tabs, 'p-9': makeTab('p-9') },
-      order: [...s.order, 'p-9'],
-      activeId: 'p-9'
-    }))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(200)
-    })
+    const collect = (e: Event) => { events.push((e as CustomEvent).detail.paperId) }
+    window.addEventListener(OPEN_PAPER_EVENT, collect)
+    requestOpenPaperAnchored({ paperId: 'p-9', anchor: { ...anchorOf('cross view', 0), annotationId: 'a-5' } }, 'f')
+    const req = takePendingOpenPaper()
+    if (!req) throw new Error('未收到已核准的跨页请求')
+    const p = openFromBus(req)
+    await vi.advanceTimersByTimeAsync(60)
+    expect(useReaderStore.getState().tabs['p-9']?.status).toBe('loading')
+    expect(scrollerMock).not.toHaveBeenCalled()
+    gate.release()
+    await vi.advanceTimersByTimeAsync(200)
     const r = await p
+    window.removeEventListener(OPEN_PAPER_EVENT, collect)
+    expect(api.reader.open.mock.calls).toEqual([[{ paperId: 'p-9' }]])
+    expect(useReaderStore.getState().activeId).toBe('p-9')
+    expect(useReaderStore.getState().tabs['p-9']?.page).toBe(0)
     expect(events).toEqual(['p-9'])
     expect(r).toBe('exact')
     expect(scrollerMock).toHaveBeenCalledWith(el5, 'center')
   })
 
+  async function pendingLocate(id: string, quote: string, page: number) {
+    const loading = makeTab(id, { status: 'loading' })
+    useReaderStore.setState({ activeId: id, order: [id], tabs: { [id]: loading } })
+    let done = false
+    const pending = locateAnchor({ paperId: id, anchor: anchorOf(quote, page) }).finally(() => { done = true })
+    await vi.advanceTimersByTimeAsync(60)
+    expect(done, '必须真正进入等待，而非缺少归属提前结束').toBe(false)
+    return { pending, loading }
+  }
+
   it('S6 opening 超时：降级 paper+超时提示（不抛错）', async () => {
-    const p = locateAnchor({ paperId: 'p-x', anchor: anchorOf('anything', 2) })
+    const { pending: p } = await pendingLocate('p-x', 'anything', 2)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(LOCATE_OPEN_TIMEOUT_MS + 200)
     })
@@ -137,16 +167,8 @@ guardedDescribe('SR2-C-05', 'anchor-locate —— INV-20 三层防线', () => {
   })
 
   it('S7 目标 tab 打开失败（status=error）：作废=paper 无提示（失败已由 ReaderPage toast）', async () => {
-    const p = locateAnchor({ paperId: 'p-7', anchor: anchorOf('zzz', 1) })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60)
-    })
-    // 模拟打开失败落地：占位 tab 置 error（真实链=ReaderPage openPaper catch）
-    useReaderStore.setState((s) => ({
-      tabs: { ...s.tabs, 'p-7': { ...makeTab('p-7'), status: 'error' } },
-      order: [...s.order, 'p-7'],
-      activeId: 'p-7'
-    }))
+    const { pending: p, loading } = await pendingLocate('p-7', 'zzz', 1)
+    useReaderStore.setState({ tabs: { 'p-7': { ...loading, status: 'error' } } })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200)
     })
@@ -156,24 +178,9 @@ guardedDescribe('SR2-C-05', 'anchor-locate —— INV-20 三层防线', () => {
   })
 
   it('S9 opening 中被关（seen→absent）：作废=paper 无提示（区别于超时——票面 S6 行）', async () => {
-    const p = locateAnchor({ paperId: 'p-7', anchor: anchorOf('zzz', 1) })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60)
-    })
-    // 模拟打开途中被关：tab 先出现（loading）再消失
-    useReaderStore.setState((s) => ({
-      tabs: { ...s.tabs, 'p-7': { ...makeTab('p-7'), status: 'loading' } },
-      order: [...s.order, 'p-7'],
-      activeId: 'p-7'
-    }))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60)
-    })
-    useReaderStore.setState((s) => {
-      const next = { ...s.tabs }
-      delete next['p-7']
-      return { tabs: next, order: s.order.filter((x) => x !== 'p-7'), activeId: null }
-    })
+    const { pending: p } = await pendingLocate('p-7', 'zzz', 1)
+    useReaderStore.getState().closeTab('p-7')
+    expect(useReaderStore.getState().tabs['p-7']).toBeUndefined()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200)
     })

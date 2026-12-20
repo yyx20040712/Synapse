@@ -11,7 +11,11 @@
  * 真实首核入口：已核 C 只经 resolve/select 回执换装（generation 与本世界真桥
  * installBridge 同源——客户端 verifyContext 核回包代=已绑定历史代才能通过）。
  * 旧 scopeTo（手改 query 制造切图）随范围收紧退役删除。
+ * [T6.2 迁移扩面] 新增 workspaces.folderWork 只读事实桥（installFolderWorkBridge
+ * 显式装配——完整来源四键+目标在册严格核对，事实由用例显式给；setupWorld 复位
+ * 为未装配态，缺桥负例环境保留，缺桥不得假通过）。
  */
+import { CLEAN_FOLDER_WORK, makeFolderWorkBridge, type FolderWorkFacts } from './local-entry-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { expect, vi } from 'vitest'
@@ -19,7 +23,7 @@ import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-clien
 import { makeTab } from '../../utils/factories'
 
 export const stubApi = makeApiStub({
-  workspaces: { folderContext: vi.fn() },
+  workspaces: { folderContext: vi.fn(), folderWork: vi.fn() },
   lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn() },
   folders: { list: vi.fn() },
   notes: { get: vi.fn() },
@@ -115,6 +119,19 @@ folderContext.mockImplementation(async (req: Record<string, unknown>): Promise<u
   }
   return okData({ ...clampCtx })
 })
+
+// ── [T6.2 迁移] workspaces.folderWork 只读事实桥（显式装配——setupWorld 复位为
+// 未装配态，缺桥负例环境保留）。严格核对完整来源 expected 四键（与 folderContext
+// 桥同一实夹 clampCtx）与目标在册；事实由用例显式给：原 W6b picker / W6a 异夹
+// 回库的仅只读签负例=准确 hasHistory 真。查询不改变选择、不预放行——目标篇归属
+// 与真实交换仍由 select 终核（readFolderWork 客户端只交叉核对来源）。 ──
+export const folderWork = stubApi.workspaces.folderWork
+export function installFolderWorkBridge(facts: Partial<FolderWorkFacts>): void {
+  folderWork.mockImplementation(makeFolderWorkBridge(
+    () => clampCtx, { ...CLEAN_FOLDER_WORK, ...facts },
+    (target, paperId) => ALIVE_FOLDER_IDS.includes(target) && (!paperId || (paperId === 'paper-A' && target === 'f-x'))
+  ))
+}
 
 /** [T6.1-B] 已核 C 唯一安装入口（显式实夹+真实 resolve 回执换装——禁全局默认核成） */
 export async function verifyCurrentFolder(folderId = '__main__'): Promise<void> {
@@ -250,6 +267,9 @@ export function setupWorld(): void {
   stubApi.notes.get.mockReset()
   stubApi.reader.listAnnotations.mockReset()
   stubApi.ai_sensor.listByPaper.mockReset()
+  // [T6.2] folderWork 事实桥复位为未装配态（事实不跨用例泄漏——用例经
+  // installFolderWorkBridge 显式装配）
+  stubApi.workspaces.folderWork.mockReset()
   stubApi.folders.list.mockImplementation(async () => ({
     ok: true as const,
     data: [

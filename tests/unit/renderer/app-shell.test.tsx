@@ -16,33 +16,24 @@
  * name 断言面）与 wordmark 文本 'Synapse'（smoke.spec .wordmark 断言面）。
  * [W12-E3 批01b 中性拆件] R2-SET1 界面缩放、T3-P1 主题接线逐字迁驻
  * app-shell-theme-scale.test.tsx（标题映射不丢）；本件余量承接 F-WS-02
- * dirty 取消格的 W6 门族增量（[D1=A]——无凭证切换先拦零弹窗、真凭证后
- * 确认取消链原文全保）。
+ * dirty 取消格的 T6.2 进入门增量（§6：真实在途在已核 C 上被真门前门拦——
+ * 等强承接旧「无凭证先拦」义务；门后手注态段以组合层单点 spy 放行
+ * （f6-workspace-fixture——不 mock App/prepare/写）；自然洁净正例恢复真门）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
-import { makeFolderBridge } from './folder-scope-fixture'
+import { stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
+import { HOST_C, stubApi } from './app-shell-api'
 
-const stubApi = makeApiStub({
-  lineage: { graph: vi.fn() },
-  library: { list: vi.fn() },
-  settings: { get: vi.fn(), set: vi.fn() },
-  system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
-  workspaces: {
-    list: vi.fn(),
-    switch: vi.fn(),
-    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：ready
-    // 只能由组合根真实核实链到达（首屏核前不预伪造）
-    folderContext: vi.fn(
-      makeFolderBridge({ workspaceId: 'w1', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
-    )
-  },
-  // [F-FOLDER-02·A/B→F-UIRES-01 批 A] FolderNav（文献库页）+图切换器（脉络页）文件夹域面
-  folders: { list: vi.fn() },
-  papers: { moveFolder: vi.fn() }
+// [T6.2 §6 取消段] 组合层单点 spy（f6-workspace-fixture）：默认逐字透传真门并记录
+// 真实判定；仅门后手注态段 armF6Admit 放行（自然洁净正例前 disarm 恢复真门）。
+vi.mock('../../../src/renderer/app/workspace-entry', async (importOriginal) => {
+  const actual = await importOriginal<WorkspaceEntryModule>()
+  const { makeF6EntryModule } = await import('./f6-workspace-fixture')
+  return makeF6EntryModule(actual)
 })
+
 stubApiEvents({
   onExportCorpus: vi.fn(() => () => undefined),
   onImportProgress: vi.fn(() => () => undefined),
@@ -53,18 +44,13 @@ stubApiEvents({
 
 import { App } from '../../../src/renderer/app/App'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
-import {
-  isCurrentFinalized,
-  resetTopicFinalizeCoordinatorForTests,
-  runTopicGlobalFinalize
-} from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { installGateBridge } from './folder-gate-bridge'
+import { isCurrentFinalized, runTopicGlobalFinalize, resetTopicFinalizeCoordinatorForTests } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
-import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
-
-/** [W12-E3 批01b·D1=A 门族] 真桥（committed 随版本推进——lineage-switch-gate-world 同型） */
-import { installGateBridge } from './folder-gate-bridge'
+import { armF6Admit, disarmF6Admit, f6Entry, noticeText, resetF6EntryVerdicts, type WorkspaceEntryModule } from './f6-workspace-fixture'
 
 
 let root: Root | null = null
@@ -145,6 +131,7 @@ afterEach(() => {
   resetTopicHistoryClientForTests()
   resetTopicFinalizeCoordinatorForTests()
   resetReaderHistoryBackendForTests()
+  resetF6EntryVerdicts()
 })
 
 /** rail 内按 aria-label 取按钮（e2e getByRole name 断言面同源） */
@@ -294,12 +281,14 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
     expect(reloadSpy).not.toHaveBeenCalled()
   })
 
-  it('dirty 切换链（D1=A 门族）：无凭证先拦（confirm/prepare/switch/reload 全零，提示且留页）；真凭证后门后 dirty 输入锁原确认全文、取消时零 prepare/IPC/reload；清写后验证可切', async () => {
+  it('dirty 切换链：真实在途被真门前门拦（confirm/prepare/switch/reload 全零、等待提示且留页）；门后手注态单点放行锁原确认全文、取消零 prepare/IPC/reload；恢复真门+严格洁净来源后自然放行', async () => {
     // dirty 聚合通道=lineage 实际待写（队列∨在途——App 组合根单点，沿 useLineageDirty）。
     // [B5 设计稿 §7 C2=B 断言翻转——与 app-quit-dirty:215 同型] 原只置 saveStatus=error（相位）即算 dirty；
     // 两源语义下 Q0/F0 的 error 不单独计 dirty，改由真实队列 Q1 驱动。Q0/F0 error 两假的判别不在本件补
     // ——由 lineage-io-unsettled-two-source.test.tsx 的 App 聚合探针两假例与 app-quit-dirty.test.tsx:215 的
     // Q0 负断言承载
+    // [T6.2 §6 迁移说明] 旧「无凭证先拦」义务由真门在已核 C 上判真实在途等强承接
+    // 先保留真实凭证与捕获集断言；手注新工作后只隔离这一笔的准入，取消后恢复真门。
     const { useLineageStore } = await import('../../../src/renderer/features/lineage/lineage.store')
     act(() => {
       useLineageStore.setState({ saveStatus: 'error', queue: [{ kind: 'remove-edge', id: 'e-pending' }] }) // 真实 Q1（__main__ 会话就此物化）
@@ -316,27 +305,30 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
       cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
-    // ── 无凭证负格：confirm/prepare/switch/reload 全零，提示且留页 ──
+    // ── 真门负格：真实在途在已核 C 上本地即判——confirm/prepare/switch/reload 全零，提示且留页 ──
+    expect(noticeText(), '真门在已核 C 上判在途（settle 提示面——拦截非未核夹）').toContain('请等待正在处理的操作完成')
+    expect(stubApi.workspaces.folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
     expect(confirmSpy, '门拦先于 confirm（弹窗不出现）').not.toHaveBeenCalled()
     expect(stubApi.workspaces.switch, '门拦=零 IPC').not.toHaveBeenCalled()
     expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
     expect(toastStoreSpy, '门提示恰一次').toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
     expect(document.querySelector('main .ws-page'), '拦后留本页（可换选）').not.toBeNull()
-    // ── 真凭证建立（干净世界装真桥）：IO 先清（真实等价=落定），目标会话已在册 ──
+    // ── 门后手注态（同一在途队列）：单点放行仅隔离门决策——原确认全文、取消零 prepare/IPC/reload ──
     confirmSpy.mockRestore()
     await act(async () => {
       useLineageStore.setState({ saveStatus: 'clean', queue: [] })
     })
-    installGateBridge('default', 'app-shell-gate:1')
+    installGateBridge(HOST_C.workspaceId, HOST_C.generation)
     configureReaderHistoryBackend('reader')
-    setReaderHistoryWorkspaceId('default')
+    setReaderHistoryWorkspaceId(HOST_C.workspaceId)
     resetTopicHistoryClientForTests()
     const outcome = await runTopicGlobalFinalize()
     expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
     expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
     expect(lineageRegistry.entry('__main__'), '捕获集=__main__（切换前已在册）').not.toBeUndefined()
     // ── 门后 dirty 输入（F6 夹具注入不改修订——非真实用户路径）：原确认全文、取消零 prepare/IPC/reload ──
+    armF6Admit()
     act(() => {
       useLineageStore.setState({ saveStatus: 'dirty', queue: [{ kind: 'remove-edge', id: 'e-pending' }] })
     })
@@ -345,13 +337,15 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
       document.querySelectorAll('main .ws-card')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
+    expect(f6Entry.blockVerdicts, '放行前真门对同一手注态已判拦').toEqual([true])
     expect(confirmSpy2).toHaveBeenCalledTimes(1)
     expect(String(confirmSpy2.mock.calls[0]?.[0])).toContain('先保存全部修改')
     expect(stubApi.workspaces.switch, '用户取消=零 IPC 零 reload（拦截即不切）').not.toHaveBeenCalled()
     expect(reloadSpy).not.toHaveBeenCalled()
     expect(document.querySelector('main .ws-page'), 'dirty 取消后留在本页（可换选）').not.toBeNull()
     confirmSpy2.mockRestore()
-    // ── 真凭证后验证可切：清写（IO 归零）→直切成功（quitDirty=false 无确认） ──
+    // ── 恢复真门+严格洁净来源（自然收口已净的正例保留实门）：清写（IO 归零）→直切成功（quitDirty=false 无确认） ──
+    disarmF6Admit()
     await act(async () => {
       useLineageStore.setState({ saveStatus: 'clean', queue: [] })
     })
@@ -359,6 +353,8 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
       document.querySelectorAll('main .ws-card')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
+    expect(f6Entry.blockVerdicts, '真门判定轨迹：手注态真判拦后放行，洁净来源自然放行').toEqual([true, false])
+    expect(f6Entry.recheckVerdicts, '真门终检对洁净来源自然放行').toEqual([false])
     expect(stubApi.workspaces.switch).toHaveBeenCalledWith({ id: 'w2' })
     expect(reloadSpy, '切换成功即 reload').toHaveBeenCalledTimes(1)
     act(() => {

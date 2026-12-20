@@ -12,7 +12,9 @@
  *   非「未落库」；idle-flush 落库后灰点仍在，显式保存清）；旧
  *   annoDirty||notesPending 双源灰点语义退役；title/aria-label 共用同一 R21
  *   提示常量
- * - 点击 tab 体 = activateTab(id)（换 tab 暂停非卸载——TABS-01 语义）
+ * - 点击 tab 体 = requestReaderTabActivation(id)（[T6.2] 同夹保留同步 flush-first
+ *   激活——换 tab 暂停非卸载；跨夹先经统一进入判定核准，签自身 folderId 作目标
+ *   提示；缺失身份不放行不从当前夹猜）
  * - 空态：无 tab（order 空）时整栏不渲染
  * - 键盘可达：容器 role="tablist"，tab 项 role="tab" + roving tabindex
  *   （ArrowLeft/Right 在项间循环移动焦点——TabBar 组件主语管理；焦点内按键
@@ -40,17 +42,20 @@
  *   关闭叉=.rdr-tab-close；role/aria/tabIndex/.truncate 结构零变（tab-bar.test
  *   断言面）
  */
+import { folderTransitionBlocked, useFolderTransitionBlocked } from '../../../app/folder-command-state'
 import { useState } from 'react'
+import { useVisibleReaderTab } from '../state/useActiveTab'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ICON_X } from '../../../shared/icons'
 import { useReaderStore } from '../state/reader.store'
-import { switchTabFlushFirst } from '../state/tab-dirty'
 import { requestCloseTab } from '../state/reader-close-tab'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import {
   peekTopicHistorySession
 } from '../../../shared/history/topic-history-client'
 import { commitReaderScopeClosedInstance } from '../../../shared/history/topic-scope-boundary'
+// [T6.2] 旧签激活核准门（同夹同步 flush-first/跨夹核准/缺失身份不猜）+真关 D2 候选
+import { requestReaderTabActivation, resumeAfterActiveClose } from '../reader-navigation'
 import { CloseTabDialogHost } from './CloseTabDialogHost'
 import type { TabState } from '../state/reader.store'
 
@@ -60,14 +65,16 @@ const TAB_UNFINALIZED_HINT = '本篇有新修改，尚未主动确认。'
 /** tab 项标题：title 优先（文献名——缺陷②）；空 title 兜底 fileName 去扩展名
  *  （防御位）；loading/error 态的占位文案 */
 function tabTitle(tab: TabState): string {
+  if (tab.status === 'suspended') return tab.title || '待打开'
   if (tab.status === 'loading') return '加载中…'
   if (tab.status === 'error') return '打开失败'
   return tab.title !== '' ? tab.title : tab.fileName.replace(/\.pdf$/i, '')
 }
 
 export function TabBar(): JSX.Element | null {
+  const changingFolder = useFolderTransitionBlocked()
   const order = useReaderStore((s) => s.order)
-  const activeId = useReaderStore((s) => s.activeId)
+  const activeId = useVisibleReaderTab()?.paperId ?? null
   const tabs = useReaderStore((s) => s.tabs)
   const closeTab = useReaderStore((s) => s.closeTab)
   // roving 焦点位：焦点所在项 tabIndex=0（未聚焦时=激活项）；Arrow 移动后随焦点走
@@ -97,18 +104,27 @@ export function TabBar(): JSX.Element | null {
   /** [W7d/R3→W12-E2 02d 常接] 关页收尾编排（requestCloseTab 的 onAccepted 回
    *  调，常规业务常接）：取得关闭许可后在本回调内完成交接——读取原实例身份（回调同
    *  步段执行，无 await 空档）→closeTab（store 移除单点）→确认原实例已移除→
+   *  [T6.2] 活动篇真关后发起 D2 同夹候选核选（同步起步，不延迟边界提交）→
    *  按绑定代/原实例单相 commit 作用域边界（closedInstance=该 tab instanceId；
    *  真关闭点=移除后的 commit）。留页（U=1「取消」）、flush 失败留下、重试途中
-   *  零调用；未绑定 W1 会话或无实例身份=不自建会话、零受控工作免请求（R3）；
-   *  边界提交失败不回滚关闭（R3.3 良性降级——客户端按原号续试，传输耗尽保留原号
-   *  原载荷、同范围下轮先续试且不置全局锁；主端 evict 异常另置 historyFault）。 */
-  const scopeHandover = (): (paperId: string) => void => {
+   *  零调用；命令起步后同 id 被重开（实例身份不符）=原实例已消亡，零关闭零 D2
+   *  零 commit（不按 id 误伤新实例）；未绑定 W1 会话或无实例身份=不自建会话、
+   *  零受控工作免请求（R3）；边界提交失败不回滚关闭（R3.3 良性降级——客户端按
+   *  原号续试，传输耗尽保留原号原载荷、同范围下轮先续试且不置全局锁；主端 evict
+   *  异常另置 historyFault）。 */
+  const scopeHandover = (capturedInstance: string | undefined): ((paperId: string) => void) => {
     return (paperId: string) => {
       const tab = useReaderStore.getState().tabs[paperId]
       if (tab === undefined) return
+      if (capturedInstance !== undefined && tab.instanceId !== capturedInstance) return
       const instanceId = tab.instanceId
+      const state = useReaderStore.getState()
+      const wasActive = state.activeId === paperId
+      const closedIndex = state.order.indexOf(paperId)
       closeTab(paperId)
       if (useReaderStore.getState().tabs[paperId] !== undefined) return
+      // [T6.2/D2] 仅关闭时正在展示的活动篇发起；同步起步，不延迟边界提交
+      if (wasActive) resumeAfterActiveClose(closedIndex)
       if (instanceId === undefined) return
       const session = peekTopicHistorySession()
       if (session === null) return
@@ -126,11 +142,15 @@ export function TabBar(): JSX.Element | null {
    *  是同一 promise（§2.5 #24），多个等待方同获 true——tab 仍在才收口，store 接缝
    *  只执行一次。[W7d/R3] 隔离成功路径：onAccepted 回调已完成 store 移除，本守卫
    *  不再重复 close（F6）；常规路径与回调异常回退仍由本守卫执行 closeTab（boolean
-   *  语义零改动）。 */
+   *  语义零改动）。[T6.2] 命令起步捕获原实例身份，兜底限原实例：close 允许后同 id
+   *  已被新实例顶替时不按 id 再删（回调兜底不得命中关闭后重开的同篇新实例）。 */
   const runClose = (id: string): void => {
-    void requestCloseTab(id, scopeHandover())
+    if (folderTransitionBlocked()) return
+    const capturedInstance = useReaderStore.getState().tabs[id]?.instanceId
+    void requestCloseTab(id, scopeHandover(capturedInstance))
       .then((allow) => {
-        if (allow && useReaderStore.getState().tabs[id] !== undefined) closeTab(id)
+        const current = useReaderStore.getState().tabs[id]
+        if (allow && current !== undefined && current.instanceId === capturedInstance) closeTab(id)
       })
       .catch(() => undefined)
   }
@@ -159,16 +179,17 @@ export function TabBar(): JSX.Element | null {
             data-tab-id={id}
             className={`rdr-tab min-w-0 shrink-0 cursor-pointer${active ? ' rdr-tab-active' : ''}`}
             style={{ color: tab.status === 'error' ? 'var(--danger)' : undefined }}
-            onClick={() => switchTabFlushFirst(id)}
+            onClick={() => requestReaderTabActivation(id)}
             onFocus={() => setFocusedId(id)}
             onKeyDown={(ev) => {
               // 键盘激活（div[role=tab] 无内建行为）：Enter/Space 等价点击 tab 体；
               // Delete 关闭（关闭叉已退出 Tab 序——纯键盘用户的关闭替代路径）。
-              // 激活两径经 switchTabFlushFirst（离场篇 flush-first 立存）；关闭经
-              // requestCloseTab（[B4-A R2→R08] closing 状态机——确认/失败 Dialog）
+              // 激活两径经 requestReaderTabActivation（[T6.2] 同夹同步 flush-first
+              // 立存；跨夹先核准；缺失身份不猜）；关闭经 requestCloseTab
+              // （[B4-A R2→R08] closing 状态机——确认/失败 Dialog）
               if (ev.key === 'Enter' || ev.key === ' ') {
                 ev.preventDefault()
-                switchTabFlushFirst(id)
+                requestReaderTabActivation(id)
               } else if (ev.key === 'Delete') {
                 ev.preventDefault()
                 runClose(id)
@@ -189,6 +210,7 @@ export function TabBar(): JSX.Element | null {
               type="button"
               aria-label={`关闭 ${title}`}
               title={`关闭 ${title}`}
+              disabled={changingFolder}
               tabIndex={-1}
               // [T3-P4] 关闭叉语汇住皮肤类；[F-UIRES-02 批 B] ✕ 字符→ICON_X
               className="rdr-tab-close syn-icon-btn ml-1 shrink-0 leading-none"

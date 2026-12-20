@@ -29,7 +29,7 @@
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { registerKeymap, unregisterKeymap } from '../../../shared/keymap'
-import { readActiveTab } from '../state/useActiveTab'
+import { readActiveTab, readerDocumentBlocked } from '../state/useActiveTab'
 import { useReaderStore } from '../state/reader.store'
 import { ReaderSearchBox } from './ReaderSearchBox'
 import { useReaderSearchStore } from './reader-search.store'
@@ -52,7 +52,7 @@ export function useReaderSearch(pdfDoc: unknown, fileUrl: string): ReactNode {
         ctrl: true,
         preventDefault: true,
         handler: () => {
-          useReaderSearchStore.getState().open()
+          if (!readerDocumentBlocked()) useReaderSearchStore.getState().open()
         }
       }
     ])
@@ -65,7 +65,7 @@ export function useReaderSearch(pdfDoc: unknown, fileUrl: string): ReactNode {
   useEffect(() => {
     useReaderSearchStore.getState().registerPageTurner((page) => {
       const t = readActiveTab()
-      if (t !== undefined && t.page !== page) {
+      if (!readerDocumentBlocked() && t !== undefined && t.page !== page) {
         useReaderStore.getState().setPage(page, { scroll: 'to' })
       }
     })

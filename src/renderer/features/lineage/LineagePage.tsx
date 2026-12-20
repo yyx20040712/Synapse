@@ -70,7 +70,7 @@ export function LineagePage(): JSX.Element {
         payload.anchor === undefined
           ? undefined
           : { ...payload.anchor, anchorPage: payload.anchor.anchorPage ?? undefined }
-    })
+    }, projectedFolderId)
   }
 
   /** [F-UIRES-03 C3·v1.7→B5①] 「去文献库」钮编排（[T6.1-B] 选夹链同一入口——
@@ -88,7 +88,7 @@ export function LineagePage(): JSX.Element {
    *  开篇语义——B2 已分流锚定态 requestOpenPaperAnchored，钮不带锚；B5① 自
    *  卡面迁 SidePanel 头部操作行——回调体零改动） */
   const handleCardGotoReader = (paperId: string): void => {
-    requestOpenPaper(paperId)
+    requestOpenPaper(paperId, projectedFolderId)
   }
 
   if (!aligned) {

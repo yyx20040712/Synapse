@@ -29,6 +29,30 @@ export const folderContextSchema = z
   .strict()
 export type FolderContext = z.infer<typeof folderContextSchema>
 
+const folderTargetSchema = z
+  .object({
+    /** 目标夹 id（实库核实在场） */
+    targetFolderId: z.string().min(1),
+    /** 篇定位：main 核实际归属=目标夹，不符拒绝 */
+    paperId: z.string().min(1).optional()
+  })
+  .strict()
+
+/** [T6.2] 只读检查不改变选择。跨课题时只检查来源，不在旧库查目标。 */
+export const folderWorkRequestSchema = z.object({ expected: folderContextSchema, target: folderTargetSchema.optional() }).strict()
+export type FolderWorkRequest = z.infer<typeof folderWorkRequestSchema>
+
+export const folderWorkSchema = z
+  .object({
+    source: folderContextSchema,
+    version: z.number().int().nonnegative().safe(),
+    hasHistory: z.boolean(),
+    hasRecoverableRemount: z.boolean(),
+    hasInFlight: z.boolean()
+  })
+  .strict()
+export type FolderWork = z.infer<typeof folderWorkSchema>
+
 /** folderContext 请求：严格判别联合（显式 kind——伪造混形 schema 级拒） */
 export const folderContextRequestSchema = z.discriminatedUnion('kind', [
   z
@@ -38,17 +62,11 @@ export const folderContextRequestSchema = z.discriminatedUnion('kind', [
       workspaceId: z.string().min(1)
     })
     .strict(),
-  z
-    .object({
-      kind: z.literal('select'),
-      /** 客户端所见的当前完整上下文（CAS 比较——必须仍是该次进入） */
-      expected: folderContextSchema,
-      /** 目标夹 id（实库核实在场） */
-      targetFolderId: z.string().min(1),
-      /** 篇定位（图回库）：main 核实际归属=目标夹，不符拒绝 */
-      paperId: z.string().min(1).optional()
-    })
-    .strict()
+  folderTargetSchema.extend({
+    kind: z.literal('select'),
+    /** 客户端所见的当前完整上下文（CAS 比较——必须仍是该次进入） */
+    expected: folderContextSchema
+  })
 ])
 export type FolderContextRequest = z.infer<typeof folderContextRequestSchema>
 export type FolderContextResolveRequest = Extract<FolderContextRequest, { kind: 'resolve' }>

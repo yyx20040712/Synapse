@@ -9,6 +9,11 @@
  * 不用框内 Ctrl+Z/undoActiveTab 代签（框内键仅制造局部 redo）。判别：漏置位→撤/重
  * 后 U/r 不前进红；误置位→拒绝/零写/封口/换实例 r 多走或凭证失效红；漏抑定位→
  * open-paper 事件多出红；覆盖新稿/基线缺失→草稿、库或下次保存红。
+ * [T6.2] 历史定位落地沿统一进入判定核准链（签自身 folderId 作目标提示，缺端口/
+ * 缺身份不放行）——本件为原夹具显式装配同步核准端口（reader-entry-fixture：
+ * 签=篇实库归属 '__main__'，核准前按 papers.folder_id 实属核验），undo/redo
+ * 定位事件（openRequests 观察面）经该链核准后派发；真实异步核准由
+ * folder-reader-* 专测。
  */
 import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
@@ -30,8 +35,9 @@ vi.mock('../../../src/renderer/app/topic-history/global-history-surface', async 
 })
 import { beginNoteWorld, createNoteWorld, endNoteWorld, type NoteWorld } from './reader-note-reconcile-world'
 import { settleAfterClick } from './reader-note-reconcile-assert'
+import { bindReaderEntryFixture, paperFolderId } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
-import { coordinator, generation, repos } from '../../utils/w4-isolation-fixture'
+import { coordinator, db, generation, repos } from '../../utils/w4-isolation-fixture'
 import { OPEN_PAPER_EVENT, takePendingOpenPaper, type OpenPaperRequest } from '../../../src/renderer/shared/open-paper-bus'
 import { useGlobalHistoryShortcuts } from '../../../src/renderer/app/topic-history/global-history-shortcuts'
 import { resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
@@ -54,7 +60,10 @@ let openWatch: ((event: Event) => void) | null = null
 let keyRoot: Root | null = null
 let keyHost: HTMLDivElement | null = null
 let lastFlight: Promise<boolean> | undefined
+let unbindReaderNav: (() => void) | null = null
 const releases: Array<() => void> = []
+/** 题设夹归属：本件各篇经 seedPaper 实植 '__main__'（签身份同源） */
+const FIXTURE_FOLDER = '__main__'
 function KeymapProbe(): null { useGlobalHistoryShortcuts(); return null }
 function mountGlobalKeys(): void {
   installCommandFolder('default', generation, '__main__')
@@ -79,8 +88,18 @@ function stopOpenWatch(): void {
   openWatch = null
   takePendingOpenPaper()
 }
-beforeEach(async () => { lastFlight = undefined; observed.flights.length = 0; await beginNoteWorld(); startOpenWatch() })
+beforeEach(async () => {
+  lastFlight = undefined; observed.flights.length = 0; await beginNoteWorld()
+  // [T6.2] 原夹具显式补核准端口（签='__main__' 实库归属；用例后还原）
+  unbindReaderNav = bindReaderEntryFixture({
+    activeFolderId: FIXTURE_FOLDER,
+    owns: (opened, targetFolderId) => paperFolderId(db, opened) === targetFolderId
+  })
+  startOpenWatch()
+})
 afterEach(async () => {
+  unbindReaderNav?.()
+  unbindReaderNav = null
   unmountGlobalKeys()
   stopOpenWatch()
   // 提前失败时的扣留门在此统一放行并排空，避免悬空 act/写链污染下一格
@@ -140,6 +159,12 @@ function topUnit(): { id: string; command: string; scope: string; source: string
 }
 async function saveNote(w: NoteWorld, paperId: string, content: string, instanceId = `tab-${paperId}`): Promise<{ rowId: string; unitId: string }> {
   w.open(paperId, instanceId)
+  // [T6.2] 签身份：直植签按题设实属补 folderId（历史定位沿签自身夹作目标提示）
+  act(() => {
+    const tabs = useReaderStore.getState().tabs
+    const tab = tabs[paperId]
+    if (tab !== undefined) useReaderStore.setState({ tabs: { ...tabs, [paperId]: { ...tab, folderId: FIXTURE_FOLDER } } })
+  })
   await w.pass(0)
   w.type(content)
   await w.pass(0)

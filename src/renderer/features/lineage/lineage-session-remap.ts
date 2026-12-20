@@ -62,6 +62,7 @@ export function createRemapFinalizer(core: RegistryCore): (from: SessionEntry, t
       needsReload: true, // ③
       invalidationEpoch: survivor.data.invalidationEpoch + 1,
       unfinalized: survivor.data.unfinalized || from.data.unfinalized, // ④ 并入
+      savedOutsideHistory: survivor.data.savedOutsideHistory || from.data.savedOutsideHistory,
       floatingNotes: [
         ...survivor.data.floatingNotes,
         ...from.data.floatingNotes.filter((n) => n.folderId === to && !survivor.data.floatingNotes.some((m) => m.id === n.id))

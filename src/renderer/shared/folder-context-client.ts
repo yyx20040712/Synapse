@@ -7,15 +7,19 @@
  * 不能猜主图；已绑定历史时比对 peekTopicHistorySession()（不为取夹分配历史
  * 请求号，也不重绑客户端——代不符=绑定过期，交调用方决定重核路径）。
  *
- * export 面（B 段消费）：resolveActiveFolderContext / selectActiveFolderContext /
- * requestFolderContext 与 FolderContext/FolderContextRequest 类型。
+ * readFolderWork 只查询本次来源的历史事实，可一并核实同课题的目标。查询不改变
+ * 范围，也不是下一次 select 的放行凭据。
  */
 import {
   folderContextRequestSchema,
   folderContextSchema,
+  folderWorkRequestSchema,
+  folderWorkSchema,
   type FolderContext,
   type FolderContextRequest,
-  type FolderContextSelectRequest
+  type FolderContextSelectRequest,
+  type FolderWork,
+  type FolderWorkRequest
 } from '../../shared/history/folder-context'
 
 // B 段消费的类型再导出（单一真相源=shared/history/folder-context——非第二定义）
@@ -60,6 +64,25 @@ function verifyContext(req: FolderContextRequest, ctx: FolderContext): void {
       throw new Error('folderContext 返回切夹序号与预期不符')
     }
   }
+}
+
+/** 查询时和回包时的来源必须相同。即使已经切回同名同夹，也不能使用旧序号的结果。 */
+export async function readFolderWork(req: FolderWorkRequest): Promise<FolderWork> {
+  const parsed = folderWorkRequestSchema.parse(req)
+  const bridge = (api as Partial<PreloadApi> | undefined)?.workspaces?.folderWork
+  if (typeof bridge !== 'function') throw new Error('workspaces.folderWork 桥不可用')
+  const facts = folderWorkSchema.parse(await unwrap(bridge(parsed)))
+  const { source } = facts
+  const { expected } = parsed
+  if (source.workspaceId !== expected.workspaceId || source.generation !== expected.generation ||
+      source.folderId !== expected.folderId || source.folderEpoch !== expected.folderEpoch) {
+    throw new Error('返回的工作范围与本次来源文件夹不符')
+  }
+  const session = peekTopicHistorySession()
+  if (session && (session.workspaceId !== source.workspaceId || session.generation !== source.generation)) {
+    throw new Error('文件夹工作范围与已绑定历史不符')
+  }
+  return facts
 }
 
 /** 通用入口：出站解析 Req→桥调用→解包→严格解析 C→交叉核对 */

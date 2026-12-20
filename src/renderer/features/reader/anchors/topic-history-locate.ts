@@ -13,6 +13,7 @@ import { locateAnchor } from './anchor-locate'
 import { isReaderPageMounted } from '../view/reader-page-presence'
 import { requestOpenPaperAnchored, type OpenPaperAnchor } from '../../../shared/open-paper-bus'
 import { readerAnnotationDeleteChangeSchema } from '@shared/history/reader-topic-contract'
+import { useReaderStore } from '../state/reader.store'
 import type { Annotation } from '@shared/models/annotation'
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import type { TopicHistoryReverseApply } from '../../../shared/history/topic-reader-reverse-result'
@@ -75,6 +76,9 @@ export function readerHistoryLocateTarget(
  * =locateAnchor 直接一次；未挂=总线请求（App 切视图→ReaderPage 落地消费→仍只
  * locate 一次）。定位是 void 的只读 UI 效果：结果层（exact/page/paper）不反改
  * 业务，也不向调用方冒充写失败。
+ * [T6.2] 历史不重开已关闭实例：未挂分支先核实例仍在场且可定位（已关/关闭中/
+ * error 实例不得借定位重开——零请求零广播）；在场实例沿核准链落地（请求端经
+ * 统一进入判定，签自身 folderId 作目标提示）。
  */
 export function dispatchReaderHistoryLocate(target: TopicHistoryLocateTarget): void {
   if (isReaderPageMounted()) {
@@ -85,5 +89,9 @@ export function dispatchReaderHistoryLocate(target: TopicHistoryLocateTarget): v
     })
     return
   }
+  const tab = useReaderStore.getState().tabs[target.paperId]
+  if (tab === undefined) return // 已关实例：不重开（结算已由执行体完成）
+  if (tab.closing !== undefined && tab.closing.phase !== 'none') return // 关闭中：不借定位重开
+  if (tab.status === 'error') return // error 实例：不借定位重开
   requestOpenPaperAnchored({ paperId: target.paperId, anchor: target.anchor })
 }

@@ -46,6 +46,7 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { makeTab } from '../../utils/factories'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { exportVol, makeSnapshotSide } from '../../utils/snapshot-lineage-sides'
 import {
@@ -56,17 +57,21 @@ import type { Annotation } from '../../../src/shared/models/annotation'
 
 let h: InterleavingsHarness | null = null
 
+let releaseReaderEntry: (() => void) | undefined
 beforeEach(() => {
   vi.clearAllMocks()
 })
 
 afterEach(() => {
+  releaseReaderEntry?.()
+  releaseReaderEntry = undefined
   teardownInterleavingsFixture(h)
   h = null
 })
 
 function boot(paperId: string): InterleavingsHarness {
   h = setupInterleavingsFixture(paperId)
+  releaseReaderEntry = bindHistoryReader(h.db, h.generation, MAIN)
   return h
 }
 
@@ -87,7 +92,7 @@ async function undoFromTop(): Promise<boolean> {
 
 function seedTab(harness: InterleavingsHarness, rows: Annotation[]): void {
   useReaderStore.setState({
-    tabs: { [harness.paperId]: makeTab(harness.paperId, { instanceId: 'tab-w7b', annotations: rows }) },
+    tabs: { [harness.paperId]: makeTab(harness.paperId, { folderId: MAIN, instanceId: 'tab-w7b', annotations: rows }) },
     order: [harness.paperId],
     activeId: harness.paperId
   })

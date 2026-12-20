@@ -25,6 +25,7 @@ import {
   seedStoreRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 // [W11-T] W2 受控对象退役：undo 经 H=runGlobalHistorySurface（真实钮/键同一生产
 // 入场槽）——committed 早退出口的布尔/时序语义由同一共享执行体承载，不降强度。
 import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
@@ -89,6 +90,7 @@ beforeEach(() => {
   dblClick.mockReset()
   invalidations.mockClear()
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => [],
     submitCommands: () => [],

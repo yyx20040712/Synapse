@@ -155,6 +155,12 @@ export class TextController {
     this.machine.dispose()
   }
 
+  navigationState(): 'composing' | 'pending' | 'ready' {
+    if (this.machine.isComposing()) return 'composing'
+    if (this.historyBusy || this.inflight || this.state === 'failed' || this.state === 'saving') return 'pending'
+    return this.state === 'dirty' && this.value !== this.lastSaved ? 'pending' : 'ready'
+  }
+
   view(): TextView {
     // 延后提交（history 在途窗内已闭合、未入栈）与打开单元同为「未入栈的新输入」
     const unsettled = this.machine.hasOpenUnit() || this.deferredCommits.length > 0

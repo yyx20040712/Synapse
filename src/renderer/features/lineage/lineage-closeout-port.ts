@@ -34,6 +34,7 @@ import {
   noteDraftSnapshot
 } from './lineage-note-draft'
 import { settleNoteDraftResidual } from './lineage-note-draft-settle'
+import { captureEmptyNote } from './lineage-note-navigation'
 import type { LineageCloseoutOutcome } from './lineage-session-lane'
 import { hasFailedForward, hasOutstandingForward, type ForwardWrite } from './lineage-forward-state'
 
@@ -44,6 +45,8 @@ export interface LineageEntryCapture {
   editRevision: number
   /** 发起时的正向写身份；正常 pending 可等待清位，新出现/替换的未决写由复核拦截。 */
   forwardWrite?: ForwardWrite | null
+  /** 仅切图时比对首次捕获的编辑会话，不参与定稿和清 U 的判定。 */
+  emptyNoteEdit?: symbol | undefined
 }
 
 export function captureLineageEntries(): LineageEntryCapture[] {
@@ -51,6 +54,7 @@ export function captureLineageEntries(): LineageEntryCapture[] {
     folderId: entry.key,
     sessionGeneration: entry.data.sessionGeneration,
     editRevision: entry.data.editRevision,
+    emptyNoteEdit: captureEmptyNote(entry.data),
     forwardWrite: entry.data.forwardWrite
   }))
 }

@@ -26,6 +26,12 @@
  * 经 verifyCurrentFolder 走真实首核入口（局部桥=显式实夹+严格 expected 四键
  * CAS——禁全局默认核成）。异夹侧板回库拒绝零广播负例保留；「正确归属成功一次」
  * 真实按钮对照=active-folder-return.test.tsx（不重演副作用）。
+ * [T6.2 迁移（进入链 D1+folderWork 终查）] 原「无凭证」只读签负例（验收 #1、W6a
+ * 异夹回库）改经 installFolderWorkBridge 局部注入准确 hasHistory 事实（严格完整
+ * 来源/目标核对）走真门，拦截与文案断言逐字保留；验收 #6 F6 后半段：真门负例
+ * （手注待写按现值拦）完成后，仅在该段点击前经 f6-graph-entry-fixture 单笔准入
+ * （checkDeparture/hasPendingNavigationWork 各恰一次，真实 select/CAS 与写入，
+ * 真实激活后立刻还原）；自然干净/同值豁免正例不使用准入。
  */
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,6 +59,7 @@ import {
   GATE_GEN,
   graphCalls,
   host,
+  installFolderWorkBridge,
   mount,
   node,
   openMenu,
@@ -66,6 +73,7 @@ import {
   selectCalls,
   WS_ID
 } from './lineage-switch-gate-world'
+import { grantF6EntryOnce } from './f6-graph-entry-fixture'
 
 beforeEach(() => {
   setupWorld()
@@ -86,6 +94,10 @@ async function waitFor(pred: () => boolean, turns = 40): Promise<boolean> {
 describe('W6b picker 选异图被拦（验收 #1——无凭证）', () => {
   it('store folderId 不变、registry 零 activate、零 select 提交、零 graph IPC、toast=W6b 文案恰一次、菜单收起', async () => {
     await verifyCurrentFolder('__main__') // 已核 C 经真实首核入口安装（非默认核成）
+    // [T6.2 迁移] 原「无凭证」只读签负例：工作前提改局部注入准确 hasHistory 事实
+    // （installFolderWorkBridge 严格核对完整来源四键与目标在册；缺桥不得假通过）。
+    // 拦截、零提交、零读与 W6b 文案断言逐字保留。
+    installFolderWorkBridge({ hasHistory: true })
     useLineageStore.setState({ folderId: '__main__', status: 'ready' })
     await renderPicker()
     const activateSpy = vi.spyOn(lineageRegistry, 'activate')
@@ -240,21 +252,38 @@ describe('W6b 定稿后放行（验收 #6——真实凭证+F6 flushFirst 夹具
     const flushFirstSpy = vi.spyOn(leavingLane, 'flushFirst')
     await mount(<LineagePage />) // 重挂按已核 C=__main__：同图 ready 短路零读
     await flush()
+    // [T6.2 真门负例] 手注待写后真实入口点击：新进入链 D1 按现值拦——旧确认
+    // 不许可继续写（拦截观察点=select 提交前，与验收 #1 同面）
     await openMenu()
     await pickFolder('f-x')
-    expect(await waitFor(() => useLineageStore.getState().folderId === 'f-x'), '门放行→按 C 单点同步目标图').toBe(true)
-    expect(graphCalls().at(-1)).toEqual({ folderId: 'f-x' })
-    expect(selectCalls()).toEqual([
-      {
-        kind: 'select',
-        expected: { workspaceId: WS_ID, generation: GATE_GEN, folderId: '__main__', folderEpoch: 0 },
-        targetFolderId: 'f-x'
-      }
-    ])
-    // 既有原语义含立即 flushFirst+拖拽收口后的补发（§8.1 两处调用点）——断言「执行过」
-    expect(flushFirstSpy.mock.calls.length, '离场会话 flush-first 执行（副作用链完整）').toBeGreaterThan(0)
-    flushFirstSpy.mockRestore()
-    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(useLineageStore.getState().folderId, '真门负例：手注待写在 select 提交前被拒').toBe('__main__')
+    expect(selectCalls(), '真门负例：零 select 提交').toHaveLength(0)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    toastStoreSpy.mockClear()
+    // [T6.2 F6 后段] 真门负例断言完成、手注之后、点击之前：单笔准入（两入口各
+    // 恰一次；真实 select/CAS、切换、写入与原断言完整；真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      await openMenu()
+      await pickFolder('f-x')
+      expect(await waitFor(() => useLineageStore.getState().folderId === 'f-x'), '门放行→按 C 单点同步目标图').toBe(true)
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      expect(graphCalls().at(-1)).toEqual({ folderId: 'f-x' })
+      expect(selectCalls()).toEqual([
+        {
+          kind: 'select',
+          expected: { workspaceId: WS_ID, generation: GATE_GEN, folderId: '__main__', folderEpoch: 0 },
+          targetFolderId: 'f-x'
+        }
+      ])
+      // 既有原语义含立即 flushFirst+拖拽收口后的补发（§8.1 两处调用点）——断言「执行过」
+      expect(flushFirstSpy.mock.calls.length, '离场会话 flush-first 执行（副作用链完整）').toBeGreaterThan(0)
+      flushFirstSpy.mockRestore()
+      expect(toastStoreSpy).not.toHaveBeenCalled()
+    } finally {
+      f6.restore()
+    }
   })
 })
 
@@ -278,9 +307,14 @@ describe('W6a 第四点：LineagePage「去文献库」异夹卡被拦（N6/C2�
   it('无凭证点「去文献库」：toast=W6a 文案恰一次、零 OPEN_LIBRARY_EVENT、library query/选中不变、零 select 提交', async () => {
     stubApi.lineage.graph.mockResolvedValue({
       ok: true as const,
-      data: { nodes: [node('A', { title: '扩散模型起点', folderId: 'f-lib' })], edges: [] }
+      // 异夹卡目标=在册实夹（folderWork 严格目标核——原 f-lib 不在本世界活夹清单）
+      data: { nodes: [node('A', { title: '扩散模型起点', folderId: 'f-x' })], edges: [] }
     })
     await verifyCurrentFolder('__main__') // 主图回库要实夹——已核 C 经真实首核安装
+    // [T6.2 迁移] 原「无凭证」异夹回库只读签负例：工作前提改局部注入准确
+    // hasHistory 事实（严格核对完整来源与目标）；拦截/零广播/零选中/零 select
+    // 与 W6a 文案断言逐字保留
+    installFolderWorkBridge({ hasHistory: true })
     await mount(<LineagePage />)
     await flush()
     const cardA = host?.querySelector('[data-node-id="A"]')

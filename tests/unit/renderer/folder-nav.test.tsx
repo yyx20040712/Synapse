@@ -42,6 +42,7 @@ import {
   F_YI,
   GEN,
   host,
+  installCleanFolderWorkBridge,
   installWorld,
   MAIN,
   mountNav,
@@ -69,6 +70,9 @@ import { useLibraryStore } from '../../../src/renderer/features/library/library.
 
 beforeEach(() => {
   installWorld()
+  // [T6.2] 跨夹进入链正例事实显式装配（干净来源工作——installWorld 不默认装；
+  // 缺桥负例归 gate 件环境，本件不消费）
+  installCleanFolderWorkBridge()
   resetWorldStores()
   resetBusCounts()
   toastSpy.mockClear()

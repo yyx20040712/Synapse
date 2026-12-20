@@ -17,6 +17,11 @@
  * 一律经 verifyCurrentFolder 走真实首核入口（局部桥=显式实夹+严格 expected CAS——
  * 禁全局默认核成）；凭证经 establishCredential 真桥真实定稿建立（读者 tab 未定稿在
  * 场——verdict 必须走凭证判，不靠空课题豁免放行）。
+ * [T6.2 迁移（进入链 D1+folderWork 终查）] 两正格后半段=旧凭证后 F6 夹具注入的
+ * 手注待写：真门负例（注入后点击按现值拦）完成后，仅在该段点击前经
+ * f6-graph-entry-fixture 单笔准入（checkDeparture/hasPendingNavigationWork 各恰
+ * 一次，真实 select/CAS、离场 flush-first 写入与原断言完整，真实激活后立刻还原，
+ * finally 后备）。同图返回/短路正格不经准入，走真实链。
  */
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -27,6 +32,7 @@ import {
   mount, openPickerMenu, pickGraph, resetLineageWorld, selectCalls, stubApi,
   teardownLineageWorld, unmount, verifyCurrentFolder, waitFor
 } from './lineage-folder-scope-world'
+import { grantF6EntryOnce } from './f6-graph-entry-fixture'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -180,21 +186,37 @@ describe('目标≠当前：真实入口切夹后重挂按已核 C 单点同步�
     })
     await mount(<NavGraphPicker />)
     await flush()
+    // [T6.2 真门负例] F6 夹具注入的手注待写：真实入口点击按现值拦（D1 settle
+    // ——旧确认不许可继续写）
     await openPickerMenu()
     await pickGraph(F_X)
-    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === F_X), '真实入口切夹换装已核 C').toBe(true)
-    expect(selectCalls()).toEqual([
-      { kind: 'select', expected: { workspaceId: WS_ID, generation: FOLDER_GEN, folderId: MAIN, folderEpoch: 0 }, targetFolderId: F_X }
-    ])
-    await unmount()
-    await mount(<LineagePage />)
-    await flush()
-    expect(state().folderId, '凭证放行——目标 folder 照常同步（§8.1 步骤 3/4）').toBe(F_X)
-    expect(graphCalls().at(-1)).toEqual({ folderId: F_X })
-    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1) // 离场会话 flush-first（§8.3）
-    expect(stubApi.lineage.patchNode.mock.calls[0]![0]).toMatchObject({ id: 'C' })
-    expect(lineageRegistry.entry('__main__')?.data.queue).toEqual([])
-    expect(host?.textContent).toContain('扩散模型起点')
+    expect(state().folderId, '真门负例：手注待写在 select 提交前被拒').toBe('__main__')
+    expect(selectCalls(), '真门负例：零 select 提交').toHaveLength(0)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    // [T6.2 F6 后段] 真门负例断言完成、手注之后、点击之前：单笔准入（两入口各
+    // 恰一次；真实 select/CAS、切换、写入与原断言完整；真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      await openPickerMenu()
+      await pickGraph(F_X)
+      expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === F_X), '真实入口切夹换装已核 C').toBe(true)
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      expect(selectCalls()).toEqual([
+        { kind: 'select', expected: { workspaceId: WS_ID, generation: FOLDER_GEN, folderId: MAIN, folderEpoch: 0 }, targetFolderId: F_X }
+      ])
+      await unmount()
+      await mount(<LineagePage />)
+      await flush()
+      expect(state().folderId, '凭证放行——目标 folder 照常同步（§8.1 步骤 3/4）').toBe(F_X)
+      expect(graphCalls().at(-1)).toEqual({ folderId: F_X })
+      expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1) // 离场会话 flush-first（§8.3）
+      expect(stubApi.lineage.patchNode.mock.calls[0]![0]).toMatchObject({ id: 'C' })
+      expect(lineageRegistry.entry('__main__')?.data.queue).toEqual([])
+      expect(host?.textContent).toContain('扩散模型起点')
+    } finally {
+      f6.restore()
+    }
   })
 
   it('离场会话 saving（写 IPC 在途）：无凭证真实入口切夹先拒；真凭证切夹后重挂即切到目标图（flush-first 挂起，不等回执）', async () => {
@@ -243,16 +265,31 @@ describe('目标≠当前：真实入口切夹后重挂按已核 C 单点同步�
     expect(state().saveStatus).toBe('saving') // 前提：门后在途写扣住（F6 注入队列走真实写链）
     await mount(<NavGraphPicker />)
     await flush()
+    // [T6.2 真门负例] F6 夹具注入的在途写：真实入口点击按现值拦
     await openPickerMenu()
     await pickGraph(F_X)
-    expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === F_X), '真实入口切夹换装已核 C').toBe(true)
-    await unmount()
-    await mount(<LineagePage />)
-    await flush()
-    expect(state().folderId, '凭证放行——saving 不阻切（§2.5 #32「不由 saving 阻切」）').toBe(F_X)
-    expect(graphCalls().at(-1)).toEqual({ folderId: F_X })
-    release({ ok: true, data: { ...node('C'), x: 5, y: 5, updatedAt: 'server' } })
-    await flush()
-    expect(lineageRegistry.entry('__main__')?.data.saveStatus).toBe('clean') // 离场回执后到只写挂起会话
+    expect(state().folderId, '真门负例：在途写在 select 提交前被拒').toBe('__main__')
+    expect(selectCalls(), '真门负例：零 select 提交').toHaveLength(0)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    // [T6.2 F6 后段] 真门负例断言完成、手注之后、点击之前：单笔准入（两入口各
+    // 恰一次；真实 select/CAS、切换、写入与原断言完整；真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      await openPickerMenu()
+      await pickGraph(F_X)
+      expect(await waitFor(() => useLibraryStore.getState().ctx?.folderId === F_X), '真实入口切夹换装已核 C').toBe(true)
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      await unmount()
+      await mount(<LineagePage />)
+      await flush()
+      expect(state().folderId, '凭证放行——saving 不阻切（§2.5 #32「不由 saving 阻切」）').toBe(F_X)
+      expect(graphCalls().at(-1)).toEqual({ folderId: F_X })
+      release({ ok: true, data: { ...node('C'), x: 5, y: 5, updatedAt: 'server' } })
+      await flush()
+      expect(lineageRegistry.entry('__main__')?.data.saveStatus).toBe('clean') // 离场回执后到只写挂起会话
+    } finally {
+      f6.restore()
+    }
   })
 })

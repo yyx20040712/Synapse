@@ -148,6 +148,8 @@ export function createSessionProjection(host: ProjectionHost): SessionProjection
       // [B5 §5.2] entry 写归一化：携 nodes 的 patch 按 patch 后 nodes 剪枝——现集合读源：活动会话=view.store，否则=entry 副本
       const patch = normalizeFocusInPatch(active ? viewFocus() : entry.data.focusSet, next)
       Object.assign(entry.data, patch)
+      // 清未定稿已由原会话和修订守卫批准，普通队列实改随同一次确认复位。
+      if (patch.unfinalized === false) entry.data.savedOutsideHistory = false
       if (active) {
         projector?.set(projectPatch(patch))
         if (patch.focusSet !== undefined) syncViewFocus(patch.focusSet) // 剪枝结果与 nodes 同一写提交生效

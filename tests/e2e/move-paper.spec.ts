@@ -18,10 +18,8 @@ import { finalizeTopicS } from './helpers/lineage-finalize-s'
  * 子面无「移出」尾项（renderer 无 null 入口——主控裁决断言面）。
  * setup 经真实 window.api 通道（moveFolder 自动建节点=「导入到文件夹」同族
  * 语义链）；断言锚真实渲染文本（脉络卡片/库行）。
- * [W12-E3 §4.2 #47 迁移] 图域切换并入 W6 门（D1=A）：甲卡在场的非空课题下
- * 异图 pick 先拦（W6b 文案＋零 setFolder——mc-e2e :131「乙卡不可见」实红根
- * 因＝门拦），显式定稿 S 后重点放行；未物化目标图首切放行语义=01b U04 已锁
- * 实证（01a §7.2 边界）。
+ * [T6.2，#47] 移动后核两张图的实字与夹内边。浏览已存在的卡不产生未定稿工作；
+ * 下方单独验证阅读器实际编辑时的结构写保护。
  */
 
 const PAPERS = [
@@ -132,21 +130,15 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
   await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹一' }).click()
   await expect(nodeCard(win, '移动甲文献')).toBeVisible({ timeout: 10_000 })
   await expect(nodeCard(win, '移动乙文献')).toHaveCount(0)
-  // [#47 §4.2] F1→F2 选图先核 G：非空课题（夹一会话已物化含卡）无凭证异图 pick
-  // 被拦——W6b 文案一次、菜单收起、图名不变（零 setFolder）、甲卡仍在乙卡仍缺席
+  // 同一窗口从夹一直接到夹二，菜单关闭，原夹卡片不串入目标图。
   const picker = win.getByTestId('lineage-nav-graph')
+  await expect(picker).toContainText('文件夹一')
   await picker.click()
   await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹二' }).click()
-  await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
-  await expect(picker, '门拦零 setFolder——图名不变').toContainText('文件夹一')
+  await expect(picker).toContainText('文件夹二')
   await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
-  await expect(nodeCard(win, '移动甲文献'), '留原图').toBeVisible()
-  await expect(nodeCard(win, '移动乙文献')).toHaveCount(0)
-  // 显式定稿（S——本图封口清两侧）→异图重点放行（未物化夹二首切不在捕获向量内
-  // ——01b U04 实证语义）
-  await finalizeTopicS(win)
-  await picker.click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹二' }).click()
+  await expect(nodeCard(win, '移动甲文献')).toHaveCount(0)
+  await expect(nodeCard(win, '移动丙文献')).toBeVisible()
   await expect(nodeCard(win, '移动乙文献')).toBeVisible({ timeout: 10_000 })
 
   // ③[F-ALIGN-01 D5]「移出」路径 UI 零入口：null 载荷通道层 schema 拒

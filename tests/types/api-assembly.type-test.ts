@@ -40,3 +40,7 @@ const _missing: Required<ApiHandlers> = null as unknown as ReturnType<typeof cre
 type WorkspacesWithoutFolderContext = Omit<NonNullable<ApiHandlers['workspaces']>, 'folderContext'>
 // @ts-expect-error 缺 folderContext 的 workspaces 形态不可赋 Required——类型系统真拦（负向证）
 const _noFolderContext: NonNullable<ApiHandlers['workspaces']> = null as unknown as WorkspacesWithoutFolderContext
+
+type WorkspacesWithoutFolderWork = Omit<IpcAssemblyProbe['workspaces'], 'folderWork'>
+// @ts-expect-error [T6.2] 已有 folderContext 也不能省略只读工作查询
+const _noFolderWork: NonNullable<ApiHandlers['workspaces']> = null as unknown as WorkspacesWithoutFolderWork

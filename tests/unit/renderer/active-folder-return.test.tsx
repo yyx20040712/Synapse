@@ -94,6 +94,10 @@ it('主题节点回库在广播前清空旧选中与偏移，不携带篇号，�
   await mountApp()
   await click('.lib-row')
   expect(useLibraryStore.getState().selectedId).toBe('p-m')
+  // [T6.2] 回库前实据：主题卡原义务=回库零带篇——先断言确曾核 p-m（同夹带篇
+  // select 真实发生并落定），次数切片自此起算，只对此后的 select 仍零带篇。
+  expect(selectCalls().some((request) => request.paperId === 'p-m'), '回库前确曾核 p-m').toBe(true)
+  const verifiedSelects = selectCalls().length
   act(() => useLibraryStore.setState((s) => ({ query: { ...s.query, offset: 50 } })))
   await click('nav.rail [aria-label="脉络"]')
   await click('.tl-card')
@@ -110,7 +114,10 @@ it('主题节点回库在广播前清空旧选中与偏移，不携带篇号，�
     window.removeEventListener(OPEN_LIBRARY_EVENT, capture)
   }
   expect(seen).toEqual([[{ kind: 'folder', folderId: MAIN }, 0, null, null]])
-  expect(selectCalls().some((request) => request.paperId !== undefined)).toBe(false)
+  expect(
+    selectCalls().slice(verifiedSelects).some((request) => request.paperId !== undefined),
+    '回库此后零带篇'
+  ).toBe(false)
   expect(api.library.list.mock.calls.length).toBe(2)
   expect(host.querySelectorAll('.lib-row.sel').length).toBe(0)
 })

@@ -107,6 +107,7 @@ export interface LineageCloseoutOutcome {
 }
 
 export interface SessionLane {
+  noteHandoff(): Promise<boolean> | null
   awaitForwardWrite(): Promise<boolean>
   resolveForwardWrite(issue: ForwardWrite, discard: boolean): Promise<boolean>
   retryQueue(): void
@@ -203,7 +204,11 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
   const wq = createWriteQueue({
     set: hostSet<WriteQueueDeps['set'] extends (patch: infer P) => void ? P : never>,
     get,
-    onEcho: (echo: EntityEcho) => write((s) => reanchorHistory({ undoStack: s.undoStack, redoStack: s.redoStack }, echo)),
+    onEcho: (echo: EntityEcho) => write((s) => ({
+      ...reanchorHistory({ undoStack: s.undoStack, redoStack: s.redoStack }, echo),
+      // 只有普通写的真实回显才计入 D1；不能用乐观置位或已加载的卡片代替。
+      ...(s.unfinalized ? { savedOutsideHistory: true } : {})
+    })),
     reconcile: () => runReconcile('save'), // 普通 flush 的链尾和解=save 来源（[B5 §6.1]）
     alive: deps.alive,
     onRemapMain: deps.clearFocus,
@@ -395,6 +400,7 @@ export function createSessionLane(deps: SessionLaneDeps): SessionLane {
       // [B5 §6.1] remap 后将冲突落在存活会话，不回填已离场的原图。
       writeConflict: (message) => (remap === null ? write : remap.write)(writeFailure(message, 'save'))
     }),
+    noteHandoff: topicIsolation.noteHandoff,
     awaitForwardWrite: topicIsolation.awaitForwardWrite,
     resolveForwardWrite(issue, discard) {
       if (frozen() || deps.dragPending() || get().flushing || !deps.alive()) return Promise.resolve(false)

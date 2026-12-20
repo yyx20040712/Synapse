@@ -34,7 +34,7 @@ type StoreSet = (partial: Partial<LoadStoreSlice> | ((s: LoadStoreSlice) => Part
 type StoreGet = () => LoadStoreSlice
 
 export function createReaderLoad(set: StoreSet, get: StoreGet): {
-  openPaper(id: string): Promise<void>
+  openPaper(id: string, folderId?: string): Promise<void>
   /** closeOne 装载账清理（tabLoadSeq/inflightOpen 条目随 tab 消亡） */
   forget(id: string): void
   /** closeAll 装载账清理 */
@@ -52,7 +52,12 @@ export function createReaderLoad(set: StoreSet, get: StoreGet): {
     return get().tabs[paperId] !== undefined && tabLoadSeq.get(paperId) === seq
   }
 
-  async function openPaper(id: string): Promise<void> {
+  /**
+   * [T6.2] folderId=新开时的当次实核夹 ID（核准链提交段传入；缺省=既有调用面——
+   * 该路径新建的签无身份，旧签切换不放行跨夹）。error 重试不收参（身份沿 prev，
+   * 重试不是重新核属）。
+   */
+  async function openPaper(id: string, folderId?: string): Promise<void> {
     const existing = get().tabs[id]
     if (existing !== undefined && (existing.status === 'ready' || existing.status === 'loading')) {
       set({ activeId: id })
@@ -67,7 +72,7 @@ export function createReaderLoad(set: StoreSet, get: StoreGet): {
     const seq = ++loadSeq
     tabLoadSeq.set(id, seq)
     set((s) => ({
-      tabs: { ...s.tabs, [id]: makeLoadingTab(id, existing) },
+      tabs: { ...s.tabs, [id]: makeLoadingTab(id, existing, folderId) },
       order: s.order.includes(id) ? s.order : [...s.order, id],
       activeId: id
     }))

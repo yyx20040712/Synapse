@@ -15,6 +15,9 @@ import { makeDetail } from '../../utils/factories'
 
 const stubApi = makeApiStub({
   library: { detail: vi.fn() },
+  // [T6.2] 「去阅读器写笔记」真实核准链（发布端口→统一进入判定）同夹核篇的
+  // 具名 folderContext 桥桩——makeFolderBridge 单点按本件已核 C CAS
+  workspaces: { folderContext: vi.fn() },
   enrich: { fetch: vi.fn() },
   export_: { report: vi.fn(), bibtex: vi.fn(), corpus: vi.fn() },
   system: { openExternal: vi.fn() }
@@ -22,10 +25,14 @@ const stubApi = makeApiStub({
 
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
 import { installCommandFolder } from './folder-command-fixture'
+import { makeFolderBridge } from './folder-scope-fixture'
+import { bindLocalEntryPorts, flushAct } from './local-entry-fixture'
 import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+/** [T6.2] 局部发布端口解绑（afterEach 成对撤销） */
+let unbindEntryPorts: () => void = () => undefined
 
 function mountPanel(): void {
   host = document.createElement('div')
@@ -40,9 +47,17 @@ beforeEach(() => {
   installCommandFolder('default', 'detail:1', '__main__')
   vi.clearAllMocks()
   stubApi.library.detail.mockResolvedValue({ ok: true, data: makeDetail() })
+  // [T6.2] 同夹核篇桥（与 installCommandFolder 同一已核 C 显式 CAS——不自动放行）
+  stubApi.workspaces.folderContext.mockImplementation(
+    makeFolderBridge({ workspaceId: 'default', generation: 'detail:1', folderId: '__main__', folderEpoch: 0 })
+  )
+  // [T6.2] open-paper-bus 发布端口显式装配（未装配=产品语义拒绝——独立挂载宿主
+  // 的局部消费端口；端口实现=真实 app 判定函数薄导入）
+  unbindEntryPorts = bindLocalEntryPorts()
 })
 
 afterEach(() => {
+  unbindEntryPorts()
   act(() => {
     root?.unmount()
   })
@@ -80,6 +95,9 @@ guardedDescribe('SR2-C-06', 'PaperDetailPanel —— 库侧编辑面下线', () 
       act(() => {
         btn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
+      // [T6.2] 真实核准链（发布端口→统一进入判定→主端核篇→核准提交段广播）
+      // 的异步落定沿——显式 act 交接，非超时等待；断言零改
+      await flushAct()
       expect(opened).toEqual(['paper-1'])
     } finally {
       window.removeEventListener(OPEN_PAPER_EVENT, handler)

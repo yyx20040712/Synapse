@@ -5,7 +5,7 @@
  * 组件布线 hook 化先例〔useNoteCreateMenu/useNoteDraftRestoreCtl〕拆件；迁入段的注释随代码）。
  *
  * ── 行为面 ──
- * - 恰一编辑会话：editingId/draft 会话态；editingIdRef 现值 ref（S7②：closeEdit 守卫读 ref——
+ * - 恰一编辑会话：editingId/draft 展示态；edit 持有实时身份（S7②：closeEdit 守卫读 ref——
  *   迟到旧闭包 blur 不清新会话）；draftRef 现值 ref（idle 提交句柄经注册族取用）；order=z 序
  *   （末位=DOM 末位=最后交互在上）；layerRef=笔记层（确认后编辑器的 textarea 聚焦查询面）。
  * - 创建确认后编辑态：在途/失败只读；同链 clean 且 F/forwardWrite 已清时，创建记录
@@ -14,7 +14,7 @@
  * - submitDraft＝正文提交（不含会话关闭）：他径已删→静默不写；空→回收（removeFloatingNote
  *   ——undo 可恢复，61 已锁 undo 族）；未变→零写单元；否则 updateFloatingNote。结果分
  *   accepted（允许关闭）与 applied（真实产生编辑单元）；真写被闸拒时 accepted=false。
- * - closeEdit＝会话收口单点（R2④ id 守卫读 editingIdRef 现值〔S7②〕）：守卫→submitDraft→
+ * - closeEdit＝会话收口单点（R2④ id 守卫读 edit 现值〔S7②〕）：守卫→submitDraft→
  *   accepted 才清会话态；未接纳保会话与 D。守卫＝[F-VISFB-64·轮2] closing gate（冻结期提交会话整体拒绝——保会话+pending；
  *   ②.5 收口经同步豁免域放行）。
  * - commitActiveEdit＝打断收口共用（R2③：React 不对已卸载节点派发 onBlur——切走丢稿靠本主动
@@ -64,7 +64,9 @@
  * 交互门（模式/工具/IO 在途）由组件判定。对草稿注册族（lineage-note-draft）只有一处写入
  * ——合成期收口帧的快照对齐（setNoteDraftSnapshot）；该件不静态 import 本件，无环。
  */
-import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
+import { noteEditIdentity, registerNoteEditor, type NoteEditIdentity } from './lineage-note-navigation'
+import { observeNavigationInput } from '../../shared/navigation-input'
 // [B5 §8.1] flushSync 自 react-dom 导出（React 18 API——LineageStaleHistoryDrop 的 createPortal 同源先例）
 import { flushSync } from 'react-dom'
 import type { FloatingNote } from '@shared/models/lineage'
@@ -86,6 +88,7 @@ export interface NoteEditSession {
   setEditingId(id: string | null): void
   draft: string
   setDraft(text: string): void
+  inputDraft(text: string): void
   layerRef: MutableRefObject<HTMLDivElement | null>
   /** 创建（打断收口在先〔R2③〕；右键点 own 坐标+钳制；拒绝域=不进编辑态） */
   createNoteAt(ownPt: { x: number; y: number }): void
@@ -131,18 +134,23 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const layerRef = useRef<HTMLDivElement | null>(null)
-  // [S7②] 编辑会话 id 现值 ref（closeEdit 守卫读 ref——迟到旧闭包 blur 不清新会话）
-  const editingIdRef = useRef<string | null>(null)
-  editingIdRef.current = editingId
   // [回炉 W-B2·D-3] 草稿现值 ref（idle 提交由注册族句柄触发——取最新会话的草稿）
   const draftRef = useRef('')
   draftRef.current = draft
+  // [S7②/R14] 迟到的 blur 不清新会话。只有开框和收口能换身份；切夹时同步重绘
+  // 可能仍读到旧的 editingId，不能在 render 中将它写回交接、失焦与 idle 共用的身份。
+  const edit = useRef<NoteEditIdentity | null>(null)
+  const inputDraft = (text: string): void => {
+    if (edit.current) edit.current.stamp = Symbol()
+    setDraft(text)
+  }
 
   // [F-NOTEFOCUS-01] 创建写复焦许可 hook（唯一 focusIntent 驻地；layerRef 供消费点
   // 的当前重挂节点查询）+ 编辑 id 变更统一失效边界（createNoteAt 认领同 id=无变更）
   const createFocus = useNoteCreateFocus(layerRef)
   const focusOnOpen = useRef(true)
   const openConfirmed = useCallback((id: string, text: string): void => {
+    edit.current = noteEditIdentity(id, false)
     focusOnOpen.current = true
     createFocus.onEditingIdChanged(id)
     setEditingId(id)
@@ -151,6 +159,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   /** 创建结算同步段专用开框器：只局部同步 editingId/draft，普通 focus/caret effect 由
    *  focusOnOpen=false 跳过；随后 createFocus.consume 对本记录的真实节点一次性复焦。 */
   const openCreated = useCallback((id: string): void => {
+    edit.current = noteEditIdentity(id, true)
     focusOnOpen.current = false
     createFocus.onEditingIdChanged(id)
     flushSync(() => {
@@ -160,6 +169,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   }, [createFocus])
   const handoff = useNoteWriteHandoff(openConfirmed)
   const setEditingIdBounded = useCallback((id: string | null): void => {
+    edit.current = id === null ? null : noteEditIdentity(id, false)
     handoff.cancel()
     focusOnOpen.current = true
     createFocus.onEditingIdChanged(id)
@@ -207,7 +217,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话）；
    *  [F-NOTECLICK-01] 返回=确实从展示态开了本笔记（见接口注释） */
   const beginEdit = (n: FloatingNote): boolean => {
-    if (editingId === n.id) return false
+    if (edit.current?.noteId === n.id) return false
     const before = useLineageStore.getState()
     if (before.flushing || noteNewInteractionBlocked(before)) return false
     if (!commitActiveEdit()) return false
@@ -234,12 +244,15 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
    *  首个 input 落地（React 对 composition 事件按连续事件优先级调度），组词前值须在处理器内取定，
    *  不能到渲染期再读（那时草稿可能已是片段） */
   const composeStart = useCallback((): void => {
+    composingRef.current = true
     setComposeBase(draftRef.current)
   }, [])
   /** [回炉 W-B4·R1] 合成状态复位（四个复位点共用——见头注「输入法合成」） */
   const resetCompose = useCallback((): void => {
+    composingRef.current = false
     setComposeBase(null)
   }, [])
+  useEffect(() => observeNavigationInput(() => composingRef.current ? 'composing' : 'ready'), [])
   /** [回炉 W-B4·R1] 提交安全文本（草稿快照的唯一读点）：合成期（composeBase 非空）=组词前值——片段不进
    *  快照与编辑单元；其余=草稿现值 */
   const settledText = composeBase ?? draft
@@ -264,11 +277,17 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     return { accepted: applied, applied }
   }
 
-  /** 会话收口单点（R2④ id 守卫读 editingIdRef 现值〔S7②〕：迟到旧闭包 blur
+  const endEdit = (): void => {
+    // 发布范围时 setFolder 会再次调用旧收口句柄，不能等下一帧才撤销它的写入资格。
+    setEditingIdBounded(null)
+    setDraft('')
+  }
+  /** 会话收口单点（R2④ id 守卫读 edit 现值〔S7②〕：迟到旧闭包 blur
    *  不清新会话；空→回收；未变→零写；他径已删→静默出编辑态）。
    *  [F-VISFB-64·轮2] closing gate：冻结期提交会话整体拒绝（保会话+pending）；②.5 收口经同步豁免域放行。 */
-  const closeEdit = (id: string, value: string): boolean => {
-    if (editingIdRef.current !== id) return false
+  const closeEdit = (id: string, value: string, blur = true): boolean => {
+    if (edit.current?.noteId !== id) return false
+    if (blur) edit.current.created = false
     // [回炉 W-B4·R1 / 复审 review4 阻断修复] blur 时合成必已结束或即将结束：先复位合成状态，且早于全部
     // 早退（closing 门拒与 flushing 早退）——被拒而不收口的 blur 同样终止合成，复位放任一早退
     // 之后都会让标记滞留（门冻结期 idle 提交一直被拒，解冻后真稿永不提交）。位于 id 守卫之后：迟到旧闭包
@@ -286,17 +305,27 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     if (composingAtClose) setNoteDraftSnapshot({ noteId: id, text: value })
     const result = submitDraft(id, value)
     if (!result.accepted) return false // 真写未接纳：会话、正文和 D 全部保留
-    setEditingIdBounded(null)
-    setDraft('')
+    endEdit()
     return true
   }
 
   /** 打断收口共用（React 不对已卸载节点派发 onBlur——切走丢稿靠本主动收口
    *  而非 blur 兜底〔d1 定谳〕） */
   const commitActiveEdit = (): boolean => {
-    if (editingId === null) return true
-    return closeEdit(editingId, draft)
+    const active = edit.current
+    if (!active) return true
+    return closeEdit(active.noteId, draftRef.current, false)
   }
+  useLayoutEffect(() => registerNoteEditor({
+    edit: () => edit.current,
+    draft: () => draftRef.current,
+    finish(keepEmpty) {
+      if (composingRef.current || !submitAllowed() || noteNewInteractionBlocked(useLineageStore.getState())) return false
+      if (!keepEmpty) return commitActiveEdit()
+      endEdit()
+      return true
+    }
+  }))
   // [R2③] 打断收口 ref（native 监听闭包跨渲染取最新会话收口函数）
   const commitRef = useRef<() => boolean>(() => true)
   commitRef.current = commitActiveEdit
@@ -305,8 +334,8 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
    *  仍由 blur 承接；守卫同 closeEdit（closing 冻结期不提交——调用方重排待解冻）；
    *  [回炉 W-B4·R1] 输入法合成期不提交（见头注「输入法合成」） */
   const commitDraftKeepOpen = (): boolean => {
-    const id = editingIdRef.current
-    if (id === null || !submitAllowed()) return false
+    const id = edit.current?.noteId
+    if (id === undefined || !submitAllowed()) return false
     // [回炉 W-B4·R1] 输入法合成期不提交：片段不是定案文本，不落库——返回 false，lane 的 idle 到期按既有
     // 「提交被拒＝重排」承接；compositionend 后草稿变更沿重新计时，到期提交终值
     if (composingRef.current) return false
@@ -326,7 +355,7 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   idleCommitRef.current = commitDraftKeepOpen
 
   return {
-    order, raise, editingId, setEditingId: setEditingIdBounded, draft, setDraft, layerRef, createNoteAt, beginEdit, closeEdit, commitActiveEdit,
+    order, raise, editingId, setEditingId: setEditingIdBounded, draft, setDraft, inputDraft, layerRef, createNoteAt, beginEdit, closeEdit, commitActiveEdit,
     commitRef, idleCommitRef, keepOpen, composing, settledText, composeStart, resetCompose, createFocus
   }
 }

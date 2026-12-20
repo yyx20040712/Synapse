@@ -7,6 +7,10 @@
  * （闩锁领取一次、实时消费后闩锁清）、已挂直达零闩锁；③cancelled/failed/零写
  * committed（W4 两方向）定位=0。定位计数经 vi.mock anchor-locate（INV-20 单入口
  * 的消费断言面）；真 SQLite+真 W1 协调器沿 w4 夹具。
+ * [T6.2] 未挂页的定位落地沿统一进入判定核准链（签自身 folderId 作目标提示，缺
+ * 端口/缺身份不放行）——总线落地用例为原夹具显式装配同步核准端口
+ * （reader-entry-fixture：签=篇实库归属，核准前按 papers.folder_id 实属核验）；
+ * 真实异步核准由 folder-reader-* 专测。
  */
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
@@ -14,9 +18,10 @@ const locateAnchorMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => '
 vi.mock('../../../src/renderer/features/reader/anchors/anchor-locate', () => ({ locateAnchor: locateAnchorMock }))
 import {
   setupW4IsolationFixture, teardownW4IsolationFixture, paperId, tabInstanceId,
-  repos, insertAnnotation, seedStoreRow, dbRow, generation, coordinator, type W4SubmitGate
+  repos, insertAnnotation, seedStoreRow, dbRow, generation, coordinator, db, type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
 import { makeTab } from '../../utils/factories'
+import { bindReaderEntryFixture, paperFolderId } from './reader-entry-fixture'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -130,6 +135,15 @@ it('① reader 已挂直达定位：零闩锁（不落总线请求）', async ()
 
 it('① off-reader ready 跨页：总线落地、闩锁按同一请求领取一次、消费后清', async () => {
   const rowB = await forwardSave('B')
+  // [T6.2] 签身份：w4 夹具种子篇实属 '__main__'（未挂页定位沿签自身夹作目标提示，
+  // 缺失不放行）；原夹具显式补核准端口，用例后还原
+  const seeded = useReaderStore.getState().tabs[paperId]
+  if (seeded === undefined) throw new Error('w4 夹具签缺席')
+  useReaderStore.setState({ tabs: { ...useReaderStore.getState().tabs, [paperId]: { ...seeded, folderId: '__main__' } } })
+  const unbindNav = bindReaderEntryFixture({
+    activeFolderId: '__main__',
+    owns: (target, targetFolderId) => paperFolderId(db, target) === targetFolderId
+  })
   const events: OpenPaperRequest[] = []
   const listener = (e: Event): void => { const d = (e as CustomEvent<OpenPaperRequest>).detail; if (typeof d?.paperId === 'string') events.push(d) }
   window.addEventListener(OPEN_PAPER_EVENT, listener)
@@ -145,6 +159,7 @@ it('① off-reader ready 跨页：总线落地、闩锁按同一请求领取一�
     expect(locateAnchorMock).toHaveBeenCalledTimes(1)
     expect(takePendingOpenPaper()).toBeNull()
   } finally {
+    unbindNav()
     window.removeEventListener(OPEN_PAPER_EVENT, listener)
   }
 })

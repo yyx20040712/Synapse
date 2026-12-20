@@ -46,6 +46,7 @@
  * ── 文化层 ──
  * - 剪贴板失败 toast 即动作型反馈；禁止静默吞错；禁止 any；文件 ≤200 行
  */
+import { readerDocumentBlocked } from '../state/useActiveTab'
 import { useEffect } from 'react'
 import { registerKeymap, unregisterKeymap } from '../../../shared/keymap'
 import { showToast } from '../../../shared/ui/Toast'
@@ -110,13 +111,16 @@ export function useReaderShortcuts(actions: ReaderShortcutActions): void {
       ),
       { key: ' ', preventDefault: true, handler: spaceScroll }
     ]
-    registerKeymap(KEYMAP_ID, bindings)
+    registerKeymap(KEYMAP_ID, bindings.map((binding) => ({
+      ...binding,
+      handler: (event) => { if (!readerDocumentBlocked()) binding.handler(event) }
+    })))
 
     const onWheel = (ev: WheelEvent): void => {
       if (!ev.ctrlKey) return
       // 阻断 Chromium 页面缩放（对 ctrl+wheel 手势本身仍阻断，包括 deltaY=0）
       ev.preventDefault()
-      if (ev.deltaY === 0) return
+      if (ev.deltaY === 0 || readerDocumentBlocked()) return
       zoomStep(ev.deltaY < 0 ? 1 : -1)
     }
     // passive:false——Chromium 对 document 级 wheel 默认 passive，必须显式关闭才能 preventDefault

@@ -6,6 +6,11 @@
  * flush-first 挂起（不弹弃改框）。跨格：①saving 中入口可选+点击可达+即切
  * ②A 的迟到收尾只写挂起会话 ③flush 收尾后正常挂起切换 ④dirty 切图=落库原会话。
  * always-active 裸 describe（K3）。
+ * [T6.2 迁移（进入链 D1+folderWork 终查）] 负格=真实待写（手注在飞态/真实队列）
+ * 走真门按现值拦，断言逐字保留；「真凭证后」后半段=手注门后状态：真门负例完成
+ * 后仅在该段点击前经 f6-graph-entry-fixture 单笔准入（两入口各恰一次、真实
+ * select/CAS 与写入、真实激活后立刻还原、finally 后备）；②自然收口已净正例走
+ * 真门并显式装严格 clean folderWork 事实桥。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -31,11 +36,14 @@ import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 // 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注）
 import {
   PickerHost,
+  bindFolderWorkBridge,
   bindPickerHostBridge,
   resyncContextToBoundGeneration,
   verifyPickerHostFolder,
   waitForActiveGraph
 } from './lineage-picker-host'
+// [T6.2 迁移] F6 后段单笔准入 helper（手注门后状态专用——前门负例照旧走真判据）
+import { grantF6EntryOnce } from './f6-graph-entry-fixture'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
   isCurrentFinalized,
@@ -191,14 +199,23 @@ describe('[B4 L2] saving×切图：RR14 窗口禁切退役——切换不等 flu
     await act(async () => { await establishCredential() })
     await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
     expect(toastStoreSpy.mock.calls, '定稿链零门 toast').toHaveLength(1)
-    act(() => {
-      btn.dispatchEvent(new MouseEvent('click', { bubbles: true })) // 重新开菜单（拦截面菜单已收起）
-    })
-    pickFolder('f-1')
-    await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 的 flush 回执——生产投影沿）
-    expect(useLineageStore.getState().folderId, '凭证放行：即切（不等 A 的 flush 回执）').toBe('f-1')
-    await settle()
-    expect(useLineageStore.getState().saveStatus).toBe('clean') // B 自身 IO 基线（A 的在飞写不外溢）
+    // [T6.2 F6 后段] 真门负例已完成（上方负格）、手注在飞态仍在、点击之前：单笔
+    // 准入（两入口各恰一次；真实 select/CAS、切换与原断言完整；真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      act(() => {
+        btn.dispatchEvent(new MouseEvent('click', { bubbles: true })) // 重新开菜单（拦截面菜单已收起）
+      })
+      pickFolder('f-1')
+      await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 的 flush 回执——生产投影沿）
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      expect(useLineageStore.getState().folderId, '凭证放行：即切（不等 A 的 flush 回执）').toBe('f-1')
+      await settle()
+      expect(useLineageStore.getState().saveStatus).toBe('clean') // B 自身 IO 基线（A 的在飞写不外溢）
+    } finally {
+      f6.restore()
+    }
   })
 
   it('①b A 的在飞写收尾只回写挂起会话：无凭证先拦；真凭证切 B 后迟到的 clean 化不改 B 投影', async () => {
@@ -217,19 +234,31 @@ describe('[B4 L2] saving×切图：RR14 窗口禁切退役——切换不等 flu
     act(() => {
       useLineageStore.setState({ saveStatus: 'saving', flushing: true, inflight: { kind: 'write' } }) // F6 夹具注入（不改修订——非用户路径）
     })
-    openMenu()
-    pickFolder('f-1')
-    await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 的 flush 回执——生产投影沿）
-    expect(useLineageStore.getState().folderId).toBe('f-1')
-    act(() => {
-      lineageRegistry.update('__main__', { saveStatus: 'clean', flushing: false, inflight: null }) // A 的 flush 收尾（挂起会话）
-    })
-    await settle()
-    expect(useLineageStore.getState().folderId).toBe('f-1')
-    expect(useLineageStore.getState().saveStatus).toBe('clean') // B 投影未被 A 的收尾改写
+    // [T6.2 F6 后段] 真门负例已完成（上方负格）、F6 夹具注入之后、点击之前：单笔
+    // 准入（两入口各恰一次；真实 select/CAS、切换与原断言完整；真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      openMenu()
+      pickFolder('f-1')
+      await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 的 flush 回执——生产投影沿）
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      expect(useLineageStore.getState().folderId).toBe('f-1')
+      act(() => {
+        lineageRegistry.update('__main__', { saveStatus: 'clean', flushing: false, inflight: null }) // A 的 flush 收尾（挂起会话）
+      })
+      await settle()
+      expect(useLineageStore.getState().folderId).toBe('f-1')
+      expect(useLineageStore.getState().saveStatus).toBe('clean') // B 投影未被 A 的收尾改写
+    } finally {
+      f6.restore()
+    }
   })
 
   it('②flush 收尾后切图=正常挂起切换（互锁窗口退役的对称面）', async () => {
+    // [T6.2 迁移] 自然收口已净正例走真门：显式装严格 clean folderWork 事实桥
+    // （D1 净→终查干净事实=直入；目标实存与交换仍由 select 终核）
+    bindFolderWorkBridge()
     await renderPicker()
     act(() => {
       useLineageStore.setState({ saveStatus: 'clean', flushing: false, inflight: null }) // flush 成功收尾
@@ -258,12 +287,22 @@ describe('[B4 L2] saving×切图：RR14 窗口禁切退役——切换不等 flu
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     await act(async () => { await establishCredential() })
     await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
-    openMenu()
-    pickFolder('f-1')
-    expect(q('[role="dialog"]')).toBeNull() // 「未保存的修改」确认框退役（§6.1 删除面）
-    await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
-    expect(useLineageStore.getState().folderId).toBe('f-1')
-    await settle()
-    expect(stubApi.lineage.removeEdge).toHaveBeenCalledTimes(1) // flush-first：A 的暂存落库（非弃置）
+    // [T6.2 F6 后段] 真门负例已完成（上方负格）、暂存写仍在、点击之前：单笔准入
+    // （两入口各恰一次；真实 select/CAS、切换、flush-first 落库与原断言完整；
+    // 真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      openMenu()
+      pickFolder('f-1')
+      expect(q('[role="dialog"]')).toBeNull() // 「未保存的修改」确认框退役（§6.1 删除面）
+      await act(async () => { await waitForActiveGraph('f-1') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      expect(useLineageStore.getState().folderId).toBe('f-1')
+      await settle()
+      expect(stubApi.lineage.removeEdge).toHaveBeenCalledTimes(1) // flush-first：A 的暂存落库（非弃置）
+    } finally {
+      f6.restore()
+    }
   })
 })

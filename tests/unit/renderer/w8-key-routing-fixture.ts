@@ -103,6 +103,7 @@ import { prepareTopicAnnotationCreate, resetTopicHistoryClientForTests, submitPr
 import { resetReaderReverseForTests } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { unregisterKeymap } from '../../../src/renderer/shared/keymap'
@@ -119,6 +120,7 @@ const ANNOTATION = { page: 0, kind: 'highlight' as const, color: 'yellow' as con
 export type SubmitRecord = { requestId: number; command?: string; direction?: 'undo' | 'redo'; originInstance?: string }
 
 let root = ''
+let releaseReaderEntry: () => void
 let db!: SqliteDb
 let repos!: ReturnType<typeof createRepos>
 let coordinator!: ReturnType<typeof createTopicHistoryCoordinator>
@@ -162,6 +164,7 @@ export async function setupW8Keys(): Promise<void> {
     withTransaction: <T,>(fn: () => T): T => repos.withTransaction(fn)
   })
   generation = coordinator.newSession('default').sessionGeneration
+  releaseReaderEntry = bindHistoryReader(db, generation, FOLDER_A)
   historyUnitSvc.current = createLineageHistoryUnitService({
     historyRepo: repos.lineageHistory,
     meta: repos.lineage,
@@ -204,6 +207,7 @@ export function teardownW8Keys(): void {
   resetLineageSessionsForTests()
   lineagePageUnmounted()
   historyUnitSvc.current = null
+  releaseReaderEntry()
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
@@ -273,7 +277,7 @@ export async function publishedReaderTop(): Promise<void> {
 }
 
 export function seedReaderTab(paperId: string, instanceId: string): void {
-  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId }) }, order: [paperId], activeId: paperId })
+  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: FOLDER_A, instanceId }) }, order: [paperId], activeId: paperId })
 }
 
 export type ProbeHook = 'app' | 'reader' | 'lineage'

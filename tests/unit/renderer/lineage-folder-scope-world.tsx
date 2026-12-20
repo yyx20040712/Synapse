@@ -32,6 +32,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
+import { makeFolderWorkBridge, type FolderWorkFacts } from './local-entry-fixture'
 import { deferred } from '../../utils/reader-note-raw-gates'
 import type {
   FolderContext,
@@ -55,7 +56,7 @@ export const FOLDER_GEN = 'lineage-folder-scope:1'
 export interface FolderRow { id: string; name: string; position: number; paperCount: number }
 
 export const stubApi = makeApiStub({
-  workspaces: { folderContext: vi.fn() },
+  workspaces: { folderContext: vi.fn(), folderWork: vi.fn() },
   folders: { list: vi.fn() },
   lineage: { graph: vi.fn(), patchNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), removeNode: vi.fn(), upsertLineTypes: vi.fn() },
   notes: { get: vi.fn() },
@@ -100,6 +101,13 @@ let cur: FolderContext = { workspaceId: WS_ID, generation: FOLDER_GEN, folderId:
 /** 显式设定主端实夹（主端按课题记住的最近有效夹——改名/重载/同夹重选不改） */
 export function setMainClamp(folderId: string): void {
   cur = { workspaceId: WS_ID, generation: FOLDER_GEN, folderId, folderEpoch: cur.folderEpoch }
+}
+
+/** [T6.2] 各宿主自行声明工作事实；来源和目标与 select 使用同一份在册数据。 */
+export function bindScopeWork(facts: FolderWorkFacts): void {
+  stubApi.workspaces.folderWork.mockImplementation(makeFolderWorkBridge(
+    () => cur, facts, (folder, paper) => !paper && foldersNow.some((row) => row.id === folder)
+  ))
 }
 
 export const folderContext = stubApi.workspaces.folderContext
@@ -267,6 +275,7 @@ export async function verifyCurrentFolder(folderId: string = MAIN): Promise<void
 
 /** 每用例装配：store/registry/历史后端/桥复位（桩实现重装默认，调用记录清零） */
 export function resetLineageWorld(): void {
+  stubApi.workspaces.folderWork.mockReset()
   vi.clearAllMocks()
   stubApi.folders.list.mockImplementation(async () => ok(foldersNow.map((f) => ({ ...f }))))
   stubApi.library.list.mockImplementation(async () => ok({ items: [], total: 0 }))

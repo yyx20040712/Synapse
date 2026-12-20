@@ -14,6 +14,12 @@
  * 归属不符=拒绝零改。请求/上下文/查询类型 type-only 引自 src/shared（不手写
  * 等价跨进程类型、不复制 schema）。本世界不绑历史会话（W6 门隔离档与定稿桥
  * 在 folder-nav-gate-world，由 gate 测试文件自行装配申报）。
+ * [T6.2] 跨夹进入链的 folderWork 只读检查=workspaces.folderWork 单函数桥：
+ * installWorld 不默认装配（缺桥负例环境保留给 gate 件）；正例件经
+ * installCleanFolderWorkBridge 显式装上「干净来源工作事实」，负格经
+ * installFolderWorkFacts 显式给定主端历史/资格事实（来源 C 与 folderContext
+ * 同一实夹状态机 CAS+目标与篇归属核，不以只读签、灰点或存量冒充工作）。
+ * 本桥不预放行：目标实存与篇归属仍由 select 终核，判定与提示仍在产品链。
  *
  * ── 世界数据（tests-map §先建对照：打乱目录顺序、主图实夹非首项）──
  * 甲课题(default)：主图 __main__（实夹，快照计数 2，实库 p-m1/p-m2 两篇）、
@@ -32,6 +38,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { expect, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import type { Folder } from '@shared/models/folder'
+import { makeFolderWorkBridge, type FolderWorkFacts } from './local-entry-fixture'
 import type { FolderContext, FolderContextRequest } from '@shared/history/folder-context'
 import type { LibraryQuery } from '@shared/models/paper'
 import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
@@ -97,7 +104,7 @@ function summary(p: { id: string; title: string; folderId: string }): Record<str
 }
 
 export const api = makeApiStub({
-  workspaces: { list: vi.fn(), folderContext: vi.fn() },
+  workspaces: { list: vi.fn(), folderContext: vi.fn(), folderWork: vi.fn() },
   library: { list: vi.fn() },
   folders: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), delete: vi.fn() },
   lineage: { graph: vi.fn() },
@@ -105,6 +112,9 @@ export const api = makeApiStub({
 })
 /** workspaces.folderContext 单函数桥（按 kind 分派——CAS expected 对照面） */
 export const folderContext = api.workspaces.folderContext
+/** workspaces.folderWork 只读桥（[T6.2] 正例件经 installCleanFolderWorkBridge
+ *  显式装配事实；本导出供正例用例按需覆写显式非干净事实） */
+export const folderWork = api.workspaces.folderWork
 
 /** folders.changed 订阅捕获（目录失效联动驱动面——多订阅者全录） */
 const foldersChangedCbs: Array<() => void> = []
@@ -227,6 +237,29 @@ export function installWorld(): void {
   api.folders.list.mockImplementation(async () => ok(foldersNow.map((f) => ({ ...f }))))
   api.library.list.mockImplementation(async (query: unknown) => serveList(query))
   api.lineage.graph.mockResolvedValue(EMPTY_GRAPH_OK)
+}
+
+/**
+ * [T6.2 正例事实口] folderWork 干净事实桥——仅供正例件 beforeEach 显式装配；
+ * installWorld 不默认安装（缺桥/错包负例由 gate 件与未装配环境自守）。净值事实
+ * 由真实定稿挣得（本口不预清历史）；核对与事实给定同 installFolderWorkFacts。
+ */
+export function installCleanFolderWorkBridge(): void {
+  installFolderWorkFacts({ hasHistory: false, hasRecoverableRemount: false, hasInFlight: false })
+}
+
+/**
+ * [T6.2 W6 事实口] 显式主端工作事实桥（负格 hasHistory/可恢复资格与干净正例共
+ * 用）：来源 C=folderContext 桥同一实夹状态机（绑定沿代对齐+四键 CAS），目标核
+ * =主端目录在场、带篇核=主端实库归属，不符拒绝零放行（错包不当成功）。事实由
+ * 用例显式给定，不以只读签、灰点或存量冒充；本口只读，不改变选择。
+ */
+export function installFolderWorkFacts(facts: FolderWorkFacts): void {
+  folderWork.mockImplementation(makeFolderWorkBridge(
+    () => ({ ...cur, generation: activeGeneration() }), facts,
+    (target, paperId) => foldersNow.some((f) => f.id === target) &&
+      (!paperId || PAPERS.some((p) => p.id === paperId && p.folderId === target))
+  ))
 }
 
 /** store 复位（模块级单例——链闭包经 ctx=null/ctxState=idle 回到首核前态） */

@@ -36,19 +36,17 @@
  *   → 'exact'
  *   ②page：verifyQuote 失败 → 停留该页+toast「锚定失效，已定位到所在页」→'page'
  *   ③paper：target.anchor=null（篇级）或 quoteText 长度<2 → setPage(anchorPage ?? 0)→'paper'〔实码判据〕
- * - 跨视图：tab 未开/loading/error → requestOpenPaper（open-paper-bus.ts:17）
- *   → 轮询 tabs[id].status（POLL_MS=50）：ready→继续 ①；error→作废 resolve
- *   'paper' 无提示（打开失败已由 ReaderPage toast——不重复提示，S7）；
- *   超时 LOCATE_OPEN_TIMEOUT_MS=8s→'paper'+toast「打开文献超时…」（S6）
+ * - T6.2 跨页请求只在核准提交段打开。消费侧只等同一实例就绪，不重发、不再次激活。
+ *   当前页定位用签自身 folderId 实核。显式重试 error 签时沿用原实例；缺提示不猜。
+ *   打开失败由发起方提示（S7），8s 超时才降级提示（S6）。
  * - 定位状态机（宪法状态机前置；实现形态）：
  *   | 态 | 事件 | 迁移 |
  *   | --- | --- | --- |
  *   | idle | locate，tab ready | verifying（S1 同页免等直验） |
- *   | idle | locate，tab 未开/loading/error | opening |
- *   | opening | status→ready | activating → verifying |
- *   | opening | status→error | resolved(paper) 无提示 |
+ *   | idle | 已核准且 loading，或显式重试 | opening |
+ *   | opening | status→ready | 核对目标实例 → verifying |
+ *   | opening | status→error、已关闭或被取代 | resolved(paper) 无提示 |
  *   | opening | 超时 8s | resolved(paper)+toast |
- *   | activating | activateTab（同步） | verifying（定位=用户要看见） |
  *   | verifying | verifyQuote 成功 | resolved(exact)——滚动+闪烁 |
  *   | verifying | verifyQuote 失败/3s 超时 | resolved(page)——停留+提示 |
  *   | verifying | anchor=null/quote 空 | resolved(paper) |
@@ -90,6 +88,8 @@ import { useReaderStore } from '../state/reader.store'
 import { scrollIntoNearestScroller } from '../state/scroll-converge'
 import { requestOpenPaper } from '../../../shared/open-paper-bus'
 import { showToast } from '../../../shared/ui/toast-store'
+// [T6.2] 激活核准门（一篇一核：同夹跨夹均经统一进入判定实库核篇，目标=签自身 folderId）
+import { readerNavPorts, requestReaderTabEntry } from '../reader-navigation'
 import type { Annotation } from '@shared/models/annotation'
 
 export interface LocateAnchor extends Pick<Annotation, 'quoteText' | 'prefixText' | 'suffixText'> {
@@ -101,6 +101,8 @@ export interface LocateAnchor extends Pick<Annotation, 'quoteText' | 'prefixText
 export interface LocateTarget {
   paperId: string
   anchor: LocateAnchor | null
+  /** 仅跨页消费传入本次核准；本页定位仍需按原签实核。 */
+  current?: () => boolean
   /** exact 层滚动目标锚（AnnotationLayer rect 的 data-annotation-id）——
    *  消费方持完整标注对象时随锚传递；缺省则 exact 只完成页级停驻。
    *  [F-UIRES-03 B2] AI 条目标识兄弟字段随 AI 双击链退役删除（INV-105） */
@@ -138,31 +140,20 @@ function ensureFlashStyle(): void {
   flashStyleReady = true
 }
 
-type OpenOutcome = 'ready' | 'open-error' | 'closed' | 'stale' | 'timeout'
-
-/** opening：requestOpenPaper 后轮询 tab 状态（ready 继续/error 与 closed
- *  （见过又消失=S6 被关）作废/8s 超时降级）。loading 态不重发打开事件
- *  （在途加载已有 ReaderPage 接管——重复派发=重启加载的用户可见窗口，N4） */
-async function waitOpen(paperId: string, seq: number): Promise<OpenOutcome> {
-  const existing = useReaderStore.getState().tabs[paperId]
-  if (existing === undefined || existing.status === 'error') {
-    requestOpenPaper(paperId)
-  }
-  // 已知窄窗（头注存档——INV-22 push 竞态窄窗同型）：requestOpenPaper
-  // 发出即不可撤回，并发定位多篇时旧请求可能多打开一个 tab；open-paper-bus 对
-  // ready tab 幂等激活，多余 tab 由用户关闭——序号守卫保证旧请求后续副作用截断
-  let seen = false
+/** 只等原签。直接重试须容许核准在途的 error 态，但同一失败不能由挂载重试。 */
+async function waitOpen(paperId: string, current: () => boolean, retry: boolean): Promise<boolean> {
   const deadline = Date.now() + LOCATE_OPEN_TIMEOUT_MS
   while (Date.now() < deadline) {
     await sleep(POLL_MS)
-    if (locateSeq !== seq) return 'stale'
+    if (!current()) return false
     const tab = useReaderStore.getState().tabs[paperId]
-    if (tab !== undefined) seen = true
-    else if (seen) return 'closed' // S6：打开途中被关——作废无提示
-    if (tab?.status === 'ready') return 'ready'
-    if (tab?.status === 'error') return 'open-error'
+    if (!tab) return false
+    if (tab.status === 'ready') return true
+    if (tab.status === 'loading') retry = false
+    if (tab.status === 'error' && !retry) return false
   }
-  return 'timeout'
+  if (current()) showToast('打开文献超时，已停在当前视图', 'info')
+  return false
 }
 
 type VerifyOutcome = 'exact' | 'page' | 'stale'
@@ -172,11 +163,10 @@ type VerifyOutcome = 'exact' | 'page' | 'stale'
  *  F-02 页限定：目标页盒（data-page-root=anchorPage+1，PageColumn 1 基）内查
  *  .textLayer——多页列渲染窗内全局第一=邻页文本层（错误页验证/邻页引文误
  *  命中）；页盒缺席（单页宿主/无页列夹具）回退全局唯一 textLayer */
-async function verifyWhenReady(anchor: LocateAnchor, paperId: string, seq: number): Promise<VerifyOutcome> {
+async function verifyWhenReady(anchor: LocateAnchor, current: () => boolean): Promise<VerifyOutcome> {
   const deadline = Date.now() + LOCATE_TEXT_READY_TIMEOUT_MS
   while (Date.now() < deadline) {
-    if (locateSeq !== seq) return 'stale'
-    if (useReaderStore.getState().tabs[paperId] === undefined) return 'stale'
+    if (!current()) return 'stale'
     const pageRoot = document.querySelector<HTMLElement>(`[data-page-root="${(anchor.anchorPage ?? 0) + 1}"]`)
     // W3（F-02 门一裁决，F-03 并入落实施）：页盒缺席的回退分支收紧「全局唯一」
     // ——querySelectorAll 断言唯一，>1 不取第一（anchorPage 超界/数据损坏时无法
@@ -229,48 +219,41 @@ function flashElement(el: HTMLElement): void {
 }
 
 export async function locateAnchor(target: LocateTarget): Promise<LocateResult> {
+  const { paperId, anchor } = target
+  const nav = readerNavPorts()
+  const tab = useReaderStore.getState().tabs[paperId]
+  if (!nav || !tab?.folderId || (target.current && !target.current())) return 'paper'
   const seq = ++locateSeq
-
-  // ③paper 层：篇级（anchor=null）开篇；无引文（quoteText<2 无验证意义）但
-  // anchorPage 已知时仍跳该页（防「跳回第 0 页」边界回归）。
-  // 仅 ready 态直接操作（loading/error/absent 只负责打开，不与加载流冲突——N1）
-  if (target.anchor === null || target.anchor.quoteText.length < 2) {
-    const tab = useReaderStore.getState().tabs[target.paperId]
-    if (tab !== undefined && tab.status === 'ready') {
-      useReaderStore.getState().activateTab(target.paperId)
-      useReaderStore.getState().setPage(target.anchor?.anchorPage ?? 0)
-    } else {
-      // 未开/加载中/失败：只负责（重）打开（landing 态由打开流决定）
-      requestOpenPaper(target.paperId)
-    }
-    return 'paper'
+  const retry = !target.current && tab.status === 'error'
+  if (retry) requestOpenPaper(paperId, tab.folderId)
+  let requestId = nav.currentNavigationId()
+  const current = (): boolean => {
+    const now = useReaderStore.getState().tabs[paperId]
+    return seq === locateSeq && nav === readerNavPorts() && requestId === nav.currentNavigationId() &&
+      now !== undefined && now.instanceId === tab.instanceId && (now.closing?.phase ?? 'none') === 'none' &&
+      (target.current?.() ?? true)
   }
+  if (tab.status !== 'ready' && !(await waitOpen(paperId, current, retry))) return 'paper'
+  if (!current()) return 'paper'
 
-  const anchor = target.anchor
-  const tab = useReaderStore.getState().tabs[target.paperId]
-  if (tab === undefined || tab.status !== 'ready') {
-    const opened = await waitOpen(target.paperId, seq)
-    if (opened === 'open-error' || opened === 'closed' || opened === 'stale') return 'paper'
-    if (opened === 'timeout') {
-      if (locateSeq === seq) showToast('打开文献超时，已停在当前视图', 'info')
-      return 'paper'
-    }
+  // 跨页已经在核准提交段激活。仅页内定位申请进入，不能在等待结束后再抢一次焦点。
+  if (!target.current) {
+    const admitted = requestReaderTabEntry(paperId, tab.folderId)
+    requestId = nav.currentNavigationId()
+    if (await admitted !== 'entered') return 'paper'
   }
-  if (locateSeq !== seq) return 'paper'
-
-  // activating + 页设置（S1 同页：setPage 幂等；S2 跨页：触发渲染管线）
-  useReaderStore.getState().activateTab(target.paperId)
-  useReaderStore.getState().setPage(anchor.anchorPage ?? 0)
-
-  const verdict = await verifyWhenReady(anchor, target.paperId, seq)
-  if (verdict === 'stale') return 'paper'
+  const visible = (): boolean => current() && useReaderStore.getState().activeId === paperId &&
+    useReaderStore.getState().tabs[paperId]?.status === 'ready'
+  if (!visible()) return 'paper'
+  // 篇级回到首页；短引文仍停靠指定页。缺省锚根本不会进入定位服务。
+  useReaderStore.getState().setPage(anchor?.anchorPage ?? 0)
+  if (anchor === null || anchor.quoteText.length < 2) return 'paper'
+  const verdict = await verifyWhenReady(anchor, visible)
+  if (verdict === 'stale' || !visible()) return 'paper'
   if (verdict === 'exact') {
-    if (locateSeq !== seq) return 'paper'
-    // S6：verifying 中 tab 被关——不追写已删 TabState/不滚动
-    if (useReaderStore.getState().tabs[target.paperId] === undefined) return 'paper'
     if (target.annotationId !== undefined) flashAnnotation(target.annotationId)
     return 'exact'
   }
-  if (locateSeq === seq) showToast('锚定失效，已定位到所在页', 'info')
+  showToast('锚定失效，已定位到所在页', 'info')
   return 'page'
 }

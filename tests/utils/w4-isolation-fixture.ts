@@ -40,6 +40,8 @@ export interface W4SubmitGate {
 
 /** 测试自持旋钮：桩经取值函数读当前绑定（各文件 beforeEach 自行重置）。 */
 export interface W4IsolationKnobs {
+  /** 只有执行带定位的逆向命令且不挂 App 的宿主显式提供。 */
+  bindReaderEntry?(database: Db, generation: string): () => void
   workspaceRef: { current: string }
   submitCalls(): number[]
   submitCommands(): string[]
@@ -50,6 +52,7 @@ export interface W4IsolationKnobs {
 export const paperId = 'p-1'
 export const tabInstanceId = 'tab-w4'
 
+let releaseReaderEntry: (() => void) | undefined
 export let db: Db
 export let repos: Repos
 export let generation: string
@@ -72,7 +75,7 @@ export function insertAnnotation(comment: string): Annotation {
 
 export function seedStoreRow(row: Annotation): void {
   useReaderStore.setState({
-    tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [row] }) },
+    tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [row] }) },
     activeId: paperId
   })
 }
@@ -107,6 +110,7 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
     reconcileJudge: createReaderTextReconcileJudge()
   })
   generation = coordinator.newSession('default').sessionGeneration
+  releaseReaderEntry = knobs.bindReaderEntry?.(db, generation)
   window.apiHistoryIsolation = {
     start: async () => ({
       ok: true as const,
@@ -193,6 +197,8 @@ export function setupTopicWorld(): W4IsolationKnobs & { workspaceRef: { current:
 }
 
 export function teardownW4IsolationFixture(): void {
+  releaseReaderEntry?.()
+  releaseReaderEntry = undefined
   evictedListeners.length = 0
   resetCommentIsolationForTests()
   db.close()

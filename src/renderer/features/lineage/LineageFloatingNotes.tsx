@@ -30,7 +30,7 @@
  * ——CSS 变量法因 C-4c 悬空锚弃用，geom 常量单源）。
  * [回炉轮 2] S1① 在飞菜单随 saving 关闭（effect 清态）；S4 textarea
  * onPointerDown stopPropagation（React 链隔离）；S7② closeEdit 守卫改
- * editingIdRef 现值；菜单 portal 装配迁 LineageNoteMenuPortal（行数红线）。
+ * 编辑会话的实时身份；菜单 portal 装配迁 LineageNoteMenuPortal（行数红线）。
  * [回炉 W-B2·D-3] 编辑会话逻辑迁 use-note-edit-session（布线 hook 化）；提交与关闭解耦：
  * idle 到期经 commitDraftKeepOpen 提交正文不关编辑器——该提交随之而来的 saving 窗内已开编辑
  * 会话的 textarea 不让位（keepOpen）；其他写触发的 saving 窗与全部新交互保持 saving 闸不变
@@ -81,7 +81,7 @@ export function LineageFloatingNotes(props: {
   // [F-VISFB-62] 编辑会话（恰一会话/打断收口/id 守卫/创建即编辑态——[回炉 W-B2·D-3] 迁
   // use-note-edit-session：布线 hook 化，行为注释随代码）
   const {
-    order, raise, editingId, setEditingId, draft, setDraft, layerRef, keepOpen,
+    order, raise, editingId, setEditingId, draft, setDraft, inputDraft, layerRef, keepOpen,
     composing, settledText, composeStart, resetCompose,
     createNoteAt, beginEdit, closeEdit, commitActiveEdit, commitRef, idleCommitRef, createFocus
   } = useNoteEditSession(contentRef)
@@ -194,7 +194,7 @@ export function LineageFloatingNotes(props: {
                     // [F-VISFB-64·回炉 W2] closing gate：草稿内容写入口（本地态先行于 pending 置真；
                     // ②.5 收口同步域不受影响）
                     if (quitWriteBlocked()) return
-                    setDraft(e.target.value)
+                    inputDraft(e.target.value)
                   }}
                   // [回炉 W-B4·R1] 合成开始记组词前值／合成结束复位（状态机与守卫驻 use-note-edit-session）
                   onCompositionStart={composeStart}

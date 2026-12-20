@@ -48,6 +48,7 @@ import { useLineageViewStore } from '../../../src/renderer/features/lineage/line
 import { writeNavPrefs } from '../../../src/renderer/features/lineage/nav-pane-prefs' // [主控裁决①] #2 夹具种 per-folder nav prefs
 import { prepareWorkspaceSwitch } from '../../../src/renderer/app/workspace-switch'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
+import { api } from '../../../src/renderer/api/client'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -56,10 +57,10 @@ import { rebuildLineageEntry } from './lineage-entry-rebuild'
 // 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注）
 import {
   PickerHost,
+  bindFolderWorkBridge,
   bindPickerHostBridge,
   resyncContextToBoundGeneration,
-  verifyPickerHostFolder,
-  waitForActiveGraph
+  verifyPickerHostFolder
 } from './lineage-picker-host'
 // [batch6] 删卡=课题链正向（isolatedRemoveNode 唯一路由，无桥=拒绝零写）——#19 迁桥世界
 import { dbNode, seedShownNodes, setupEdgeScope, teardownEdgeScope } from './w9-edge-scope-fixture'
@@ -75,7 +76,7 @@ import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/hi
 import { resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 
-import { B, MAIN, establishCredential, findClear, focusClearButton, graphOf, node, settle, view } from './lineage-mode-focus-fixture'
+import { B, MAIN, establishCredential, findClear, focusClearButton, graphOf, node, pickHostFolder, settle, view } from './lineage-mode-focus-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -107,23 +108,6 @@ async function mountHost(): Promise<void> {
     await settle()
   })
 }
-function openHostMenu(): void {
-  act(() => {
-    host!.querySelector('[data-testid="lineage-nav-graph"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-}
-function pickHostFolder(id: string): void {
-  act(() => {
-    host!
-      .querySelector(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-}
-async function settleHostSwitch(folderId: string): Promise<void> {
-  await waitForActiveGraph(folderId)
-  await settle()
-}
-
 beforeEach(async () => {
   vi.clearAllMocks()
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
@@ -156,7 +140,7 @@ beforeEach(async () => {
   // [T6.1 局部夹具] 已核主图夹只经真实首核回执安装（桥在册=MAIN/B/f-c 全集，
   // C.folderId=MAIN 与本件活动会话/节点实际归属一致）——挂载面（#2/#3/#23）
   // 首帧按已核 C 判读：同图 ready 重挂走 syncActiveSession 分支的既有断言照旧；
-  // #3 无凭证拦截负格经真实切夹入口（picker）走选夹链 W6b 拦截
+  // #3 在真实图选择器分别检查来源有历史和仅有已存图两种状态
   bindPickerHostBridge({ folders: [MAIN, B, 'f-c'], folderId: MAIN })
   await verifyPickerHostFolder(MAIN)
   toastStoreSpy.mockClear()
@@ -282,42 +266,46 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
     expect(stubApi.lineage.graph).not.toHaveBeenCalled()
   })
 
-  it('#3 库页目标=B（D1=A 门族）：无凭证挂载不激活 B（A 内容在场不空图过门）；真凭证重挂——mode 保持、A 集合挂起、B 恢复并剪死 id；捕获集内切换后凭证仍真（物化边界正证）', async () => {
-    // [T6.1 局部夹具·判据迁移] 原「scopeTo 改 query 的挂载异值拦截」随图挂载依据
-    // 改签 ctx 退役：拦截面迁到真正切夹前（picker→选夹链 select 提交前的原 W6 门），
-    // 宿主=真实生产投影（useActiveGraphProjection 单装）；凭证/旧图不动、零目标读、
-    // 真实换夹激活、失效再拦与 focus 全部正负义务逐条保留（见各段夹具注）
+  it('#3 图选择器：有历史拦截，仅读取不拦；跨图保持模式与各自聚焦集合，独立核对定稿捕获范围', async () => {
+    // [T6.1/T6.2] 挂载只同步已核范围；用真实选择器验证拒绝时零目标读与原聚焦集合不变。
     useLineageViewStore.setState({ mode: 'focus', focusSet: ['A1', 'A-dead'] })
     lineageRegistry.ensure(B)
     lineageRegistry.update(B, { nodes: [node('B1', B)], status: 'ready' })
     lineageRegistry.entry(B)!.data.focusSet = ['B1', 'B-dead'] // 预置既有死 id（绕过写路径——模拟遗留态）
-    // ── 无凭证负格：真实切夹入口先拦（A 内容在场——第零级豁免不适用） ──
+    bindFolderWorkBridge({ hasHistory: true })
     await mountHost()
     // 挂载面恒等防御剪枝照旧发生（#2 同图 ready 义务——零取数）；B 零激活
     expect(state().folderId, '门拦：setFolder 零调用').toBe(MAIN)
     expect(view().mode).toBe('focus')
     expect(view().focusSet, '挂载剪枝后保持 A 集合（A-dead 移除=挂载面既有义务；A-dead 不复活、B 集合零混入）').toEqual(['A1'])
-    openHostMenu()
-    pickHostFolder(B)
-    await settleHostSwitch(MAIN)
+    await pickHostFolder(host!, B)
+    expect(state().folderId, '来源有历史不能进入 B').toBe(MAIN)
     expect(stubApi.lineage.graph.mock.calls.filter((c) => (c[0] as { folderId: string }).folderId === B), '零目标图读').toEqual([])
     expect(view().mode).toBe('focus')
     expect(view().focusSet, '被拦不激活 B 集合（focus 负义务）').toEqual(['A1'])
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    // ── 真凭证正格：真实换夹激活（原「重挂激活」的凭证+激活义务保留） ──
+    // 同一组存量图，工作事实为空时不需要先定稿。
+    bindFolderWorkBridge({ hasHistory: false })
+    expect(isCurrentFinalized()).toBe(false)
+    await pickHostFolder(host!, B)
+    expect(state().folderId).toBe(B)
+    expect(view().focusSet, '首次加载 B 后已剪掉 B-dead').toEqual(['B1'])
+    await pickHostFolder(host!, MAIN)
+    expect(view().focusSet).toEqual(['A1'])
+    expect(vi.mocked(api.workspaces.folderContext).mock.calls.map(([q]) => q.kind),
+      '首核后两次真实切夹均应直接取得新序号，不靠出错后再 resolve 放行').toEqual(['resolve', 'select', 'select'])
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    // 显式定稿只用于核实凭证与捕获集，前面的 A/B 往返并不依赖它。
     await act(async () => { await establishCredential() })
     await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
-    openHostMenu()
-    pickHostFolder(B)
-    await settleHostSwitch(B)
+    await pickHostFolder(host!, B)
     expect(state().folderId).toBe(B)
     expect(view().mode).toBe('focus')
     expect(view().focusSet, 'B 的集合按 B.nodes 剪').toEqual(['B1'])
     expect(lineageRegistry.focusSetOf(MAIN), 'A 的集合挂起前按 A.nodes 剪').toEqual(['A1'])
     expect(isCurrentFinalized(), '捕获集内切换后凭证谓词仍真（物化边界正证——01a §7.2）').toBe(true)
-    // ── 物化边界负证（D1=A 申报项——语义归属主控）：切换未物化图放行即物化，
-    // 凭证随之失配、再切被拦需重新定稿 ──
+    // [01a §7.2] 新增捕获集外的图会使凭证失配，但只读本身不是未定稿工作。
     graphs['f-c'] = async () => ({ ok: true, data: graphOf([node('C1', 'f-c')]) })
     const foldersNow = [
       { id: MAIN, name: '主图', position: 0, paperCount: 0 },
@@ -329,20 +317,24 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
       root?.unmount()
     })
     await mountHost()
-    openHostMenu()
-    pickHostFolder('f-c')
-    await settleHostSwitch('f-c')
+    await pickHostFolder(host!, 'f-c')
     expect(state().folderId, '未物化图首次切换放行（gate 判定时点其会话不在册）').toBe('f-c')
     expect(isCurrentFinalized(), '任一新 entry 即失配（participants 捕获集）').toBe(false)
     await act(async () => {
       root?.unmount()
     })
     await mountHost()
-    openHostMenu()
-    pickHostFolder(MAIN)
-    await settle()
-    expect(state().folderId, '凭证失配后再切被拦').toBe('f-c')
+    bindFolderWorkBridge({ hasHistory: true })
+    await pickHostFolder(host!, MAIN)
+    expect(state().folderId, '新增工作仍阻止离开图丙').toBe('f-c')
+    expect(toastStoreSpy).toHaveBeenCalledTimes(2)
     expect(toastStoreSpy).toHaveBeenLastCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    bindFolderWorkBridge({ hasHistory: false })
+    await pickHostFolder(host!, MAIN)
+    expect(state().folderId, '无工作时不因旧凭证失配而拦截').toBe(MAIN)
+    expect(view().mode).toBe('focus')
+    expect(view().focusSet).toEqual(['A1'])
+    expect(toastStoreSpy).toHaveBeenCalledTimes(2)
   })
 
   it('#4 已挂载、focus、集合非空：重渲染与同值效应重跑后全部不变（不隐式清空、不重复剪枝写）', async () => {

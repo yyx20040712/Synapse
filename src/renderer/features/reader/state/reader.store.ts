@@ -20,6 +20,9 @@ import { clearAllTextHistory, clearTabTextHistory } from './reader-text-history'
 import { laneClearTab } from '../../../shared/tab-write-lane'
 import type { TabClosingState } from './tab-state'
 import { installReaderFragmentProjection } from './reader-fragment-projection'
+// [T6.2] 真关撤销 open-paper 闩锁（"新意图、离开、真关、失代撤销旧闩锁"——shared
+// 单向 import，无环）
+import { revokePendingOpenPaper } from '../../../shared/open-paper-bus'
 
 // [B1 批] TabState/makeLoadingTab 拆驻 tab-state.ts（store 增研究面板字段
 // 前置瘦身）；再导出保持既有 import 面（factories/useActiveTab 等）零迁移
@@ -44,7 +47,9 @@ export interface ReaderStore {
   setResearchOpen(open: boolean): void
   setResearchTab(tab: 'ai' | 'notes'): void
   saveResearchScroll(paperId: string, tab: 'ai' | 'notes', scrollTop: number): void
-  openPaper(id: string): Promise<void>
+  /** [T6.2] folderId=新开时核准链提交段写入的当次实核夹 ID（缺省=既有调用面） */
+  openPaper(id: string, folderId?: string): Promise<void>
+  suspendForeignLoads(folderId: string): void
   activateTab(id: string): void
   closeTab(id: string): void
   close(): void
@@ -110,7 +115,11 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
   }
 
   /** 关单个 tab：进度账 flush；操作双栈/文本历史/写链/装载账同接缝清理（§3 关闭 tab 行）；
-   *  [F-CLOSERETRY-01] 同接缝按原实例释放离体重试身份（同 paperId 重开的新实例条目不动） */
+   *  [F-CLOSERETRY-01] 同接缝按原实例释放离体重试身份（同 paperId 重开的新实例条目不动）。
+   *  [T6.2/D2] 关活动篇：同一次 set 移除并置 activeId=null——绝不临时激活邻篇
+   *  （旧「按原序收缩邻篇」会把未核准的异夹旧签直接挂上正文）；同夹候选的重新
+   *  激活由 TabBar 交接面（scopeHandover→D2）按当前已核夹逐候选实核后进行。
+   *  真关同时撤销该篇的 open-paper 闩锁（迟到挂载消费不得复活已关目标）。 */
   const closeOne = (id: string): void => {
     const instanceId = get().tabs[id]?.instanceId
     get().progressFlusher?.flush(id)
@@ -123,11 +132,9 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
     const nextTabs = { ...tabs }
     delete nextTabs[id]
     const nextOrder = order.filter((x) => x !== id)
-    let nextActive = activeId
-    if (activeId === id) {
-      const idx = order.indexOf(id)
-      nextActive = nextOrder[idx] ?? nextOrder[idx - 1] ?? null
-    }
+    // [T6.2/D2] 活动篇真关：activeId=null（后续 D2 核准重选同夹候选，否则回库）
+    const nextActive = activeId === id ? null : activeId
+    revokePendingOpenPaper(id)
     set({
       tabs: nextTabs,
       order: nextOrder,
@@ -141,7 +148,7 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
   }
 
   // 关闭全部（App 切视图/全关语义）：全部进度账落账后整体复位；
-  // [F-CLOSERETRY-01] 离体重试身份整体释放
+  // [F-CLOSERETRY-01] 离体重试身份整体释放；[T6.2] 全关撤销 open-paper 闩锁
   const closeAll = (): void => {
     get().progressFlusher?.flushAll()
     loader.forgetAll()
@@ -152,14 +159,26 @@ export const useReaderStore = create<ReaderStore>()((set, get) => {
     releaseAnnotationDraftRetries()
     clearAllTextHistory()
     clearAllReaderOpHistory()
+    revokePendingOpenPaper()
     set(createReaderStoreInitialState())
   }
 
   return {
     ...createReaderStoreInitialState(),
 
-    openPaper(id) {
-      return loader.openPaper(id)
+    openPaper(id, folderId) {
+      return loader.openPaper(id, folderId)
+    },
+
+    suspendForeignLoads(folderId) {
+      const { tabs } = get()
+      const changed: Record<string, TabState> = {}
+      for (const [id, tab] of Object.entries(tabs)) {
+        if (tab.status !== 'loading' || tab.folderId === folderId) continue
+        loader.forget(id)
+        changed[id] = { ...tab, status: 'suspended' }
+      }
+      if (Object.keys(changed).length) set({ tabs: { ...tabs, ...changed } })
     },
 
     activateTab(id) {

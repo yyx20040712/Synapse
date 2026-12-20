@@ -31,6 +31,7 @@ import {
   dbRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 // [W11-T] W2 受控对象退役：逆向经 H=runGlobalHistorySurface（真实钮/键的同一
 // 生产入场槽；§4 前言「在同一命令层直接测该生产入口」口径）。
 import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
@@ -62,6 +63,7 @@ beforeEach(() => {
   submitGate = null
   failRequestIds = new Set()
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef,
     submitCalls: () => submitCalls,
     submitCommands: () => submitCommands,
@@ -118,7 +120,7 @@ describe('W4 返工与复审回归', () => {
     expect(created.done).toBe(true)
     const firstRow = repos.annotations.listByPaper(paperId)[0]!
     useReaderStore.setState({
-      tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [firstRow] }) },
+      tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [firstRow] }) },
       activeId: paperId
     })
     // ② 文字保存 A→B

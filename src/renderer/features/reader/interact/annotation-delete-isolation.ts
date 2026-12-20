@@ -83,8 +83,14 @@ export interface AnnotationDeleteFlowArgs {
   onChanged: () => void
 }
 
+import { observePreparingWrite } from '../../../shared/navigation-input'
+
 /** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。 */
-export async function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Promise<void> {
+export function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Promise<void> {
+  return observePreparingWrite(deleteAnnotation(args))
+}
+
+async function deleteAnnotation(args: AnnotationDeleteFlowArgs): Promise<void> {
   const { annotation: a, busy, setBusy, closeEditing, closeMenu, onChanged } = args
   if (quitWriteBlocked() || tabWriteBlocked(a.paperId)) return
   if (busy || !window.confirm(DELETE_CONFIRM)) return

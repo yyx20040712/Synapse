@@ -27,6 +27,7 @@ import {
   coordinator,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 // [W11-T] W2 受控对象退役：undo/redo 经 H=runGlobalHistorySurface（真实钮/键
 // 同一生产入场槽）；总评回显/定位语义由同一共享执行体承载（联验 E3 与
@@ -85,6 +86,7 @@ beforeEach(() => {
   failRequestIds = new Set()
   notesGetRow = null
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => submitCalls,
     submitCommands: () => submitCommands,
@@ -92,7 +94,7 @@ beforeEach(() => {
     failRequestIds: () => failRequestIds
   })
   makeApiStub({ notes: { get: notesGet, save: notesSave } })
-  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [] }) }, activeId: paperId })
+  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [] }) }, activeId: paperId })
   useNotesStore.getState().resetEditStateForTests()
   resetNoteAuthorityForTests()
   resetNoteTopicWriteForTests()
@@ -189,7 +191,7 @@ describe('W9① 总评隔离真入口', () => {
     useReaderStore.setState({
       tabs: {
         ...useReaderStore.getState().tabs,
-        'p-2': makeTab('p-2', { instanceId: 'tab-w4-p2', annotations: [] })
+        'p-2': makeTab('p-2', { folderId: '__main__', instanceId: 'tab-w4-p2', annotations: [] })
       }
     })
     await driveLoad()

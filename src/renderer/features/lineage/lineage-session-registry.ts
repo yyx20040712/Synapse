@@ -113,6 +113,8 @@ export interface LineageSession {
   undoStack: LineageHistoryEntry[]
   redoStack: LineageHistoryEntry[]
   unfinalized: boolean
+  /** 内存残稿经普通队列实写后没有课题历史，D1 仍须计入这次未确认修改。 */
+  savedOutsideHistory?: boolean
   editRevision: number
   needsReload: boolean
   /** 过期历史标记（[回炉 W-B3·R-D1]——定义见头注「过期历史标记」与 lineage-history-stale） */

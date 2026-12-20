@@ -41,7 +41,7 @@ export function DrActions(props: {
       <button
         type="button"
         className="lib-dr-btn lib-dr-btn-primary"
-        onClick={() => requestOpenPaper(detail.id)}
+        onClick={() => requestOpenPaper(detail.id, detail.folderId)}
       >
         去阅读器写笔记
       </button>

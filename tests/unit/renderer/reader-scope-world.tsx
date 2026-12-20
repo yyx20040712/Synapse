@@ -50,6 +50,9 @@ import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
 import { ReaderToolbarCommands } from '../../../src/renderer/features/reader/view/ReaderToolbarCommands'
 import { LineageToolbar } from '../../../src/renderer/features/lineage/LineageToolbar'
 import { ReaderNotesPanel } from '../../../src/renderer/features/reader/panels/ReaderNotesPanel'
+// [T6.2] 单挂夹具显式装配统一进入判定端口（正式 TabBar 激活/真关 D2/历史定位
+// 落地均要求已核准端口与签身份；不装配即拒绝——不设全局默认成功）
+import { bindReaderEntryFixture, paperFolderId } from './reader-entry-fixture'
 import { useGlobalHistoryShortcuts } from '../../../src/renderer/app/topic-history/global-history-shortcuts'
 import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
 import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
@@ -209,6 +212,15 @@ export async function setupReaderScopeWorld() {
   const bridge = createReaderScopeBridge({ workspaceId: WORKSPACE_ID, generation: () => generation, coordinator, scopeBoundary: (request) => scopeBoundaryService.apply(request), evicted: evictedHub })
   configureReaderHistoryBackend('reader'); setReaderHistoryWorkspaceId(WORKSPACE_ID); resetTopicHistoryClientForTests()
   await ensureTopicHistorySession(); installTopicBusinessSurfaces()
+  // [T6.2] 核准端口：签=篇实库归属（openTab/seedTab 按 FOLDER_ID 签身份），
+  // 核准前按 papers.folder_id 实属核验目标篇（非默认成功）；真实异步串行由
+  // folder-reader-* 专测
+  const unbindReaderNav = bindReaderEntryFixture({
+    activeFolderId: FOLDER_ID,
+    owns: (paperId, targetFolderId) => paperFolderId(db, paperId) === targetFolderId,
+    workspaceId: WORKSPACE_ID,
+    generation
+  })
   let lineageMounted = true; lineagePageMounted()
   let readerMounted = false
   let disposed = false
@@ -359,7 +371,8 @@ export async function setupReaderScopeWorld() {
   }
 
   const openTab = async (paperId: string): Promise<string> => {
-    await asyncAct(async () => { await useReaderStore.getState().openPaper(paperId) }); await settle()
+    // [T6.2] 新开签按题设归属签身份（folderId=当次实核夹——旧签激活/定位的目标提示）
+    await asyncAct(async () => { await useReaderStore.getState().openPaper(paperId, FOLDER_ID) }); await settle()
     const current = useReaderStore.getState().tabs[paperId]
     if (current === undefined || current.status !== 'ready' || current.instanceId === undefined) throw new Error(`openPaper 未落 ready：${paperId}`)
     return current.instanceId
@@ -368,7 +381,8 @@ export async function setupReaderScopeWorld() {
     const row = repos.papers.findById(paperId); if (row === null) throw new Error(`文献不存在：${paperId}`)
     syncAct(() => {
       const state = useReaderStore.getState()
-      const next = makeTab(paperId, { instanceId, title: row.title, annotations: repos.annotations.listByPaper(paperId), ...patch })
+      // [T6.2] 直植签同样按实库归属签身份（patch 可覆盖——显式还原到无身份面）
+      const next = makeTab(paperId, { instanceId, title: row.title, annotations: repos.annotations.listByPaper(paperId), folderId: FOLDER_ID, ...patch })
       useReaderStore.setState({ tabs: { ...state.tabs, [paperId]: next }, order: [...state.order.filter((id) => id !== paperId), paperId], activeId: paperId })
     })
     openReaderOpHistory(paperId)
@@ -453,6 +467,7 @@ export async function setupReaderScopeWorld() {
       if (uiHandle !== null) { const handle = uiHandle; uiHandle = null; unmountRoot(handle) }
       if (notesHandle !== null) { const handle = notesHandle; notesHandle = null; unmountRoot(handle) }
       await settle(40); unsubscribeTabs(); window.removeEventListener(OPEN_PAPER_EVENT, onOpenPaper); takePendingOpenPaper()
+      unbindReaderNav()
       if (lineageMounted) { lineagePageUnmounted(); lineageMounted = false }
       if (readerMounted) { readerPageUnmounted(); readerMounted = false }
       setLineageHistorySelectSink(null); resetLineageSessionsForTests(); resetRenderModules()

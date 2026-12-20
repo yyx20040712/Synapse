@@ -12,9 +12,16 @@
  * 世界（全部真件）：w9-edge-scope-fixture 同库双图（FOLDER=A、FOLDER_B=B）＋真 SQLite 与
  * 课题协调器；悬浮笔记编辑与写失败告警=真组件。
  *
- * 门后直调：A 未解决时课题切换门拦住用户切图（verdict=blocked、守卫返回 true、活动图不变），
+ * 门后直调：A 未解决时课题切换门拦住用户切图（verdict=blocked、真实图入口拒绝、活动图不变），
  * 这个状态用户到不了。本件沿 lineage-note-focus-boundaries「直调不过门」先例，先断言门确实
  * 拦，再直接调 store.setFolder 核对门后不变量；不构造任何用户可达的绕行路径。
+ *
+ * 面划分（约束取舍）：真实图切换走选夹链统一入口（requestFolderNavigation
+ * kind='picker'——nav-graph-picker 同型 reselect），按真实工作事实判定。A 未解决
+ * 时的拦截前提=真实本地在途（两形失败残留：失败稿占用原图命令槽/队首失败写），
+ * 洁净 folderWork 桥在装仍拦且零来源查询、零 select 提交——本地待写拦在来源
+ * 检查之前。原错误与活动夹不变，后段人工切 B 隔离重试照旧。
+ * topicSwitchGateVerdict 保留断言——结构写仍真实消费。
  *
  * A 的两种未解决态：
  * - text：A 的正文写经课题链真实回滚（库只读），失败稿保留；
@@ -50,7 +57,22 @@ import {
   teardownEdgeScope
 } from './w9-edge-scope-fixture'
 
-import { blockGraphSwitchUnlessFinalized, topicSwitchGateVerdict } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
+import { makeFolderContext } from './folder-scope-fixture'
+import { CLEAN_FOLDER_WORK, makeFolderWorkBridge } from './local-entry-fixture'
+
+// [T6.2 §6 真实图入口装桩] 真实门需已核 C（library.store ctx）与可计数来源查询面：
+// 洁净事实桥显式装配（makeFolderWorkBridge 单点——来源 C 四键 CAS）；本地在途先判
+// 时两桩都应零调用（零 folderWork 与 select——本地待写拦在来源检查之前）。
+const OWNER_CTX = makeFolderContext({ workspaceId: 'default', generation: 'w9-a2-owner:1', folderId: FOLDER, folderEpoch: 0 })
+const folderWork = vi.fn(makeFolderWorkBridge(OWNER_CTX, CLEAN_FOLDER_WORK))
+const folderContext = vi.fn()
+makeApiStub({ workspaces: { folderWork, folderContext } })
+
+import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, topicSwitchGateVerdict } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
+import { dismissFolderNotice } from '../../../src/renderer/app/FolderNavigationNotice'
+import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import { LineageWriteErrorAlert } from '../../../src/renderer/features/lineage/LineageWriteErrorAlert'
 import { noteDraftSnapshot, setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -194,11 +216,24 @@ async function strandedALeavesBehindGate(flavor: Flavor): Promise<void> {
     expect(entryData(FOLDER).saveStatus).toBe('error')
     expect(dbNote(NOTE_A)?.content, 'A 的正文没有落库').toBe('甲旧')
     expect(errorText()?.startsWith('保存失败：'), 'A 活动时写失败告警在场').toBe(true)
-    // 门：脉络页挂载效应与图选择器共用的守卫拦下用户切图——下面的 setFolder 是测试直调，
-    // 不是用户可达的入口
+    // 门：脉络页挂载效应与图选择器共用的守卫拦下用户切图——真实图选择器入口
+    // （requestFolderNavigation kind='picker'，reselect 同 nav-graph-picker 原型）
+    // 按真实工作事实判定：本地在途先判，洁净桥在装仍拦且零来源查询、零 select。
+    // 下面的 setFolder 是测试直调，不是用户可达的入口
     expect(topicSwitchGateVerdict()).toBe('blocked')
-    expect(blockGraphSwitchUnlessFinalized(FOLDER_B, FOLDER)).toBe(true)
+    folderWork.mockClear()
+    folderContext.mockClear()
+    toastStoreSpy.mockClear()
+    expect(
+      await requestFolderNavigation({ kind: 'picker', targetFolderId: FOLDER_B, reselect: () => state().setFolder(FOLDER_B) }),
+      '真实图入口拦截（洁净桥仍拦——本地待写先于来源检查）'
+    ).toBe('blocked')
+    expect(folderWork, '零 folderWork：本地在途即判不查来源').not.toHaveBeenCalled()
+    expect(folderContext, '零 select 提交：拒绝在交换之前').not.toHaveBeenCalled()
+    expect(state().folderId, '活动图投影不变').toBe(FOLDER)
     expect(lineageRegistry.activeFolder(), '门拦下切换').toBe(FOLDER)
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     await switchDirectly(FOLDER_B)
   } finally {
     resumeDb()
@@ -249,6 +284,14 @@ beforeEach(async () => {
     }
   }))
   setNoteDraftSnapshot(null)
+  // [T6.2 §6] 已核 C 经生产换装唯一通道安装（真实图入口需要 ready ctx）；来源查询
+  // 面清零——观察只计门判定段
+  folderWork.mockClear()
+  folderContext.mockClear()
+  toastStoreSpy.mockClear()
+  dismissFolderNotice()
+  useLibraryStore.setState(createLibraryStoreInitialState())
+  useLibraryStore.getState().installActiveContext(OWNER_CTX)
   useWorkspaceStore.setState({
     items: [{ id: 'default', name: '默认课题', createdAt: '2026-01-01T00:00:00Z', paperCount: 3 }],
     currentId: 'default',
@@ -274,6 +317,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   bypassSql('PRAGMA query_only=OFF')
+  dismissFolderNotice()
   await act(async () => {
     root?.unmount()
   })

@@ -31,6 +31,7 @@ import { finalizeTopicS } from './helpers/lineage-finalize-s'
 import { installNoteWriteGate, readHeldNoteRequests, releaseNoteWrite, uninstallNoteWriteGate } from './helpers/lineage-note-write-gate'
 import { installTopicGate, topicGateTrace } from './helpers/topic-submit-gate'
 import { countEditorFocusins, installNoteDomTrace, readNoteDomTrace } from './helpers/lineage-note-dom-trace'
+import { topicSnapshot } from './helpers/w8-history-fixture'
 
 interface SeededJourney {
   app: ElectronApplication
@@ -218,9 +219,9 @@ test.describe('创建回执越过用户边界', () => {
   })
 
   let n4BodyOk = false
-  test('N4 在途创建回执挂起时真实切图被 W6 门拦；释放结算→S→B 放行（B 侧不还焦、物化边界拦回切）', async () => {
+  test('N4 在途创建回执挂起时真实切图被 W6 门拦；释放结算→S→B 放行，B 侧和只读回切均不还焦', async () => {
     n4BodyOk = false
-    const { app, win } = await startSeeded(
+    const { app, win, userData } = await startSeeded(
       {
         folders: [{ id: FOLDER_B.id, name: FOLDER_B.name }],
         nodes: [
@@ -259,9 +260,13 @@ test.describe('创建回执越过用户边界', () => {
       await expect(win.locator(`.tl-note[data-note-id="${id as string}"] .tl-note-text`)).toHaveCount(0)
       await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(1)
       const focusinsBeforeSwitch = countEditorFocusins(await readNoteDomTrace(win), id ?? '')
-      // 显式定稿 S（凭证签发——切换前置义务）：课题已定稿结果行
+      // [R14] 显式定稿后没有再输入，切图不能把已定稿的空行当成待删除的草稿。
       await finalizeTopicS(win)
-      // 凭证后异值切 B 放行：B 实字在、A 内容缺席
+      const finalized = await topicSnapshot(win)
+      expect(finalized.past).toHaveLength(0)
+      expect(finalized.future).toHaveLength(0)
+      expect(await readRow(userData, id as string)).toEqual({ id, content: '' })
+      // 切 B 放行：B 实字在、A 内容缺席
       await picker.click()
       const menu2 = win.getByTestId('lineage-nav-graph-menu')
       await expect(menu2).toBeVisible({ timeout: 5_000 })
@@ -271,16 +276,23 @@ test.describe('创建回执越过用户边界', () => {
       // 切往 B 段该笔记零新增 focusin（B 侧不还焦——切图后旧图笔记不复活）
       const trace = await readNoteDomTrace(win)
       expect(countEditorFocusins(trace, id ?? '')).toBe(focusinsBeforeSwitch)
-      // [凭证×会话物化边界（01b U04 实证面）] 访问未物化图后捕获向量失配——回 A 被
-      // W6 门拦（toast＋零 setFolder）：B→A 真实往返不可达，本格按可达编排止于 B 侧
+      const stillFocused = await win.evaluate(() => document.activeElement?.classList.contains('tl-note-input') ?? false)
+      expect(stillFocused).toBe(false) // B 侧编辑器不持焦
+      expect(await readRow(userData, id as string)).toEqual({ id, content: '' })
+      expect(await topicSnapshot(win)).toEqual(finalized)
+      // [T6.2] 只浏览 B 可以直接回 A，旧的复焦许可不能随原图一起恢复。
       await picker.click()
       const menu3 = win.getByTestId('lineage-nav-graph-menu')
       await expect(menu3).toBeVisible({ timeout: 5_000 })
       await menu3.locator('[data-folder-id="__main__"]', { hasText: '主图' }).click()
-      await expect(win.getByText('请先定稿课题，再切换')).toBeVisible() // 物化边界拦
-      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: B_PAPER.title })).toBeVisible() // 仍在 B
-      const stillFocused = await win.evaluate(() => document.activeElement?.classList.contains('tl-note-input') ?? false)
-      expect(stillFocused).toBe(false) // B 侧编辑器不持焦
+      await expect(picker).toContainText('主图')
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible()
+      await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: B_PAPER.title })).toHaveCount(0)
+      await expect(win.locator(`.tl-note[data-note-id="${id as string}"]`)).toBeVisible()
+      expect(countEditorFocusins(await readNoteDomTrace(win), id ?? '')).toBe(focusinsBeforeSwitch)
+      await expect(win.locator('.tl-note-input')).toHaveCount(0)
+      expect(await readRow(userData, id as string)).toEqual({ id, content: '' })
+      expect(await topicSnapshot(win)).toEqual(finalized)
       n4BodyOk = true
     } finally {
       // [teardown 硬化] 失败路径下被扣回执/未定稿会话会让 quit flush 挂起→确认框无

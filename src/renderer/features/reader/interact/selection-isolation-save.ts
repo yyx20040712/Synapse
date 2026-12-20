@@ -44,7 +44,13 @@ export type SelectionIsolationSaveOutcome =
   | { kind: 'saved'; annotation: Annotation | null }
   | { kind: 'aborted' }
 
-export async function saveSelectionViaTopicHistory(args: SelectionIsolationSaveArgs): Promise<SelectionIsolationSaveOutcome> {
+import { observePreparingWrite } from '../../../shared/navigation-input'
+
+export function saveSelectionViaTopicHistory(args: SelectionIsolationSaveArgs): Promise<SelectionIsolationSaveOutcome> {
+  return observePreparingWrite(saveSelection(args))
+}
+
+async function saveSelection(args: SelectionIsolationSaveArgs): Promise<SelectionIsolationSaveOutcome> {
   const { paperId, workspaceId, instanceId, frozenInput, selectionIntent, pendingRef, unknownCreate } = args
   if (instanceId === undefined) throw new ApiClientError('CONFLICT', '标签页实例已过期')
   // [W4] 失焦因果：等待同篇文字收口修订终态——失败/取消保留文字与选区零派发

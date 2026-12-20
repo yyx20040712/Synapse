@@ -9,6 +9,10 @@
  * - 同篇重开：旧实例迟到意图拒绝零写（不写新会话），新实例新增→撤销可用；
  * - 无关篇历史不受边界影响（B 可撤）。
  * 收尾回调/冻结期组见 w7-reader-close-handover.test.tsx（本组按行数预算拆分）。
+ * [T6.2] 撤销结算后的定位落地沿统一进入判定核准链（签自身 folderId 作目标提示，
+ * 缺端口/缺身份不放行）——本件为原夹具显式装配同步核准端口（reader-entry-fixture：
+ * 签=篇实库归属 '__main__'，核准前按 papers.folder_id 实属核验），涉及签补
+ * folderId；真实异步核准与跨夹拦截由 folder-reader-* 专测。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
@@ -17,6 +21,8 @@ import { act } from 'react'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
+import { bindReaderEntryFixture, paperFolderId } from './reader-entry-fixture'
+import { db } from '../../utils/w4-isolation-fixture'
 import { chooseCloseTabDecision } from '../../../src/renderer/features/reader/state/reader-close-tab'
 import {
   setupLifecycleFixture,
@@ -57,8 +63,21 @@ async function boundGeneration(): Promise<string> {
   return generation
 }
 
-beforeEach(async () => setupLifecycleFixture({ notesGet: mocks.notesGet, notesSave: mocks.notesSave }))
+/** 题设夹归属：w4 夹具种子篇（p-1/p-2）实植 '__main__'（签身份同源） */
+const FIXTURE_FOLDER = '__main__'
+let unbindReaderNav: (() => void) | null = null
+
+beforeEach(async () => {
+  await setupLifecycleFixture({ notesGet: mocks.notesGet, notesSave: mocks.notesSave })
+  // [T6.2] 原夹具显式补核准端口（签=实库归属；用例后还原——不留全局默认成功）
+  unbindReaderNav = bindReaderEntryFixture({
+    activeFolderId: FIXTURE_FOLDER,
+    owns: (closedTarget, targetFolderId) => paperFolderId(db, closedTarget) === targetFolderId
+  })
+})
 afterEach(() => {
+  unbindReaderNav?.()
+  unbindReaderNav = null
   resetReaderReverseForTests()
   resetGlobalHistorySurfaceForTests()
   resetGlobalHistoryCommandForTests()
@@ -104,7 +123,8 @@ describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
 
   it('U=1「否」留页：零 boundary 调用，历史原样可撤', async () => {
     await createUnit('p-1', 'inst-A')
-    seedTabs({ 'p-1': { unfinalized: true } })
+    // [T6.2] 签补题设夹身份（撤销定位沿签自身夹核准落地）
+    seedTabs({ 'p-1': { unfinalized: true, folderId: FIXTURE_FOLDER }, 'p-2': { folderId: FIXTURE_FOLDER } })
     mountTabBar(() => <TabBar />)
     const generation = await boundGeneration()
     await act(async () => {
@@ -124,16 +144,16 @@ describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
 
   it('同篇重开：旧实例迟到意图拒绝零写；新实例新增→撤销可用', async () => {
     await createUnit('p-1', 'inst-A')
-    seedTabs()
+    seedTabs({ 'p-1': { folderId: FIXTURE_FOLDER }, 'p-2': { folderId: FIXTURE_FOLDER } })
     mountTabBar(() => <TabBar />)
     await act(async () => {
       closeButton('p-1')?.click()
       await drain()
     })
     expect(useReaderStore.getState().tabs['p-1']).toBeUndefined()
-    // 重开同篇=全新实例
+    // 重开同篇=全新实例（[T6.2] 新签按题设归属签身份）
     useReaderStore.setState({
-      tabs: { ...useReaderStore.getState().tabs, 'p-1': makeTab('p-1', { instanceId: 'inst-A2' }) },
+      tabs: { ...useReaderStore.getState().tabs, 'p-1': makeTab('p-1', { instanceId: 'inst-A2', folderId: FIXTURE_FOLDER }) },
       order: ['p-2', 'p-1'],
       activeId: 'p-1'
     })
@@ -164,7 +184,8 @@ describe('W7d 关页生命周期（reader 域作用 scope 过期）', () => {
   it('无关篇不受边界影响：关 A 后 B 的历史仍可撤', async () => {
     await createUnit('p-1', 'inst-A')
     await createUnit('p-2', 'inst-B')
-    seedTabs()
+    // [T6.2] 签补题设夹身份（B 的撤销定位沿签自身夹核准落地；D2 候选同源）
+    seedTabs({ 'p-1': { folderId: FIXTURE_FOLDER }, 'p-2': { folderId: FIXTURE_FOLDER } })
     mountTabBar(() => <TabBar />)
     await act(async () => {
       closeButton('p-1')?.click()

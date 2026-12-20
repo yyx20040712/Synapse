@@ -18,7 +18,7 @@ import type { App } from 'electron'
 import type { BootstrapContext } from '../../../src/main/bootstrap'
 import type * as IpcRegisterModule from '../../../src/main/ipc/register'
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
-import { folderContextRequestSchema, type FolderContext } from '../../../src/shared/history/folder-context'
+import { folderContextRequestSchema, folderWorkRequestSchema, type FolderContext } from '../../../src/shared/history/folder-context'
 import { createDataLayerContainer } from '../../../src/main/data-layer.container'
 import { createRepos, type Repos } from '../../../src/main/db/repos'
 import { createActiveFolderScope } from '../../../src/main/services/history/active-folder-scope'
@@ -158,6 +158,30 @@ describe('active-folder-scope（经 bootstrap 装配的 workspaces.folderContext
     expect(ok.ok).toBe(true)
     expect(calls).toBe(1)
   })
+
+  it('注册 workspaces.folderWork：坏载荷真解析零触达；合法只读回包且不切夹', async () => {
+    await boot()
+    expect(typeof handlers().workspaces.folderWork).toBe('function')
+    let calls = 0
+    const raw = makeChannelHandler(folderWorkRequestSchema, async (req) => { calls += 1; return handlers().workspaces.folderWork(req) })
+    const badReq = { expected: { workspaceId: 'default', generation: 'g', folderId: 'f', folderEpoch: 0 } }
+    for (const bad of [
+      {},
+      { expected: { workspaceId: 'default', generation: 'g', folderId: 'f', folderEpoch: -1 } },
+      { ...badReq, target: { targetFolderId: '' } }, { ...badReq, target: { targetFolderId: 'f', paperId: '' } },
+      { ...badReq, extra: 1 }
+    ]) {
+      const r = (await raw(bad)) as { ok: boolean }
+      expect(r.ok, `坏载荷应拒：${JSON.stringify(bad)}`).toBe(false)
+    }
+    expect(calls).toBe(0)
+    // 合法只读：回包成功且当前夹选择原样（查询不装范围、不切夹）
+    const c0 = await folderContext({ kind: 'resolve', workspaceId: 'default' })
+    const ok = (await raw({ expected: c0 })) as { ok: boolean }
+    expect(ok.ok).toBe(true)
+    expect(calls).toBe(1)
+    await expect(folderContext({ kind: 'resolve', workspaceId: 'default' })).resolves.toEqual(c0)
+  })
 })
 
 // ── describe 2 服务直连矩阵（端口按 composition/topic-history-assembly 实际装配接） ──
@@ -176,7 +200,14 @@ function makeScopeHarness() {
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => currentWs })]
     ]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.2-D1] 工作事实读口按实际仓储活取（与组合根同型；不装范围）
+    folderHistoryReads: {
+      folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId),
+      findFolder: (folderId) => repos.folders.findById(folderId),
+      findAnnotation: (annotationId) => repos.annotations.findById(annotationId),
+      findNoteByPaper: (paperId) => repos.notes.findByPaper(paperId)
+    }
   })
   let boundWs: string | null = null
   let generation: string | null = null
@@ -187,7 +218,9 @@ function makeScopeHarness() {
     isGenerationActive: (g) => coordinator.getSnapshot(g).status === 'active',
     isAssembled: () => container.isAssembled(),
     findFolder: (folderId) => repos.folders.findById(folderId),
-    folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId)
+    folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId),
+    // [T6.2-D1] 组合根同型闭包：已绑定协调器的只读事实口（缺失=关门）
+    readFolderHistory: (source) => coordinator.readFolderHistory(source)
   })
   return {
     scope,
@@ -405,4 +438,5 @@ describe('active-folder-scope（真实仓储矩阵）', () => {
         .toBe(true)
     }
   })
+
 })

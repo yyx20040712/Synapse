@@ -27,6 +27,9 @@ let foldersNow: Array<{ id: string; name: string; position: number; paperCount: 
 ]
 const stubApi = makeApiStub({
   library: { list: vi.fn(), detail: vi.fn() },
+  // [T6.2] 行点击选中（requestLibrarySelection）同夹核篇的具名 folderContext
+  // 桥桩——makeFolderBridge 单点按 SCOPE CAS，不设全局默认放行
+  workspaces: { folderContext: vi.fn() },
   folders: { list: vi.fn() },
   papers: { moveFolder: vi.fn() },
   tags: { list: vi.fn() }
@@ -39,6 +42,7 @@ stubApiEvents({
 import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import {
   createLibraryHarness,
   installScopeFolder,
@@ -46,6 +50,8 @@ import {
   scopeDetail, scopeSummary,
   type ScopeSeed
 } from './paper-row-scope-world'
+import { makeFolderBridge } from './folder-scope-fixture'
+import { bindLocalEntryPorts, flushAct } from './local-entry-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -61,6 +67,9 @@ const SCOPE: ScopeSeed = {
 const byFolder: Record<string, PaperSummary[]> = {}
 
 const page = createLibraryHarness()
+
+/** [T6.2] 局部发布端口解绑（afterEach 成对撤销——不残留装配到其他件） */
+let unbindEntryPorts: () => void = () => undefined
 
 /** 受控列表态：按当前夹播种（挂载 load 经生产通道实读发布——不直写 store 行） */
 function setList(items: PaperSummary[]): void {
@@ -113,10 +122,18 @@ beforeEach(() => {
   toastSpy.mockClear()
   // [T6.1] 局部显式安装已核实夹（生产通道 installActiveContext——不全局默认 ready）
   installScopeFolder(SCOPE)
+  // [T6.2] 同夹核篇桥（行点击选中=同一进入判定链的真实 folderContext 终核）
+  stubApi.workspaces.folderContext.mockImplementation(makeFolderBridge(SCOPE))
+  // [T6.2] 「在阅读器中打开」链的局部发布端口显式装配（未装配=产品语义拒绝；
+  // 端口实现=真实 app 判定函数薄导入，不 mock 被测功能）
+  unbindEntryPorts = bindLocalEntryPorts()
 })
 
 afterEach(async () => {
   await page.unmount()
+  unbindEntryPorts()
+  // 核准发布已创建真实标签；不能把本题打开的实例交给下一题的结构检查。
+  useReaderStore.getState().close()
 })
 
 // 组名数字保持基线指纹 key 稳定（test-surface describePath 入 key——组名冻结
@@ -155,6 +172,9 @@ describe('F-UIRES-01 U4 PaperRowMenu 两项版（P-10/P-12）', () => {
         .find((b) => (b.textContent ?? '').includes('在阅读器中打开'))!
         .click()
     })
+    // [T6.2] 真实核准链（发布端口→统一进入判定→主端核篇→核准提交段广播）的
+    // 异步落定沿——显式 act 交接，非超时等待；断言零改
+    await flushAct()
     expect(seen.length).toBe(1)
     expect(menu()).toBeNull()
     window.removeEventListener(OPEN_PAPER_EVENT, listener)
@@ -239,6 +259,8 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
     useLibraryStore.setState({ detailOpen: true })
     await page.render(<LibraryPage />)
     await act(async () => { page.rowByTitle('论文p1')!.click() })
+    // [T6.2] 行点击选中经真实核准链异步落定（显式 act 交接——断言零改）
+    await flushAct()
     expect(page.host()?.querySelector('.lib-dr-title')?.textContent).toBe('论文p1')
     expect(page.host()?.querySelector('.lib-dr-actions') !== null).toBe(true)
     await openMoveSub()
@@ -277,6 +299,8 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
     await act(async () => {
       row('p1')!.click()
     })
+    // [T6.2] 真实核准链异步落定沿（显式 act 交接——断言零改）
+    await flushAct()
     expect(useLibraryStore.getState().selectedId).toBe('p1')
     try {
       await openMoveSub()
@@ -288,6 +312,8 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
       await act(async () => {
         row('p2')!.click()
       })
+      // [T6.2] 真实核准链异步落定沿（显式 act 交接——断言零改）
+      await flushAct()
       expect(useLibraryStore.getState().selectedId).toBe('p2')
     } finally {
       await act(async () => {

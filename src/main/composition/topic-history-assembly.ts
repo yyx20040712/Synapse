@@ -15,6 +15,7 @@
 import type { DataLayerContainer } from '../data-layer.container'
 import type { HistoryDeleteEvictBinding } from '../services/history/history-delete-boundary'
 import { createActiveFolderScope, type ActiveFolderScope } from '../services/history/active-folder-scope'
+import { DomainError } from '../services/shared/domain-error'
 import { createLineageTopicAdapter } from '../services/history/lineage-topic-adapter'
 import { createReaderTopicAdapter } from '../services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../services/history/reader-text-reconcile-judge'
@@ -82,7 +83,15 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
       // [W7 返工 F3] historyFault 锁在协调器内三面闭合：入口未登记拒
       // 绝、领域执行面/事务准入复核（已入队未提交登记拒绝终态零 SQL）、已提
       // 交账本同号核对不受锁影响——原 gate 包装件（只拦新 submit）删除。
-      isHistoryFaulted: () => topicHistoryFault
+      isHistoryFaulted: () => topicHistoryFault,
+      // [T6.2-D1] 工作事实读口按实际仓储活取（访问即取当前课题层——switch
+      // 热换后指向新库；只读，不参与 submit/cancel/evict 路径）
+      folderHistoryReads: {
+        folderIdOfPaper: (paperId) => inputs.container.repos.papers.folderIdOf(paperId),
+        findFolder: (folderId) => inputs.container.repos.folders.findById(folderId),
+        findAnnotation: (annotationId) => inputs.container.repos.annotations.findById(annotationId),
+        findNoteByPaper: (paperId) => inputs.container.repos.notes.findByPaper(paperId)
+      }
     })
     boundWorkspaceId = inputs.currentWorkspaceId()
     topicHistoryGeneration = topicHistoryCoordinator.newSession(boundWorkspaceId).sessionGeneration
@@ -108,7 +117,15 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
       topicHistoryCoordinator.getSnapshot(generationValue).status === 'active',
     isAssembled: () => inputs.container.isAssembled(),
     findFolder: (folderId) => inputs.container.repos.folders.findById(folderId),
-    folderIdOfPaper: (paperId) => inputs.container.repos.papers.folderIdOf(paperId)
+    folderIdOfPaper: (paperId) => inputs.container.repos.papers.folderIdOf(paperId),
+    // [T6.2-D1] 必填 readFolderHistory 端口闭包读已绑定协调器；缺失（未
+    // attachCoordinator）明确失败关门，不猜无工作。
+    readFolderHistory: (source) => {
+      if (topicHistoryCoordinator === null) {
+        throw new DomainError('CONFLICT', '课题历史协调器未装配，无法读取工作事实')
+      }
+      return topicHistoryCoordinator.readFolderHistory(source)
+    }
   })
 
   function registerIpc(): void {

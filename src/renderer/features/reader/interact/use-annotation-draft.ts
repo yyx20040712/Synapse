@@ -22,7 +22,9 @@
  *   persisted 标志语义同 TextControllerPorts.mirror。
  * - syncExternal：宿主草稿被 load/合并改写时采用外部值（零历史项跟随）。
  */
+import { folderTransitionBlocked } from '../../../app/folder-command-state'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { observeNavigationInput } from '../../../shared/navigation-input'
 import type { Annotation } from '@shared/models/annotation'
 import {
   beginDraftWriteAttempt,
@@ -239,6 +241,10 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   // 空 target 不取控制器
   const ctl = holderRef.current !== null && target !== null ? holderRef.current.ctl : null
   const registryKey = target !== null && ctl !== null ? textDraftRegistryKey(target) : null
+  useLayoutEffect(() => {
+    if (ctl) return observeNavigationInput(() => ctl.navigationState())
+    return undefined
+  }, [ctl])
 
   // [F-VISFB-12] 挂载期注册表交互（恢复 H1/句柄 H5/卸载注册 R1——绑定居 use-text-draft-registry-binding）
   // [F-CLOSERETRY-01] 批注 comment 宿主的重试身份绑定（总评宿主缺省）：目标行与写端取挂载刻的
@@ -298,18 +304,19 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     applyEdit: (next) => {
       const paste = pasteRef.current
       pasteRef.current = false
-      ctl?.edit(next, { paste })
+      if (!folderTransitionBlocked() || ctl?.navigationState() === 'composing') ctl?.edit(next, { paste })
     },
     markPaste: () => {
+      if (folderTransitionBlocked()) return
       pasteRef.current = true
       // 粘贴事件与其 input 同任务派发；宏任务后复位——空粘贴不误判下一次真实输入
       window.setTimeout(() => {
         pasteRef.current = false
       }, 0)
     },
-    undoEdit: () => ctl?.undo() ?? Promise.resolve(false),
-    redoEdit: () => ctl?.redo() ?? Promise.resolve(false),
-    handleCompositionStart: () => ctl?.compositionStart(),
+    undoEdit: () => folderTransitionBlocked() ? Promise.resolve(false) : ctl?.undo() ?? Promise.resolve(false),
+    redoEdit: () => folderTransitionBlocked() ? Promise.resolve(false) : ctl?.redo() ?? Promise.resolve(false),
+    handleCompositionStart: () => { if (!folderTransitionBlocked()) ctl?.compositionStart() },
     handleCompositionEnd: () => ctl?.compositionEnd(),
     handleBlur: () => ctl?.blur(),
     syncExternal: (value, persisted) => ctl?.syncExternal(value, persisted),

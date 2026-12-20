@@ -39,6 +39,7 @@ import {
 // 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注；代=w9 世界
 // 当前实际会话代——经桥回包与已绑定历史核对同源）
 import {
+  bindFolderWorkBridge,
   bindPickerHostBridge,
   verifyPickerHostFolder,
   waitForActiveGraph
@@ -172,6 +173,8 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     await seedAndShow('fn-p', '基线') // picker 挂载把活动投影重植回主图——种子/投影后置
     await settle()
     // ── 无凭证负格：拦未授权切图，核稿与原会话 ──
+    // 这一步尚无草稿。独立的已有历史是拒绝原因，不能把存量正文当成编辑。
+    bindFolderWorkBridge({ hasHistory: true })
     openPickerMenu()
     pickFolder('f-2')
     await settle()
@@ -193,6 +196,10 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(upsQueue()).toHaveLength(0)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     await act(establishCredential)
+    // 真定稿回执已到，原稿与双侧都核实后，重选仍须经过真实进入判定。
+    expect(noteDraftPending()).toBe(false)
+    expect([snap().past.length, snap().future.length]).toEqual([0, 0])
+    bindFolderWorkBridge({ hasHistory: false, hasRecoverableRemount: false, hasInFlight: false })
     expect(state().folderId).toBe(MAIN) // 不自动续办
     openPickerMenu()
     pickFolder('f-2')
@@ -244,6 +251,10 @@ describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改
     expect(dbNote('fn-d')).toMatchObject({ content: '待落草稿' })
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
     await act(establishCredential)
+    // 真定稿回执已到，原稿与双侧都核实后，重选仍须经过真实进入判定。
+    expect(noteDraftPending()).toBe(false)
+    expect([snap().past.length, snap().future.length]).toEqual([0, 0])
+    bindFolderWorkBridge({ hasHistory: false, hasRecoverableRemount: false, hasInFlight: false })
     expect(state().folderId).toBe(MAIN)
     openPickerMenu()
     pickFolder('f-2')

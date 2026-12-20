@@ -1,28 +1,51 @@
 // @vitest-environment jsdom
 /**
- * [回炉 W-D1·T-B02 / 设计稿 §12.2 app-shell 行「全量 flush 后才 switch、失败不 switch」、§2.5 #38、
- * plan §6.2.13] App 组合根的课题切换全量 flush 全链。
+ * [回炉 W-D1·T-B02 / 设计稿 §12.2 app-shell 行「全量 flush 后才 switch、失败不 switch」、
+ * §2.5 #38、plan §6.2.13] App 组合根的课题切换全量 flush 全链。
  *
- * 既有 app-shell.test.tsx 只覆盖「dirty 且确认取消」。本件走真实入口：`<App />`→Rail「课题」→
- * WorkspacesPage 点目标卡→window.confirm（SWITCH_DIRTY_TEXT）→ViewHost 注入的
- * prepareWorkspaceSwitch（全 registry flush——[W12-E2 02d] 不清史）→
- * api.workspaces.switch→afterSwitch 清史→location.reload。[Task 4 L2/R23] 旧恢复副本
- * 桩（recovery.peek/release、resetRecoveryScheduler）随 RecoveryBarHost 与调度器退役撤出，
- * 业务断言零改。lineage 两会话（主图活动、f-b 挂起）各持一条待写；
- * 写通道接真 lineage.service+内存真库——「switch IPC 前 DB 落库」在 switch 桩内回读真库。
- * always-active（app-shell 族同口径）。
+ * [T6.2 §6 人工门后夹具 F6 单独裁决——前后分离] App 真实链：`<App />`→Rail「课题」→
+ * WorkspacesPage 点目标卡→blockWorkspaceEntry 前门→window.confirm（SWITCH_DIRTY_TEXT）→
+ * ViewHost 注入的 prepareWorkspaceSwitch（全 registry flush——[W12-E2 02d] 不清史）→
+ * recheckWorkspaceEntry 终检→api.workspaces.switch→afterSwitch 清史→location.reload。
+ * - F6 前段走真门（应用注入端口的真实现）：来源 C 与实际装配严格同源
+ *   （f6-workspace-fixture 单源——workspaceId=w1、gen=定稿桥代），两图真实在途
+ *   （beforeEach 经真实写链物化的队列）在已核 C 上本地即判拦——零来源查询、零确认、
+ *   零写、零切换；旧门族凭证（真实定稿收口建立）之后手注新在途仍拦——凭证不放行。
+ * - 仅 F6 后段（手注测试状态出现前）以 vi.mock 组合层单点 spy 应用注入的
+ *   blockWorkspaceEntry/recheckWorkspaceEntry：默认逐字透传真门并记录真实判定，
+ *   armF6Admit 后仅放行真实判拦的调用——「人工让准入通过后检验全量保存，并非业务
+ *   允许两夹工作」。不 mock App、prepare 或写入。
+ * [Task 4 L2/R23] 旧恢复副本桩（recovery.peek/release、resetRecoveryScheduler）随
+ * RecoveryBarHost 与调度器退役撤出，业务断言零改。lineage 两会话（主图活动、f-b 挂起）
+ * 各持一条待写；写通道接真 lineage.service+内存真库——「switch IPC 前 DB 落库」在
+ * switch 桩内回读真库。always-active（app-shell 族同口径）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 
+// [T6.2 §6 F6 后段] 组合层单点 spy（f6-workspace-fixture）：默认逐字透传真门并记录
+// 真实判定；armF6Admit 后仅放行真实判拦的调用。前段与本默认态=真门原实现，零改判据。
+vi.mock('../../../src/renderer/app/workspace-entry', async (importOriginal) => {
+  const actual = await importOriginal<WorkspaceEntryModule>()
+  const { makeF6EntryModule } = await import('./f6-workspace-fixture')
+  return makeF6EntryModule(actual)
+})
+
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn(), patchNode: vi.fn() },
   library: { list: vi.fn() },
   settings: { get: vi.fn(), set: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
-  workspaces: { list: vi.fn(), switch: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    switch: vi.fn(),
+    // [T6.2 §6] 已核 C 与 folderWork 事实桥（f6-workspace-fixture 单源——与实际装配
+    // 严格同源；真门据此实核来源工作，缺桥/错包负例不在此补默认成功）
+    folderContext: vi.fn(makeF6FolderContextBridge()),
+    folderWork: vi.fn(makeF6FolderWorkBridge())
+  },
   folders: { list: vi.fn() }
 })
 stubApiEvents({
@@ -47,37 +70,36 @@ import {
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
+import { dismissFolderNotice } from '../../../src/renderer/app/FolderNavigationNotice'
 import { toastStoreSpy } from '../../utils/api-client-mock'
+import { installGateBridge } from './folder-gate-bridge'
+import {
+  armF6Admit,
+  clickNoticeCancel,
+  disarmF6Admit,
+  f6Entry,
+  F6_CTX,
+  F6_GATE_GENERATION,
+  F6_WORKSPACE_ID,
+  makeF6FolderContextBridge,
+  makeF6FolderWorkBridge,
+  noticeText,
+  resetF6EntryVerdicts,
+  type WorkspaceEntryModule
+} from './f6-workspace-fixture'
 import type { LineageNode } from '../../../src/shared/models/lineage'
 
-/** [W12-E3 批01b·D1=A 门族] 真桥（committed 随版本推进——lineage-switch-gate-world 同型） */
-function installGateBridge(): void {
-  const generation = 'ws-flush-gate:1'
-  let version = 0
-  const snapOf = (v: number) =>
-    ({ status: 'active', generation, version: v, past: [], future: [], currentGeneration: generation, currentVersion: v })
-  window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapOf(version) } }),
-    submit: async () => {
-      version += 1
-      return { ok: true as const, data: { generation, requestId: 1, status: 'committed', committedVersion: version, currentGeneration: generation, currentVersion: version } }
-    },
-    snapshot: async () => ({ ok: true as const, data: snapOf(version) }),
-    acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
-    cancel: async () => ({ ok: true as const, data: { generation, requestId: 1, status: 'cancelled' as const, currentGeneration: generation, currentVersion: 0 } })
-  } as unknown as NonNullable<typeof window.apiHistoryIsolation>
-}
-
 /** 凭证建立：两会话 beforeEach 已物化（捕获集内——01a §7.2 边界）；定稿收口经
- *  真实写链（stub→真 lineage.service→真库）drain 两会话待写。 */
+ *  真实写链（stub→真 lineage.service→真库）drain 两会话待写。T6.2 进入判定不消费
+ *  该凭证——此处仅建立「旧凭证在手」前提，供前段证明手注在途仍被真门拒绝。 */
 async function establishCredential(): Promise<void> {
-  installGateBridge()
+  installGateBridge(F6_WORKSPACE_ID, F6_GATE_GENERATION)
   configureReaderHistoryBackend('reader')
-  setReaderHistoryWorkspaceId('default')
+  setReaderHistoryWorkspaceId(F6_WORKSPACE_ID)
   resetTopicHistoryClientForTests()
   const outcome = await runTopicGlobalFinalize()
   expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
-  expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
+  expect(isCurrentFinalized(), '前提：旧门族凭证谓词为真（T6.2 真门不消费它）').toBe(true)
 }
 
 // App 级真渲染：声明 act 环境（React 的 act 配置检查——未声明时每次 act 都告警）
@@ -148,6 +170,8 @@ const historyOf = (): Array<{ key: string; undo: number; redo: number; unfinaliz
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetF6EntryVerdicts()
+  dismissFolderNotice()
   stubApi.lineage.graph.mockReset()
   stubApi.lineage.patchNode.mockReset()
   stubApi.library.list.mockReset()
@@ -231,6 +255,8 @@ afterEach(() => {
   confirmSpy.mockRestore()
   lineageRegistry.cancelAllIdle()
   resetLineageSessionsForTests()
+  dismissFolderNotice()
+  resetF6EntryVerdicts()
   delete window.apiHistoryIsolation
   resetTopicHistoryClientForTests()
   resetTopicFinalizeCoordinatorForTests()
@@ -238,8 +264,47 @@ afterEach(() => {
   db.close()
 })
 
-describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 #38、§12.2 app-shell 行）', () => {
-  it('确认成功（D1=A 门族）：无凭证根入口先拦（confirm/switch/reload 全零）；真凭证后门后两会话真实队列→confirm→flush——atSwitch 读真库两图已写、Q/F 空但原会话历史/U 仍在→switch→afterSwitch 才清→reload 一次（按事件记录）', async () => {
+describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 #38、§12.2 app-shell 行；T6.2 §6 F6 前后分离）', () => {
+  it('F6 前段·真门：两图真实在途在已核 C 上先拦——零来源查询/零确认/零写/零切换（等待提示恰一次）；取消后再选重新判仍拦；旧凭证（真实定稿收口）后手注新在途仍拦', async () => {
+    mount(<App />)
+    await flush()
+    expect(document.querySelector('main .ws-page')).toBeNull()
+    // ── 真门负格：本地在途即判（已核 C 在场——settle 提示面=未核夹不会出的提示）──
+    toastStoreSpy.mockClear()
+    await pickWorkspace()
+    expect(noticeText(), '真门在已核 C 上判工作（settle 提示——拦截非未核夹）').toContain('请等待正在处理的操作完成')
+    expect(stubApi.workspaces.folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
+    expect(confirmSpy, '门拦先于 confirm').not.toHaveBeenCalled()
+    expect(stubApi.workspaces.switch, '门拦=零 IPC').not.toHaveBeenCalled()
+    expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
+    expect(patchIds(), '门拦=零写').toEqual([])
+    expect(toastStoreSpy, '门提示恰一次（W6a）').toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+    expect(document.querySelector('main .ws-page'), '拦后留课题页可重试').not.toBeNull()
+    // ── 取消后不自动重试；再次选择=新请求重新判（仍拦，恰再一次提示）──
+    await clickNoticeCancel()
+    expect(noticeText(), '取消后提示离场').toBeNull()
+    await pickWorkspace()
+    expect(toastStoreSpy, '再次选择重新判仍拦').toHaveBeenCalledTimes(2)
+    expect(stubApi.workspaces.switch).not.toHaveBeenCalled()
+    // ── 旧凭证：真实定稿收口 drain 两会话待写（真实写链落库；T6.2 真门不消费凭证）──
+    await establishCredential()
+    stubApi.lineage.patchNode.mockClear()
+    // 手注新在途（F6 夹具注入不改修订——非真实用户路径）：旧凭证在手真门仍拦
+    act(() => {
+      lineageRegistry.update(MAIN, { queue: [{ kind: 'patch-node', id: 'A1', patch: { x: 10, y: 10 } }], saveStatus: 'dirty', unfinalized: true })
+    })
+    await pickWorkspace()
+    expect(stubApi.workspaces.folderWork, '手注在途本地即判：仍零来源查询').not.toHaveBeenCalled()
+    expect(confirmSpy, '旧凭证不放行：仍先于 confirm 拦').not.toHaveBeenCalled()
+    expect(stubApi.workspaces.switch).not.toHaveBeenCalled()
+    expect(reloadSpy).not.toHaveBeenCalled()
+    expect(patchIds(), '拦下零写').toEqual([])
+    expect(noticeText(), '仍给等待提示').toContain('请等待正在处理的操作完成')
+    expect(f6Entry.blockVerdicts, '三次点击真门均真实判拦（前段零放行）').toEqual([true, true, true])
+  })
+
+  it('F6 后段·门后夹具（人工放行面）：真门前门/终检对手注两会话队列均判拦，单点放行后 confirm→全量 flush——atSwitch 读真库两图已写、Q/F 空但原会话历史/U 仍在→switch→afterSwitch 才清→reload 一次（按事件记录）', async () => {
     let atSwitch: unknown = null
     stubApi.workspaces.switch.mockImplementation(async (req: { id: string }) => {
       // switch IPC 到达时刻的真库与注册表现场（判别「switch 前 DB 落库」「清史在 afterSwitch」）
@@ -248,20 +313,11 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     })
     mount(<App />)
     await flush()
-    expect(document.querySelector('main .ws-page')).toBeNull()
-    // ── 无凭证负格：根入口先拦，confirm/switch/reload 全零 ──
-    toastStoreSpy.mockClear()
-    await pickWorkspace()
-    expect(confirmSpy, '门拦先于 confirm').not.toHaveBeenCalled()
-    expect(stubApi.workspaces.switch, '门拦=零 IPC').not.toHaveBeenCalled()
-    expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
-    expect(toastStoreSpy, '门提示恰一次（W6a）').toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
-    expect(document.querySelector('main .ws-page'), '拦后留课题页可重试').not.toBeNull()
-    // ── 真凭证：定稿收口 drain 两会话待写（真实写链落库）──
     await establishCredential()
     stubApi.lineage.patchNode.mockClear()
     stubApi.workspaces.switch.mockClear()
+    // ── [F6 后段] spy 在手注测试状态出现前武装：真门继续运行并记录判定，仅放行真实判拦 ──
+    armF6Admit()
     // ── 门后两真实队列（F6 夹具注入不改修订——非真实用户路径；历史/U 驻留同面恢复）──
     act(() => {
       lineageRegistry.update(MAIN, { queue: [{ kind: 'patch-node', id: 'A1', patch: { x: 10, y: 10 } }], saveStatus: 'dirty', unfinalized: true })
@@ -269,6 +325,11 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     })
     const resetSpy = vi.spyOn(lineageRegistry, 'resetWorkspace')
     await pickWorkspace()
+    // 放行证据：真门两道均真实判拦（非业务允许两夹工作），放行仅隔离门决策
+    expect(f6Entry.blockVerdicts, '真门前门：手注在途本地即判拦（放行前已真判）').toEqual([true])
+    expect(f6Entry.recheckVerdicts, '真门终检：全量保存后仍判拦（实改/来源工作事实）').toEqual([true])
+    expect(stubApi.workspaces.folderWork, '终检真实核实来源 C 恰一次（前门本地即判不查）').toHaveBeenCalledTimes(1)
+    expect(stubApi.workspaces.folderWork.mock.calls[0]).toEqual([{ expected: F6_CTX }])
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(String(confirmSpy.mock.calls[0]![0])).toContain('先保存全部修改')
     // switch IPC 到达时刻的现场：真库已落两图的写、Q/F 空但原会话历史/U 仍在（清史=afterSwitch）
@@ -296,24 +357,18 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     )
     expect(reloadSpy, '切换成功即 reload 一次').toHaveBeenCalledTimes(1)
     resetSpy.mockRestore()
+    disarmF6Admit()
   })
 
-  it('挂起会话写失败（D1=A 门族）：无凭证先拦（零调用）；真凭证后门后确认通过仍不 switch、不 reload——失败写未落库、留旧课题、全部会话历史与失败写保留；修复后重试同链成功', async () => {
+  it('F6 后段·门后夹具：真门前门判拦后放行，确认通过仍不 switch、不 reload——失败写未落库、留旧课题、全部会话历史与失败写保留；修复后重试同链成功', async () => {
     const okImpl = stubApi.lineage.patchNode.getMockImplementation()!
     mount(<App />)
     await flush()
-    // ── 无凭证负格：门前零调用 ──
-    toastStoreSpy.mockClear()
-    await pickWorkspace()
-    expect(confirmSpy, '门拦先于 confirm').not.toHaveBeenCalled()
-    expect(stubApi.workspaces.switch, '门前零 switch').not.toHaveBeenCalled()
-    expect(reloadSpy, '门前零 reload').not.toHaveBeenCalled()
-    expect(patchIds(), '门前零写').toEqual([])
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
-    // ── 真凭证：定稿收口 drain 两会话待写（B1 本次成功落库）──
     await establishCredential()
     stubApi.lineage.patchNode.mockClear()
     stubApi.workspaces.switch.mockClear()
+    // ── [F6 后段] spy 在手注测试状态出现前武装（真门继续运行并记录判定）──
+    armF6Admit()
     // ── 门后挂起会话真实队列（F6 夹具注入——非用户路径），写面挂起会话失败 ──
     stubApi.lineage.patchNode.mockImplementation(async (req: { id: string } & Record<string, unknown>) =>
       req.id === 'B1' ? { ok: false as const, error: { code: 'DB_ERROR', message: '挂起会话写失败' } } : okImpl(req)
@@ -323,6 +378,9 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
       lineageRegistry.update(MAIN, { unfinalized: true })
     })
     await pickWorkspace()
+    expect(f6Entry.blockVerdicts, '真门前门对失败在途同样判拦（放行仅隔离门决策）').toEqual([true])
+    expect(f6Entry.recheckVerdicts, '失败轮全量准备未过：终检未达').toEqual([])
+    expect(stubApi.workspaces.folderWork, '失败轮本地在途即判：零来源查询').not.toHaveBeenCalled()
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(stubApi.workspaces.switch, '任一会话未落库：不 switch').not.toHaveBeenCalled()
     expect(reloadSpy, '不 switch 即不 reload').not.toHaveBeenCalled()
@@ -350,5 +408,8 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
       { id: 'A1', x: 10, y: 10 },
       { id: 'B1', x: 33, y: 44 }
     ])
+    expect(stubApi.workspaces.folderWork, '重试轮终检真实核实来源 C 恰一次').toHaveBeenCalledTimes(1)
+    expect(f6Entry.recheckVerdicts, '重试轮真门终检仍判拦（实改/来源事实），放行仅隔离门决策').toEqual([true])
+    disarmF6Admit()
   })
 })

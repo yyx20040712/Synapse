@@ -4,7 +4,7 @@
 // 迁 J/S 观测——见各格内注）
 import { test, expect } from '@playwright/test'
 import { createHash } from 'node:crypto'
-import { launch, liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { launch, liveDbScript, seedLineageGraph, seedPaperRow, switchLineageGraph } from './e2e-env'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -161,17 +161,15 @@ test.describe('B5 设计稿 §12——模式与聚焦生命周期 e2e', () => {
     const app = await launch(userData)
     const win = await app.firstWindow()
     await b5Open(win, B5_WIDE, E4[0].title) // 甲=主图；乙/丙=图乙
-    // [#42 §4.1] 先 G：主图 S 签发凭证（异值切图前置义务）；图域纯聚焦=视图态零写
-    // （J 门证：全程 floating-note/edge 族零提交）
+    // [T6.2，#42] 纯聚焦是视图态，往返不定稿；笔记和边写仍按真实接收次数核对。
     await installTopicGate(app)
-    await finalizeTopicS(win, app)
     const jia = nodeG(win, E4[0].title)
     const bing = nodeG(win, E4[2].title)
     const focusCount = win.getByTestId('lineage-focus-count')
     await win.getByTestId('lineage-mode-focus').click()
     await jia.click()
     await expect(focusCount).toHaveText('聚焦 1')
-    // A→B（凭证放行）：B 的集合为空（新图不继承 A 的成员）；模式保持 focus
+    // A→B：新图不继承 A 的集合，保留聚焦模式。
     await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
     await win.getByTestId('lineage-nav-graph').click()
     const menuB = win.getByTestId('lineage-nav-graph-menu')
@@ -183,16 +181,18 @@ test.describe('B5 设计稿 §12——模式与聚焦生命周期 e2e', () => {
     await bing.click()
     await expect(focusCount).toHaveText('聚焦 1')
     await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true')
-    // [凭证×会话物化边界（01a §7.2/01b U04 实证面）] 访问未物化图乙后捕获向量失配
-    // ——回 A 真实被拦（toast＋驻留图乙）：A→B→A 往返不可达，其「A 集合恢复/成员
-    // 不互串」义务由 W8 双向隔离与 E01 同图重挂记忆承载（台账申报）
-    await win.getByTestId('lineage-nav-graph').click()
-    const menuA = win.getByTestId('lineage-nav-graph-menu')
-    await expect(menuA).toBeVisible({ timeout: 5_000 })
-    await menuA.locator('[data-folder-id="__main__"]', { hasText: '主图' }).click()
-    await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
-    await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: E4[2].title })).toBeVisible()
-    await expect(focusCount).toHaveText('聚焦 1') // B 侧聚焦态未被打断
+    await expect(bing).toHaveClass(/focused/)
+    await switchLineageGraph(win, '__main__', '主图')
+    await expect(jia).toHaveClass(/focused/)
+    await expect(jia).toContainText(E4[0].title)
+    await expect(bing).toHaveCount(0)
+    await expect(focusCount).toHaveText('聚焦 1')
+    await switchLineageGraph(win, 'f-e4-b', 'E4图乙')
+    await expect(bing).toHaveClass(/focused/)
+    await expect(bing).toContainText(E4[2].title)
+    await expect(jia).toHaveCount(0)
+    await expect(focusCount).toHaveText('聚焦 1')
+    await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true')
     {
       const trace = await topicGateTrace(app)
       expect(trace.filter((e) => e.where === 'receive' && e.op.startsWith('floating-note')), '聚焦旅程零笔记写').toHaveLength(0)

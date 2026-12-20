@@ -1,4 +1,6 @@
 import { expect } from 'vitest'
+import { act } from 'react'
+import { waitForFolderSelection } from '../../../src/renderer/app/folder-navigation'
 import * as ModeBarModule from '../../../src/renderer/features/lineage/LineageModeBar'
 import { useLineageViewStore, type LineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { isCurrentFinalized, runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
@@ -58,3 +60,13 @@ const findClear = (host: HTMLDivElement | null): HTMLButtonElement | null =>
   ) ?? null
 
 export { B, MAIN, establishCredential, findClear, focusClearButton, graphOf, node, settle, view }
+
+/** 反例也等整次导航落定；不能因为原来就在来源图而提前断言没有切走。 */
+export async function pickHostFolder(host: HTMLElement, id: string): Promise<void> {
+  act(() => { host.querySelector<HTMLButtonElement>('[data-testid="lineage-nav-graph"]')!.click() })
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)!.click()
+    await waitForFolderSelection()
+    await settle()
+  })
+}

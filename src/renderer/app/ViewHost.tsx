@@ -21,7 +21,7 @@ import { LineagePage } from '../features/lineage/LineagePage'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
 import { ErrorBoundary } from './ErrorBoundary'
 import { clearAllMemoryHistoryForSwitch, prepareWorkspaceSwitch } from './workspace-switch'
-import { blockTopicSwitchUnlessFinalized } from './topic-finalize/switch-gate'
+import { blockWorkspaceEntry, recheckWorkspaceEntry } from './workspace-entry'
 import { checkWorkspaceAfterFailure } from './useAppNavigation'
 import type { ViewId } from './Rail'
 
@@ -59,7 +59,8 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
             // [F-UNDOHIST-02 W6→W12-E2 02d 常接] 定稿门与清史后移注入（C4——
             // prepare 注入零改动；afterSwitch 恒注入——仅异课题 switch 成功路径
             // 执行，清史单点在成功后、reload 前）
-            gate={blockTopicSwitchUnlessFinalized}
+            gate={blockWorkspaceEntry}
+            recheck={recheckWorkspaceEntry}
             afterSwitch={clearAllMemoryHistoryForSwitch}
             onSwitchFailed={checkWorkspaceAfterFailure}
             folderError={props.folderError}

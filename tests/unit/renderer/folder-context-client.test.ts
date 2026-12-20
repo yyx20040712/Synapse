@@ -16,6 +16,7 @@ import type { TopicHistoryIsolationApi } from '../../../src/shared/history/topic
 
 import type {
   requestFolderContext,
+  readFolderWork,
   resolveActiveFolderContext,
   selectActiveFolderContext
 } from '../../../src/renderer/shared/folder-context-client'
@@ -39,7 +40,8 @@ const bridgeState: {
 }
 
 /** 桥桩对象恒同一实例（client 模块顶层捕获 window.api——重建对象=拿到旧引用） */
-const bridgeStub: { workspaces: { folderContext?: (req: unknown) => Promise<unknown> } } = { workspaces: {} }
+type Query = (req: unknown) => Promise<unknown>
+const bridgeStub: { workspaces: { folderContext?: Query; folderWork?: Query } } = { workspaces: {} }
 
 function installBridge(): void {
   bridgeStub.workspaces.folderContext = (req: unknown) => {
@@ -52,6 +54,7 @@ let client: {
   resolveActiveFolderContext: typeof resolveActiveFolderContext
   selectActiveFolderContext: typeof selectActiveFolderContext
   requestFolderContext: typeof requestFolderContext
+  readFolderWork: typeof readFolderWork
 }
 let ensureSession: typeof ensureTopicHistorySession
 let resetHistory: typeof resetTopicHistoryClientForTests
@@ -189,6 +192,53 @@ describe('folder-context-client —— 已绑定历史代比对', () => {
     }
     await ensureSession()
   }
+
+  it('folderWork：查询保留仅重挂事实，拒绝缺桥、坏请求和拒绝包，不降级成选夹', async () => {
+    const expected = ctx('a', 1)
+    const req = { expected, target: { targetFolderId: 'b', paperId: 'p' } }
+    expect(typeof client.readFolderWork).toBe('function')
+    await expect(client.readFolderWork(req)).rejects.toThrow('folderWork 桥不可用')
+    const queries: unknown[] = []
+    bridgeStub.workspaces.folderWork = (arg) => {
+      queries.push(arg)
+      return bridgeState.respond(arg)
+    }
+    try {
+      await expect(client.readFolderWork({ expected, target: { targetFolderId: '' } })).rejects.toThrow()
+      expect(queries).toHaveLength(0)
+      const facts = { source: expected, version: 3, hasHistory: false, hasRecoverableRemount: true, hasInFlight: false }
+      respondOk(facts)
+      await expect(client.readFolderWork(req)).resolves.toEqual(facts)
+      bridgeState.respond = async () => ({ ok: false, error: { code: 'CONFLICT', message: '历史不可核实' } })
+      await expect(client.readFolderWork({ expected })).rejects.toMatchObject({ code: 'CONFLICT', message: '历史不可核实' })
+      expect(queries).toEqual([req, { expected }])
+      expect(bridgeState.calls).toHaveLength(0)
+    } finally {
+      delete bridgeStub.workspaces.folderWork
+    }
+  })
+
+  it('folderWork：错课题、错代、异夹、同夹旧序号、坏事实或历史换代均不采纳', async () => {
+    const expected = ctx('a', 3)
+    const facts = { source: expected, version: 2, hasHistory: false, hasRecoverableRemount: false, hasInFlight: false }
+    expect(typeof client.readFolderWork).toBe('function')
+    bridgeStub.workspaces.folderWork = (arg) => bridgeState.respond(arg)
+    try {
+      respondOk(facts)
+      await expect(client.readFolderWork({ expected })).resolves.toEqual(facts)
+      for (const mismatch of [{ workspaceId: 'other' }, { generation: 'g2' }, { folderId: 'b' }, { folderEpoch: 1 }]) {
+        respondOk({ ...facts, source: { ...expected, ...mismatch } })
+        await expect(client.readFolderWork({ expected })).rejects.toThrow()
+      }
+      respondOk({ ...facts, hasInFlight: 0 })
+      await expect(client.readFolderWork({ expected })).rejects.toThrow()
+      await bindSession('gen:next')
+      respondOk(facts)
+      await expect(client.readFolderWork({ expected })).rejects.toThrow('与已绑定历史不符')
+    } finally {
+      delete bridgeStub.workspaces.folderWork
+    }
+  })
 
   it('未绑定历史：resolve 不比对代（首屏核夹先于历史绑定）', async () => {
     respondOk(ctx(MAIN, 0, { generation: 'gen:main-1' }))

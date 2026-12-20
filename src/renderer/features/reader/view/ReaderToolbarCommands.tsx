@@ -15,6 +15,7 @@
  * ── 架构层 ──
  * - 拆出自 ReaderToolbar，保持组件文件预算；命令入口不在本件重复守卫。
  */
+import { folderTransitionBlocked, useFolderTransitionBlocked } from '../../../app/folder-command-state'
 import { ICON_REDO, ICON_UNDO } from '../../../shared/icons'
 import { keepNativeButtonSpace } from '../../../shared/ui/native-button-keys'
 import { SaveStateButton } from '../../../shared/ui/SaveStateButton'
@@ -23,6 +24,7 @@ import { useActiveTabCommandState } from '../state/tab-dirty'
 import { useTopicToolbarHistory } from '../../../app/topic-history/use-topic-history-toolbar'
 
 export function ReaderToolbarCommands(): JSX.Element {
+  const changingFolder = useFolderTransitionBlocked()
   const command = useActiveTabCommandState()
   const topic = useTopicToolbarHistory()
 
@@ -31,11 +33,11 @@ export function ReaderToolbarCommands(): JSX.Element {
       <SaveStateButton
         testId="reader-toolbar-save"
         state={command.saveState}
-        disabled={!command.canSave || command.saveState === 'saved'}
+        disabled={changingFolder || !command.canSave || command.saveState === 'saved'}
         /* [W5b] 恒载定稿范围实字（裁决 10）；命令不变=本篇显式保存。 */
         labelOverride="定稿本篇"
         onClick={() => {
-          void finalizeActiveTab()
+          if (!folderTransitionBlocked()) void finalizeActiveTab()
         }}
       />
       <button

@@ -86,6 +86,17 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
     expect(mocks.invoke).toHaveBeenLastCalledWith('workspaces/folder-context', probe)
   })
 
+  it('workspaces.folderWork 只透传一次查询，不代发选夹或历史命令', () => {
+    const query = exposedApi().workspaces?.folderWork
+    expect(typeof query).toBe('function')
+    const probe = {
+      expected: { workspaceId: 'w', generation: 'g', folderId: 'a', folderEpoch: 3 },
+      target: { targetFolderId: 'b', paperId: 'p' }
+    }
+    void query!(probe)
+    expect(mocks.invoke.mock.calls).toEqual([['workspaces/folder-work', probe]])
+  })
+
   it('apiDrag 形状：仅 importDropped 单方法（拖拽桥单口——File→路径解析唯一途径）', () => {
     const drag = exposed.get('apiDrag')
     if (typeof drag !== 'object' || drag === null) throw new Error('window.apiDrag 未暴露')

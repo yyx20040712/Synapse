@@ -168,15 +168,22 @@ export function useActiveTabCommandState(): HistoryCommandState {
  * 径=四态钮）。[F-VISFB-15 ①面1] 离场篇挂载编辑器（恒属活动篇=departing）同窗
  * fire-first 全量句柄立存（un-attempted dirty 不随编辑器卸载丢值；不阻切换）。
  * §2.5 #31：两 tab 栈/U 均不动（切换不是定稿）。
+ * [T6.2] flushDepartingTab：离场交接半步独立出口（供统一进入判定的核准提交段在
+ * openPaper 新开前同样交接离场篇——换篇=切篇，不因「新开」绕过 flush-first）；
+ * notes.store 引用面仍以本件为 reader 域唯一白名单点。
  */
-export function switchTabFlushFirst(targetId: string): void {
-  // [F-VISFB-64] closing gate：冻结期切 tab 命令整体拒绝（含激活位变更——
-  // 冻结窗 ms 级，用户点击丢失可接受；写面不被离场 flush 触发）
-  if (quitWriteBlocked()) return
+export function flushDepartingTab(targetId: string): void {
   const departing = useReaderStore.getState().activeId
   if (departing !== null && departing !== targetId) {
     void useNotesStore.getState().flushNow(departing).catch(() => undefined)
     fireAllDraftFlushes()
   }
+}
+
+export function switchTabFlushFirst(targetId: string): void {
+  // [F-VISFB-64] closing gate：冻结期切 tab 命令整体拒绝（含激活位变更——
+  // 冻结窗 ms 级，用户点击丢失可接受；写面不被离场 flush 触发）
+  if (quitWriteBlocked()) return
+  flushDepartingTab(targetId)
   useReaderStore.getState().activateTab(targetId)
 }

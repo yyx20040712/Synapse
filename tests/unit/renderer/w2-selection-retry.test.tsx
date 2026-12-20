@@ -19,6 +19,7 @@ import { createTopicHistoryCoordinator } from '../../../src/main/services/histor
 import { topicHistorySnapshotSchema, topicHistoryResponseSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 let directory: string
+let releaseReaderEntry: () => void
 let db: ReturnType<typeof openDatabase>
 let repos: ReturnType<typeof createRepos>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
@@ -26,6 +27,7 @@ let generation: string
 const requests: number[] = []
 import { SelectionLayer } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { bindHistoryReader } from './reader-entry-fixture'
 import {
   configureReaderHistoryBackend,
   resetReaderHistoryBackendForTests,
@@ -94,6 +96,7 @@ beforeEach(() => {
   repos = createRepos(db)
   coordinator = createTopicHistoryCoordinator({ processEpoch: 'selection', domainAdapters: new Map([['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]]), withTransaction: fn => repos.withTransaction(fn) })
   generation = coordinator.newSession('default').sessionGeneration
+  releaseReaderEntry = bindHistoryReader(db, generation, '__main__')
   resetTopicHistoryClientForTests(); requests.length = 0
   window.apiHistoryIsolation = {
     start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
@@ -112,7 +115,7 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   useReaderStore.setState({
-    tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-old' }) },
+    tabs: { 'p-1': makeTab('p-1', { folderId: '__main__', instanceId: 'tab-old' }) },
     order: ['p-1'],
     activeId: 'p-1'
   })
@@ -122,6 +125,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => { root?.unmount() })
   root = null
+  releaseReaderEntry()
   db.close(); rmSync(directory, { recursive: true, force: true }); delete window.apiHistoryIsolation; resetTopicHistoryClientForTests()
   host?.remove()
   host = null

@@ -31,7 +31,7 @@ import type { PaperSummary } from '@shared/models/paper'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { useImportBusyStore } from '../../shared/import-busy.store'
 import { RetryButton } from '../../shared/ui/RetryButton'
-import { requestActiveFolderRecheck } from '../../app/folder-navigation'
+import { requestActiveFolderRecheck, requestLibrarySelection } from '../../app/folder-navigation'
 import { FilterBar } from './FilterBar'
 import { FolderNav } from './FolderNav'
 import { ImportDropZone } from './ImportDropZone'
@@ -68,7 +68,6 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
   const error = useLibraryStore((s) => s.error)
   const load = useLibraryStore((s) => s.load)
   const setQuery = useLibraryStore((s) => s.setQuery)
-  const selectPaper = useLibraryStore((s) => s.selectPaper)
   const openPaper = useLibraryStore((s) => s.openPaper)
   // [T6.1-B] 已核 C 派生读数：导入目标/标签域按已核夹（不在组件猜主图——
   // 未核窗口页面本就不挂载，null 分支仅为类型收口的防御面）
@@ -191,7 +190,7 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
               papers={papers}
               offset={query.offset}
               selectedId={selectedId}
-              onSelect={selectPaper}
+              onSelect={requestLibrarySelection}
               onOpen={openPaper}
               tagColorByName={tagColorByName}
               hitPaperId={rowMenu?.paper.id ?? null}

@@ -584,5 +584,5 @@ it('Page 全链：片段条目双击→requestOpenPaperAnchored 锚载荷（anch
   expect(requestAnchoredStub).toHaveBeenCalledWith({
     paperId: 'paper-A',
     anchor: { quoteText: '引文-f1', prefixText: '前置', suffixText: '后置', anchorPage: 2, annotationId: 'f1' }
-  })
+  }, '__main__') // 第二参=投影夹实核（LineagePage projectedFolderId 随开篇请求上抛）
 })

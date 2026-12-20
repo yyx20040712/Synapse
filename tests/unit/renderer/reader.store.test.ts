@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation } from '../../../src/shared/models/annotation'
+import { openOk, listAnnotationsOk, saveProgress } from './reader-store-open'
 import { guardedDescribe } from '../../utils/guard'
 
 const ann: Annotation = {
@@ -25,14 +26,6 @@ async function loadStore(api: unknown) {
   const mod = await import('../../../src/renderer/features/reader/state/reader.store')
   return mod.useReaderStore
 }
-
-/** 立即成功的 open 桩（per-tab 版：按 paperId 生成数据） */
-const openOk = vi.fn(async (req: { paperId: string }) => ({
-  ok: true as const,
-  data: { fileUrl: `app-file://${req.paperId}`, fileName: `${req.paperId}.pdf`, lastReadPage: 0 }
-}))
-const listAnnotationsOk = vi.fn(async () => ({ ok: true as const, data: [] as Annotation[] }))
-const saveProgress = vi.fn(async () => ({ ok: true as const, data: undefined }))
 
 /** 打开一篇并等待 ready（多数用例的前置） */
 async function openReady(useStore: ReturnType<typeof loadStore> extends Promise<infer T> ? T : never, id: string): Promise<void> {
@@ -300,7 +293,7 @@ guardedDescribe('SR2-TABS-01', 'reader.store —— per-tab 多文献状态（ta
     expect(s.tabs['p-2']?.page).toBe(0)
   })
 
-  it('S2 关 tab 收缩序：关 active 取右邻→无右邻取左邻→全关 null；关非 active 不动 activeId', async () => {
+  it('S2 关 tab 收缩序：关 active 同步置空等核选；关非 active 不动 activeId，最后一签关完为空', async () => {
     const useStore = await loadStore({ reader: { open: openOk, listAnnotations: listAnnotationsOk } })
     await openReady(useStore, 'p-1')
     await openReady(useStore, 'p-2')
@@ -310,9 +303,10 @@ guardedDescribe('SR2-TABS-01', 'reader.store —— per-tab 多文献状态（ta
     useStore.getState().closeTab('p-1')
     expect(useStore.getState().activeId).toBe('p-3')
     expect(useStore.getState().order).toEqual(['p-2', 'p-3'])
-    // 关 active(p-3)：右邻无 → 取左邻 p-2
+    // D2：同步摘除不能先猜邻篇。右邻、左邻最终激活由 TabBar 叉和 Delete 实测。
     useStore.getState().closeTab('p-3')
-    expect(useStore.getState().activeId).toBe('p-2')
+    expect([useStore.getState().activeId, ...useStore.getState().order]).toEqual([null, 'p-2'])
+    useStore.getState().activateTab('p-2')
     // 关最后一个：activeId=null
     useStore.getState().closeTab('p-2')
     expect(useStore.getState().activeId).toBeNull()

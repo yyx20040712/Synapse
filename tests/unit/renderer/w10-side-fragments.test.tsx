@@ -25,6 +25,7 @@ import {
   seedStoreRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import {
   createViaReaderService,
   installFragmentReadApi,
@@ -98,6 +99,7 @@ beforeEach(() => {
   failRequestIds = new Set()
   dblClick.mockReset()
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => submitCalls,
     submitCommands: () => [],
@@ -128,7 +130,7 @@ describe('W10-F 侧板片段目标重读', () => {
     const existing = repos.annotations.insert(paperId, {
       page: 5, kind: 'note', color: 'green', quoteText: '页六引文', prefixText: '', suffixText: '', startOffset: 0, endOffset: 4, rects: [{ page: 5, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: '已有评论'
     })
-    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [existing] }) }, activeId: paperId })
+    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [existing] }) }, activeId: paperId })
     await mountAt(paperId)
     expect(rows()).toHaveLength(1)
     const readsAtReady = paperReads(paperId)
@@ -196,7 +198,7 @@ describe('W10-F 侧板片段目标重读', () => {
   })
 
   it('B8 反向直接替换数组同样触发：create 单元 undo 后条目移除', async () => {
-    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [] }) }, activeId: paperId })
+    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [] }) }, activeId: paperId })
     const row = await createViaReaderService(paperId, { quoteText: 'B8引文', comment: 'B8评论' })
     pushUndo(paperId, { kind: 'create', annotation: row })
     await mountAt(paperId)
@@ -236,7 +238,7 @@ describe('W10-F 侧板片段目标重读', () => {
     const rowA = insertAnnotation('甲引文')
     seedStoreRow(rowA)
     const rowB = seedB()
-    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-2': makeTab('p-2', { instanceId: 'tab-p2', annotations: [rowB] }) } }))
+    useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-2': makeTab('p-2', { folderId: '__main__', instanceId: 'tab-p2', annotations: [rowB] }) } }))
     await mountAt(paperId)
     expect(rows()[0]?.text).toContain('甲引文')
     const readsBefore = paperReads(paperId)
@@ -256,14 +258,14 @@ describe('W10-F 侧板片段目标重读', () => {
   })
 
   it('无监听零派发读；卸载零迟到 DOM 写；重开首拉重新取数', async () => {
-    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [] }) }, activeId: paperId })
+    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [] }) }, activeId: paperId })
     const callsBefore = listCalls()
     const row = await createViaReaderService(paperId, { quoteText: '无监听引文' })
     await settle()
     expect(listCalls()).toBe(callsBefore)
     const failHold: ReadHold = { fail: true, release: () => undefined }
     setHoldPlan([failHold])
-    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [row] }) }, activeId: paperId })
+    useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [row] }) }, activeId: paperId })
     await mountAt(paperId)
     await act(async () => { await root.unmount() })
     expect(host.childElementCount).toBe(0)
@@ -308,7 +310,7 @@ describe('W10-F 侧板片段目标重读', () => {
     expect(rows()[0]?.text ?? '').toContain('离场新字')
     // 删除段按生产时序先重开 tab（新实例持库现值）——无实例身份 fail-closed 零意图
     useReaderStore.setState({
-      tabs: { [paperId]: makeTab(paperId, { instanceId: 'tab-w4-late', annotations: [dbRow(row.id)] }) }, activeId: paperId
+      tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: 'tab-w4-late', annotations: [dbRow(row.id)] }) }, activeId: paperId
     })
     armGate(2)
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)

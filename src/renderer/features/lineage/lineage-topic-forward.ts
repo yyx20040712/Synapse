@@ -40,6 +40,14 @@ export function createTopicForward(
 ) {
   let current: ForwardCommand | null = null
   let flight: Promise<boolean> | null = null
+  // 已接收的正文及清空仍要在原图可见时派发。离场只等这一刻，不等写入结果。
+  let handoff: Promise<boolean> | null = null
+  let release: ((sent: boolean) => void) | null = null
+  function finishHandoff(sent: boolean): void {
+    release?.(sent)
+    release = null
+    handoff = null
+  }
   // [W9⑦] dragId 是手势身份。同一落位重复 finish 不再派发。
   let settledDragKey: string | null = null
 
@@ -131,7 +139,9 @@ export function createTopicForward(
     if (prior === null) cmd.receipt?.dispatch()
     let outcome
     try {
-      outcome = await submitForward(cmd.intent)
+      const pending = submitForward(cmd.intent)
+      finishHandoff(cmd.intent.request !== undefined)
+      outcome = await pending
     } catch (error) {
       return failed(cmd, cmd.intent.request === undefined ? 'unsent' : 'unknown', String(error))
     }
@@ -155,9 +165,13 @@ export function createTopicForward(
   function start(cmd: ForwardCommand, prior: ForwardWrite | null, discard = false): Promise<boolean> {
     const confirmed = discard ? noteDraftSnapshot() : null
     current = cmd
+    if (prior === null && !cmd.background && (cmd.action === 'text' || cmd.intent.payload.kind === 'floating-note-remove')) {
+      handoff = new Promise((resolve) => { release = resolve })
+    }
     deps.write({ forwardWrite: project(cmd, 'pending') })
     if (prior === null) cmd.accept?.()
     const settle = (applied: boolean): boolean => {
+      finishHandoff(false)
       // [INV-201] 直接订阅本链结果：finally 已撤 F，后续排队的退出 flush 尚未接管。
       // 若先串一个 catch 再 then，成功分支也会多等一轮，错过本次交付窗口。
       deps.settleIoPhase()
@@ -211,6 +225,7 @@ export function createTopicForward(
 
   return {
     accept, resolve,
+    noteHandoff: () => handoff,
     busy: () => current !== null || flight !== null,
     wait: () => flight ?? Promise.resolve(current === null)
   }

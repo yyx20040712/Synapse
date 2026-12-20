@@ -22,6 +22,7 @@ import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript, seedAnnotation } from './e2e-env'
 import { readerUndoButton } from './helpers/w11-t-history-controls'
+import { topicSnapshot } from './helpers/w8-history-fixture'
 import {
   annotationRowsOf,
   armBroadcastRecorder,
@@ -364,13 +365,19 @@ test('W7a 夹删旅程：主题节点随域灭＋存活邻图原样＋双播序�
     const redo = await submitRedoViaBridge(win, frozen, 900002)
     expect(redo.status).toBe('rejected')
     expect(await annotationRowsOf(userData, PAPER_X)).toHaveLength(0)
-    // 原窗口仍受 W6 参与者判据约束，不为读回而预先定稿或清历史。
+    // [T6.2] 已删夹的标签不再构成工作。原进程先验淘汰结果，再直入幸存夹，不定稿。
+    const afterDelete = await topicSnapshot(win)
+    expect(afterDelete.past).toHaveLength(0)
+    expect(afterDelete.future).toHaveLength(0)
     const survivor = win.locator(`.lib-fn-row[data-folder-id="${FOLDER_Y}"]`)
     await expect(survivor.locator('.lib-fn-ct')).toHaveText('1')
     await survivor.click()
-    await expect(win.getByText('请先到脉络图定稿课题，再切换')).toBeVisible()
-    await expect(mainRow).toHaveAttribute('aria-current', 'true')
-    await expect(win.getByText(TITLE_Y)).toHaveCount(0)
+    await expect(survivor).toHaveAttribute('aria-current', 'true')
+    await expect(mainRow).not.toHaveAttribute('aria-current', 'true')
+    await expect(win.locator('.lib-row .lib-r-title')).toHaveText([TITLE_Y])
+    await expect(win.getByText(TITLE_X)).toHaveCount(0)
+    expect(await topicSnapshot(win)).toEqual(afterDelete)
+    expect(await annotationRowsOf(userData, PAPER_X)).toHaveLength(0)
   } finally {
     await app.close()
   }

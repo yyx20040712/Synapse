@@ -36,6 +36,7 @@ import {
   F_JIA,
   F_YI,
   host,
+  installFolderWorkFacts,
   installWorld,
   MAIN,
   mountNav,
@@ -74,8 +75,10 @@ beforeEach(() => {
   resetBusCounts()
   prepareGateBackend()
   installHistoryIsolationStub()
-  // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab（空课题走豁免直 pass）
   seedReaderTab('p-w6a-blk')
+  // [T6.2] 跨夹拦截前提=主端工作事实（hasHistory/可恢复资格），由各负格经
+  // installFolderWorkFacts 显式装配；不设全局桥——缺桥/错包仍失败，不以存量
+  // 标签或只读签冒充工作。
   toastStoreSpy.mockClear()
 })
 
@@ -89,6 +92,8 @@ afterEach(async () => {
 describe('W6a 隔离档真实链被拦面（T≠C——计划 §2 验收等强替代）', () => {
   it('点真实异夹行（T≠C）：W6a toast 恰一次、零 select、零新普通读、整份 query 与非空选中及已核 C 不变、零广播零目录重取', async () => {
     await bootToFolderCurrent(MAIN)
+    // [T6.2] 负格前提=主端显式未定稿历史事实（hasHistory——完整来源 C CAS+目标实存核）。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     act(() => {
       useLibraryStore.setState({
         query: { ...useLibraryStore.getState().query, tagIds: ['t1'], offset: 20 },
@@ -117,6 +122,8 @@ describe('W6a 隔离档真实链被拦面（T≠C——计划 §2 验收等强�
     await verifyActiveFolder()
     await firstDisplayRead()
     expect(useLibraryStore.getState().ctx?.folderId).toBe(F_JIA)
+    // [T6.2] 负格前提=主端显式未定稿历史事实（hasHistory——完整来源 C CAS+目标实存核）。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     act(() => {
       useLibraryStore.setState({
         query: { ...useLibraryStore.getState().query, tagIds: ['t1'], offset: 7 },
@@ -140,6 +147,8 @@ describe('W6a 隔离档真实链被拦面（T≠C——计划 §2 验收等强�
 
   it('右键「在脉络图中打开」（T≠C）：菜单关闭保留（交互反馈非数据面）+零 select 零 OPEN_LINEAGE_EVENT+W6a', async () => {
     await bootToFolderCurrent(MAIN)
+    // [T6.2] 负格前提=主端显式未定稿历史事实（hasHistory——完整来源 C CAS+目标实存核）。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     const catalogCalls = api.folders.list.mock.calls.length
     rightClickRow(F_JIA)
     await clickMenuItem('在脉络图中打开')

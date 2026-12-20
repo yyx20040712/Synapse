@@ -22,12 +22,13 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
-  armResolveHold, FOLDER_GEN, MAIN, releaseResolveHold, WS_ID, flush, foldersNow,
+  armResolveHold, bindScopeWork, FOLDER_GEN, MAIN, releaseResolveHold, WS_ID, flush, foldersNow,
   graphCalls, host, mount, ok, openPickerMenu, pickerButtonText, pickerMenuOpen,
   pickerMenuOptions, pickGraph, resetLineageWorld, resolveCalls, selectCalls,
   setFoldersNow, stubApi, teardownLineageWorld, verifyCurrentFolder, waitFor,
   fireFoldersChangedEvent
 } from './lineage-folder-scope-world'
+import { CLEAN_FOLDER_WORK } from './local-entry-fixture'
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
@@ -41,6 +42,7 @@ beforeEach(() => {
   // 世界装配：store/registry/桩复位；本件目录=主图+调研计划（主图恒在列；
   // 目录顺序不按首项猜——图名=文件夹名单一真相源；paperCount=行计数单源）
   resetLineageWorld()
+  bindScopeWork(CLEAN_FOLDER_WORK)
   setFoldersNow([
     { id: MAIN, name: '主图', position: 0, paperCount: 2 },
     { id: 'f-1', name: '调研计划', position: 1, paperCount: 1 }

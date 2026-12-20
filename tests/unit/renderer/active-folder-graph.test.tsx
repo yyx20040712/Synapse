@@ -7,6 +7,7 @@ import {
   host, installWorld, JIA_TITLES, MAIN, ok, rowTitles, selectCalls, selectedFolderIds,
   stubAppGlobals, unmountApp, waitFor
 } from './active-folder-world'
+import { installAppWorldFolderWorkFacts } from './w6-navigation-facts'
 import { makeTab } from '../../utils/factories'
 import { deferred } from '../../utils/reader-note-raw-gates'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -56,7 +57,9 @@ beforeEach(async () => {
   if (!paper) throw new Error('甲夹文献不可见')
   await act(async () => { paper.click() })
   expect(useLibraryStore.getState().selectedId).toBe('p-a')
-  // 受控构造已编辑的同夹标签；不调用定稿，不向库查询手工写入目标夹。
+  // 受控构造同夹在场实例（各格后断言实例不被清）；不调用定稿，不向库查询手工
+  // 写入目标夹。跨夹拦截前提由各负格显式装配的主端工作事实承担，不以实例灰点
+  // 或存量冒充工作。
   act(() => {
     const tab = makeTab('p-a', { instanceId: 'opened-a', unfinalized: true, editRevision: 1 })
     useReaderStore.setState({ tabs: { 'p-a': tab }, order: ['p-a'], activeId: 'p-a' })
@@ -73,6 +76,8 @@ afterEach(async () => {
 })
 
 it.each([MAIN, F_YI])('右键进入异夹 %s 被拒，即使目标是缓存图也不清选或提前读图', async (target) => {
+  // [T6.2] 拦截前提=主端显式未定稿历史事实（完整来源 C CAS+目标实存核）。
+  installAppWorldFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
   const before = useLibraryStore.getState().query
   const source = currentCtx()
   const selects = selectCalls().length

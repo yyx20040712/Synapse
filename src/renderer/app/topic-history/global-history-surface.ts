@@ -14,6 +14,7 @@
  * 是只读旁路——登记/清除不反改命令行为，键面行为零变化（w8-history-key-routing
  * /w8-reader-flight-slot 两锚原样）。
  */
+import { folderTransitionBlocked } from '../folder-command-state'
 import { runGlobalHistory, type GlobalHistoryContext } from './global-history-command'
 import { runReaderReverseFromTop, reconcileUnresolvedReaderDispatches } from '../../features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../features/reader/state/reader.store'
@@ -87,6 +88,7 @@ export function peekGlobalHistorySurfaceFlight(): { direction: 'undo' | 'redo' }
  * 同 promise 身份守卫防并发覆盖（同向并入=同一 promise 只登记一次）。
  */
 export function runGlobalHistorySurface(direction: 'undo' | 'redo'): Promise<boolean> {
+  if (folderTransitionBlocked()) return Promise.resolve(false)
   const command = runGlobalHistory(direction, globalHistoryContext)
   if (surfaceFlight === null || surfaceFlight.promise !== command) {
     surfaceFlight = { direction, promise: command }

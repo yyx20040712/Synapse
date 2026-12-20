@@ -19,6 +19,7 @@ import type {
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
 import { unwrap } from '../../api/client'
+import { observePreparingWrite } from '../navigation-input'
 import {
   acknowledgeReady,
   allocateTopicHistoryRequestId,
@@ -133,7 +134,11 @@ function toIpcOutcome(outcome: TopicHistoryReconcileOutcome): TopicHistoryIpcRec
  * 由协调器按单元现状裁决，重挂同号只插一次）。W9①：目标分型扩总评——
  * annotationId（批注）与 noteId（总评）恰居其一，缺填/双填拒绝。
  */
-export async function submitTopicTextLocalReconcile(input: {
+export function submitTopicTextLocalReconcile(input: Parameters<typeof reconcileText>[0]): Promise<TopicTextReconcileOutcome> {
+  return observePreparingWrite(reconcileText(input))
+}
+
+async function reconcileText(input: {
   workspaceId: string
   paperId: string
   annotationId?: string

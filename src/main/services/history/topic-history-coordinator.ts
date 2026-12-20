@@ -3,6 +3,7 @@
  * 终态账本；SQLite 业务写仍由注入的同步事务端口执行。
  */
 import { randomUUID } from 'node:crypto'
+import type { FolderContext } from '../../../shared/history/folder-context'
 import {
   isSameTopicHistoryRequest,
   type TextLocalReconcileJudge,
@@ -33,6 +34,12 @@ import { buildResponse, finishRecord, publishSession } from './topic-history-coo
 import { runFinalizeSettlement } from './topic-history-finalize'
 import { evictInSession, topicUnitRejectionReason, type EvictionCause, type EvictionOutcome } from './topic-history-eviction'
 import { runTopicDomain } from './topic-history-domain-runner'
+import {
+  FolderHistoryScopeError,
+  inspectFolderHistory,
+  type FolderHistoryFacts,
+  type FolderHistoryReads
+} from './folder-history-scope'
 
 export function createTopicHistoryCoordinator(input: {
   processEpoch?: string
@@ -52,8 +59,17 @@ export function createTopicHistoryCoordinator(input: {
    * （F3 残留 r2）登记拒绝终态（零 SQL）；已提交账本的同号核对不受锁影响。
    */
   isHistoryFaulted?: () => boolean
+  /**
+   * [T6.2-D1] 工作事实读口（组合根按实际仓储活取注入；只读口，不参与
+   * submit/cancel/evict 路径）。缺席=readFolderHistory 明确失败关门（合成
+   * 夹具不受影响）；查询抛错原样上抛，不当无工作。
+   */
+  folderHistoryReads?: FolderHistoryReads
 }) {
-  const { processEpoch = randomUUID(), domainAdapters, withTransaction, reconcileJudge, onEvicted, isHistoryFaulted } = input
+  const {
+    processEpoch = randomUUID(), domainAdapters, withTransaction, reconcileJudge,
+    onEvicted, isHistoryFaulted, folderHistoryReads
+  } = input
   let active: TopicSessionState | undefined
   let nextGenerationNumber = 1
 
@@ -446,6 +462,25 @@ export function createTopicHistoryCoordinator(input: {
     return { status: 'committed' as const }
   }
 
+  /**
+   * [T6.2-D1] 只读工作事实（判定单源=folder-history-scope；不经 IPC 写面，
+   * 不装范围、不移栈、不摘资格）。失代与进程锁先拒；publishFault 与归属冲突
+   * 在判定内闭合——都拒绝，不猜无工作；读口未注入=装配缺失明确失败。
+   */
+  function readFolderHistory(source: FolderContext): FolderHistoryFacts {
+    const session = sessionFor(source.generation)
+    if (!session || !session.active) {
+      throw new FolderHistoryScopeError('CONFLICT', '课题历史会话不活跃，无法读取工作事实')
+    }
+    if (isHistoryFaulted?.() === true) {
+      throw new FolderHistoryScopeError('CONFLICT', '课题历史进程锁置位，工作事实不明')
+    }
+    if (folderHistoryReads === undefined) {
+      throw new FolderHistoryScopeError('CONFLICT', '工作事实读口未装配')
+    }
+    return inspectFolderHistory(session, source, folderHistoryReads)
+  }
+
   return {
     newSession,
     submit,
@@ -456,7 +491,8 @@ export function createTopicHistoryCoordinator(input: {
     acknowledgeThrough,
     subscribe,
     resumePublish,
-    evict
+    evict,
+    readFolderHistory
   }
 }
 

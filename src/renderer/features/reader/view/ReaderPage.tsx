@@ -8,7 +8,8 @@
  *   （[F-SPLIT-01] 自本件拆出 2026-09-05，语句零改；F-03 三口接线
  *   onScroll/wheel/pointerdown 随 JSX 原样迁，keydown 见快捷键件）
  * - 接收 library 侧"打开文献"事件（挂载闩锁补读+实时监听；定路由归 openFromBus）
- * - [sr2-lg-08] 时序竞态修复：挂载效应内监听器注册必须先于闩锁消费——消费链 openFromBus→locateAnchor→waitOpen（tab 缺席）会同步重发 OPEN_PAPER_EVENT（事件②），旧序自丢失→waitOpen 8s 超时停旧 tab=「脉络双击笔记总跳最后打开的文章」根因；先注册则事件②被自身 handler 接住→无锚分支 store.openPaper 正常打开（链声明独立于 F-07；全链取证见 scripts/audits/sr2-lg-08-brief.md）
+ * - [sr2-lg-08] T6.2 在核准后同步准备目标，再发布打开事件。挂载前后的请求均只消费
+ *   一次；不再重发打开事件，避免挂载时把失败的第一次打开当作新重试。
  * - F-01 连续滚动改造：页列几何/懒渲染回收归 PageColumn；页面缓存注册表
  *   （pageTexts/pageRoots+覆盖层装配）归 PagesOverlay（F-ARCH3 七件下沉，
  *   本组件只装配——声明与实现对齐）
@@ -46,13 +47,20 @@
  * - e2e：tests/e2e/reader-text.spec.ts 断言渲染文本+多页可见（最终裁判）
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { OPEN_PAPER_EVENT, consumePendingOpenPaper, takePendingOpenPaper, type OpenPaperRequest } from '../../../shared/open-paper-bus'
+import {
+  OPEN_PAPER_EVENT,
+  consumePendingOpenPaper,
+  isApprovedPaperEvent,
+  revokePendingOpenPaper,
+  takePendingOpenPaper,
+  type OpenPaperRequest
+} from '../../../shared/open-paper-bus'
 import { openFromBus } from '../anchors/open-paper-anchor'
 import { readerPageMounted, readerPageUnmounted } from './reader-page-presence'
 import type { PageScrollRequest } from './PageColumn'
 import { useReaderSearch } from './useReaderSearch'
 import { useReaderStore } from '../state/reader.store'
-import { readActiveTab, useActiveTab } from '../state/useActiveTab'
+import { readActiveTab, useVisibleReaderTab } from '../state/useActiveTab'
 import { createReaderScrollProgress, useScrollProgressWiring } from './scroll-progress'
 import { useReaderProgressOutbox } from '../time/reading-time-setup'
 import { useReaderShortcutHandlers } from './reader-shortcut-handlers'
@@ -61,7 +69,7 @@ import { showToast } from '../../../shared/ui/Toast'
 
 export function ReaderPage(): JSX.Element {
   // per-tab 选择器（TABS-01）：取 active tab 对象（引用稳定——无关 tab 更新不重渲染）
-  const tab = useActiveTab()
+  const tab = useVisibleReaderTab()
   const paperId = tab?.paperId ?? null
   const fileUrl = tab !== null && tab.status === 'ready' && tab.fileUrl !== '' ? tab.fileUrl : null
   const page = tab?.page ?? 0
@@ -84,7 +92,11 @@ export function ReaderPage(): JSX.Element {
   const columnBasis = useRef(0)
   const [outlineOpen, setOutlineOpen] = useState(true)
   // pdfjs 文档句柄（OutlinePanel 数据源）：经 PdfDocProvider onDocReady 上报，换文档即弃
-  const [pdfDoc, setPdfDoc] = useState<unknown>(null)
+  // PDF 异步就绪不能使新实例首帧沿用旧目录、查找结果或正文。
+  const owner = tab?.instanceId ?? paperId
+  const [loaded, setLoaded] = useState<{ owner: string | null; url: string | null; doc: unknown } | null>(null)
+  const pdfDoc = loaded?.owner === owner && loaded.url === fileUrl ? loaded.doc : null
+  const setPdfDoc = (doc: unknown): void => setLoaded({ owner, url: fileUrl, doc })
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   // F-03 滚动进度状态机（装配工厂闭包 scrollAreaRef；接线见 useScrollProgressWiring）
   const spProg = useMemo(() => createReaderScrollProgress(scrollAreaRef), [])
@@ -105,36 +117,39 @@ export function ReaderPage(): JSX.Element {
   const searchBox = useReaderSearch(pdfDoc, fileUrl ?? '')
 
   // [W8/S4] 阅读器挂载边界登记（reader-page-presence——课题历史定位的「已挂直
-  // 达/总线落地」分流读口；卸载即减计）
+  // 达/总线落地」分流读口；卸载即减计）；[T6.2] 卸载同时撤销未消费闩锁（离开/
+  // 离页撤销旧闩锁——迟到重挂不得复活已取消的打开请求）
   useEffect(() => {
     readerPageMounted()
-    return () => readerPageUnmounted()
+    return () => {
+      readerPageUnmounted()
+      revokePendingOpenPaper()
+    }
   }, [])
 
-  // 打开请求两路（sr2-lg-08：注册必须先于闩锁消费——链见头注）：挂载时闩锁补读+实时监听；定路由/失败 toast 归 openFromBus。
+  // [sr2-lg-08] 先注册再补读；打开失败由核准提交段报告，消费只负责定位。
   // [W8/S4] 实时消费按同一请求对象领取闩锁（consumePendingOpenPaper）——事件已
   // 同步消费不得在重挂时按陈旧 lastRequest 再次跳转；先清后消费（领取即认）。
+  // [T6.2] 只接已核准事件（isApprovedPaperEvent——useViewBridges 同一口径）：
+  // 任意 window 事件不再是新导航；定位前和每次等待后还要复核原意图与实例。
   useEffect(() => {
-    const open = (req: OpenPaperRequest): void => { consumePendingOpenPaper(req); openFromBus(req) }
-    const handler = (e: Event): void => { const d = (e as CustomEvent<OpenPaperRequest>).detail; if (typeof d?.paperId === 'string') open(d) }
+    const open = (req: OpenPaperRequest): void => { consumePendingOpenPaper(req); void openFromBus(req) }
+    const handler = (e: Event): void => {
+      if (!isApprovedPaperEvent(e)) return
+      const d = (e as CustomEvent<OpenPaperRequest>).detail
+      if (typeof d?.paperId === 'string') open(d)
+    }
     window.addEventListener(OPEN_PAPER_EVENT, handler)
     const pending = takePendingOpenPaper()
     if (pending !== null) open(pending)
     return () => window.removeEventListener(OPEN_PAPER_EVENT, handler)
   }, [])
 
-  // 换文献：弃旧文档句柄（pageTexts/pageRoots 清空归 PagesOverlay 同键效应——F-ARCH3；
-  // 子效应先于父效应跑，两表清空仍先于 setPdfDoc，与拆分前同序）
-  useEffect(() => {
-    setPdfDoc(null)
-  }, [fileUrl])
-
-  /** 页列就绪（每 doc 一次）：记列宽基准（F-04）+F-03 恢复链 loading→restoring
-   *  →scrollToPage（setPage 'to'→INV-29 信号→PageColumn 滚回记忆页盒顶） */
+  // F-ARCH3 的索引随 PagesOverlay 释放；迟到的列回执不能更新新实例的进度。
   const handleColumnReady = (basisWidth: number): void => {
     columnBasis.current = basisWidth
     const t = readActiveTab()
-    if (t !== undefined) spProg.onColumnReady(t.page)
+    if (t && (t.instanceId ?? t.paperId) === owner) spProg.onColumnReady(t.page)
   }
 
   /** pdf 加载/渲染失败：toast+tab 置 error（INV-15 可见可关可重试） */
@@ -161,7 +176,7 @@ export function ReaderPage(): JSX.Element {
 
   // 装配渲染（空态引导/主区/工具栏+双侧栏——ReaderPageView，[F-SPLIT-01] 拆件）
   return (
-    <ReaderPageView paperId={paperId} tabStatus={tab?.status} page={page} totalPages={totalPages} zoom={zoom} color={color}
+    <ReaderPageView documentKey={owner} paperId={paperId} tabStatus={tab?.status} page={page} totalPages={totalPages} zoom={zoom} color={color}
       selectionMode={selectionMode} pageLayout={pageLayout} annotations={annotations} columnScroll={columnScroll} searchBox={searchBox}
       pdfDoc={pdfDoc} outlineOpen={outlineOpen} onToggleOutline={() => setOutlineOpen((v) => !v)} scrollAreaRef={scrollAreaRef} spProg={spProg}
       selectionMount={selectionMount} setSelectionMount={setSelectionMount} fileUrl={fileUrl} setTotalPages={setTotalPages}

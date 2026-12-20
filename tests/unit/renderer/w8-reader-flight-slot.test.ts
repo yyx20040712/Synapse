@@ -31,6 +31,7 @@ import {
   db,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests, type GlobalHistoryReaderPort } from '../../../src/renderer/app/topic-history/global-history-command'
@@ -66,6 +67,7 @@ beforeEach(() => {
   failOnce.clear(); submitGate = null
   snapshotGate = null; snapshotCalls = 0
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => [],
     submitCommands: () => [],
@@ -119,7 +121,7 @@ afterEach(() => {
 
 function seedTabs(...entries: Array<{ paper: string; instanceId: string }>): void {
   const tabs: Record<string, ReturnType<typeof makeTab>> = {}
-  for (const entry of entries) tabs[entry.paper] = makeTab(entry.paper, { instanceId: entry.instanceId, annotations: [] })
+  for (const entry of entries) tabs[entry.paper] = makeTab(entry.paper, { folderId: '__main__', instanceId: entry.instanceId, annotations: [] })
   useReaderStore.setState({ tabs, order: entries.map((entry) => entry.paper), activeId: entries[0]?.paper ?? null })
 }
 

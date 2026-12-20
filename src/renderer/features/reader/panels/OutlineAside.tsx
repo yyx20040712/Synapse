@@ -38,7 +38,7 @@
 import { useState } from 'react'
 import { OutlinePanel } from './OutlinePanel'
 import { useReaderStore } from '../state/reader.store'
-import { useActiveTab } from '../state/useActiveTab'
+import { readActiveTab, readerDocumentBlocked, useActiveTab } from '../state/useActiveTab'
 
 type AsideTab = 'outline' | 'thumbs'
 
@@ -71,8 +71,10 @@ export function OutlineAside(props: { pdfDoc: unknown }): JSX.Element {
   const activeTab = useActiveTab()
   const currentPage = activeTab?.page ?? 0
 
-  /** 目录/缩略图跳页：作用于 active tab（store 自取——props 链收敛） */
+  /** 命名书签可能异步解析，不能把上一实例的页号写入当前篇。 */
   const navigate = (page: number): void => {
+    const tab = readActiveTab()
+    if (!tab || readerDocumentBlocked() || tab.paperId !== activeTab?.paperId || tab.instanceId !== activeTab.instanceId) return
     useReaderStore.getState().setPage(page)
   }
 
@@ -112,6 +114,7 @@ export function OutlineAside(props: { pdfDoc: unknown }): JSX.Element {
             滚动/懒加载状态全保留，卸载重挂会闪加载态+丢状态） */}
         <div style={{ height: '100%' }}>
           <OutlinePanel
+            key={activeTab?.instanceId ?? activeTab?.paperId}
             pdfDoc={pdfDoc}
             mode={tab}
             currentPage={currentPage}

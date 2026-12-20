@@ -92,7 +92,8 @@ function summary(p: { id: string; title: string; folderId: string }): Record<str
 export const api = makeApiStub({
   workspaces: {
     list: vi.fn(),
-    folderContext: vi.fn()
+    folderContext: vi.fn(),
+    folderWork: vi.fn()
   },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
   settings: { get: vi.fn() },
@@ -339,6 +340,10 @@ export function installWorld(): void {
   api.system.windowControl.mockReset()
   api.library.list.mockReset()
   api.folders.list.mockReset()
+  // 本世界只播静态目录和文献，没有历史。工作、故障和交错格在各自用例单独覆盖。
+  api.workspaces.folderWork.mockReset().mockImplementation(async () => ok({
+    source: currentCtx(), version: 0, hasHistory: false, hasRecoverableRemount: false, hasInFlight: false
+  }))
   folderContext.mockReset()
   folderContext.mockImplementation(async (req: FolderContextRequest): Promise<unknown> => {
     if (req.kind === 'resolve') {

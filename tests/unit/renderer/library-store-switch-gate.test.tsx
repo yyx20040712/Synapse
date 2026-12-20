@@ -33,6 +33,8 @@ import {
   F_JIA,
   F_YI,
   host,
+  installCleanFolderWorkBridge,
+  installFolderWorkFacts,
   installWorld,
   MAIN,
   mountElement,
@@ -75,8 +77,10 @@ beforeEach(() => {
   prepareGateBackend()
   installFinalizeBridge()
   installReaderNoteBridge()
-  // 裁决 13：blocked 判定前提=课题有可定稿对象——seed 一个 reader tab
   seedReaderTab('p-w6lib-blk')
+  // [T6.2] 跨夹拦截前提=主端工作事实（hasHistory/可恢复资格），由各负格经
+  // installFolderWorkFacts 显式装配；定稿正例走净值干净事实（真实定稿挣得）。
+  // 不设全局桥——缺桥/错包仍失败，不以存量标签或只读签冒充工作。
   toastStoreSpy.mockClear()
 })
 
@@ -88,8 +92,10 @@ afterEach(async () => {
 })
 
 describe('W6a 真实 store 夹具：blocked 时 query 等价+零 load IPC（验收 #2）', () => {
-  it('无凭证选异夹（真实行点击）：library.store query 前后深等价、非空选中保留、零 select/零新普通读/零广播/零目录重取、toast 恰一次', async () => {
+  it('主端有未定稿历史（显式工作事实）选异夹（真实行点击）：library.store query 前后深等价、非空选中保留、零 select/零新普通读/零广播/零目录重取、toast 恰一次', async () => {
     await bootToFolderCurrent(MAIN)
+    // [T6.2] 负格前提=主端显式未定稿历史事实（hasHistory——完整来源 C CAS+目标实存核）。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     act(() => {
       useLibraryStore.setState({
         query: { ...useLibraryStore.getState().query, offset: 20, tagIds: ['t1'] },
@@ -117,6 +123,10 @@ describe('W6a 真实 store 夹具：定稿后放行与同值路径（验收 #5/#
     await bootToFolderCurrent(MAIN)
     const expectedCtx = currentCtx() // 已绑历史代=定稿桥 GENERATION——expected 取实核回执
     expect(plainReadScopes(), '定稿零业务读；boot 首读恰一').toEqual([folderScopeOf(MAIN)])
+    expect(topicFinalizeCredential(), '前提：真实定稿凭证（封口向量）在场').not.toBeNull()
+    // [T6.2] 放行仍走真判据：真实定稿封口后的净值干净事实桥（不预清历史，
+    // expected 与主端实夹 CAS；核对与目标核实同 installFolderWorkFacts）。
+    installCleanFolderWorkBridge()
     await clickFolderRow(F_JIA)
     await settle()
     const q = useLibraryStore.getState().query
@@ -185,6 +195,9 @@ describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替
     ).toBe('t2')
     expect(useNotesStore.getState().noteByPaper['p-w6lib']?.pending, '独立查态：IO clean（pending 清）').toBe(false)
     await bootToFolderCurrent(MAIN)
+    // [T6.2] 拦截前提=真实落库对应的主端未定稿历史事实（W1 已提交单元计入主端
+    // 历史栈，完整来源 C CAS+目标实存核）；不以缺桥错误或存量冒充工作。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     act(() => {
       useLibraryStore.setState({ query: { ...useLibraryStore.getState().query, offset: 9 } })
     })
@@ -198,6 +211,8 @@ describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替
 
   it('F-1 组合负例 A（T=G≠C）：旧投影缓存同值不豁免——右键图缓存目标仍按 T≠C 拒绝，query/选中/C/广播/图读/激活全零', async () => {
     await bootToFolderCurrent(MAIN)
+    // [T6.2] 负格前提=主端显式未定稿历史事实（hasHistory——完整来源 C CAS+目标实存核）。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     act(() => {
       useLibraryStore.getState().selectPaper('p-real-sentinel')
     })
@@ -226,6 +241,8 @@ describe('W6a/F4 真实入口证据补强（审核 F4——不以谓词矩阵替
 
   it('F-1 组合负例 B（T≠G 且 T≠C）：两维度均异值仍按 T≠C 拒绝——同一零副作用集', async () => {
     await bootToFolderCurrent(MAIN)
+    // [T6.2] 负格前提=主端显式未定稿历史事实（hasHistory——完整来源 C CAS+目标实存核）。
+    installFolderWorkFacts({ hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     act(() => {
       useLibraryStore.getState().selectPaper('p-real-sentinel')
     })

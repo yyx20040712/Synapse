@@ -10,7 +10,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  dbNote,
+  dbNote, FOLDER, FOLDER_B, snap,
   forwardSubmits,
   seedNote,
   setupEdgeScope,
@@ -18,6 +18,11 @@ import {
   teardownEdgeScope
 } from './w9-edge-scope-fixture'
 
+import { makeApiStub } from '../../utils/api-client-mock'
+import { makeFolderWorkBridge, CLEAN_FOLDER_WORK } from './local-entry-fixture'
+import { checkDeparture, hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
+import { dismissFolderNotice } from '../../../src/renderer/app/FolderNavigationNotice'
+import { captureLineageEntries, clearLineageEntryUnfinalized } from '../../../src/renderer/features/lineage/lineage-closeout-port'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
@@ -220,4 +225,43 @@ describe('k1-B1 残留分支甄别（正常收口不复活）+W-1 内存缺行�
     expect(forwardSubmits()).toEqual([]) // recovery-replay 不冒作用户 W1 新建
     expect(useLineageStore.getState().undoStack).toHaveLength(0) // 恢复重放不入栈
   })
+})
+
+// [T6.2 D1] 缺行恢复走普通队列，不能用课题双侧或单独灰点代替实际写入。
+it('非空残稿按新 id 真实补写：双侧为空仍拦；旧修订不能放行，确认本次修订后直入', async () => {
+  const ctx = { workspaceId: 'default', generation: snap().currentGeneration, folderId: FOLDER, folderEpoch: 0 }
+  const query = vi.fn(makeFolderWorkBridge(ctx, CLEAN_FOLDER_WORK, (id) => id === FOLDER_B))
+  makeApiStub({ workspaces: { folderWork: query } })
+  const check = () => checkDeparture(ctx, { targetFolderId: FOLDER_B }, () => true, true)
+  const capture = () => {
+    const entry = captureLineageEntries().find((e) => e.folderId === FOLDER)
+    if (!entry) throw new Error('原图未挂载')
+    return entry
+  }
+  try {
+    const before = capture()
+    expect(await check()).toBe('enter')
+    setNoteDraftSnapshot({ noteId: 'gone-note', text: '重建的内容' })
+    mountNotes()
+    await act(async () => {
+      await settle()
+      await useLineageStore.getState().save()
+      await settle(24)
+    })
+    const created = useLineageStore.getState().floatingNotes.find((n) => n.content === '重建的内容')
+    if (!created) throw new Error('重建行缺失')
+    expect(created.id).not.toBe('gone-note')
+    expect(dbNote(created.id)?.content).toBe('重建的内容')
+    expect(forwardSubmits()).toEqual([])
+    expect([snap().past.length, snap().future.length]).toEqual([0, 0])
+    expect(hasPendingNavigationWork()).toBe(false)
+    expect(clearLineageEntryUnfinalized(before)).toBe(false)
+    expect(await check()).toBe('blocked')
+    expect(query).toHaveBeenCalledTimes(2)
+    dismissFolderNotice()
+    expect(await check()).toBe('blocked')
+    await act(async () => { expect(clearLineageEntryUnfinalized(capture())).toBe(true) })
+    expect(await check()).toBe('enter')
+    expect(dbNote(created.id)?.content).toBe('重建的内容')
+  } finally { dismissFolderNotice() }
 })

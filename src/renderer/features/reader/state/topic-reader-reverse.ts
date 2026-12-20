@@ -36,6 +36,7 @@ import type { FrozenReverseTop } from '../../../shared/history/topic-reverse-top
 import type { TopicHistoryReverseApply } from '../../../shared/history/topic-reader-reverse-result'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { dispatchReaderHistoryLocate, readerHistoryLocateTarget } from '../anchors/topic-history-locate'
+import { readerNavPorts } from '../reader-navigation'
 import { useReaderStore } from './reader.store'
 import { hasPendingCommentSave } from '../interact/annotation-comment-receipt'
 
@@ -55,6 +56,20 @@ interface ReverseEntry {
    * 派发的失效意图才走既有原号 cancel/确认逻辑。
    */
   dispatched?: boolean
+  /**
+   * [T6.2] 意图起步时冻结的导航序号（统一导航 currentNavigationId——端口未装配
+   * 时为 0 恒等）。成功回显的提交后定位派发前复核：用户已另导航（序号前进）→
+   * 只结算不派发（迟到不抢焦）；序号未变=恰一次定位。与 epochAtFreeze 分工：
+   * 后者管结构代、本序号管导航意图。
+   */
+  navIdAtFreeze?: number
+}
+
+/** [T6.2] 导航序号已前进（迟到的提交后定位不派发）；端口未装配=不启用该判据 */
+function navigationMovedSinceFreeze(entry: ReverseEntry): boolean {
+  const nav = readerNavPorts()
+  if (nav === null) return false
+  return entry.navIdAtFreeze !== nav.currentNavigationId()
 }
 
 const pending = new Map<string, ReverseEntry>()
@@ -76,9 +91,11 @@ function applyTouchesAnnotationArray(apply: TopicHistoryReverseApply): boolean {
   return apply.type === 'remove' || apply.type === 'upsert'
 }
 
-/** 入口占位与执行挂接（W2 形态：异步准备前占住入口；未知结果只保留冻结请求）。 */
+/** 入口占位与执行挂接（W2 形态：异步准备前占住入口；未知结果只保留冻结请求；
+ *  [T6.2] 同步段冻结导航序号——迟到回显的定位判据）。 */
 function startEntryRun(key: string, entry: ReverseEntry, frozenTop?: FrozenReverseTop): Promise<boolean> {
   if (entry.running !== undefined) return entry.running
+  if (entry.navIdAtFreeze === undefined) entry.navIdAtFreeze = readerNavPorts()?.currentNavigationId() ?? 0
   pending.set(key, entry)
   entry.running = executeEntry(key, entry, frozenTop).finally(() => {
     entry.running = undefined
@@ -171,8 +188,11 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
     // 是否挂载作为置位条件，不改变批注分支语义。
     if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
       useReaderStore.getState().markTabUnfinalized(paperId)
-      const target = readerHistoryLocateTarget(apply, frozen.selected)
-      if (target !== null) dispatchReaderHistoryLocate(target)
+      // [T6.2] 导航序号已前进=用户已另导航：只结算不派发（迟到不抢焦）
+      if (!navigationMovedSinceFreeze(entry)) {
+        const target = readerHistoryLocateTarget(apply, frozen.selected)
+        if (target !== null) dispatchReaderHistoryLocate(target)
+      }
     }
     return true
   }
@@ -194,8 +214,11 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   // [W8 返工 F2] 已被定稿封口覆盖的迟到回执（同代提交版本≤封口版本）只结算
   // 不导航——W5 合法回显保留，仅抑制定位派发（含 open-paper 闩锁）。
   if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
-    const target = readerHistoryLocateTarget(apply, frozen.selected)
-    if (target !== null) dispatchReaderHistoryLocate(target)
+    // [T6.2] 导航序号已前进=只结算不派发（迟到不抢焦——命令起点冻结序号）
+    if (!navigationMovedSinceFreeze(entry)) {
+      const target = readerHistoryLocateTarget(apply, frozen.selected)
+      if (target !== null) dispatchReaderHistoryLocate(target)
+    }
   }
   return true
 }

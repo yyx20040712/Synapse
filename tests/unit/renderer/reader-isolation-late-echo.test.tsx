@@ -36,6 +36,7 @@ import {
   dbRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { dispatchCommentSave } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { SelectionLayer } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -50,7 +51,7 @@ let host: HTMLDivElement | null = null
 let rangeStub: { restore(): void } | null = null
 
 function reopenSamePaper(): void {
-  const reopened = makeTab(paperId, { instanceId: 'tab-new' })
+  const reopened = makeTab(paperId, { folderId: '__main__', instanceId: 'tab-new' })
   reopened.annotations = [{ ...dbRow(useReaderStore.getState().tabs[paperId]!.annotations[0]!.id), paperId }]
   useReaderStore.setState({
     tabs: { [paperId]: reopened },
@@ -62,7 +63,7 @@ function reopenSamePaper(): void {
 /** B1 空 tab 重开（无批注可拷——高亮未落库，数组恒空）。 */
 function reopenEmpty(instanceId: string): void {
   useReaderStore.setState({
-    tabs: { [paperId]: makeTab(paperId, { instanceId }) },
+    tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId }) },
     order: [paperId],
     activeId: paperId
   })
@@ -125,6 +126,7 @@ beforeEach(() => {
   submitGate = null
   failRequestIds = new Set()
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => [],
     submitCommands: () => [],
@@ -132,7 +134,7 @@ beforeEach(() => {
     failRequestIds: () => failRequestIds
   })
   useReaderStore.setState({
-    tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId }) },
+    tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId }) },
     order: [paperId],
     activeId: paperId
   })

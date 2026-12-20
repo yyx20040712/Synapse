@@ -69,12 +69,11 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
     void _types
   })
 
-  // [T6.1-A 2026-12-16] workspaces 域 +folderContext（活动夹范围查询/选择，普通
-  // 白名单桥——不扩 start() 或历史命令）。方法集 pin 由四扩五，既有四通道断言
-  // 原样保留（只按批准项扩展不弱化）。
-  it('workspaces 域（R1-WS1 扩容；[T6.1-A] +folderContext）：五通道在表 + create 名长 1-40 边界 + Res 形状', () => {
+  // [T6.1-A、T6.2] workspaces 域分别提供活动夹选择与只读工作查询。
+  // 普通白名单桥，不扩 start() 或历史命令；管理面形状和边界不变。
+  it('workspaces 域（R1-WS1 扩容）：六通道在表 + create 名长 1-40 边界 + Res 形状', () => {
     expect(Object.keys(API_SURFACE.workspaces).sort())
-      .toEqual(['create', 'folderContext', 'list', 'rename', 'switch'])
+      .toEqual(['create', 'folderContext', 'folderWork', 'list', 'rename', 'switch'])
     const create = API_SURFACE.workspaces.create.Req.safeParse({ name: '课'.repeat(40) })
     expect(create.success).toBe(true) // 40 字=上限含端
     expect(API_SURFACE.workspaces.create.Req.safeParse({ name: '课'.repeat(41) }).success).toBe(false)
@@ -138,6 +137,31 @@ describe('contracts/api-surface —— 接线表完整性（防契约漂移）',
     // Res 负例：负序号 / 缺字段
     expect(ep.Res.safeParse({ ...c('f-a'), folderEpoch: -1 }).success).toBe(false)
     expect(ep.Res.safeParse({ workspaceId: 'default', generation: 'g', folderId: 'f-a' }).success).toBe(false)
+  })
+
+  it('workspaces.folderWork：只读核实来源和可选目标，不接收选择命令或客户端历史判断', () => {
+    const ep = API_SURFACE.workspaces.folderWork
+    expect(ep?.channel).toBe('workspaces/folder-work')
+    const expected = { workspaceId: 'default', generation: 'g', folderId: 'a', folderEpoch: 3 }
+    const target = { targetFolderId: 'b', paperId: 'p' }
+    const facts = { source: expected, version: 4, hasHistory: false, hasRecoverableRemount: true, hasInFlight: false }
+    for (const req of [{ expected }, { expected, target: { targetFolderId: 'b' } }, { expected, target }]) {
+      expect(ep.Req.parse(req)).toEqual(req)
+    }
+    for (const bad of [
+      { target }, { expected, kind: 'select', ...target }, { expected, hasHistory: false },
+      { expected: { ...expected, version: 4 } }, { expected: { ...expected, folderEpoch: -1 } },
+      { expected, target: { paperId: 'p' } }, { expected, target: { ...target, paperId: '' } },
+      { expected, target: { ...target, targetFolderId: '' } }, { expected, target: { ...target, extra: true } }
+    ]) expect(ep.Req.safeParse(bad).success).toBe(false)
+    expect(ep.Res.parse(facts)).toEqual(facts)
+    for (const field of Object.keys(facts)) {
+      expect(ep.Res.safeParse({ ...facts, [field]: undefined }).success).toBe(false)
+    }
+    for (const invalid of [
+      { version: -1 }, { version: 0.1 }, { version: Number.MAX_SAFE_INTEGER + 1 }, { hasHistory: 0 },
+      { hasRecoverableRemount: null }, { hasInFlight: 'false' }, { source: { ...expected, target } }, { target }
+    ]) expect(ep.Res.safeParse({ ...facts, ...invalid }).success).toBe(false)
   })
 
   it('所有模型 schema fixture 往返：合法通过/非法拒绝（抽样关键端点）', () => {

@@ -275,9 +275,9 @@ expect(gotoLibraryPlan(null, MAIN_GRAPH_ID).folderScope).toEqual({ kind: 'folder
 | 入口 | 要保留或改变的行为 | 定向回归（相对 `tests/`） |
 | --- | --- | --- |
 | 文献库 `FolderNav`、`PaperList`、`PaperRow`、`DrActions`、详情和菜单 | 选夹、双击、回车、右键进图、打开详情前按相同归属判断。列表加载和失败时不允许旧行继续操作。 | `unit/renderer/folder-nav-switch-gate.test.tsx`、`unit/renderer/library-store-switch-gate.test.tsx`、`e2e/library-explorer.spec.ts` |
-| 脉络 `nav-graph-picker.tsx`、`LineageSidePanel.tsx`、`goto-library-plan.ts` | 选图、侧板定位和图回库复用同一入口；主图只回主图文件夹。 | `unit/renderer/lineage-switch-gate.test.tsx`、`unit/renderer/lineage-page-goto.test.tsx` |
+| 脉络 `nav-graph-picker.tsx`、`LineageSidePanel.tsx`、`goto-library-plan.ts` | 选图、侧板定位和图回库复用同一入口；主图只回主图文件夹。交换前按 R14 处理原编辑会话。验证已定稿空笔记跨图往返后原行仍在、历史未变、不复焦；另验真实失焦和主动清空。 | `unit/renderer/lineage-switch-gate.test.tsx`、`unit/renderer/lineage-page-goto.test.tsx`、`e2e/lineage-note-focus-boundaries.spec.ts` N4 |
 | 阅读器 `reader.store.ts`、`reader-store-load.ts`、`tab-dirty.ts`、`TabBar.tsx`、`anchor-locate.ts` | 新开、复用、重试、切旧标签和定位均先核目标。真关活动篇只选同夹有效邻篇，否则回当前夹库；关闭非活动篇不改当前项。历史定位不重开已关闭实例。 | `unit/renderer/reader.store.test.ts`、`unit/renderer/close-tab-flush.test.tsx`、`unit/renderer/w8-reader-history-locate.test.tsx`、`e2e/w8-wrong-graph-isolation.spec.ts` |
-| `workspace-switch.ts`、`workspace.store.ts`、`WorkspacesPage.tsx`、`quit-flush.ts` | 选卡和创建即切在来源夹处置后仍须全量保存和补确认检查。取消不删除已建课题，补确认后不自动续切。成功才清内存并重载；装配失败不能承诺原连接仍可用。 | `unit/renderer/workspace-switch-multi-folder.test.ts`、`unit/renderer/workspace-switch-navigation.test.tsx`、`e2e/workspaces.spec.ts`、`e2e/workspace-switch-ack.spec.ts` |
+| `workspace-switch.ts`、`workspace.store.ts`、`WorkspacesPage.tsx`、`quit-flush.ts` | 选卡和创建即切在来源夹处置后仍须全量保存和补确认检查。切课题被拦时核本次课题页提示、原夹和失败处置办法，不能以此前选图提示代替。取消不删除已建课题，补确认后不自动续切。成功才清内存并重载；装配失败不能承诺原连接仍可用。 | `unit/renderer/workspace-switch-multi-folder.test.ts`、`unit/renderer/workspace-switch-navigation.test.tsx`、`e2e/workspaces.spec.ts` #69–71、`e2e/workspace-switch-ack.spec.ts` |
 
 ### T6.3 核实写入归属，验证单一可编辑夹（R01–R03、R11–R14）
 

@@ -6,8 +6,22 @@
  *
  * 锁面（计划 §1 验收）：无凭证→blocked；定稿 flight 在途→busy（真实 flight——
  * [W11-T] 真实写 IO 扣交付（w11-t-finalize-io），非 mock 注入）；凭证+向量匹配→pass；定稿成功后
- * 新编辑（editRevision 前进/实例换代/新增 tab/投影版本前进）→blocked；
- * 三 wrapper 文案逐字断言（W6b 与 W6a 文案差别）与值级豁免（隔离档零 toast）。
+ * 新编辑（editRevision 前进/实例换代/新增 tab/投影版本前进）→blocked；文案三常量逐字。
+ *
+ * 面划分（约束取舍）：topicSwitchGateVerdict 是结构写保留的保守判据
+ * （structural-write-gate 消费）——凭证/实例/修订/投影版本/新增参与者/changed/
+ * 双侧单侧/五类参与者全部只在结构面判定。真实导航不消费凭证与 changed：仅凭
+ * 旧凭证、changed 或修订前进不等于真实导航有工作，其拦截面=真实入口按真实工作
+ * 事实判定——本件「W6a 面（行）」「W6b 面（picker）」（真实本地待写前提）与
+ * 「busy 优先于 blocked」（行/picker/进门三入口，零工作查询）承接原守卫的
+ * 提示/豁免观察；真实入口的空豁免放行在 switch-gate.test.ts「空豁免」例，
+ * 修订前进/灰点不拦在 folder-navigation-work.test.tsx「只读旧标签和单独灰点不拦
+ * 导航，结构写仍受原保护」，凭证在手不自动放行有工作导航在
+ * app-shell-workspace-flush.test.tsx 前段「旧凭证（真实定稿收口）后手注新在途
+ * 仍拦」。W1 两侧的本件负例只锁豁免谓词的本地投影读面；主端历史事实（hasHistory/
+ * hasRecoverableRemount——主端 past/可恢复资格）的真实覆盖在
+ * folder-navigation-work.test.tsx「%s 单独在场就地取消，不修改查询、选中、历史或
+ * 发选择」与 folder-verdict.test.ts 判定单元矩阵。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -52,11 +66,12 @@ import {
   TOPIC_SWITCH_FINALIZE_BUSY,
   TOPIC_SWITCH_FINALIZE_REQUIRED,
   TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH,
-  blockFolderScopeSwitchUnlessFinalized,
-  blockGraphSwitchUnlessFinalized,
-  blockTopicSwitchUnlessFinalized,
   topicSwitchGateVerdict
 } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { cancelFolderNavigation, requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
+import { blockWorkspaceEntry } from '../../../src/renderer/app/workspace-entry'
+import { CLEAN_FOLDER_WORK } from './local-entry-fixture'
+import { OTHER, SOURCE, setupEntryWorld } from './w6-entry-world'
 
 const generation = 'w6-switch-gate:1'
 let submittedRequests: Array<{ generation: string; request: TopicHistoryRequest }> = []
@@ -139,6 +154,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cancelFolderNavigation()
   closeFinalizeIoWorlds()
   resetLineageSessionsForTests()
   setNoteDraftPending(false)
@@ -150,43 +166,44 @@ afterEach(() => {
 })
 
 describe('W6 隔离档 verdict 矩阵', () => {
-  it('无凭证（隔离档 mock=true 但未定稿——课题有 reader tab 参与者非空）：blocked——blockTopicSwitch 守卫 true+W6a/W6c 文案 toast', () => {
-    // 裁决 13：blocked 判定前提=课题有可定稿对象（空课题走第零级豁免直 pass）
+  it('无凭证（隔离档 mock=true 但未定稿——课题有 reader tab 参与者非空）：verdict=blocked', () => {
+    // 裁决 13：blocked 判定前提=课题有可定稿对象（空课题走第零级豁免直 pass）。
+    // verdict=结构写保留的保守判据；无凭证不构成真实导航的工作——真实入口按真实
+    // 工作事实判定（拦截与提示面见本件「W6a 面（行）」「W6b 面（picker）」
+    // 「busy 优先于 blocked」），不因缺凭证拦截、也不因缺凭证放行有工作的导航。
     seedReaderTab('p-blk0')
     expect(topicSwitchGateVerdict()).toBe('blocked')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
+    expect(toastStoreSpy, 'verdict 纯谓词零 toast').not.toHaveBeenCalled()
   })
 
-  it('定稿 flight 在途（真实写 IO 扣交付——[W11-T]）：verdict=busy+busy 文案', async () => {
+  it('定稿 flight 在途（真实写 IO 扣交付——[W11-T]）：verdict=busy', async () => {
     seedReaderTab('p-busy')
     const gate = await holdRealFlushWrite('p-busy')
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(topicSwitchGateVerdict()).toBe('busy')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
     gate.release()
     expect((await flight).outcome).toBe('success')
     // 原样放回（委托/返回字节对比——无任何字段补写）
     expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
-  it('凭证+向量匹配（真实定稿成功）：verdict=pass、守卫 false 零 toast', async () => {
+  it('凭证+向量匹配（真实定稿成功）：verdict=pass、零 toast', async () => {
     seedReaderTab('p-ok')
     await finalizeSuccessfully()
     expect(topicSwitchGateVerdict()).toBe('pass')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(false)
     expect(toastStoreSpy).not.toHaveBeenCalled()
+    // 凭证只在结构面生效：真实导航不消费凭证——凭证在手不自动放行有工作的导航，
+    // 见 app-shell-workspace-flush.test.tsx 前段「旧凭证（真实定稿收口）后手注新在途仍拦」
   })
 
-  it('定稿成功后 editRevision 前进（新编辑未定稿）：blocked', async () => {
+  it('定稿成功后 editRevision 前进（新编辑未定稿）：verdict=blocked', async () => {
     seedReaderTab('p-edit')
     await finalizeSuccessfully()
     useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-edit': { ...s.tabs['p-edit']!, editRevision: 1, unfinalized: true } as never } }))
     expect(topicSwitchGateVerdict()).toBe('blocked')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    // 修订前进只在结构面判拦；仅凭修订/灰点不拦真实导航——
+    // folder-navigation-work.test.tsx「只读旧标签和单独灰点不拦导航，结构写仍受原保护」
   })
 
   it('定稿成功后实例换代（instanceId 变）：blocked', async () => {
@@ -228,40 +245,57 @@ describe('W6 隔离档 verdict 矩阵', () => {
   })
 })
 
-describe('W6 隔离档 wrapper 文案与值级豁免（裁决书已决 3/4——不做文案参数穿透）', () => {
-  it('W6a wrapper（异 folderScope）：toast=W6a 文案；同 folderScope 豁免 false 零 toast', async () => {
+describe('W6 隔离档真实入口（工作前提=真实本地待写——已核 C 经 w6-entry-world 显式装配）', () => {
+  it('W6a 面（行）：本地在途+异夹拒绝，REQUIRED 恰一次；同值行豁免零提示（零来源查询）', async () => {
     seedReaderTab('p-w6a')
-    // 异值被拦（无凭证）：W6a 文案
-    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
-    // 同值豁免（隔离档零 toast——F3 豁免证词用隔离档用例）
-    toastStoreSpy.mockClear()
-    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, { kind: 'folder', folderId: 'f-1' })).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
-  })
-
-  it('W6b wrapper（异图 id）：toast=W6b 文案（与 W6a 文案逐字有别）；同 id 豁免 false 零 toast', () => {
-    // 裁决 13：blocked 前提=课题非空（空课题走第零级豁免）
-    seedReaderTab('p-w6b')
-    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(true)
+    // 仅凭旧凭证不等于真实导航有工作——工作前提=真实本地待写
+    // （tab dirty=pending-writes 单源待写面），隔离档「参与者非空」前提工作化保留
+    useReaderStore.getState().markTabDirty('p-w6a')
+    const { folderWork } = setupEntryWorld(CLEAN_FOLDER_WORK)
+    expect(await requestFolderNavigation({ kind: 'row', targetFolderId: OTHER })).toBe('blocked')
+    expect(folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith('请先定稿课题，再切换', 'info')
-    expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).not.toBe(TOPIC_SWITCH_FINALIZE_REQUIRED)
-    toastStoreSpy.mockClear()
-    expect(blockGraphSwitchUnlessFinalized('f-1', 'f-1')).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+    expect(await requestFolderNavigation({ kind: 'row', targetFolderId: SOURCE })).toBe('entered')
+    expect(toastStoreSpy, '同值豁免零新 toast（F3 豁免证词用隔离档用例）').toHaveBeenCalledTimes(1)
   })
 
-  it('busy 优先于 blocked（真实写 IO 扣交付的在途 flight——三 wrapper 均出 busy 文案）', async () => {
+  it('W6b 面（picker）：本地在途+异图拒绝，GRAPH 文案恰一次（与 W6a 逐字有别）；同图重选豁免走原 reselect', async () => {
+    seedReaderTab('p-w6b')
+    useReaderStore.getState().markTabDirty('p-w6b')
+    const { folderWork } = setupEntryWorld(CLEAN_FOLDER_WORK)
+    const reselect = vi.fn()
+    expect(await requestFolderNavigation({ kind: 'picker', targetFolderId: OTHER, reselect })).toBe('blocked')
+    expect(folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
+    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).not.toBe(TOPIC_SWITCH_FINALIZE_REQUIRED)
+    expect(await requestFolderNavigation({ kind: 'picker', targetFolderId: SOURCE, reselect })).toBe('entered')
+    expect(reselect, '同图豁免=原回调').toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy, '同图豁免零新 toast').toHaveBeenCalledTimes(1)
+  })
+
+  it('busy 优先于 blocked（真实写 IO 扣交付的在途 flight——行/picker/进门三入口均 busy 文案且零工作查询）', async () => {
     seedReaderTab('p-prio')
+    const { folderWork } = setupEntryWorld(CLEAN_FOLDER_WORK)
     const gate = await holdRealFlushWrite('p-prio')
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
-    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)).toBe(true)
-    gate.release()
+    try {
+      expect(await requestFolderNavigation({ kind: 'row', targetFolderId: OTHER })).toBe('blocked')
+      expect(await requestFolderNavigation({ kind: 'picker', targetFolderId: OTHER, reselect: () => undefined })).toBe('blocked')
+      expect(await blockWorkspaceEntry(OTHER)).toBe(true)
+      expect(folderWork, 'busy 先于工作查询：三入口零来源查询').not.toHaveBeenCalled()
+      expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
+      expect(toastStoreSpy, '三入口恰三次提示且全为 busy 文案').toHaveBeenCalledTimes(3)
+      expect(toastStoreSpy).not.toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+      expect(toastStoreSpy).not.toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    } finally {
+      // finally 释放扣住的写：任一断言失败也不泄漏在途写（flight 落定）
+      gate.release()
+    }
     expect((await flight).outcome).toBe('success')
+    expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
   })
 
   it('文案三常量逐字断言（裁决书已决 3）', () => {
@@ -273,13 +307,11 @@ describe('W6 隔离档 wrapper 文案与值级豁免（裁决书已决 3/4——
 
 describe('W6 裁决 13：空课题豁免（verdict 第零级——无任何可定稿对象直接 pass）', () => {
   it('全空正例：零 reader tab/零总评待写/零脉络会话/零悬浮草稿/零在途意图/W1 两侧零单元→pass（无凭证放行、零 toast）', () => {
-    // beforeEach 缺省=全新空课题形态（桥在场、隔离档激活）
+    // beforeEach 缺省=全新空课题形态（桥在场、隔离档激活）。
+    // 真实入口的空豁免放行（五类全空+来源净→异夹放行、零拦截提示）另见
+    // switch-gate.test.ts「空豁免：五类全空+来源净（无凭证）真实异夹放行」例
     expect(topicSwitchGateVerdict()).toBe('pass')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
-    expect(blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: 'f-1' }, undefined)).toBe(false)
-    expect(blockGraphSwitchUnlessFinalized('f-2', 'f-1')).toBe(false)
-    expect(toastStoreSpy).not.toHaveBeenCalled()
+    expect(toastStoreSpy, '全空形态零提示').not.toHaveBeenCalled()
   })
 
   it('五类非空负例各一：任一参与者非空即拦（无凭证 blocked）', () => {
@@ -392,39 +424,37 @@ describe('W6 裁决 13/F3：W1 单侧锚（五类全空时任一侧有有效单�
     )
   }
 
-  it('五类全空＋W1 仅 past 非空：blocked（零凭证零 toast 前提）', async () => {
+  it('五类全空＋W1 仅 past 非空：verdict=blocked（零凭证前提）', async () => {
     await bindW1Session()
     refreshProjectionSides(1, 0)
     expect(topicSwitchGateVerdict(), 'W1 past 单侧非空不豁免').toBe('blocked')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+    expect(toastStoreSpy, 'verdict 纯谓词零 toast').not.toHaveBeenCalled()
   })
 
-  it('五类全空＋W1 仅 future 非空：blocked（零凭证）', async () => {
+  it('五类全空＋W1 仅 future 非空：verdict=blocked（零凭证）', async () => {
     await bindW1Session()
     refreshProjectionSides(0, 1)
     expect(topicSwitchGateVerdict(), 'W1 future 单侧非空不豁免').toBe('blocked')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
+    expect(toastStoreSpy, 'verdict 纯谓词零 toast').not.toHaveBeenCalled()
   })
 })
 
 describe('W6 裁决 14②：保存期间编辑与保存后编辑分开验证（三态各自断言）', () => {
-  it('flight 在途 busy 提示→释放后 changed（保存期间新编辑）→用户重试仍被拦（blocked 文案）——真实写 IO 扣交付', async () => {
+  it('flight 在途 verdict=busy→释放后 changed（保存期间新编辑）→用户重试 verdict=blocked——真实写 IO 扣交付', async () => {
     seedReaderTab('p-tri')
     const gate = await holdRealFlushWrite('p-tri')
     const flight = runTopicGlobalFinalize()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    // ① 保存期间（flight 在途）：busy 文案
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
+    // ① 保存期间（flight 在途）：verdict=busy（busy 提示面=真实入口三入口例，见
+    // 本件「busy 优先于 blocked」——行/picker/进门均 busy 文案且零工作查询）
+    expect(topicSwitchGateVerdict()).toBe('busy')
     // ② 保存期间的新编辑（修订前进）→释放→changed（凭证不建档）
     useReaderStore.setState((s) => ({ tabs: { ...s.tabs, 'p-tri': { ...s.tabs['p-tri']!, editRevision: 1, unfinalized: true } as never } }))
     gate.release()
     expect((await flight).outcome).toBe('changed')
-    // ③ 释放后用户重试：仍被拦（blocked 文案——凭证未建立）
-    toastStoreSpy.mockClear()
+    // ③ 释放后用户重试：verdict=blocked（凭证未建立——结构面保留）；changed/旧凭证
+    // 不构成真实导航的工作，不拦真实入口——folder-navigation-work.test.tsx
+    // 「只读旧标签和单独灰点不拦导航，结构写仍受原保护」
     expect(topicSwitchGateVerdict()).toBe('blocked')
-    expect(blockTopicSwitchUnlessFinalized()).toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
   })
 })

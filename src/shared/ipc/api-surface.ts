@@ -23,7 +23,12 @@ import {
   lineTypeNamesSchema
 } from '../models/lineage'
 import { folderSchema } from '../models/folder'
-import { folderContextRequestSchema, folderContextSchema } from '../history/folder-context'
+import {
+  folderContextRequestSchema,
+  folderContextSchema,
+  folderWorkRequestSchema,
+  folderWorkSchema
+} from '../history/folder-context'
 import * as S from './schemas'
 import * as AI from './ai-schemas'
 import { lineageHistoryUnitReqSchema, lineageHistoryUnitResSchema } from './lineage-history.schemas'
@@ -187,7 +192,8 @@ export const API_SURFACE = {
       channel: 'workspaces/folder-context',
       Req: folderContextRequestSchema,
       Res: folderContextSchema
-    }
+    },
+    folderWork: { channel: 'workspaces/folder-work', Req: folderWorkRequestSchema, Res: folderWorkSchema }
   },
   // folders 域（[F-FOLDER-01] 文件夹×脉络图绑定——design-final §2.1）：四通道。
   // kebab-case 命名门先例=tags/set-color；CRUD 编排+事件广播在 folders.service

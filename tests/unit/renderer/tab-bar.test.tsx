@@ -6,6 +6,10 @@
  * 组件契约：渲染序/激活/关闭/loading/error/空态/ARIA 语义/roving 键盘）。
  * 注：静态 import（不 resetModules）——resetModules 会造成 React 双实例
  * （静态 act 与动态组件分属两份 react），instanceof 内部检查即炸。
+ * [T6.2] 正式 TabBar 的激活/真关走统一进入判定（签自身 folderId 作目标提示，
+ * 缺端口/缺身份不放行）——本件为原夹具显式装配同步核准端口
+ * （reader-entry-fixture：签=题设同夹 'f-a'，核准前核签身份与归属；真实异步
+ * 核准与跨夹拦截由 folder-reader-tab-entry 等专测承接），涉及签补 folderId。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -15,7 +19,11 @@ import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
 import type { TabState } from '../../../src/renderer/features/reader/state/reader.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
+import { bindReaderEntryFixture } from './reader-entry-fixture'
 import { guardedDescribe } from '../../utils/guard'
+
+/** 题设夹归属（本件各签同夹——激活=同夹 flush-first；跨夹面归专测） */
+const FIXTURE_FOLDER = 'f-a'
 
 /** 构造指定状态的 tab（默认 ready 态完整形状） */
 /** 注入 store 状态并挂载（store 单例复用，setState 即时生效） */
@@ -31,6 +39,7 @@ function mountWith(props: { tabs: Record<string, TabState>; order: string[]; act
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+let unbindReaderNav: (() => void) | null = null
 
 function tabItems(): HTMLElement[] {
   return [...(host?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
@@ -43,10 +52,17 @@ function tabLabels(items: HTMLElement[]): string[] {
 beforeEach(() => {
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.setState({ noteByPaper: {} })
+  // [T6.2] 原夹具显式补核准端口（同夹签才核准；用例后还原——不留全局默认成功）
+  unbindReaderNav = bindReaderEntryFixture({
+    activeFolderId: FIXTURE_FOLDER,
+    owns: (_paperId, targetFolderId) => targetFolderId === FIXTURE_FOLDER
+  })
   vi.restoreAllMocks()
 })
 
 afterEach(() => {
+  unbindReaderNav?.()
+  unbindReaderNav = null
   act(() => {
     root?.unmount()
   })
@@ -91,7 +107,8 @@ guardedDescribe('SR2-TABS-02', 'TabBar —— 多标签栏（展示面+回调接
 
   it('点击 tab 体 → activateTab（activeId 切换）', () => {
     mountWith({
-      tabs: { 'p-1': makeTab('p-1'), 'p-2': makeTab('p-2') },
+      // [T6.2] 激活经统一进入判定：签补题设夹身份（有身份的签才放行）
+      tabs: { 'p-1': makeTab('p-1', { folderId: FIXTURE_FOLDER }), 'p-2': makeTab('p-2', { folderId: FIXTURE_FOLDER }) },
       order: ['p-1', 'p-2'],
       activeId: 'p-1'
     })
@@ -103,7 +120,8 @@ guardedDescribe('SR2-TABS-02', 'TabBar —— 多标签栏（展示面+回调接
 
   it('点击关闭叉 → closeTab（该 tab 移除；点击 tab 体不误触关闭）', async () => {
     mountWith({
-      tabs: { 'p-1': makeTab('p-1', { fileName: '甲.pdf' }), 'p-2': makeTab('p-2') },
+      // [T6.2] 真关活动篇后 D2 同夹候选按签身份核选右邻（folderId=题设归属）
+      tabs: { 'p-1': makeTab('p-1', { fileName: '甲.pdf', folderId: FIXTURE_FOLDER }), 'p-2': makeTab('p-2', { folderId: FIXTURE_FOLDER }) },
       order: ['p-1', 'p-2'],
       activeId: 'p-1'
     })
@@ -166,7 +184,8 @@ guardedDescribe('SR2-TABS-02', 'TabBar —— 多标签栏（展示面+回调接
 
   it('键盘激活：焦点项按 Enter/Space 等价点击 tab 体（activateTab）', () => {
     mountWith({
-      tabs: { 'p-1': makeTab('p-1'), 'p-2': makeTab('p-2') },
+      // [T6.2] 键盘激活同经核准链：签补题设夹身份
+      tabs: { 'p-1': makeTab('p-1', { folderId: FIXTURE_FOLDER }), 'p-2': makeTab('p-2', { folderId: FIXTURE_FOLDER }) },
       order: ['p-1', 'p-2'],
       activeId: 'p-1'
     })
@@ -221,7 +240,8 @@ guardedDescribe('SR2-TABS-02', 'TabBar —— 多标签栏（展示面+回调接
 
   it('Delete 键关闭：纯键盘路径（关闭叉已退出 Tab 序的替代通道）', async () => {
     mountWith({
-      tabs: { 'p-1': makeTab('p-1'), 'p-2': makeTab('p-2') },
+      // [T6.2] 真关活动篇后 D2 同夹候选按签身份核选左邻（folderId=题设归属）
+      tabs: { 'p-1': makeTab('p-1', { folderId: FIXTURE_FOLDER }), 'p-2': makeTab('p-2', { folderId: FIXTURE_FOLDER }) },
       order: ['p-1', 'p-2'],
       activeId: 'p-2'
     })

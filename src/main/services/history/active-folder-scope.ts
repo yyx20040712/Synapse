@@ -15,21 +15,33 @@
  * 未装配、课题不符、未绑定、代不活动=明确失败，既不改范围也不清账。查询抛错
  * 原样上抛——查询抛错不等于查无此夹，不得当缺失推断。
  *
+ * ── [T6.2-D1] 工作事实查询与异夹终检 ──
+ * readWork=workspaces.folderWork 只读查询：无副作用 requireCurrent（四门+已
+ * 安装 C 四项相等+来源在场，不安装不改记忆）+ checkTarget（目标实存+带篇归
+ * 属）后同步取来源工作事实（hasHistory/hasRecoverableRemount/hasInFlight），
+ * Res 严格解析。selectScope 异夹在最后一次目标核实与交换同一同步段重读事实，
+ * 任一标志真或归属不清均不改范围、序号、记忆；同夹保持 A 行为不读事实。查
+ * 询不装范围；查询结果是成功事实，冲突/锁/故障/读库异常原样上抛不当无工作。
+ *
  * ── 架构层 ──
  * 端口注入（组合根=composition/topic-history-assembly 构造一次）：课题/绑定/
  * 代活读与代活跃检查复用协调器现成 getSnapshot，不重建会话；repo 读口经容器
- * 活取（访问即取当前课题层）。判定与库读在同一同步段完成（句柄内无 await），
- * 不跨 await 持有旧 repo 或先发布后核实。不做跨重启持久化。
- * 范围不代表页面写权，也不是 D1 放行证明。
+ * 活取（访问即取当前课题层）；readFolderHistory 闭包读已绑定协调器（缺失=
+ * 关门）。判定与库读在同一同步段完成（句柄内无 await），不跨 await 持有旧
+ * repo 或先发布后核实。不做跨重启持久化。范围不代表页面写权。
  */
 import { MAIN_GRAPH_ID } from '../../../shared/models/lineage'
 import {
   folderContextSchema,
+  folderWorkSchema,
   type FolderContext,
   type FolderContextRequest,
-  type FolderContextSelectRequest
+  type FolderContextSelectRequest,
+  type FolderWork,
+  type FolderWorkRequest
 } from '../../../shared/history/folder-context'
 import type { Folder } from '../../../shared/models/folder'
+import type { FolderHistoryFacts } from './folder-history-scope'
 import { DomainError } from '../shared/domain-error'
 
 /** 域错误载体（基类一行继承=services/shared/domain-error——F-DEDUP-01 单源） */
@@ -50,11 +62,23 @@ export interface ActiveFolderScopePorts {
   findFolder(folderId: string): Folder | null
   /** 篇实际归属（papers.repo.folderIdOf——select 带篇定位时核目标） */
   folderIdOfPaper(paperId: string): string | null
+  /**
+   * [T6.2-D1] 来源夹工作事实只读口（组合根闭包读已绑定协调器
+   * readFolderHistory；缺失=关门明确失败）。同步零 await——异夹 select 的
+   * 事实重读与交换同段；读库异常/归属冲突原样上抛，不当无工作。
+   */
+  readFolderHistory(source: FolderContext): FolderHistoryFacts
 }
 
 export interface ActiveFolderScope {
   /** folderContext IPC 服务方法（register 层已校验 Req；返回前再解析 Res） */
   handle(req: FolderContextRequest): Promise<FolderContext>
+  /**
+   * [T6.2-D1] workspaces.folderWork 只读工作事实查询：核来源与可选目标后取
+   * main 判定事实（hasHistory/hasRecoverableRemount/hasInFlight）。查询不装
+   * 范围、不改记忆、不动账本；Res 经 folderWorkSchema 解析（服务侧自证形状）。
+   */
+  readWork(req: FolderWorkRequest): Promise<FolderWork>
 }
 
 /** 本代已核实范围（folderId=null=本代尚未核实任何夹） */
@@ -71,10 +95,10 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
   const rememberedByWorkspace = new Map<string, string>()
 
   /**
-   * 失效门：未装配/课题不符/未绑定/代不活动=明确失败（不改范围不清账）；通过
-   * 后确保本代安装态（新代首次安装序号从 0 起，每课题记忆跨代保留）。
+   * 失效门前四项（装配/课题/绑定/代活）——gateFor（装安装）与 requireCurrent
+   * （只读核实）共用；通过返回当前活跃代。
    */
-  function gateFor(workspaceId: string): InstalledScope {
+  function requireGuards(workspaceId: string): string {
     if (!ports.isAssembled()) {
       throw new ActiveFolderScopeError('CONFLICT', '课题库尚未就绪，无法核实当前文件夹')
     }
@@ -89,10 +113,58 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
     if (generation === null || !ports.isGenerationActive(generation)) {
       throw new ActiveFolderScopeError('CONFLICT', '课题历史会话不活跃')
     }
+    return generation
+  }
+
+  /**
+   * 失效门：未装配/课题不符/未绑定/代不活动=明确失败（不改范围不清账）；通过
+   * 后确保本代安装态（新代首次安装序号从 0 起，每课题记忆跨代保留）。
+   */
+  function gateFor(workspaceId: string): InstalledScope {
+    const generation = requireGuards(workspaceId)
     if (installed === null || installed.generation !== generation || installed.workspaceId !== workspaceId) {
       installed = { workspaceId, generation, folderId: null, folderEpoch: 0 }
     }
     return installed
+  }
+
+  /**
+   * [T6.2-D1] 无副作用核实（folderWork 查询用）：四门 + 已安装 C 四项逐一
+   * 相等 + 来源在场。检查不得安装、改记忆、纠正过期请求——只允许 resolve
+   * 首装或按 A 结构回退安装。
+   */
+  function requireCurrent(expected: FolderContext): void {
+    const generation = requireGuards(expected.workspaceId)
+    if (
+      installed === null ||
+      installed.generation !== generation ||
+      installed.workspaceId !== expected.workspaceId
+    ) {
+      throw new ActiveFolderScopeError('CONFLICT', '当前课题尚未核实任何文件夹，请先核实当前夹')
+    }
+    if (
+      expected.generation !== installed.generation ||
+      expected.folderId !== installed.folderId ||
+      expected.folderEpoch !== installed.folderEpoch
+    ) {
+      throw new ActiveFolderScopeError('CONFLICT', '文件夹已切换或已重新核实，请按最新核实结果重试')
+    }
+    if (ports.findFolder(expected.folderId) === null) {
+      throw new ActiveFolderScopeError('NOT_FOUND', '来源夹已不存在，请重新核实当前夹')
+    }
+  }
+
+  /**
+   * [T6.2-D1] 目标核实（无副作用，resolve/select/readWork 共用形状）：目标
+   * 实存；带篇定位时实际归属必须等于目标（图回库定位）。
+   */
+  function checkTarget(target: { targetFolderId: string; paperId?: string }): void {
+    if (ports.findFolder(target.targetFolderId) === null) {
+      throw new ActiveFolderScopeError('NOT_FOUND', `目标文件夹不存在：${target.targetFolderId}`)
+    }
+    if (target.paperId !== undefined && ports.folderIdOfPaper(target.paperId) !== target.targetFolderId) {
+      throw new ActiveFolderScopeError('NOT_FOUND', '文献不在目标文件夹中')
+    }
   }
 
   /** 返回前解析 Res（makeChannelHandler 不校验 Res——服务侧自证形状） */
@@ -153,17 +225,19 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
     if (ports.findFolder(scope.folderId) === null) {
       throw new ActiveFolderScopeError('NOT_FOUND', '来源夹已不存在，请重新核实当前夹')
     }
-    // 目标实存
-    if (ports.findFolder(req.targetFolderId) === null) {
-      throw new ActiveFolderScopeError('NOT_FOUND', `目标文件夹不存在：${req.targetFolderId}`)
-    }
-    // 带篇定位：实际归属必须等于目标（图回库定位）
-    if (req.paperId !== undefined && ports.folderIdOfPaper(req.paperId) !== req.targetFolderId) {
-      throw new ActiveFolderScopeError('NOT_FOUND', '文献不在目标文件夹中')
-    }
+    // 目标实存 + 带篇归属（checkTarget 与 folderWork 查询共用同一形状）
+    checkTarget(req)
     if (req.targetFolderId === scope.folderId) {
-      // 同夹重选：不定稿、序号不变
+      // 同夹重选：不定稿、序号不变（不读工作事实——同夹离场另行保存）
       return emit(scope, scope.folderId, scope.folderEpoch)
+    }
+    // [T6.2-D1] 异夹：在最后一次目标核实与交换的同一同步段重读来源工作事实
+    // （判定单源=folder-history-scope，经组合根闭包到协调器）。任一标志真或
+    // 归属不清（冲突/锁/故障/读库异常上抛）都不改范围、序号、记忆；不把查询
+    // 结果当通行证，不因「刚查过」跳过此次复核。
+    const facts = ports.readFolderHistory(emit(scope, scope.folderId, scope.folderEpoch))
+    if (facts.hasHistory || facts.hasRecoverableRemount || facts.hasInFlight) {
+      throw new ActiveFolderScopeError('CONFLICT', '来源文件夹仍有未完成工作，请先定稿或取消')
     }
     // 真实不同夹：交换并推进序号（甲→乙→甲后两次甲不可互换）
     scope.folderId = req.targetFolderId
@@ -178,6 +252,22 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
       // 把同步判定异常折叠为拒绝回执，不向 IPC 层同步抛出）
       if (req.kind === 'resolve') return resolveScope(req.workspaceId)
       return selectScope(req)
+    },
+    async readWork(req) {
+      // [T6.2-D1] 只读工作事实：核来源（无副作用 requireCurrent）与可选目标后
+      // 同步取事实——不装范围、不改记忆、不动请求账本；查询发现工作是成功
+      // 事实，冲突/锁/故障/读库异常上抛不折叠为无工作回包。
+      requireCurrent(req.expected)
+      if (req.target !== undefined) checkTarget(req.target)
+      const facts = ports.readFolderHistory(req.expected)
+      // 返回前解析 Res（服务侧自证形状——与 handle 的 emit 同型）
+      return folderWorkSchema.parse({
+        source: req.expected,
+        version: facts.version,
+        hasHistory: facts.hasHistory,
+        hasRecoverableRemount: facts.hasRecoverableRemount,
+        hasInFlight: facts.hasInFlight
+      })
     }
   }
 }

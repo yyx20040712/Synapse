@@ -4,6 +4,11 @@
  * 确认对话框）/LineagePage 挂载 scope 同步跳过（dirty 保留暂存图）/Ctrl+Z/Y
  * 键盘撤销重做（mockup §2.2/§2.6+A7）。
  * always-active 裸 describe（K3）。
+ * [T6.2 迁移（进入链 D1+folderWork 终查）] 真实待写负格走真门按现值拦，断言逐字
+ * 保留；「真凭证后」后半段=手注门后状态：真门负例完成后仅在该段点击前经
+ * f6-graph-entry-fixture 单笔准入（两入口各恰一次、真实 select/CAS 与写入、真实
+ * 激活后立刻还原、finally 后备）；[02d] 自然干净正例走真门并显式装严格 clean
+ * folderWork 事实桥。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -26,11 +31,14 @@ import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 // 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注）
 import {
   PickerHost,
+  bindFolderWorkBridge,
   bindPickerHostBridge,
   resyncContextToBoundGeneration,
   verifyPickerHostFolder,
   waitForActiveGraph
 } from './lineage-picker-host'
+// [T6.2 迁移] F6 后段单笔准入 helper（手注门后状态专用——前门负例照旧走真判据）
+import { grantF6EntryOnce } from './f6-graph-entry-fixture'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
   isCurrentFinalized,
@@ -141,6 +149,9 @@ describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框
   }
 
   it('[02d] 空课题豁免：clean 切图=直切（无确认弹层；第零级豁免不要求凭证与桥）', async () => {
+    // [T6.2 迁移] 自然干净正例走真门：显式装严格 clean folderWork 事实桥
+    // （D1 净→终查干净事实=直入；目标实存与交换仍由 select 终核）
+    bindFolderWorkBridge()
     useLineageStore.setState({ nodes: [] }) // 课题面全空=第零级豁免前提（内容承载图需先定稿——W6 门语义）
     mount(<PickerHost />) // [T6.1 局部夹具] 真实宿主（生产投影 hook+picker 提交选夹链）
     await settle()
@@ -192,23 +203,33 @@ describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框
         unfinalized: true
       })
     })
-    pick('f-x')
-    expect(q('[role="dialog"]')).toBeNull() // 「放弃修改」确认框退役（§6.1 删除面）
-    await act(async () => { await waitForActiveGraph('f-x') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 写——生产投影沿）
-    await settle()
-    // flush-first：原会话（__main__）暂存全部落库
-    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
-    expect(stubApi.lineage.upsertFloatingNote).toHaveBeenCalledTimes(1)
-    expect(useLineageStore.getState().folderId).toBe('f-x')
-    expect(stubApi.lineage.graph).toHaveBeenLastCalledWith({ folderId: 'f-x' })
-    expect(useLineageStore.getState().queue).toHaveLength(0) // 新会话自身队列空
-    expect(useLineageStore.getState().saveStatus).toBe('clean')
-    // 返回 __main__：历史/U 驻留恢复（未被弃置——切图不清账）
-    useLineageStore.getState().setFolder('__main__')
-    await settle()
-    expect(useLineageStore.getState().undoStack).toHaveLength(2)
-    expect(useLineageStore.getState().unfinalized).toBe(true)
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ id: 'A', x: 11, y: 11 })
+    // [T6.2 F6 后段] 真门负例已完成（上方负格）、F6 夹具注入之后、点击之前：单笔
+    // 准入（两入口各恰一次；真实 select/CAS、切换、flush-first 落库与原断言完整；
+    // 真实激活后立刻还原）
+    const f6 = grantF6EntryOnce()
+    try {
+      pick('f-x')
+      expect(q('[role="dialog"]')).toBeNull() // 「放弃修改」确认框退役（§6.1 删除面）
+      await act(async () => { await waitForActiveGraph('f-x') }) // [T6.1 局部夹具] 等回执后立刻激活（不等 A 写——生产投影沿）
+      f6.assertUsedExactlyOnce()
+      f6.restore() // 真实激活后立刻还原（不漏到后续段）
+      await settle()
+      // flush-first：原会话（__main__）暂存全部落库
+      expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
+      expect(stubApi.lineage.upsertFloatingNote).toHaveBeenCalledTimes(1)
+      expect(useLineageStore.getState().folderId).toBe('f-x')
+      expect(stubApi.lineage.graph).toHaveBeenLastCalledWith({ folderId: 'f-x' })
+      expect(useLineageStore.getState().queue).toHaveLength(0) // 新会话自身队列空
+      expect(useLineageStore.getState().saveStatus).toBe('clean')
+      // 返回 __main__：历史/U 驻留恢复（未被弃置——切图不清账）
+      useLineageStore.getState().setFolder('__main__')
+      await settle()
+      expect(useLineageStore.getState().undoStack).toHaveLength(2)
+      expect(useLineageStore.getState().unfinalized).toBe(true)
+      expect(useLineageStore.getState().nodes[0]).toMatchObject({ id: 'A', x: 11, y: 11 })
+    } finally {
+      f6.restore()
+    }
   })
 
   it('[B4 L2] dirty 同图重选=既有会话不双取（A2「同值重选=切图」原语义退役——§8.3）', async () => {

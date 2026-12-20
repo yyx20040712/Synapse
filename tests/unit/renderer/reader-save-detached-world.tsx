@@ -16,6 +16,7 @@ import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
 import type { ReaderUpdateRequest } from '../../utils/reader-undo-real-world'
 import { coordinator, db, generation, repos, setupW4IsolationFixture, teardownW4IsolationFixture } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { createReaderService } from '../../../src/main/services/reader.service'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
@@ -165,6 +166,7 @@ export function beginDetachedSaveWorld(): DetachedSaveWorld {
     annotationId: null
   }
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef,
     submitCalls: () => [],
     submitCommands: () => [],
@@ -322,6 +324,7 @@ export function beginDetachedSaveWorld(): DetachedSaveWorld {
       const tabs: Record<string, ReturnType<typeof makeTab>> = {}
       for (const entry of entries) {
         tabs[entry.paperId] = makeTab(entry.paperId, {
+          folderId: '__main__',
           annotations: entry.annotations,
           instanceId: entry.instanceId
         })

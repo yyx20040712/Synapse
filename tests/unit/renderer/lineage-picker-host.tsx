@@ -12,7 +12,10 @@
  * 假（局部桥+主端模拟）：workspaces.folderContext 为单个函数桥，只做主端分派
  *     语义：resolve 回当前实夹（代=已绑定历史代，未绑定=桩基代）；select=目标
  *     在册+expected 四键（课题/当前代/夹/序号）全等 CAS→真实跨夹才推进序号→
- *     回新 C；错代/旧序号/不在册目标一律拒绝零改。类型 type-only 引自
+ *     回新 C；错代/旧序号/不在册目标一律拒绝零改。workspaces.folderWork 为
+ *     只读事实桥（bindFolderWorkBridge 显式装配——完整来源四键+目标在册严格
+ *     核对，事实由用例显式给；bindPickerHostBridge 复位为未装配态，缺桥负例
+ *     环境保留）。类型 type-only 引自
  *     src/shared/history/folder-context——不手写等价跨进程类型。
  *
  * ── 禁全局默认核成 ──C 只经真实核实回执进 renderer：verifyPickerHostFolder 走
@@ -20,6 +23,7 @@
  * 重绑历史代后，ctx 代经 resyncContextToBoundGeneration 走真实重核
  * （requestActiveFolderRecheck→resolve 回执）同步——不手改 store ctx。
  */
+import { CLEAN_FOLDER_WORK, makeFolderWorkBridge, type FolderWorkFacts } from './local-entry-fixture'
 import type { ReactNode } from 'react'
 import { vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
@@ -46,7 +50,13 @@ export const PICKER_HOST_FALLBACK_GEN = 'picker-host-gen'
 
 // 本桩经 makeApiStub 并入库域桩面（四迁移件均未自桩 workspaces 域——合入不覆盖他人桩）
 const folderContextStub = vi.fn()
-makeApiStub({ workspaces: { folderContext: folderContextStub as unknown as () => Promise<unknown> } })
+const folderWorkStub = vi.fn()
+makeApiStub({
+  workspaces: {
+    folderContext: folderContextStub as unknown as () => Promise<unknown>,
+    folderWork: folderWorkStub as unknown as () => Promise<unknown>
+  }
+})
 
 /** 主端实夹（本桩状态——resolve/select 回执唯一来源） */
 let cur: FolderContext = {
@@ -79,10 +89,9 @@ const dispatch = async (req: FolderContextRequest): Promise<unknown> => {
     req.expected.folderId === base.folderId &&
     req.expected.folderEpoch === base.folderEpoch
   if (!same) return reject(`expected 与主端实夹不符：主端=${JSON.stringify(base)}`)
-  if (req.targetFolderId !== base.folderId) {
-    cur = { ...base, folderId: req.targetFolderId, folderEpoch: base.folderEpoch + 1 }
-  }
-  return { ok: true as const, data: { ...base, folderId: req.targetFolderId } }
+  if (req.targetFolderId === base.folderId) return { ok: true as const, data: base }
+  cur = { ...base, folderId: req.targetFolderId, folderEpoch: base.folderEpoch + 1 }
+  return { ok: true as const, data: { ...cur } }
 }
 
 /**
@@ -94,6 +103,21 @@ export function bindPickerHostBridge(seed: { folders: readonly string[]; folderI
   cur = { workspaceId: PICKER_HOST_WS_ID, generation: seed.generation ?? boundGeneration(), folderId: seed.folderId, folderEpoch: 0 }
   folderContextStub.mockReset()
   folderContextStub.mockImplementation(dispatch)
+  // folderWork 事实桥复位为未装配态（缺桥负例环境保留——正例/事实格经
+  // bindFolderWorkBridge 显式装配，防跨用例事实泄漏）
+  folderWorkStub.mockReset()
+}
+
+/** [T6.2 F6 对照] workspaces.folderWork 只读事实桥（显式装配）。严格核对完整来源
+ *  expected 四键（与 folderContext 桥同一实夹状态机+绑定沿代对齐）与目标在册；
+ *  事实由调用方显式给：自然干净正例=全假显式装，原「无凭证」只读签负例迁移=
+ *  准确 hasHistory 真。查询不改变选择、不预放行——目标篇归属与真实交换仍由
+ *  select 终核（readFolderWork 客户端只交叉核对来源）。 */
+export function bindFolderWorkBridge(facts: Partial<FolderWorkFacts> = {}): void {
+  folderWorkStub.mockImplementation(makeFolderWorkBridge(
+    () => ({ ...cur, generation: peekTopicHistorySession()?.generation ?? cur.generation }),
+    { ...CLEAN_FOLDER_WORK, ...facts }, (target, paperId) => !paperId && knownFolders.includes(target)
+  ))
 }
 
 /**

@@ -61,6 +61,7 @@ export interface LineageTopicIsolationDeps {
 }
 
 export interface LineageTopicIsolationLane {
+  noteHandoff(): Promise<boolean> | null
   awaitForwardWrite(): Promise<boolean>
   resolveForwardWrite(issue: ForwardWrite, discard: boolean): Promise<boolean>
   /** [W9④] 独立边编辑五子型正向入口（冻结→既有链位→owner 同槽；执行体在 intent 件）。 */
@@ -245,6 +246,7 @@ export function createLineageTopicIsolationLane(deps: LineageTopicIsolationDeps)
   }
 
   return {
+    noteHandoff: forward.noteHandoff,
     awaitForwardWrite: forward.wait,
     resolveForwardWrite: forward.resolve,
     edge(gesture) {

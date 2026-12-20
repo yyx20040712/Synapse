@@ -50,9 +50,9 @@ export function WorkspacesPage(props: {
   onSwitchPending?: (pending: boolean) => void
   /** [B4-A R2 §2.5 #38] 全量 flush 和落定后复查（App 注入 workspace-switch） */
   prepare?: () => Promise<boolean>
-  /** [F-UNDOHIST-02 W6] 定稿门（true=拦——App 注入 blockTopicSwitchUnlessFinalized；
-   *  可选：既有测试不传零改，缺省零门） */
-  gate?: () => boolean
+  /** [F-UNDOHIST-02 W6、T6.2] App 注入来源工作检查，准备后复查。true=拦。 */
+  gate?: (targetId: string) => boolean | Promise<boolean>
+  recheck?: (targetId: string) => Promise<boolean>
   /** [F-UNDOHIST-02 W6] App 注入 clearAllMemoryHistoryForSwitch，
    *  仅在 switch 成功后、reload 前清史。 */
   afterSwitch?: () => void
@@ -101,6 +101,7 @@ export function WorkspacesPage(props: {
         dirty: props.dirty,
         prepare: props.prepare,
         gate: props.gate,
+        recheck: props.recheck,
         afterSwitch: props.afterSwitch,
         onSwitchFailed: props.onSwitchFailed
       })
