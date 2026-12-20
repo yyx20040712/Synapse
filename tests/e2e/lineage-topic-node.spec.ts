@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { arrangeDialogs } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
+import { newCaseDirectory } from '../utils/g0-scratch'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -87,7 +88,7 @@ async function seedRealPaper(
 
 test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 lineage.json 零跨图边（INV-77 兜底）', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ff02-g4-'))
-  const exportDir = await mkdtemp(join(tmpdir(), 'synapse-ff02-g4-out-'))
+  const exportDir = await newCaseDirectory('lineage', test.info())
   await bootstrapMigrations(userData)
   const GP1 = { id: 'e2e-g4-1', title: '夹内图文献', year: 2024 }
   const GP2 = { id: 'e2e-g4-2', title: '主图文献', year: 2023 }

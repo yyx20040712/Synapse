@@ -7,6 +7,7 @@ import { buildRoundSummary, caseKeyOfParts } from './e2e-round-summary.ts'
 import { original, readDoc } from './g0-archive.mjs'
 import { firstCases } from './g0-capture.mjs'
 import { ledgerDirectory } from './g0-evidence.mjs'
+import { checkLocks } from './g0-locks.mjs'
 
 function check(value, message) {
   if (!value) throw new Error(message)
@@ -160,8 +161,15 @@ function checkAttempts({ dir }, input, grant, report, ledger) {
       if (a.exit.signal !== null) {
         const events = kills.splice(0, 3)
         checkKill(record, a, armed.pid, events, reg)
-        // 同库重开后旧锁可能已消失。现有强退附件只证明实例和信号，不能证明旧套接字停用。
-        report.processGap = `强退前的锁和套接字身份未核实：${id}`
+        // 同库重开后旧锁可能已消失，只认发信号前同一实例取得的原件身份。
+        const { locks, processIdentity } = events[0]
+        try {
+          check(processIdentity.bootId === grant.owner.bootId && processIdentity.starttime > 0, '强退进程身份不符')
+          checkLocks(locks, armed.pid, reg.userData)
+          report.locks.push(locks)
+        } catch (error) {
+          report.processGap = `强退前的锁和套接字身份未核实：${id} ${locks?.error ?? error.message}`
+        }
       } else check(a.exit.code === 0, `非正常退出：${launch}`)
       pids.add(armed.pid)
     }

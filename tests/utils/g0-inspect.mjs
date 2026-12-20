@@ -47,7 +47,16 @@ function attemptCases(dir, issued) {
   const input = decodeFromSnapshot(readDoc(join(dir, 'reporter/round-summary-input-latest.json')))
   requireMatch(input.runId === issued.t2.runId, 'T2 轮号不符')
   const cases = new Map()
+  const scratch = new Map()
   for (const record of input.records) {
+    for (const entry of attachments(record, 'g0-case-directory')) {
+      requireMatch(entry.callId === issued.callId && entry.runId === issued.grant.runId && record.runId === input.runId &&
+        entry.caseId === record.testId && entry.retry === record.retry && entry.dir && !entry.error, '独立目录登记与本轮用例不符')
+      const name = basename(entry.dir.path)
+      const path = `tmp/${name}`
+      requireMatch(entry.dir.path === join(issued.grant.tmp.path, name) && !scratch.has(path), '独立目录越界或重复登记')
+      scratch.set(path, entry.dir)
+    }
     for (const audit of attachments(record, 't3-case-audit')) {
       requireMatch(audit.caseId === record.testId && audit.retry === record.retry, '用例登记不符')
       for (const a of audit.attempts) {
@@ -56,7 +65,7 @@ function attemptCases(dir, issued) {
       }
     }
   }
-  return cases
+  return { cases, scratch }
 }
 
 function expectedTree(dir, issued, attempts, files) {
@@ -65,7 +74,7 @@ function expectedTree(dir, issued, attempts, files) {
   const dirs = { '': root, tmp, xdg, attempts: grant.attempts }
   requireMatch(files.some(({ path }) => path === `owner/${G0_RETAINED_FILE}`), '未取得 retained.json 原件')
   const receipts = checkReceipts(dir, issued)
-  const cases = attemptCases(dir, issued)
+  const { cases, scratch } = attemptCases(dir, issued)
   const profiles = new Map()
   requireMatch(attempts.length && cases.size === attempts.length, '尝试登记与用例不能对应')
   for (const { id, objects } of attempts) {
@@ -88,6 +97,10 @@ function expectedTree(dir, issued, attempts, files) {
       } else requireMatch(attemptFiles.has(item.name), `未知尝试原件：${item.name}`)
     }
   }
+  for (const [name, sig] of scratch) {
+    requireMatch(!profiles.has(name), '独立目录与 profile 冲突')
+    dirs[name] = sig
+  }
   for (const [name, sig] of Object.entries(dirs)) {
     if (sig === null) continue
     const path = join(root.path, name)
@@ -101,7 +114,7 @@ function expectedTree(dir, issued, attempts, files) {
     if (parts.length === 4) requireMatch(/\/fixture-out-\d+\/(?:entry\.js|confirm-verify\.js|package\.json)$/.test(path), `未知编译原件：${path}`)
     receipts[path] = { sha256 }
   }
-  return { dirs, receipts, profiles: [...profiles.keys()], depth: G0_SCAN_DEPTH_MAX, items: G0_SCAN_ITEMS_MAX }
+  return { dirs, receipts, profiles: [...profiles.keys()], scratch: [...scratch.keys()], depth: G0_SCAN_DEPTH_MAX, items: G0_SCAN_ITEMS_MAX }
 }
 
 export function inspectRound({ request, locations, dir }, report, files) {
@@ -118,9 +131,12 @@ export function inspectRound({ request, locations, dir }, report, files) {
   requireMatch(start.runId === t2.runId && start.hostPid === (request.history ? request.parent.pid : grant.owner.pid), 'T2 身份不符')
   const plan = expectedTree(dir, issued, report.attempts, files)
   const { pids, processGap = '启动与退出证据不完整，详见 checks.json' } = report
-  return withDirectory(locations.slots, (fd) => {
+  return withDirectory(locations.slots, (fd, slots) => {
+    const { callId, archiveId, evidenceId, sideSlots } = request
+    const binding = { callId, archiveId, evidenceId, sideSlots, slotsId: { dev: slots.dev, ino: slots.ino },
+      runId: grant.runId, ledgerId: t2.runId, manifest: digest(original(join(dir, 'manifest.json'))) }
     const result = spawnSync('python3', ['-I', storage], {
-      input: JSON.stringify({ slot, ...plan, pids, processGap }), stdio: ['pipe', 'pipe', 'pipe', fd], encoding: 'utf8'
+      input: JSON.stringify({ slot, ...plan, binding, locks: report.locks, pids, processGap }), stdio: ['pipe', 'pipe', 'pipe', fd], encoding: 'utf8'
     })
     if (result.error) throw result.error
     requireMatch(result.status === 0, result.stderr.trim() || `目录检查未完成：${result.signal ?? result.status}`)

@@ -19,7 +19,7 @@ const reg = (path: string) => {
   return sig.value
 }
 
-export async function seedRound(root: string, mode = 'pass', parentPid = process.pid, workers: number[] = []) {
+export async function seedRound(root: string, mode = 'pass', parentPid = process.pid, workers: number[] = [], pid = 41501) {
   const { beginRound, linkIssued, preserveFirstFailure } = await import('../../utils/g0-evidence.mjs')
   const project = join(root, 'repo')
   const results = join(project, 'test-results')
@@ -36,7 +36,6 @@ export async function seedRound(root: string, mode = 'pass', parentPid = process
   const onExit = linkIssued(owner, { runId, dir: round.dir })
   const grant = owner.grant
   const events = { runId, launchId: 'L1', attempt: 1, groupPhase: 'regular' }
-  const pid = 41501
   const direct = mode.startsWith('direct')
   const exit = mode === 'killed' ? { code: null, signal: 'SIGKILL' } : { code: direct ? 1 : 0, signal: null }
   const aDir = join(grant.attempts.path, attemptId)

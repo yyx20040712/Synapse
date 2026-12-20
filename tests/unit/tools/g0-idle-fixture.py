@@ -30,6 +30,8 @@ if command == 'hold':
         if mapped in (None, ctypes.c_void_p(-1).value):
             raise OSError('mmap failed')
     elif mode == 'listen':
+        if not target:  # 需要先拿到子进程号来签发本轮启动记录
+            target = sys.stdin.readline().rstrip('\n')
         server = socket.socket(socket.AF_UNIX)
         server.bind(target)
         server.listen(1)

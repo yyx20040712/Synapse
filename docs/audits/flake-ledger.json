@@ -68,11 +68,12 @@
     {
       "spec": "tests/e2e/corpus-export.spec.ts",
       "case": "全链导出系",
-      "count": 5,
+      "count": 6,
       "fingerprint": "与剪贴板同时现（疑同族全局资源）+独立 60s 整用例超时（2026-09-18 全套跑 3.0m 环境慢态；定向复跑 2.2s/3.8s 双绿——负载敏感型）；2026-09-19 第 5 观测（G10 批，spec :157 F-SESS-01 重载格单用例）：同值=满 60s test timeout，序列位=全套 #4/定向 #2，4 红 1 绿（放宽 180s 快样本 4.1s 过——功能无硬断，禁记因果），同 spec :31 全链用例历次恒绿，bundle 三产物 sha256 恒等（G2 43 绿时点→本批，scripts/audits/g10-build-hash.log）=迁移链因果排除",
-      "status": "unpursued",
+      "status": "filed",
       "first_seen": "2026-08-27",
-      "resolution": "未立票（曾建议串行化票——charter §1.4 收录时点裁决；e2e 用例 2026-08-27 落地起实录，散档未载精确首现日）；2026-09-18 第 4 观测（GEOM 设计链批，scripts/audits/geom01-e2e-corpus-rerun.raw.txt 指纹档）——立案线（2 次）早已越过，立案排查归后续批（建议与 F-EXPORT-01 拆件票同场）；2026-09-19 第 5 观测定向复跑也红（升级观察：从套跑红定向绿到定向也红+快样本绿——时序敏感竞态嫌疑=第二段再发起 streaming 起步，复跑绿不销项），四 rerun 档=scripts/audits/g10-e2e-{appgate,corpus-rerun,corpus-rerun2,corpus-rerun3,corpus-rerun4}.log，F-EXPORT-01 开工须携本批指纹首查"
+      "last_seen": "2026-12-20",
+      "resolution": "F-SESS-02。2026-12-20 轮 lr-20261220T103622-8570ba 第 2 题 F-SESS-01 重载后等待“语料导出完成：2 篇”60 秒超时。两次目录应答均已消费，页面为“提取全文 1/2”，按钮禁用，输出有一篇全文、无 manifest。区别于此前整例超时，未确认原因相同。原题在 lr-20261220T103231-86bf8d 通过，单次定向复跑 lr-20261220T104432-3b393a 通过，复跑不销项。此前观测见 scripts/audits/geom01-e2e-corpus-rerun.raw.txt 和 g10-e2e-{appgate,corpus-rerun,corpus-rerun2,corpus-rerun3,corpus-rerun4}.log。"
     },
     {
       "spec": "tests/e2e/reader-scroll.spec.ts",
@@ -413,6 +414,15 @@
       "first_seen": "2026-12-14",
       "resolution": "F-QUITHAND-02。2026-12-14 首次 lr-20261214T154508-7a7f00 失败，同版 lr-20261214T154631-b63f4a 通过。2026-12-15 该例在 lr-20261215T074735-993324 通过，在 lr-20261215T081040-9337dc 再次失败。第二次失败以关窗为起点：1 ms 发首帧、3 ms 收同号 stillDirty=true、8 ms 发同号 abort，主进程未超时。延迟 renderer 注册可复现旧助手漏帧；当次真窗未记录注册时刻，不能认定这是唯一原因。测试助手改为等两项订阅均完成再发首次关窗，保留逐项 10 秒等待和第二次关窗前的同号检查。原时序实验通过，漏帧和错号仍被拒绝。lr-20261215T101312-a39019 原入口首次通过：两次关窗各 2 ms 收到真实脏回执，首次同号取消留窗，二次确认销毁。与 F-QUITHAND-01 的二次关窗竞速分开记录。证据：仓外 20261214-folder-t3-v7Xitb 的 task3-main-{adjacent,rerun-1}，20261215-folder-t4-ZFG7uf 的 f2-app、f3-app、qh-order-before、qh-order-r2、qh-faults-r2、qh-real-app、qh-proof-real2。",
       "last_seen": "2026-12-15"
+    },
+    {
+      "spec": "tests/e2e/reader-history-snapshot.spec.ts",
+      "case": "reader 快照导入后框外键空顶零写＋晚卷未封口真实顶逆写拒绝版本不动",
+      "count": 1,
+      "fingerprint": "第 21 题，晚卷导入后框外 Ctrl+Z 返回即查 gate 的 undo result，‘逆写真实派发恰一’期望 1、实得 0。未确定是未派发还是结果尚未到达。",
+      "status": "observing",
+      "first_seen": "2026-12-20",
+      "resolution": "lr-20261220T103231-86bf8d 首现，同版同题单次复跑 lr-20261220T103622-8570ba 该题通过；该轮另有语料重载失败，不作整轮通过。再次出现即立案，保留派发次数、拒绝原因、数据库与版本断言。"
     },
     {
       "spec": "tests/e2e/lineage-note-focus-boundaries.spec.ts",

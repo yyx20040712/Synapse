@@ -2,11 +2,12 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { basename, join } from 'node:path'
 import type { TestInfo } from '@playwright/test'
 import { lastAttemptRecord } from '../../utils/controlled-attempt'
+import { captureLocks } from '../../utils/g0-locks.mjs'
 import { readProcessIdentity } from '../../utils/test-run-root.mjs'
 import type { LaunchIdentity } from './lineage-disk-fixture'
 
 type Observation =
-  | { phase: 'intent'; signal: 'SIGKILL' }
+  | { phase: 'intent'; signal: 'SIGKILL'; locks?: unknown }
   | { phase: 'sent'; sent: boolean }
   | { phase: 'exit'; exit: { code: number | null; signal: string | null } | null }
 
@@ -37,6 +38,7 @@ export function beginKillEvidence(info: TestInfo, identity: LaunchIdentity | nul
   const append = (event: Observation): void => {
     info.attachments.push({ name: 'g0-expected-kill', contentType: 'application/json', body: Buffer.from(JSON.stringify({ ...key, ...event })) })
   }
-  append({ phase: 'intent', signal: 'SIGKILL' })
+  const locks = process.env.SYNAPSE_E2E_CALL_ID ? captureLocks(identity, pid) : undefined
+  append({ phase: 'intent', signal: 'SIGKILL', locks })
   return append
 }

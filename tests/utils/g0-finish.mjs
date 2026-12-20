@@ -15,7 +15,7 @@ export function decide(check) {
 export function finishRound(context, outcome) {
   const state = claimRound(context)
   const { dir, request } = state
-  const report = { attempts: [], gaps: [], errors: [], unsafeToContinue: false }
+  const report = { attempts: [], locks: [], gaps: [], errors: [], unsafeToContinue: false }
   if (request.history) {
     try {
       outcome = { ...outcome, wrapper: readDoc(join(dir, 'wrapper.json')) }

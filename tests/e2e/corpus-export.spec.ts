@@ -9,6 +9,7 @@ import { createMultiPagePdf } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
 import { prepareOpenDialog } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
+import { newCaseDirectory } from '../utils/g0-scratch'
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -35,7 +36,7 @@ test('AI 语料导出全链：设置页发起→五件套落盘+manifest 一致+
   test.skip(pending.length > 0, `延期：依赖工单未完成 [${pending.join(', ')}]`)
 
   const userData = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-'))
-  const exportDir = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-out-'))
+  const exportDir = await newCaseDirectory('corpus', test.info())
 
   // 第一跳：让应用自己完成建库迁移（不 import src 内部模块——Playwright 不认 ?raw；
   // e2e-env.ts 单源——W1C 收敛）
@@ -159,7 +160,7 @@ test('F-SESS-01 renderer 重载格：streaming 中 reload→会话中止单飞�
   test.info().annotations.push({ type: 'note', description: 'F-SESS-01 renderer 重载格' })
 
   const userData = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-'))
-  const exportDir = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-out-'))
+  const exportDir = await newCaseDirectory('corpus', test.info())
   await bootstrapMigrations(userData)
 
   // 两篇种子（无幽灵——本格焦点=重载中止，非篇失败序列）
