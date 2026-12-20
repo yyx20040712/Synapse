@@ -23,6 +23,10 @@
  * 任一标志真或归属不清均不改范围、序号、记忆；同夹保持 A 行为不读事实。查
  * 询不装范围；查询结果是成功事实，冲突/锁/故障/读库异常原样上抛不当无工作。
  *
+ * ── [T6.4 去重] 同一判定内已实读的实体不再查库 ──
+ * select 与 readWork 各新建一张局部实读表，来源夹、目标夹和目标篇的查询结果只供
+ * 本次归属检查复用。requireCurrent 始终重新查库核实来源，不把旧结果当作凭据。
+ *
  * ── 架构层 ──
  * 端口注入（组合根=composition/topic-history-assembly 构造一次）：课题/绑定/
  * 代活读与代活跃检查复用协调器现成 getSnapshot，不重建会话；repo 读口经容器
@@ -41,7 +45,12 @@ import {
   type FolderWorkRequest
 } from '../../../shared/history/folder-context'
 import type { Folder } from '../../../shared/models/folder'
-import type { FolderHistoryFacts } from './folder-history-scope'
+import {
+  createFolderReadTable,
+  readOnce,
+  type FolderHistoryFacts,
+  type FolderReadTable
+} from './folder-history-scope'
 import { DomainError } from '../shared/domain-error'
 
 /** 域错误载体（基类一行继承=services/shared/domain-error——F-DEDUP-01 单源） */
@@ -66,8 +75,10 @@ export interface ActiveFolderScopePorts {
    * [T6.2-D1] 来源夹工作事实只读口（组合根闭包读已绑定协调器
    * readFolderHistory；缺失=关门明确失败）。同步零 await——异夹 select 的
    * 事实重读与交换同段；读库异常/归属冲突原样上抛，不当无工作。
+   * table=本次判定的局部实读表：来源夹/目标夹/篇已实读的结果交事实查询
+   * 内的整栈归属核复用。
    */
-  readFolderHistory(source: FolderContext): FolderHistoryFacts
+  readFolderHistory(source: FolderContext, table: FolderReadTable): FolderHistoryFacts
 }
 
 export interface ActiveFolderScope {
@@ -83,9 +94,10 @@ export interface ActiveFolderScope {
    * [T6.3-B] 无副作用同步核实（读工作事实与写前来源核共用同一判定）：不
    * resolve、不安装范围、不改记忆、不纠正过期请求；不符以 DomainError 同步
    * 抛出（错代/越界/来源消失/未核实）。组合根把本方法注入协调器作为写前
-   * requireCurrent 端口——同一实例、同一判据。
+   * requireCurrent 端口——同一实例、同一判据。table=调用方本次判定的局部
+   * 实读表：来源夹实读结果记入，供同一同步段内随后的整栈归属核取用。
    */
-  requireCurrent(expected: FolderContext): void
+  requireCurrent(expected: FolderContext, table?: FolderReadTable): void
   /** 只读已安装的来源。原夹是否仍存在由写入口判定，不能在写入时自动回退到主图。 */
   installedSource(): FolderContext
 }
@@ -150,7 +162,21 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
     return { workspaceId, generation, folderId: installed.folderId, folderEpoch: installed.folderEpoch }
   }
 
-  function requireCurrent(expected: FolderContext): void {
+  /**
+   * 来源夹在场核（select 的来源核与 requireCurrent 共用）：始终实读——不从本次
+   * 判定表取值代替核实；实读结果记入表，同一同步段内随后的整栈归属核与工作
+   * 事实查询对同一夹不再查库。查询异常原样上抛，不记表。
+   */
+  function requireSourcePresent(folderId: string, table?: FolderReadTable): Folder {
+    const folder = ports.findFolder(folderId)
+    table?.folder.set(folderId, folder)
+    if (folder === null) {
+      throw new ActiveFolderScopeError('NOT_FOUND', '来源夹已不存在，请重新核实当前夹')
+    }
+    return folder
+  }
+
+  function requireCurrent(expected: FolderContext, table?: FolderReadTable): void {
     const current = installedSource(expected.workspaceId)
     if (
       expected.generation !== current.generation ||
@@ -159,22 +185,27 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
     ) {
       throw new ActiveFolderScopeError('CONFLICT', '文件夹已切换或已重新核实，请按最新核实结果重试')
     }
-    if (ports.findFolder(expected.folderId) === null) {
-      throw new ActiveFolderScopeError('NOT_FOUND', '来源夹已不存在，请重新核实当前夹')
-    }
+    requireSourcePresent(expected.folderId, table)
   }
 
   /**
    * [T6.2-D1] 目标核实（无副作用，resolve/select/readWork 共用形状）：目标
-   * 实存；带篇定位时实际归属必须等于目标（图回库定位）。
+   * 实存；带篇定位时实际归属必须等于目标（图回库定位）。目标夹与篇经本次判定
+   * 表读取：同一同步段内已由来源核实实读的夹（readWork 同夹目标）不再重读。
    */
-  function checkTarget(target: { targetFolderId: string; paperId?: string }): void {
-    if (ports.findFolder(target.targetFolderId) === null) {
+  function checkTarget(target: { targetFolderId: string; paperId?: string }, table: FolderReadTable): void {
+    if (readOnce(table.folder, target.targetFolderId, (folderId) => ports.findFolder(folderId)) === null) {
       throw new ActiveFolderScopeError('NOT_FOUND', `目标文件夹不存在：${target.targetFolderId}`)
     }
-    if (target.paperId !== undefined && ports.folderIdOfPaper(target.paperId) !== target.targetFolderId) {
-      throw new ActiveFolderScopeError('NOT_FOUND', '文献不在目标文件夹中')
-    }
+    checkPaperBelongs(target.paperId, target.targetFolderId, table)
+  }
+
+  /** 带篇定位归属核（目标夹在场由调用方核过——同一同步段内不重复实读） */
+  function checkPaperBelongs(paperId: string | undefined, folderId: string, table?: FolderReadTable): void {
+    if (paperId === undefined) return
+    const owner = ports.folderIdOfPaper(paperId)
+    if (owner !== folderId) throw new ActiveFolderScopeError('NOT_FOUND', '文献不在目标文件夹中')
+    table?.paperFolder.set(paperId, owner)
   }
 
   /** 返回前解析 Res（makeChannelHandler 不校验 Res——服务侧自证形状） */
@@ -232,20 +263,23 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
       throw new ActiveFolderScopeError('CONFLICT', '文件夹已切换，请重新选择')
     }
     // 来源仍存在；消失不按原目标续切，另走 resolve
-    if (ports.findFolder(scope.folderId) === null) {
-      throw new ActiveFolderScopeError('NOT_FOUND', '来源夹已不存在，请重新核实当前夹')
-    }
-    // 目标实存 + 带篇归属（checkTarget 与 folderWork 查询共用同一形状）
-    checkTarget(req)
+    const source = requireSourcePresent(scope.folderId)
     if (req.targetFolderId === scope.folderId) {
-      // 同夹重选：不定稿、序号不变（不读工作事实——同夹离场另行保存）
+      // 同夹重选：不定稿、序号不变（不读工作事实——同夹离场另行保存）。
+      // 目标夹就是上面刚实读在场的来源夹：只核带篇归属，不再重查同一夹。
+      checkPaperBelongs(req.paperId, scope.folderId)
       return emit(scope, scope.folderId, scope.folderEpoch)
     }
+    // 异夹才要核历史，复用本次来源夹、目标夹和目标篇的实读结果。
+    const table = createFolderReadTable()
+    table.folder.set(scope.folderId, source)
+    checkTarget(req, table)
     // [T6.2-D1] 异夹：在最后一次目标核实与交换的同一同步段重读来源工作事实
     // （判定单源=folder-history-scope，经组合根闭包到协调器）。任一标志真或
     // 归属不清（冲突/锁/故障/读库异常上抛）都不改范围、序号、记忆；不把查询
-    // 结果当通行证，不因「刚查过」跳过此次复核。
-    const facts = ports.readFolderHistory(emit(scope, scope.folderId, scope.folderEpoch))
+    // 结果当通行证，不因「刚查过」跳过此次复核——复核照做，整栈归属核对上面
+    // 已实读的来源夹与目标夹/篇取本次判定表。
+    const facts = ports.readFolderHistory(emit(scope, scope.folderId, scope.folderEpoch), table)
     if (facts.hasHistory || facts.hasRecoverableRemount || facts.hasInFlight) {
       throw new ActiveFolderScopeError('CONFLICT', '来源文件夹仍有未完成工作，请先定稿或取消')
     }
@@ -269,9 +303,12 @@ export function createActiveFolderScope(ports: ActiveFolderScopePorts): ActiveFo
       // [T6.2-D1] 只读工作事实：核来源（无副作用 requireCurrent）与可选目标后
       // 同步取事实——不装范围、不改记忆、不动请求账本；查询发现工作是成功
       // 事实，冲突/锁/故障/读库异常上抛不折叠为无工作回包。
-      requireCurrent(req.expected)
-      if (req.target !== undefined) checkTarget(req.target)
-      const facts = ports.readFolderHistory(req.expected)
+      // 本次判定的局部实读表：来源夹、目标夹/篇的实读结果交事实查询内的整栈
+      // 归属核复用（同夹目标不重读来源夹）。
+      const table = createFolderReadTable()
+      requireCurrent(req.expected, table)
+      if (req.target !== undefined) checkTarget(req.target, table)
+      const facts = ports.readFolderHistory(req.expected, table)
       // 返回前解析 Res（服务侧自证形状——与 handle 的 emit 同型）
       return folderWorkSchema.parse({
         source: req.expected,

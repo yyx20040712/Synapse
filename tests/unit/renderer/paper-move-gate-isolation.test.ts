@@ -42,6 +42,10 @@ import {
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { makeTab } from '../../utils/factories'
+// [T6.4] 来源夹定稿起步读已核活动夹（currentRendererHistorySource）：凭证面各例按
+// 本档桥的课题与会话代显式安装主图夹（真实 IO 世界另按其真实代换装）。
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
   closeFinalizeIoWorlds,
   installCommentWriteGate,
@@ -85,7 +89,12 @@ function installBridge(pastUnitIds: string[] = []): void {
 function seedReaderTab(paperId: string, unfinalized = false): void {
   // [W11-T] instanceId=真实写身份（dispatchCommentSave 隔离档 fail-closed 必需——
   // 捕获/凭证向量同源），沿其余夹具 seedReaderTab 同型种子。
-  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId: 'i1', unfinalized }) }, order: [paperId], activeId: paperId })
+  // [T6.4] 签归来源夹：定稿只收口来源夹的参与者，种子签显式带主图夹 ID
+  useReaderStore.setState({
+    tabs: { [paperId]: makeTab(paperId, { folderId: MAIN_GRAPH_ID, instanceId: 'i1', unfinalized }) },
+    order: [paperId],
+    activeId: paperId
+  })
 }
 
 beforeEach(() => {
@@ -106,12 +115,14 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  installFixtureFolder('default', generation)
   toastSpy.mockClear()
   toastStoreSpy.mockClear()
 })
 
 afterEach(async () => {
   closeFinalizeIoWorlds()
+  resetFixtureFolder()
   resetLineageSessionsForTests()
   resetTabLanes()
   resetTopicHistoryClientForTests()
@@ -217,7 +228,7 @@ describe('T6.3 同篇先关保护·隔离档（凭证有效＋签仍开）', () 
     if (closing === null) {
       // 第二签定稿前入捕获向量，定稿后只切 activeId——当篇变非活动
       useReaderStore.setState((s) => ({
-        tabs: { ...s.tabs, 'p-side': makeTab('p-side', { instanceId: 'i2', unfinalized: false }) },
+        tabs: { ...s.tabs, 'p-side': makeTab('p-side', { folderId: MAIN_GRAPH_ID, instanceId: 'i2', unfinalized: false }) },
         order: [...s.order, 'p-side']
       }))
     }

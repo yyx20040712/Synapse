@@ -43,8 +43,8 @@ const TITLE_B = 'W6 乙文献'
 const FOLDER_ID = 'w6-folder'
 const FOLDER_NAME = 'W6 门夹'
 const FOLDER_B_NAME = 'W6 乙夹'
-const REQUIRED_TEXT = '请先到脉络图定稿课题，再切换'
-const REQUIRED_GRAPH_TEXT = '请先定稿课题，再切换'
+const REQUIRED_TEXT = '请先到脉络图定稿当前文件夹，再切换'
+const REQUIRED_GRAPH_TEXT = '请先定稿当前文件夹，再切换'
 const BUSY_TEXT = '定稿进行中，请稍候'
 
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
@@ -183,7 +183,7 @@ test('W6a 隔离档定稿后重点夹放行：结果行 success+列表真实刷�
     await expect(folderRowA).toHaveAttribute('aria-current', 'true', { timeout: 5_000 })
     await highlightOnce(win, TITLE)
     await gotoFinalizeAndClick(win)
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     // 放行前：来源夹 scope——只见来源篇（切前唯一选中=夹 A）
     await expect(win.getByText(TITLE)).toBeVisible()
@@ -225,7 +225,7 @@ test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题
   try {
     await highlightOnce(win)
     await gotoFinalizeAndClick(win)
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '课题', exact: true }).click()
     await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
     await win.locator('input[aria-label="新课题名称"]').fill('W6 新课题')
@@ -262,7 +262,7 @@ test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍
     // 收尾：测试进程释放扣交付让定稿落定（环境清场，不残留在途写）
     await releaseFinalizeGate(app)
     await win.getByRole('button', { name: '脉络', exact: true }).click()
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
   } finally {
     await releaseAllFinalizeGate(app)
     await app.close()
@@ -288,7 +288,7 @@ test('W6a 隔离档定稿 failed 终态后点夹仍拦（W6a 文案——[W11-T]
     expect(rejection.receive.id, '同号终态=原请求号').toBe(rejection.failedResult.id)
     expect(rejection.failedResult.gen, '外层信封代际非空且属于目标会话').toBe(await sessionGenerationOf(win))
     await gotoFinalizeAndClick(win)
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹未定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
     await folderRow.scrollIntoViewIfNeeded()
@@ -331,7 +331,7 @@ test('W6a 隔离档裸 Rail 恢复错属旧篇被拒：不进旧篇、不增第�
     // 定稿→切乙夹（放行）：已核 C=乙夹；主图旧篇 tab 仍在（裸 Rail 恢复载体）
     await highlightOnce(win)
     await gotoFinalizeAndClick(win)
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '文献库', exact: true }).click()
     // 同夹正控：先从库复显同一活动实例，不增加标注，再用同一按钮验证异夹拒绝。
     await win.getByRole('button', { name: '阅读器', exact: true }).click()

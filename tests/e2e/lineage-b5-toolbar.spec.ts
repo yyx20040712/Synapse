@@ -43,7 +43,7 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
       await expect(j.win.locator('.lg-save-error-text')).toHaveText(SAVE_FAILED_PREFIX + FAILED_MESSAGE)
       await expect(j.win.getByTestId(RETRY_BTN)).toBeVisible() // save 来源=保存重试在场
       await expect(j.win.getByTestId('lineage-stale-drop')).toHaveCount(0) // 无 history 失败=无丢弃出口
-      // [#44 §4.1] 主保存钮名称恒=定稿课题（failed 态不变通用重试——标题随 W5 薄钮退役翻转）
+      // [#44 §4.1] 主保存钮名称恒=定稿当前文件夹（failed 态不变通用重试——标题随 W5 薄钮退役翻转）
       await expect(j.win.getByTestId(SAVE_BTN)).toHaveAttribute('title', FINALIZE_TITLE)
       await expect(j.win.getByTestId(SAVE_BTN)).toBeEnabled()
       await dismissToasts(j.win)
@@ -240,10 +240,10 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
       await expect(win.getByTestId(id)).toBeEnabled()
       await expect(win.getByTestId(id)).toBeInViewport()
     }
-    // [#46 §4.1] 全局定稿钮独立（loading 不由主钮闸禁——文案恒=定稿课题且可点）；
+    // [#46 §4.1] 全局定稿钮独立（loading 不由主钮闸禁——文案恒=定稿当前文件夹且可点）；
     // 其余原禁用数据控件逐个锁
     await expect(win.getByTestId('lineage-save-btn'), '全局钮 loading 态独立可点').toBeEnabled()
-    expect(await win.getByTestId('lineage-save-btn').textContent()).toContain('定稿课题')
+    expect(await win.getByTestId('lineage-save-btn').textContent()).toContain('定稿当前文件夹')
     for (const id of [
       'lineage-undo',
       'lineage-redo',

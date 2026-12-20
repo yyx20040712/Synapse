@@ -3006,9 +3006,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       .poll(async () => (await topicGateTrace(app)).filter((e) => (e.op === 'undo' || e.op === 'redo') && e.where === 'receive').length, { timeout: 10_000 })
       .toBe(4) // Ctrl+Z/Y 往返两次＋Shift+Z 零计（Δ=0 面已前证）
     // Ctrl+S（focus 模式）=显式定稿 S：S 后两向均禁用（清双侧——旧「undo 栈跨
-    // 显式保存存活」前提随 S 语义退役）；课题已定稿结果行=完成锚
+    // 显式保存存活」前提随 S 语义退役）；当前文件夹已定稿结果行=完成锚
     await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await expect(win.getByTestId('lineage-undo')).toBeDisabled()
     await expect(win.getByTestId('lineage-redo')).toBeDisabled()
     await app.close()
@@ -3088,7 +3088,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     const menuB0 = win.getByTestId('lineage-nav-graph-menu')
     await expect(menuB0).toBeVisible({ timeout: 5_000 })
     await menuB0.locator('[data-folder-id="f-l2-b"]', { hasText: '图乙' }).click()
-    await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+    await expect(win.getByText('请先定稿当前文件夹，再切换')).toBeVisible()
     await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: L2.jia.title })).toHaveCount(0) // A 态未动
     // 后封口再切：S（A 撤重往返后封口——两侧清）
@@ -3114,7 +3114,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     const menuA2 = win.getByTestId('lineage-nav-graph-menu')
     await expect(menuA2).toBeVisible({ timeout: 5_000 })
     await menuA2.locator('[data-folder-id="__main__"]', { hasText: '主图' }).click()
-    await expect(win.getByText('请先定稿课题，再切换')).toBeVisible()
+    await expect(win.getByText('请先定稿当前文件夹，再切换')).toBeVisible()
     await expect(win.getByTestId('lineage-nav-graph')).toContainText('图乙') // 驻留图乙
     // B 侧 focusSet 各驻：乙聚焦未被切图意图打断
     await expect(yi).toHaveClass(/focused/)

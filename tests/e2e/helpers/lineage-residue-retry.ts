@@ -39,7 +39,7 @@ export const RETRY_BTN = 'lineage-save-retry'
 const RETRY_MARK = 'q1-trusted-retry-click-marker'
 /** 告警实字＝该前缀＋回执 message（lineage-write-failure 的 save 分流投影）。 */
 export const SAVE_FAILED_PREFIX = '保存失败：'
-export const FINALIZE_TITLE = '定稿课题'
+export const FINALIZE_TITLE = '定稿当前文件夹'
 /** folders.service 的 S1 队列闸拒绝文案（结构写互斥）。 */
 export const PENDING_MESSAGE = '脉络图编辑保存中'
 /** 普通写被 SQLite 中止时的 IPC 回执：SqliteError 的 code 不在封闭枚举，toAppError 折成 INTERNAL 与通用文案（src/shared/app-error.ts）。 */
@@ -384,7 +384,7 @@ export function judgeFailedRound(x: FailedRound): RetryVerdict {
   if (x.ui.dropCount !== 0) rs.push('stale-drop-present')
   if (x.ui.saveTitle !== FINALIZE_TITLE) rs.push('save-title-changed')
   if (x.ui.busy) rs.push('still-busy')
-  if (!x.ui.outcome.includes('课题未定稿')) rs.push('outcome-not-unfinalized')
+  if (!x.ui.outcome.includes('当前文件夹未定稿')) rs.push('outcome-not-unfinalized')
   if (x.dbRows.length !== 0) rs.push('db-row-present')
   if (!sameHistory(x.history, x.historyBefore)) rs.push('history-changed')
   return ruling(rs)

@@ -82,6 +82,8 @@ type BridgeSubmitReq = { generation: string; request: TopicHistoryRequest }
 
 function installBridge(): void {
   bridgeVersion = 0
+  // INV-197：同号核实复用首次提交版本，不能把再次交付模拟成又清了一次历史。
+  const committed = new Map<number, number>()
   // 桥形状按隔离 IPC 合约（submit 收 {generation, request}；Result 折叠由
   // unwrap 消费侧承担）——stub 以结构字面量装配后断言桥类型（stub 不复现
   // zod 推断的精确载荷类型，行为面按 IPC 合约）。
@@ -91,8 +93,10 @@ function installBridge(): void {
       submittedRequests.push(req)
       const step = submitScript.shift()
       if (step !== undefined) return await step(req)
-      bridgeVersion += 1
-      return { ok: true as const, data: committedResponse(req, bridgeVersion) }
+      const id = req.request.requestId
+      const version = committed.get(id) ?? ++bridgeVersion
+      committed.set(id, version)
+      return { ok: true as const, data: committedResponse(req, version) }
     },
     snapshot: async () => ({ ok: true as const, data: snapshotOf(bridgeVersion) }),
     acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
@@ -141,7 +145,7 @@ import {
 } from '../../../src/renderer/shared/history/reader-history-backend'
 
 function seedReaderTab(paperId: string, patch: Record<string, unknown> = {}): void {
-  const tab = makeTab(paperId, patch as never)
+  const tab = makeTab(paperId, { folderId: currentFixtureFolder().folderId, ...patch })
   useReaderStore.setState((s) => ({ tabs: { ...s.tabs, [paperId]: tab }, order: [...s.order, paperId], activeId: paperId }))
 }
 
@@ -196,6 +200,7 @@ describe('W5r1 审核关闭：取消竞态/启动失败/回显分离/实例身�
 
   it('audit4: 挂载悬浮笔记先交接后收口——本轮成功且零 changed、草稿落库', async () => {
     // 活动图会话 ready+悬浮笔记编辑草稿（挂载句柄在场）
+    installFixtureFolder('default', generation, 'graph-note')
     const entry = lineageRegistry.ensure('graph-note')
     entry.data.status = 'ready'
     entry.data.floatingNotes = [{ id: 'note-1', folderId: 'graph-note', x: 0, y: 0, content: '库内旧正文', createdAt: '', updatedAt: '' }]
@@ -330,7 +335,7 @@ describe('W5a-3 课题全局定稿状态机', () => {
     gate.release()
     const outcome = await flight
     expect(outcome.outcome).toBe('changed')
-    expect((outcome as { message: string }).message).toBe('保存期间有新修改，课题未定稿')
+    expect((outcome as { message: string }).message).toBe('保存期间有新修改，当前文件夹未定稿')
     // 零封口（未发送清史；在途提交只有参与者写）
     expect(finalizeSubmitCount(world.submits())).toBe(0)
     expect(world.submits()).toHaveLength(1)
@@ -361,13 +366,13 @@ describe('W5a-3 课题全局定稿状态机', () => {
     const target = world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0 })
     // lineage 分支带实际待写（patch-node 落库成功=实际提交——不接受无待办 clean
     // 替代成功分支）
-    const entry = lineageRegistry.ensure('graph-a')
+    const entry = lineageRegistry.ensure('__main__')
     entry.data.status = 'ready'
     entry.data.nodes = [{
       id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0,
-      folderId: 'graph-a', x: 1, y: 2, createdAt: '', updatedAt: ''
+      folderId: '__main__', x: 1, y: 2, createdAt: '', updatedAt: ''
     }]
-    mocks.patchNode.mockResolvedValueOnce({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'graph-a', x: 8, y: 9, createdAt: '', updatedAt: '' } })
+    mocks.patchNode.mockResolvedValueOnce({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: '__main__', x: 8, y: 9, createdAt: '', updatedAt: '' } })
     entry.lane.enqueue({ kind: 'patch-node', id: 'n', patch: { x: 8, y: 9 } })
     const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-1', annotationId: target.id } })
     const write = startRealCommentWrite('p-1', 'partial 分流批注正文')

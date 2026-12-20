@@ -13,12 +13,16 @@
  *   捕获=「真实落库证据」断言单源（noteForwardsSeen）；其余命令通用 committed。
  * - installReaderNoteBridge：reader→notes 组合端口装桥（总评 W1 正向信封
  *   originInstance 来源——生产残余测试驱动安装面同查表）。
- * - finalizeSuccessfully：真实定稿凭证（runTopicGlobalFinalize success）。
+ * - finalizeSuccessfully：真实定稿凭证（runTopicGlobalFinalize success）。[T6.4]
+ *   定稿来源=已核活动夹且须与本桥同代：调用方先绑定历史桥、再经世界真实首核
+ *   装夹（folderContext 桥随绑定代回执），本件不另装夹具夹——预装会让首核
+ *   （ensureActiveFolderVerified 只在 idle 时核实）跳过，世界主端实夹代不随绑定沿对齐。
  * - clearReaderTabs / resetGateInfra：afterEach 复位（reader tabs、历史后端 off、
  *   协调器/意图/历史客户端清零、桥摘除）。
  */
 import { expect } from 'vitest'
 import { makeTab } from '../../utils/factories'
+import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
   topicHistoryResponseSchema,
   topicHistorySnapshotSchema
@@ -68,7 +72,8 @@ export function seedReaderTab(paperId: string, unfinalized = false): void {
   useReaderStore.setState((s) => ({
     tabs: {
       ...s.tabs,
-      [paperId]: makeTab(paperId, { instanceId: 'i1', editRevision: 0, unfinalized } as never)
+      // [T6.4] 签归来源夹：定稿只收口来源夹的参与者，种子签显式带主图夹 ID
+      [paperId]: makeTab(paperId, { folderId: MAIN_GRAPH_ID, instanceId: 'i1', editRevision: 0, unfinalized } as never)
     },
     order: [...s.order, paperId],
     activeId: paperId
@@ -147,7 +152,8 @@ export function installFinalizeBridge(): void {
   } as unknown as NonNullable<typeof window.apiHistoryIsolation>
 }
 
-/** 真实定稿凭证（runTopicGlobalFinalize success——W6 门放行的合法凭证面） */
+/** 真实定稿凭证（runTopicGlobalFinalize success——W6 门放行的合法凭证面）；
+ *  调用前提见头注（先绑历史桥、经真实首核装夹——定稿来源=该已核 C）。 */
 export async function finalizeSuccessfully(): Promise<void> {
   seedReaderTab('p-w6lib', true)
   const outcome = await runTopicGlobalFinalize()

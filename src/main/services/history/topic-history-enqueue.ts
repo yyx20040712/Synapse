@@ -12,7 +12,7 @@ import type {
   TopicHistoryTransactionPort,
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
-import type { FolderContext } from '../../../shared/history/folder-context'
+import type { ActiveFolderScope } from './active-folder-scope'
 import type { FolderHistoryReads } from './folder-history-scope'
 import { finishRecord, publishSession } from './topic-history-coordinator-internals'
 import { runFinalizeSettlement } from './topic-history-finalize'
@@ -40,7 +40,7 @@ export interface EnqueueDeps {
   /** W4 局部文本和解的标准化判定端口（reader 域实现注入；缺省拒绝和解命令）。 */
   reconcileJudge?: TextLocalReconcileJudge
   /** [T6.3-B] 写前来源核端口（组合根注入同一 ActiveFolderScope 实例与活仓储）。 */
-  requireCurrent?: (source: FolderContext) => void
+  requireCurrent?: ActiveFolderScope['requireCurrent']
   folderHistoryReads?: FolderHistoryReads
 }
 
@@ -122,13 +122,11 @@ export function enqueueRequest(deps: EnqueueDeps, session: TopicSessionState, re
     )
     return
   }
-  // W5 全局定稿（finalize-topic）：零领域写，与逆向/和解同走 commandQueue
+  // W5 来源夹定稿（finalize-folder）：零领域写，与逆向/和解同走 commandQueue
   // 序列化；守卫与清史结算本体在 topic-history-finalize（同一同步段完成）。
   if (isFinalizeRequest(request)) {
     const previous = session.commandQueue
-    const task = previous.then(async () => {
-      runFinalizeSettlement(deps.getActive(), session, record)
-    })
+    const task = previous.then(() => runFinalizeSettlement(deps, session, record))
     session.commandQueue = task.then(
       () => undefined,
       () => undefined

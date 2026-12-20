@@ -27,7 +27,7 @@ export async function settleAfterClick(world: NoteWorld): Promise<void> {
 
 /** 已发出的定稿封口提交次数（零封口=0）。 */
 export const sealCount = (world: NoteWorld): number =>
-  world.log.otherSubmits.filter((command) => command === 'finalize-topic').length
+  world.log.otherSubmits.filter((command) => command.startsWith('finalize-')).length
 
 /**
  * 本篇终态闭环（观测字段与 L3a 一致）：先采样本篇终态，再单独执行全局定稿。

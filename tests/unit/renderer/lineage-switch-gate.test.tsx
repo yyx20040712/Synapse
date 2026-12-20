@@ -38,6 +38,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 import { toastStoreSpy } from '../../utils/api-client-mock'
+import { deferred } from '../../utils/reader-note-raw-gates'
+import { currentNavigationId } from '../../../src/renderer/app/folder-navigation'
+import { Rail } from '../../../src/renderer/app/Rail'
+import { useAppNavigation } from '../../../src/renderer/app/useAppNavigation'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -137,6 +142,48 @@ describe('W6b 挂载效应 target≠current（验收 #2——原挂载门随已�
     expect(host?.textContent, '原图实字仍显示（正文不出现在错夹）').toContain('扩散模型起点')
     expect(toastStoreSpy, '按 G 误拦即红（负例锚）').not.toHaveBeenCalled()
   })
+})
+
+it('图页定稿时不能从侧栏进入空阅读器，结束后必须手动重选', async () => {
+  function WithRail() {
+    const { view, onRailView } = useAppNavigation()
+    return <><Rail view={view} onView={onRailView} />{view === 'lineage' && <LineagePage />}</>
+  }
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  stubApi.lineage.graph.mockResolvedValue(chainGraph())
+  await verifyCurrentFolder()
+  await mount(<WithRail />)
+  const click = async (label: string) => act(async () => {
+    host!.querySelector<HTMLButtonElement>(`nav.rail [aria-label="${label}"]`)!.click()
+  })
+  const current = () => host?.querySelector('nav.rail [aria-current="page"]')?.getAttribute('aria-label')
+  await click('脉络')
+  expect(host?.textContent).toContain('扩散模型起点')
+
+  const gate = deferred()
+  const bridge = window.apiHistoryIsolation!
+  const submit = bridge.submit.bind(bridge)
+  const held = vi.spyOn(bridge, 'submit').mockImplementationOnce(async (req) => {
+    await gate.promise
+    return submit(req)
+  })
+  let flight!: ReturnType<typeof runTopicGlobalFinalize>
+  await act(async () => { flight = runTopicGlobalFinalize() })
+  try {
+    expect(await waitFor(() => held.mock.calls.length === 1)).toBe(true)
+    const before = currentNavigationId()
+    await click('阅读器')
+    expect(current()).toBe('脉络')
+    expect(currentNavigationId()).toBe(before)
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_BUSY, 'info')
+  } finally {
+    await act(async () => { gate.release(); await flight })
+    held.mockRestore()
+  }
+  expect((await flight).outcome).toBe('success')
+  expect(current()).toBe('脉络')
+  await click('阅读器')
+  expect(current()).toBe('阅读器')
 })
 
 describe('W6b failed 终态与 flight 在途（验收 #3/#4）', () => {

@@ -45,7 +45,7 @@ import {
   type TopicRequestRecord,
   type TopicSessionState
 } from './topic-history-state'
-import type { FolderContext } from '../../../shared/history/folder-context'
+import type { ActiveFolderScope } from './active-folder-scope'
 import type { FolderHistoryReads } from './folder-history-scope'
 import {
   settlementSourceRejectionReason,
@@ -61,7 +61,7 @@ export function runTopicDomain(deps: {
    *  latch 读口）——锁置位后已入队未提交的请求登记拒绝终态（零 SQL）。 */
   isHistoryFaulted?: () => boolean
   /** [T6.3-B] 写前来源核端口（requireCurrent+活仓储读口；生产缺失必须拒）。 */
-  requireCurrent?: (source: FolderContext) => void
+  requireCurrent?: ActiveFolderScope['requireCurrent']
   folderHistoryReads?: FolderHistoryReads
 }, session: TopicSessionState, record: TopicRequestRecord, domain: TopicHistoryUnit['domain'], selectedUnit: TopicHistoryUnit): Promise<void> {
   const request = record.request

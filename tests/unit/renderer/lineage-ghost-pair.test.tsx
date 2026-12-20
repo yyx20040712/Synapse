@@ -20,9 +20,8 @@
  *   cancel} 直达已注册的 main 侧 handler。定稿入口＝runTopicGlobalFinalize。用例另经同一桥
  *   只读调用 topic-history/start（取课题代）与 topic-history/snapshot（取版本与两栈标量），
  *   这两个 handler 在 main 侧不写任何状态。
- * - 删夹＝真实 folders.service.delete。它的 S1 闸在渲染层有待写时拒绝，本件注入
- *   lineagePending=false 并把广播出口置空：删除来自夹外路径，渲染层收不到结构事件
- *   （与真窗 kill-folder 一致）。
+ * - 删夹＝真实 folders.service.delete。仅本组件测试注入 lineagePending=false 并把广播出口置空，
+ *   模拟渲染层尚未收到结构事件。C1/C2 真窗保留 S1，在待写再次上报前委托删除，首轮处置后交付双播。
  *
  * 首次询问只由真实 ConflictDialog 的真实按钮决出。之后的询问是错误实现的表现：看门狗
  * 记数并以 discard 自动应答，到上限停答，用例在「询问恰一次」断言上明确失败，不靠超时。
@@ -32,8 +31,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { createTestDb } from '../../utils/fixtures'
-import { assembleTopicHistoryCapability } from '../../../src/main/composition/topic-history-assembly'
-import type { DataLayerContainer } from '../../../src/main/data-layer.container'
+import { bindGhostHistory, type History, type SubmitCall } from './lineage-ghost-history'
 import type { SqliteDb } from '../../../src/main/db/connection'
 import { createRepos, type Repos } from '../../../src/main/db/repos'
 import type { IpcDeps } from '../../../src/main/ipc/ipc-deps'
@@ -43,7 +41,6 @@ import { createFoldersService } from '../../../src/main/services/folders.service
 import { createFloatingNotesService } from '../../../src/main/services/lineage/floating-notes.service'
 import { createLineageService } from '../../../src/main/services/lineage/lineage.service'
 import { API_SURFACE } from '../../../src/shared/ipc/api-surface'
-import type { TopicHistoryIsolationApi } from '../../../src/shared/history/topic-isolation-surface'
 import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import {
   resetTopicFinalizeCoordinatorForTests,
@@ -104,18 +101,7 @@ const bridge = makeApiStub({ lineage: { graph: vi.fn(), upsertFloatingNote: vi.f
 interface IpcCall { method: string; id: string | null; folderId: string | null; done: boolean; ok: boolean; code: string | null; reason: string | null; frozen?: Frozen }
 /** queued＝队列里同夹待写的 id，首笔者即两笔同时待写的直接证据；notes＝乐观笔记行 [id, content, folderId]，按 id 排序。 */
 interface Frozen { queued: string[]; notes: string[][] }
-/** 一次 topic-history/submit 到达及其真实回执。 */
-interface SubmitCall { finalize: boolean; requestId: number; status: string | null; committedVersion: number | null }
 interface DbRow { id: string; content: string; folderId: string }
-type HistoryMethod = 'start' | 'submit' | 'snapshot' | 'acknowledge' | 'cancel'
-type HistoryInvoke = <M extends HistoryMethod>(method: M, request?: unknown) => ReturnType<TopicHistoryIsolationApi[M]>
-/** 课题历史的只读标量面，返回 [version, past, future, currentVersion]。 */
-interface History {
-  /** 经 topic-history/start 记下课题代并返回初始标量。 */
-  open(): Promise<number[]>
-  /** 经 topic-history/snapshot 返回当前标量。 */
-  scalars(): Promise<number[]>
-}
 interface World {
   db: SqliteDb
   repos: Repos
@@ -159,48 +145,7 @@ function makeWorld(): World {
   repos.floatingNotes.upsert({ id: REMOVED_ID, folderId: doom, x: 240, y: 240, content: REMOVED_TEXT })
   const ipc: IpcCall[] = []
   const submits: SubmitCall[] = []
-  // 课题历史：生产装配（两域 adapter、和解判定、关页边界服务齐全），IPC 注册进记录桩。
-  const capability = assembleTopicHistoryCapability({ currentWorkspaceId: () => WORKSPACE, container: { repos } as unknown as DataLayerContainer })
-  capability.attachCoordinator()
-  capability.registerIpc()
-  const registered = new Map(electronStub.handle.mock.calls)
-  const invoke: HistoryInvoke = <M extends HistoryMethod>(method: M, request?: unknown): ReturnType<TopicHistoryIsolationApi[M]> => {
-    const listener = registered.get(`topic-history/${method}`)
-    if (listener === undefined) throw new Error(`课题历史 IPC 未注册：topic-history/${method}`)
-    return listener({}, request) as unknown as ReturnType<TopicHistoryIsolationApi[M]>
-  }
-  let generation = ''
-  const scalarsOf = (snapshot: { version: number; past: unknown[]; future: unknown[]; currentVersion: number }): number[] =>
-    [snapshot.version, snapshot.past.length, snapshot.future.length, snapshot.currentVersion]
-  const history: History = {
-    async open(): Promise<number[]> {
-      const started = await invoke('start')
-      if (!started.ok) throw new Error(`课题历史 start 失败：${started.error.code}`)
-      generation = started.data.snapshot.generation
-      return scalarsOf(started.data.snapshot)
-    },
-    async scalars(): Promise<number[]> {
-      const snapshot = await invoke('snapshot', { generation })
-      if (!snapshot.ok) throw new Error(`课题历史 snapshot 失败：${snapshot.error.code}`)
-      return scalarsOf(snapshot.data)
-    }
-  }
-  window.apiHistoryIsolation = {
-    start: () => invoke('start'),
-    submit: (request) => {
-      const record: SubmitCall = { finalize: 'finalize' in request.request, requestId: request.request.requestId, status: null, committedVersion: null }
-      submits.push(record)
-      const flight = invoke('submit', request)
-      void flight.then((result) => {
-        record.status = result.ok ? result.data.status : `error:${result.error.code}`
-        record.committedVersion = result.ok ? result.data.committedVersion ?? null : null
-      }, () => { record.status = 'rejected' })
-      return flight
-    },
-    snapshot: (request) => invoke('snapshot', request),
-    acknowledge: (request) => invoke('acknowledge', request),
-    cancel: (request) => invoke('cancel', request)
-  }
+  const history = bindGhostHistory(repos, WORKSPACE, doom, submits, electronStub.handle.mock.calls)
   // 脉络域：派生读面与 services/index.ts 的装配同式；createLineageIpc 只消费这两个服务。
   const floatingNotes = createFloatingNotesService({ repo: repos.floatingNotes, folderExists: (id) => repos.folders.findById(id) !== null })
   const handlers = createLineageIpc({
@@ -444,7 +389,7 @@ describe('C3 同一已删夹两笔普通待写：真实组件＋普通队列＋S
     const firstOutcome = await first
     expect([getConflictState().pending === null, document.querySelector('[data-testid="conflict-dialog"]') !== null]).toEqual([true, false])
     // 首轮无封口：零条定稿请求到达协调器、无凭证；结果按分支呈现（改存换代致重枚举 changed，放弃为保存冲突）
-    expect(firstOutcome).toMatchObject({ outcome: row.firstOutcome, message: remap ? '保存期间有新修改，课题未定稿' : `课题未定稿：${doom} 保存冲突` })
+    expect(firstOutcome).toMatchObject({ outcome: row.firstOutcome, message: remap ? '保存期间有新修改，当前文件夹未定稿' : `当前文件夹未定稿：${doom} 保存冲突` })
     expect(getTopicFinalizeView()).toMatchObject({ kind: row.firstOutcome })
     expect([submits.length, topicFinalizeCredential() === null]).toEqual([0, true])
     // 同批：两笔同夹各只成功一次（第二笔只在改存分支改指主图后派发），旁夹与 remove 原样续走
@@ -475,6 +420,11 @@ describe('C3 同一已删夹两笔普通待写：真实组件＋普通队列＋S
     expect([state().folderId, registry.ioDirty()]).toEqual([remap ? MAIN : doom, false])
 
     // ── 次轮：再次显式定稿才封口；不重发普通写、不重读、不再询问 ──
+    // 旧的全课题清史曾顺带清掉已删夹标记。现在先按真实目录回退，不能给已删夹发定稿。
+    const writesBeforeResolve = writes().length
+    await act(async () => { await history.resolveAfterDeletion(); await turns(8) })
+    expect([state().folderId, sessionOf(doom), registry.sessions().length]).toEqual([MAIN, ['absent'], 1])
+    expect([submits.length, rows(), writes().length]).toEqual([0, expectedRows, writesBeforeResolve])
     const ipcCount = ipc.length
     let second!: Promise<TopicFinalizeOutcome>
     let secondState: SettleState = 'pending'
@@ -491,7 +441,7 @@ describe('C3 同一已删夹两笔普通待写：真实组件＋普通队列＋S
     expect([ipc.length === ipcCount, conflictWatch.asks]).toEqual([true, 1])
     expect(rows()).toEqual(expectedRows)
     expect(screen()).toEqual(expectedScreen)
-    expect(registry.sessions().map((e) => e.data.unfinalized)).toEqual(remap ? [false] : [false, false])
+    expect(registry.sessions().map((e) => [e.key, e.data.unfinalized])).toEqual([[MAIN, false]])
     expect([await history.scalars(), b8StacksEmpty()]).toEqual([[1, 0, 0, 1], true])
     expect([...everQueued].sort()).toEqual([idA, idB].sort())
     stopQueueWatch()

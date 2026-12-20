@@ -35,7 +35,7 @@ import {
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 // [T6.3-B 旧合约接线·B-fixture-3b] 局部真实主端两半（renderer 安装＋主端四字段
-// 核实/live repos；种子篇与节点同夹 FOLDER）；定稿请求不核来源（生产同豁免）。
+// 核实/live repos；种子篇与节点同夹 FOLDER）；定稿与业务写同样核来源。
 import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
 
 const FOLDER = 'folder-capture'
@@ -172,7 +172,7 @@ describe('S 首次捕获的图正向写 Promise', () => {
       rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: ''
     })
     useReaderStore.setState({
-      tabs: { [PAPER]: makeTab(PAPER, { instanceId: 'tab-capture', annotations: [annotation] }) },
+      tabs: { [PAPER]: makeTab(PAPER, { folderId: FOLDER, instanceId: 'tab-capture', annotations: [annotation] }) },
       order: [PAPER], activeId: PAPER
     })
     holdReader = true

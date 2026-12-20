@@ -23,7 +23,7 @@ it.each(['row', 'picker'] as const)('%s：真实夹 id 一致才豁免，异值�
   const reselect = vi.fn()
   expect(await requestFolderNavigation({ kind, targetFolderId: OTHER, reselect })).toBe('blocked')
   expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-  expect(toastStoreSpy).toHaveBeenCalledWith(kind === 'row' ? '请先到脉络图定稿课题，再切换' : '请先定稿课题，再切换', 'info')
+  expect(toastStoreSpy).toHaveBeenCalledWith(kind === 'row' ? '请先到脉络图定稿当前文件夹，再切换' : '请先定稿当前文件夹，再切换', 'info')
   expect(library().ctx).toEqual(ctx)
   expect(await requestFolderNavigation({ kind, targetFolderId: `${SOURCE}`, reselect })).toBe('entered')
   expect(reselect).toHaveBeenCalledTimes(kind === 'picker' ? 1 : 0)
@@ -42,7 +42,7 @@ it('课题与结构门分别判定：同一只读标签可切库但不能用来�
   folderWork.mockResolvedValueOnce({ ok: true, data: { source: ctx, version: 2, ...WITH_HISTORY } })
   expect(await blockWorkspaceEntry('other')).toBe(true)
   expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-  expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
+  expect(toastStoreSpy).toHaveBeenCalledWith('请先到脉络图定稿当前文件夹，再切换', 'info')
 })
 
 it('未核来源不能靠同名目标进入；未知目标不装载，回主图仍须核实真实 id', async () => {

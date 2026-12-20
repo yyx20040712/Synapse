@@ -152,7 +152,7 @@ beforeEach(async () => {
   // [T6.1 局部夹具] 已核主图夹只经真实首核回执安装（桥在册=本件两夹全集；
   // C.folderId='__main__' 与本件活动会话/门格节点实际归属完全一致）——picker
   // 切图点击走真实选夹链：无凭证负格=真实 W6b 拦截（toast/留守/零目标读照旧）
-  bindPickerHostBridge({ folders: ['__main__', 'f-1'], folderId: '__main__' })
+  bindPickerHostBridge({ generation: 'rr14-gate:1', folders: ['__main__', 'f-1'], folderId: '__main__' })
   await verifyPickerHostFolder('__main__')
   host = document.createElement('div')
   document.body.appendChild(host)

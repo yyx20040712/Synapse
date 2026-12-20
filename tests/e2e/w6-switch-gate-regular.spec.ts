@@ -27,8 +27,8 @@ const TITLE_B = 'W6 乙文献'
 const FOLDER_ID = 'w6-folder-a'
 const FOLDER_NAME = 'W6 门夹'
 const FOLDER_B_NAME = 'W6 乙夹'
-const GATE_FOLDER_TEXT = '请先到脉络图定稿课题，再切换'
-const GATE_GRAPH_TEXT = '请先定稿课题，再切换'
+const GATE_FOLDER_TEXT = '请先到脉络图定稿当前文件夹，再切换'
+const GATE_GRAPH_TEXT = '请先定稿当前文件夹，再切换'
 
 async function launchRegular(userData: string, explicitLineage = false): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
@@ -153,7 +153,7 @@ async function runW6RegularJourney(app: ElectronApplication, win: Page): Promise
   await expect(graphSave).toBeVisible({ timeout: 10_000 })
   await graphSave.scrollIntoViewIfNeeded()
   await graphSave.click()
-  await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+  await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
   // 放行一（选夹）：异值真放行（不能以点击已选甲替代异值放行）——切前只见来源
   // （夹 A 行唯一选中、只见甲篇）、切后只见目标（夹 B 行唯一选中、只见乙篇），
   // 前后唯一选中互换、过滤实字两向可区分

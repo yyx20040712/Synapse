@@ -88,7 +88,8 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
       // （同步无副作用，不 resolve 不安装）——闭包活读下方常量（TDZ 不可能
       // 触发：attachCoordinator 由 bootstrap 调用，必然晚于装配常量初始化）；
       // 生产缺失由协调器按 source-missing fail-closed 拒绝。
-      requireCurrent: (source) => activeFolderScope.requireCurrent(source),
+      // [T6.4 去重] 第二参=协调器每次准入新建的局部实读表，原样透传。
+      requireCurrent: (source, table) => activeFolderScope.requireCurrent(source, table),
       // [T6.2-D1] 工作事实读口按实际仓储活取（访问即取当前课题层——switch
       // 热换后指向新库；只读，不参与 submit/cancel/evict 路径）
       folderHistoryReads: {
@@ -125,11 +126,13 @@ export function assembleTopicHistoryCapability(inputs: TopicHistoryCapabilityInp
     folderIdOfPaper: (paperId) => inputs.container.repos.papers.folderIdOf(paperId),
     // [T6.2-D1] 必填 readFolderHistory 端口闭包读已绑定协调器；缺失（未
     // attachCoordinator）明确失败关门，不猜无工作。
-    readFolderHistory: (source) => {
+    // [T6.4 去重] 第二参=范围服务本次判定（select/readWork）的局部实读表，
+    // 原样透传给协调器的工作事实查询。
+    readFolderHistory: (source, table) => {
       if (topicHistoryCoordinator === null) {
         throw new DomainError('CONFLICT', '课题历史协调器未装配，无法读取工作事实')
       }
-      return topicHistoryCoordinator.readFolderHistory(source)
+      return topicHistoryCoordinator.readFolderHistory(source, table)
     }
   })
 

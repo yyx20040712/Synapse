@@ -37,7 +37,7 @@ import { beginNoteWorld, createNoteWorld, endNoteWorld, type NoteWorld } from '.
 import { settleAfterClick } from './reader-note-reconcile-assert'
 import { bindReaderEntryFixture, paperFolderId } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
-import { coordinator, db, generation, repos } from '../../utils/w4-isolation-fixture'
+import { w4Finalize, coordinator, db, generation, repos } from '../../utils/w4-isolation-fixture'
 import { OPEN_PAPER_EVENT, takePendingOpenPaper, type OpenPaperRequest } from '../../../src/renderer/shared/open-paper-bus'
 import { useGlobalHistoryShortcuts } from '../../../src/renderer/app/topic-history/global-history-shortcuts'
 import { resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
@@ -218,7 +218,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     expect(stackIds()).toEqual({ past: [saved.unitId], future: [] })
     expect(topicFinalizeCredential()).toBeNull()
     expect(isCurrentFinalized()).toBe(false)
-    expect(w.log.otherSubmits).not.toContain('finalize-topic')
+    expect(w.log.otherSubmits).not.toContainEqual(expect.stringMatching(/^finalize-/))
     expect(w.log.noteSubmits).toHaveLength(1)
     expect(openRequests).toEqual([])
     let allowed = false
@@ -288,7 +288,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     await settleAfterClick(w)
     expect(observe(w, A)).toMatchObject({ rowId: first.rowId, db: '', text: '', U: false, r: 4, past: 0, future: 1, localRedo: false })
     expect(stackIds()).toEqual({ past: [], future: [first.unitId] })
-    expect(w.log.otherSubmits).not.toContain('finalize-topic')
+    expect(w.log.otherSubmits).not.toContainEqual(expect.stringMatching(/^finalize-/))
     expect(topicFinalizeCredential()).toBeNull()
     mountGlobalKeys()
     leaveEditor()
@@ -413,7 +413,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     // 逆写（topic-history-finalize.ts:49），会等正扣回执而循环；故不伪造其成功凭证。
     expect(coordinator.acknowledgeThrough(generation, 2)).toBe(true)
     const finalized = topicHistoryResponseSchema.parse(
-      await coordinator.submit(generation, { requestId: 3, finalize: { kind: 'finalize-topic', expectedHistoryVersion: 2 } })
+      await coordinator.submit(generation, w4Finalize(3, 2))
     )
     expect(finalized.status).toBe('committed')
     await act(async () => { await syncSnapshot() })
@@ -428,7 +428,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     expect(openRequests).toEqual([])
     expect(w.sample(A).rendererUnsettled).toBe(false)
     expect(w.log.sentIds).toEqual([1, 2])
-    expect(w.log.otherSubmits.filter((command) => command === 'finalize-topic')).toHaveLength(0)
+    expect(w.log.otherSubmits.filter((command) => command.startsWith('finalize-'))).toHaveLength(0)
     expect(topicFinalizeCredential()).toBeNull()
   })
 

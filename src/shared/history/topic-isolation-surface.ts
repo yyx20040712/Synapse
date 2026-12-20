@@ -152,9 +152,10 @@ export const topicHistoryRequestSchema = z.union([
   z
     .object({
       requestId: z.number().int().min(1),
+      source: folderContextSchema,
       finalize: z
         .object({
-          kind: z.literal('finalize-topic'),
+          kind: z.literal('finalize-folder'),
           expectedHistoryVersion: z.number().int().min(0)
         })
         .strict()

@@ -16,7 +16,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 const locateAnchorMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => 'exact' as const))
 vi.mock('../../../src/renderer/features/reader/anchors/anchor-locate', () => ({ locateAnchor: locateAnchorMock }))
-import {
+import { w4Finalize,
   setupW4IsolationFixture, teardownW4IsolationFixture, paperId, tabInstanceId,
   repos, insertAnnotation, seedStoreRow, dbRow, generation, coordinator, db, type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
@@ -298,7 +298,7 @@ it('审核探针（W8 返工 F2）：逆写回执晚于定稿封口——有回�
   // 真实协调器定稿：主侧确认水位推进至 2 → finalize #3 清双侧（v3）
   expect(coordinator.acknowledgeThrough(generation, 2)).toBe(true)
   const finalized = topicHistoryResponseSchema.parse(
-    await coordinator.submit(generation, { requestId: 3, finalize: { kind: 'finalize-topic', expectedHistoryVersion: 2 } })
+    await coordinator.submit(generation, w4Finalize(3, 2))
   )
   expect(finalized.status).toBe('committed')
   // renderer 观察同代快照并登记定稿边界（定稿协调器同款读面——W5r1 边界件单源）

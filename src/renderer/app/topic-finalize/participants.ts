@@ -1,5 +1,5 @@
 /**
- * [W5a-3] topic-finalize/participants —— 课题定稿参与者捕获与收口（组合根装配
+ * [W5a-3] topic-finalize/participants —— 来源夹定稿参与者捕获与收口（组合根装配
  * 面）。
  *
  * ── 行为层（捕获与校验顺序——w5 实现计划参与者表）──
@@ -8,7 +8,7 @@
  *   （folderId/sessionGeneration/editRevision）、comment 关联证据集（封口快照——
  *   主控裁决 7 的 old/new 边界）；workspaceId+sessionGeneration 同批冻结。
  * - settleParticipants（W5r1 修订）：悬浮笔记交接先行（fire/残留入队并更新这
- *   些 entry 的捕获修订基准——交接产生的修订前进不算新编辑）→ notes 全量立存
+ *   些 entry 的捕获修订基准——交接产生的修订前进不算新编辑）→ 已捕获总评立存
  *  （含未开 tab 的待写篇）→ reader 每篇 flush-only 段+comment 收口凭据（领域
  *   端口）→ lineage 每 entry 只收口不清账（挂起图用 registry 原 entry 原 lane）。
  *   篇与图并行，失败也等待已启动分支，不短路；手持无主失败草稿/意图结果未知
@@ -30,13 +30,14 @@
  */
 import { useNotesStore } from '../../features/notes/notes.store'
 import { useReaderStore } from '../../features/reader/state/reader.store'
+import { hasPendingAnnotationDrafts } from '../../features/reader/interact/annotation-draft-registry'
 import {
   flushTabForFinalize,
   readerTabCloseoutVerdict,
   clearReaderTabUnfinalized,
   noteCloseoutFailureReason
 } from '../../features/reader/state/reader-finalize-port'
-import { flushNotesForTab, tabNotePending } from '../../features/reader/state/reader-close-tab'
+import { flushNotesForTab, tabFlushError, tabNotePending } from '../../features/reader/state/reader-close-tab'
 import {
   captureLineageEntries,
   settleLineageEntry,
@@ -48,16 +49,18 @@ import {
 import {
   hasUnsettledTopicFinalizeIntents
 } from '../../shared/history/topic-finalize-intent-registry'
-import { laneDrain } from '../../shared/tab-write-lane'
+import { laneDepth, laneDrain } from '../../shared/tab-write-lane'
 import { papersFailedInRound, writeIdentityKey, type WriteIdentity, type WriteRound } from '../../shared/history/write-round'
 import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
 import { ioUnsettled } from '../../features/lineage/lineage-io-phase'
 import { hasOutstandingForward } from '../../features/lineage/lineage-forward-state'
+import { noteDraftIdentity } from '../../features/lineage/lineage-note-draft-identity'
 import { noteDraftSnapshot } from '../../features/lineage/lineage-note-draft'
 import type { NoteDraftSnapshot } from '@shared/models/lineage-edit'
 
 export interface ReaderTabParticipant {
   paperId: string
+  folderId: string | undefined
   instanceId: string | undefined
   editRevision: number
 }
@@ -66,6 +69,7 @@ export interface FinalizeCapture {
   workspaceId: string
   generation: string
   readerTabs: ReaderTabParticipant[]
+  pendingNotes: string[]
   lineageEntries: LineageEntryCapture[]
   /** 悬浮笔记单槽；成功交接后同步更新基准，封口前新稿必须判 changed。 */
   noteDraft: NoteDraftSnapshot | null
@@ -73,7 +77,7 @@ export interface FinalizeCapture {
   forwardWaits: Map<string, Promise<boolean>>
 }
 
-export type FinalizeCaptureVector = Omit<FinalizeCapture, 'forwardWaits'>
+export type FinalizeCaptureVector = Omit<FinalizeCapture, 'forwardWaits' | 'pendingNotes'>
 
 export function finalizeCaptureVector(capture: FinalizeCapture): FinalizeCaptureVector {
   return {
@@ -90,6 +94,7 @@ export function captureParticipants(workspaceId: string, generation: string, wit
   const reader = useReaderStore.getState()
   const readerTabs = reader.order.map((paperId) => ({
     paperId,
+    folderId: reader.tabs[paperId]?.folderId,
     instanceId: reader.tabs[paperId]?.instanceId,
     editRevision: reader.tabs[paperId]?.editRevision ?? 0
   }))
@@ -98,6 +103,8 @@ export function captureParticipants(workspaceId: string, generation: string, wit
     workspaceId,
     generation,
     readerTabs,
+    pendingNotes: Object.entries(useNotesStore.getState().noteByPaper)
+      .filter(([, d]) => d.pending || d.saving || d.saveFailed).map(([id]) => id),
     lineageEntries,
     noteDraft: noteDraftSnapshot(),
     forwardWaits: withForwardWaits ? captureLineageForwardWaits() : new Map()
@@ -119,9 +126,34 @@ export function captureRoundIdentities(workspaceId: string): WriteIdentity[] {
   }
   for (const paperId of reader.order) add(paperId)
   for (const [paperId, draft] of Object.entries(notes)) {
-    if (draft.pending || draft.saveFailed) add(paperId)
+    if (draft.pending || draft.saving || draft.saveFailed) add(paperId)
   }
   return [...identities.values()]
+}
+
+/** 只收口原夹。完整快照仍用于发现修订变化和核结构写凭证，不把旁夹的只读签或旧灰点当工作。 */
+export function sourceParticipants(capture: FinalizeCapture, folderId: string): FinalizeCapture | null {
+  const reader = useReaderStore.getState()
+  for (const tab of capture.readerTabs) {
+    if (tab.folderId === folderId) continue
+    const id = tab.paperId
+    if (reader.tabs[id]?.dirty || capture.pendingNotes.includes(id) || laneDepth(id) > 0 || tabFlushError(id)) return null
+  }
+  for (const { key, data } of lineageRegistry.sessions()) {
+    if (key === folderId) continue
+    if (data.savedOutsideHistory || ioUnsettled(data) || hasOutstandingForward(data) || data.reverseUnknown ||
+        lineageRegistry.dragPending(key)) return null
+  }
+  if (capture.noteDraft !== null) {
+    const owner = noteDraftIdentity()
+    if (!owner || owner.workspaceId !== capture.workspaceId || owner.folderId !== folderId ||
+        owner.noteId !== capture.noteDraft.noteId) return null
+  }
+  return {
+    ...capture,
+    readerTabs: capture.readerTabs.filter(tab => tab.folderId === folderId),
+    lineageEntries: capture.lineageEntries.filter(entry => entry.folderId === folderId)
+  }
 }
 
 export interface SettleFailure {
@@ -162,7 +194,7 @@ function mergeForwardWaits(target: Map<string, Promise<boolean>>, current: Map<s
 }
 
 /**
- * 参与者收口（settling 相位）。notes 先全量立存（未开 tab 的待写篇在此落库；
+ * 参与者收口（settling 相位）。notes 先按捕获名单立存（未开 tab 的待写篇在此落库；
  * flushNow 幂等——挂载总评不双写）；reader/lineage 并行、失败也等待全部已启动
  * 分支；收口后再等意图终态（等待窗口内新写入的请求在 drain/收口落定）。
  * round=本轮起点（[L3b-r3]；未传=各收口面默认轮，语义不变）。
@@ -191,8 +223,14 @@ export async function settleParticipants(capture: FinalizeCapture, round?: Write
   } else {
     capture.noteDraft = noteDraftSnapshot()
   }
-  // notes 全量立存（workspace-switch ① 同源语义——未开 tab 的待写篇在此收口）
-  await useNotesStore.getState().flushAllNow(round).catch(() => undefined)
+  // 总评先按起步名单提交（包括离体稿）。写入仍由原篇链和主端实际归属决定。
+  for (const id of capture.pendingNotes) {
+    try {
+      await useNotesStore.getState().flushNow(id, undefined, round)
+    } catch {
+      failures.push({ kind: 'notes', label: id, message: noteCloseoutFailureReason(id) })
+    }
+  }
   // reader 各打开 tab 的收口（并行；每篇=flush-only 段+comment 收口凭据）。
   // actualWork=收口前确有待写（dirty/notePending/修订推进）——W5r1 审核 W2/D：
   // 部分成功的成功分支必须来自实际提交，不接受无待办 clean 替代。
@@ -265,13 +303,13 @@ export async function settleParticipants(capture: FinalizeCapture, round?: Write
   }
   // 未开 tab 的残余写链 drain（notes 之外的 reader 残余——已由每篇 flush-only
   // 覆盖打开 tab；order 外 tab 不存在——写链按篇键隔离，此处兜底等待）
-  await Promise.all(useReaderStore.getState().order.map((id) => laneDrain(id).catch(() => undefined)))
+  await Promise.all(capture.readerTabs.map(({ paperId }) => laneDrain(paperId)))
   // notes 仍未落库的篇（首载门控/结构冲突保留）——失败凭据不静默丢
   const notes = useNotesStore.getState().noteByPaper
   for (const [paperId, draft] of Object.entries(notes)) {
     if (draft.pending || draft.saveFailed) {
       const opened = capture.readerTabs.some((tab) => tab.paperId === paperId)
-      if (!opened) {
+      if (!opened && capture.pendingNotes.includes(paperId)) {
         await flushNotesForTab(paperId, { bypassStructureConflict: true }, round)
         const after = useNotesStore.getState().noteByPaper[paperId]
         if (after !== undefined && (after.pending || after.saveFailed)) {
@@ -292,6 +330,10 @@ export async function settleParticipants(capture: FinalizeCapture, round?: Write
   const intentsSettled = await waitForIntentsSettled()
   if (!intentsSettled) {
     failures.push({ kind: 'intent', label: '课题历史', message: '有结果未知的在途命令' })
+  }
+  // W11-T：卸载时暂存的正文可能还在等另一篇的回执。全局残稿只在各篇写完后查一次。
+  if (hasPendingAnnotationDrafts()) {
+    failures.push({ kind: 'reader', label: '阅读器', message: '仍有未保存的批注或笔记' })
   }
   return { ok: failures.length === 0, failures, anySuccess }
 }
@@ -319,7 +361,7 @@ export function participantsChangedSinceCapture(capture: FinalizeCapture): boole
   if (current.readerTabs.length !== capture.readerTabs.length) return true
   for (const tab of current.readerTabs) {
     const before = capture.readerTabs.find((item) => item.paperId === tab.paperId)
-    if (before === undefined || tab.editRevision !== before.editRevision || tab.instanceId !== before.instanceId) {
+    if (!before || tab.folderId !== before.folderId || tab.editRevision !== before.editRevision || tab.instanceId !== before.instanceId) {
       return true
     }
   }
@@ -337,14 +379,15 @@ export function participantsChangedSinceCapture(capture: FinalizeCapture): boole
 
 /** 定稿成功后按捕获身份清参与者 U（W5r1 审核 #9：reader 面核对 workspace/
  *  paperId/instanceId/修订；lineage 面核对同代/修订）。 */
-export function clearParticipantUnfinalized(capture: FinalizeCaptureVector): void {
+export function clearParticipantUnfinalized(capture: FinalizeCaptureVector, folderId: string): void {
   for (const tab of capture.readerTabs) {
+    if (tab.folderId !== folderId) continue
     clearReaderTabUnfinalized(tab.paperId, tab.editRevision, {
       workspaceId: capture.workspaceId,
       instanceId: tab.instanceId
     })
   }
   for (const entry of capture.lineageEntries) {
-    clearLineageEntryUnfinalized(entry)
+    if (entry.folderId === folderId) clearLineageEntryUnfinalized(entry)
   }
 }

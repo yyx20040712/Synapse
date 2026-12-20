@@ -49,6 +49,15 @@ export function createFolderWriteAccess(scope: ActiveFolderScope, repos: Repos) 
     check(current().folderId, repos.papers.folderIdOf(paperId))
   }
 
+  /**
+   * [T6.4 去重] reader 普通总评/标注条件写的篇归属核：reader-write-guard 已以
+   * 一次 folderIdOf 判过缺篇并给出实夹，这里只核已安装范围、来源夹在场并比对
+   * 归属，不再实读。库域（library/papers/folders）仍走 paper。
+   */
+  function paperFolder(folderId: string): void {
+    check(current().folderId, folderId)
+  }
+
   function attachment(tagFolder: string | undefined, paperId: string): void {
     const { folderId } = current()
     check(folderId, tagFolder)
@@ -87,14 +96,9 @@ export function createFolderWriteAccess(scope: ActiveFolderScope, repos: Repos) 
       return
     }
     const { folderId } = current()
-    if (old !== null) {
-      checkNode(folderId, old.fromNode)
-      checkNode(folderId, old.toNode)
-    }
-    if (from !== undefined && to !== undefined) {
-      checkNode(folderId, from)
-      checkNode(folderId, to)
-    }
+    const endpoints = new Set(old ? [old.fromNode, old.toNode] : [])
+    if (from !== undefined && to !== undefined) endpoints.add(from).add(to)
+    for (const nodeId of endpoints) checkNode(folderId, nodeId)
   }
 
   /** removeNote：先实读——缺行仅核已安装身份；现存行核归属（不放开现存他夹删除） */
@@ -109,7 +113,8 @@ export function createFolderWriteAccess(scope: ActiveFolderScope, repos: Repos) 
 
   function saveNote(target: string, id?: string): void {
     const { folderId } = installed()
-    if (target === MAIN_GRAPH_ID && !repos.folders.findById(folderId)) {
+    // 同夹保存由悬浮笔记服务核实目标，只有跨夹改存才另查原夹是否消失。
+    if (target === MAIN_GRAPH_ID && folderId !== target && !repos.folders.findById(folderId)) {
       // 原夹确已消失：残稿改存主图（GHOST_FOLDER 询问 remap）。同 ID 行属现存
       // 旁夹=拒；属原夹（行已随级联消失）或不在=放行
       const row = id === undefined ? null : graph.getFloatingNote(id)
@@ -126,7 +131,7 @@ export function createFolderWriteAccess(scope: ActiveFolderScope, repos: Repos) 
     // 按已安装范围核且须实存
     if (target === MAIN_GRAPH_ID && !repos.folders.findById(folderId)) return
     check(folderId, target)
-    if (!repos.folders.findById(target)) throw notInScope('目标文件夹已不存在')
+    if (target !== MAIN_GRAPH_ID && !repos.folders.findById(target)) throw notInScope('目标文件夹已不存在')
   }
 
   /** [T6.3] 主端等待前固定已安装原来源与合法根落点；返回闭包在有效回执、扫描、
@@ -149,6 +154,7 @@ export function createFolderWriteAccess(scope: ActiveFolderScope, repos: Repos) 
 
   return {
     paper,
+    paperFolder,
     attachment,
     detach(tagId: string, paperId: string) {
       attachment(repos.tags.findById(tagId)?.folderId, paperId)

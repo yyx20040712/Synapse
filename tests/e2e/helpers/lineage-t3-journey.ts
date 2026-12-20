@@ -56,7 +56,7 @@ import {
 } from './lineage-t3-observe'
 
 const CMD = 'slot-reroute'
-const SEAL = 'finalize-topic'
+const SEAL = 'finalize-folder'
 /** 种子序与调序后的乐观序（lineage.spec T3 种子：同月 2022-05，甲槽 0／根槽 1／乙槽 2） */
 const SEED = ['脉络甲文献', '脉络根文献', '脉络乙文献']
 const PLACED = ['脉络甲文献', '脉络乙文献', '脉络根文献']
@@ -190,7 +190,7 @@ async function journey(j: T3Journey): Promise<void> {
   const retry = win.getByTestId('lineage-save-retry')
   const alerts = win.getByRole('alert').filter({ hasText: '操作未生效' })
   const receives = async (op: string): Promise<TopicGateEvent[]> =>
-    (await topicGateTrace(app)).filter((e) => e.ch === 'submit' && e.where === 'receive' && e.op === op)
+    (await topicGateTrace(app)).filter((e) => e.ch === 'submit' && e.where === 'receive' && (op === SEAL ? e.op.startsWith('finalize-') : e.op === op))
   const since = (mark: number): T3Tap[] => readTaps().slice(mark)
   const faultText = `保存失败：${T3_READ_FAULT}`
 
@@ -259,7 +259,7 @@ async function journey(j: T3Journey): Promise<void> {
   expect(restored.at(-1), '权威重读回原序').toMatchObject({ ok: true, slots: SEED_SLOTS, edges: 2 })
   await expect(error, '已和解不留假错误').toHaveCount(0)
   await expect(btn).toBeEnabled()
-  await expect(result, '本次定稿仍失败').toContainText('课题未定稿')
+  await expect(result, '本次定稿仍失败').toContainText('当前文件夹未定稿')
   expect(await result.textContent()).toContain('保存失败')
   expect(await receives(SEAL), '失败的一轮不封口').toHaveLength(0)
   await unchanged('restored', base)
@@ -319,7 +319,7 @@ async function journey(j: T3Journey): Promise<void> {
   const sealedMessage = await result.textContent()
   await expect(btn).toBeEnabled()
   await btn.click()
-  await expect(result, '定稿拒绝').toContainText('课题未定稿')
+  await expect(result, '定稿拒绝').toContainText('当前文件夹未定稿')
   const secondMessage = await result.textContent()
   expect(secondMessage, '本轮结论为新结果').not.toBe(sealedMessage)
   expect(secondMessage).toContain('保存失败')

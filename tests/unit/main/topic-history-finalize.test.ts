@@ -1,5 +1,5 @@
 /**
- * W5a-1 权威历史的条件双侧过期（finalize-topic）。真实 SQLite + 探针适配器：
+ * W5a-1 权威历史的条件双侧过期（finalize-folder）。真实 SQLite + 探针适配器：
  * 断言两域清空零业务写、空栈也建成功边界、同号复用/异载荷拒绝/回收后 stale、
  * 前缀缺口与在途请求不误清、版本/代际/publishFault 守卫、W4 重挂资格表在定稿
  * 后失效（清后最新版本+新号送旧 remount 拒绝）而同区间正常移除/重挂仍通过。
@@ -53,10 +53,10 @@ afterEach(() => {
 })
 
 function finalizeRequest(requestId: number, expectedHistoryVersion: number): TopicHistoryRequest {
-  return { requestId, finalize: { kind: 'finalize-topic', expectedHistoryVersion } }
+  return { requestId, source: currentProbeFolder(), finalize: { kind: 'finalize-folder', expectedHistoryVersion } }
 }
 
-describe('W5 课题全局定稿（finalize-topic 条件双侧过期）', () => {
+describe('W5 当前夹定稿（finalize-folder 条件双侧过期）', () => {
   it('两域历史并撤一步后定稿：两侧全空、零业务写、原行不变、后续新操作可撤', async () => {
     const harness = makeHarness()
     const generation = newSession(harness)
@@ -194,8 +194,9 @@ describe('W5 课题全局定稿（finalize-topic 条件双侧过期）', () => {
     const harness = makeHarness()
     const generation = newSession(harness)
     await harness.coordinator.submit(generation, requestOf(1, makeUnit('a', 'A')))
+    const previous = finalizeRequest(2, 1)
     const nextGeneration = newSession(harness)
-    const stale = await harness.coordinator.submit(generation, finalizeRequest(2, 1))
+    const stale = await harness.coordinator.submit(generation, previous)
     expect(stale.status).toBe('stale')
     expect(stale.reason).toBe('generation-stale')
     expect(nextGeneration).not.toBe(generation)

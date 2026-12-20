@@ -69,7 +69,7 @@ import { defaultLineTypeNames, LINE_TYPE_COLORS } from '../../../src/shared/mode
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
 import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import {
-  isCurrentFinalized,
+  isCurrentFinalized, topicFinalizeCredential,
   resetTopicFinalizeCoordinatorForTests
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
@@ -141,7 +141,7 @@ beforeEach(async () => {
   // C.folderId=MAIN 与本件活动会话/节点实际归属一致）——挂载面（#2/#3/#23）
   // 首帧按已核 C 判读：同图 ready 重挂走 syncActiveSession 分支的既有断言照旧；
   // #3 在真实图选择器分别检查来源有历史和仅有已存图两种状态
-  bindPickerHostBridge({ folders: [MAIN, B, 'f-c'], folderId: MAIN })
+  bindPickerHostBridge({ generation: 'mode-focus-gate:1', folders: [MAIN, B, 'f-c'], folderId: MAIN })
   await verifyPickerHostFolder(MAIN)
   toastStoreSpy.mockClear()
   resetTopicHistoryClientForTests()
@@ -299,12 +299,21 @@ describe('#2/#3/#4/#23/#24 挂载面（LineagePage）', () => {
     // 显式定稿只用于核实凭证与捕获集，前面的 A/B 往返并不依赖它。
     await act(async () => { await establishCredential() })
     await act(async () => { await resyncContextToBoundGeneration() }) // [T6.1 局部夹具] 定稿重绑历史代后已核 C 经真实重核同步
+    expect(isCurrentFinalized(), '原图当前、所有已物化图仍匹配时，结构写凭证有效').toBe(true)
+    const original = topicFinalizeCredential()!
+    expect(original.source.folderId).toBe(MAIN)
+    expect(original.capture.lineageEntries.map(e => e.folderId).sort()).toEqual([MAIN, B].sort())
     await pickHostFolder(host!, B)
     expect(state().folderId).toBe(B)
     expect(view().mode).toBe('focus')
     expect(view().focusSet, 'B 的集合按 B.nodes 剪').toEqual(['B1'])
     expect(lineageRegistry.focusSetOf(MAIN), 'A 的集合挂起前按 A.nodes 剪').toEqual(['A1'])
-    expect(isCurrentFinalized(), '捕获集内切换后凭证谓词仍真（物化边界正证——01a §7.2）').toBe(true)
+    // [T6.4 / 01a §7.2] 全量观察仍在，已物化的 B 不能使用甲的来源夹凭证。
+    expect(topicFinalizeCredential() === original).toBe(true)
+    expect(isCurrentFinalized()).toBe(false)
+    await act(async () => { await establishCredential() })
+    expect(topicFinalizeCredential()?.source.folderId).toBe(B)
+    expect(isCurrentFinalized()).toBe(true)
     // [01a §7.2] 新增捕获集外的图会使凭证失配，但只读本身不是未定稿工作。
     graphs['f-c'] = async () => ({ ok: true, data: graphOf([node('C1', 'f-c')]) })
     const foldersNow = [

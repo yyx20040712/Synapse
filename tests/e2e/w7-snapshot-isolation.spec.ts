@@ -215,7 +215,7 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
   await expect(win.getByText('请先定稿保存，再导入快照')).toBeVisible()
   expect(await dialogOpened(app, attemptDir)).toBe(false)
   expect(await dbComment(userData, ANNO_D)).toBe('本地已落库正文')
-  // 显式定稿（W11 片 F 全局定稿入口=脉络页主保存钮「定稿课题」——W5 薄钮退役；
+  // 显式定稿（W11 片 F 全局定稿入口=脉络页主保存钮「定稿当前文件夹」——W5 薄钮退役；
   // 隔离档 reader 保存钮=本篇 flush 不建凭证）→ W6 门 verdict 转 pass
   await win.getByRole('button', { name: '阅读器', exact: true }).click()
   const readerSave = win.getByTestId('reader-toolbar-save')
@@ -224,7 +224,7 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
   const finalizeButton = win.getByTestId('lineage-save-btn')
   await expect(finalizeButton).toBeVisible({ timeout: 10_000 })
   await finalizeButton.click()
-  await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+  await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
   // 定稿完成=W1 两侧清空（W5 定稿边界；隔离桥快照观察）
   await expect.poll(async () => {
     return win.evaluate(async () => {

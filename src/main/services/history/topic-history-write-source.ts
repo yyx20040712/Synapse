@@ -7,16 +7,25 @@
  * TopicTransactionAbort（外层 SQLite 回滚零残留）。截止/锁判定先于本件（runner
  * 既有 rejectIfAdmissionHits/historyFault 序），history-instance-expired 原因
  * 不被本件遮蔽。结算/替换项的写后再核走 settlementSourceRejectionReason。
+ * [T6.4 去重] 每次准入新建一张局部实读表：requireCurrent 实读的来源夹交随
+ * 后的整栈归属核取用，同一准入内同一图夹只查库一次；任务起步、admit 放行后、
+ * 事务准入互不沿用，结算面另核。
  */
 import type { FolderContext } from '../../../shared/history/folder-context'
+import type { ActiveFolderScope } from './active-folder-scope'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../shared/history/topic-contract'
 import { isFinalizeRequest, isForwardRequest, isReconcileRequest, type TopicSessionState } from './topic-history-state'
-import { assertStackOwnership, assertUnitsOwnership, type FolderHistoryReads } from './folder-history-scope'
+import {
+  assertStackOwnership,
+  assertUnitsOwnership,
+  createFolderReadTable,
+  type FolderHistoryReads
+} from './folder-history-scope'
 import type { PreparedTopicSettlement } from './topic-history-settlement'
 
 /** 写前来源核端口（组合根注入；生产缺失必须拒——source-missing） */
 export interface WriteSourcePorts {
-  requireCurrent?: (source: FolderContext) => void
+  requireCurrent?: ActiveFolderScope['requireCurrent']
   folderHistoryReads?: FolderHistoryReads
 }
 
@@ -39,8 +48,9 @@ export function writeGateRejectionReason(
   if (ports.requireCurrent === undefined || request.source === undefined) {
     return 'source-missing'
   }
+  const table = createFolderReadTable()
   try {
-    ports.requireCurrent(request.source)
+    ports.requireCurrent(request.source, table)
   } catch {
     return 'source-scope-conflict'
   }
@@ -49,9 +59,10 @@ export function writeGateRejectionReason(
   try {
     // [b-review] 整栈归属核先行：正向 pushForward 清 future、容量裁决摘资格
     // ——双侧或资格链混入异夹归属项时，本夹新写必须零写拒绝。
-    assertStackOwnership(session, request.source, ports.folderHistoryReads)
-    // 声明/选中单元自身归属（正向声明单元尚未入栈）
-    assertUnitsOwnership(request.source, [selectedUnit], ports.folderHistoryReads)
+    // [T6.4 去重] 声明/选中单元自身归属（正向声明单元尚未入栈）复用整栈核的
+    // 同一次读口记忆——同实体不再实读，载荷核照做；记忆不跨本次准入。
+    const assertSelected = assertStackOwnership(session, request.source, ports.folderHistoryReads, table)
+    assertSelected([selectedUnit])
   } catch {
     return 'source-scope-conflict'
   }

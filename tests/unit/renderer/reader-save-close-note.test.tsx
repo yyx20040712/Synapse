@@ -222,7 +222,7 @@ describe('Task 5 A1 总评失败归因与关页恢复', () => {
     expect(world.log.cancelStatuses).toEqual(['committed', 'committed'])
     expect(world.log.noteSubmits).toEqual([1, 1, 1, 1, 1])
     expect(world.log.dropped).toBe(4)
-    expect(world.log.otherSubmits).not.toContain('finalize-topic')
+    expect(world.log.otherSubmits).not.toContainEqual(expect.stringMatching(/^finalize-/))
     expect(boundaryCalls).toEqual([])
 
     await click(dialogButton('[data-testid="close-tab-confirm-yes"]'))

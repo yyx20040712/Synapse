@@ -89,10 +89,27 @@ import {
 } from './f6-workspace-fixture'
 import type { LineageNode } from '../../../src/shared/models/lineage'
 
-/** 凭证建立：两会话 beforeEach 已物化（捕获集内——01a §7.2 边界）；定稿收口经
- *  真实写链（stub→真 lineage.service→真库）drain 两会话待写。T6.2 进入判定不消费
- *  该凭证——此处仅建立「旧凭证在手」前提，供前段证明手注在途仍被真门拒绝。 */
+/** 凭证建立：两会话 beforeEach 已物化（捕获集内——01a §7.2 边界）。[T6.4] 来源夹
+ *  定稿只收口主图，异夹仍有未决或未确认工作即拒绝：先由挂起图自身的显式定稿
+ *  （lane.finalize——图内既有低层定稿体：排空待写→清账 U）经真实写链落库乙的
+ *  待写，再经真实 runTopicGlobalFinalize（真实写链 stub→真 lineage.service→真库）
+ *  收口主图并建立凭证。这是组件测试对「乙图旧历史的独立造数」，不是生产新增
+ *  入口，也不表示两夹工作可以并存。T6.2 进入判定不消费该凭证——此处仅建立
+ *  「旧凭证在手」前提，供前段证明手注在途仍被真门拒绝。 */
 async function establishCredential(): Promise<void> {
+  // 挂起图乙：自身显式定稿（真实写链落库、队列清零、U 清账）
+  let suspendedFinalized = false
+  await act(async () => {
+    suspendedFinalized = await lineageRegistry.lane(SUSPENDED).finalize()
+  })
+  expect(suspendedFinalized, '前提：挂起图显式定稿落定').toBe(true)
+  expect(dbNodes().find((n) => n.id === 'B1'), '前提：挂起图待写已实际落库').toEqual({ id: 'B1', x: 20, y: 20 })
+  const suspended = lineageRegistry.entry(SUSPENDED)?.data
+  expect(
+    { queue: suspended?.queue.length, unfinalized: suspended?.unfinalized },
+    '前提：乙队列清零且 U=false'
+  ).toEqual({ queue: 0, unfinalized: false })
+  // 主图：真实来源夹定稿收口并建立凭证
   installGateBridge(F6_WORKSPACE_ID, F6_GATE_GENERATION)
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId(F6_WORKSPACE_ID)
@@ -287,7 +304,7 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     await pickWorkspace()
     expect(toastStoreSpy, '再次选择重新判仍拦').toHaveBeenCalledTimes(2)
     expect(stubApi.workspaces.switch).not.toHaveBeenCalled()
-    // ── 旧凭证：真实定稿收口 drain 两会话待写（真实写链落库；T6.2 真门不消费凭证）──
+    // ── 旧凭证：乙图先经自身显式定稿落库，主图经真实定稿收口（真实写链落库；T6.2 真门不消费凭证）──
     await establishCredential()
     stubApi.lineage.patchNode.mockClear()
     // 手注新在途（F6 夹具注入不改修订——非真实用户路径）：旧凭证在手真门仍拦

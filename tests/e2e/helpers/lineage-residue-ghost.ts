@@ -1,41 +1,38 @@
 /**
  * [Task 4 Q2] lineage-residue-ghost —— 真实删夹后的降级询问旅程与标量判别（tests-only）。
  *
- * 调用面前置（Q0 配方，均为真实入口）：非主夹、先访空主图；回图后残稿以新 id 排进普通 Q；
- * 主保存钮可信点击已把该笔普通 upsert 扣在委托前闸（expectHeldBusy 已过）。本件自此接续：
- * 1. killFolder：按域删除顺序删本例新库的目标夹——先按绑定参数移除夹内唯一的既定种子文献（实核 changes=1），
- *    再经现有 kill-folder.mjs 删夹行（foreign_keys=ON，级联删该夹的图节点与笔记）。严格限定临时数据目录、
- *    固定的非主图目标夹与「首笔 upsert 已被扣住」的时点；删后独立连接核 collections／lineage_nodes／
- *    floating_notes 三处计数为零、主图一行未删。
+ * 调用面前置（Q0 配方）：非主夹、先访空主图，图外原行已删、残稿仍在、普通队列静息。
+ * 1. 仅在本例临时库对含唯一种子文献的指定非主夹发真实删除。回图读完目录、待写再次上报前，
+ *    主端正式删除并按依赖淘汰旧图历史。只延迟这次删除的结构双播；不更改 S1 或伪造读结果。
+ *    按原配方重挂、可信点击并扣住普通 upsert，独立连接核文献、夹、节点、笔记已消失且主图仍在。
  * 2. 放行后真实服务拒绝：judgeGhostRejected 只吃标量迹线——本笔到达、委托前扣住、本笔放行、
  *    真实委托、结果行（未成功、code=CONFLICT、ghostReason=GHOST_FOLDER、拒因文字指本夹）、返回；
  *    委托与结果之间零条 floating_notes 写语句。对话框实字「原文件夹已删除」恰开启一次。
- * 3. 等待期间不封口：零条 finalize-topic 到达，主钮 busy，结果行与保存告警不在场。
+ * 3. 等待期间不封口：零条 finalize-folder 到达，主钮 busy，结果行与保存告警不在场。
  * 4. C1 改存：决定后恰一笔同 id 的 upsert 改指主图并落库，其后主图权威读成功（见该行）；原夹零重读。
  *    C2 放弃：决定后零笔笔记写到达，原夹恰一次权威读成功（零笔记、零卡）。
- * 5. 两格首轮都不定稿：零条 finalize-topic 到达、历史栈与版本不变、结果行为未定稿实字、主钮不再 busy；
+ * 5. 两格首轮都不定稿：零条 finalize-folder 到达、历史栈与版本不变、结果行为未定稿实字、主钮不再 busy；
  *    保存告警只落证据（CONFLICT 分支不写 lastWriteError）。二次显式 S 才 committed（版本加一、两侧清空）。
  * 判别函数为纯函数（变异格在 tests/e2e/lineage-conflict.spec 的纯函数用例）；页面侧只读监听只数对话框开启次数与首见实字。
  * 主图会话在点击后另有自己的收口读（与扣住并行），本件不约束它与本笔的先后，只落证据。
  */
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename } from 'node:path'
 import { expect } from '@playwright/test'
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import { liveDbScript, switchLineageGraph } from '../e2e-env'
 import { JOURNEY_PAPER } from './lineage-note-journey'
 import {
   CH, SAVE_BTN, type ResidueWorld, type TraceRow, type Verdict,
-  ackedPending, after, graphReadsOf, mark, pick, rowBool, rowNum, rowStr, trace
+  ackedPending, after, control, graphReadsOf, mark, pick, rowBool, rowNum, rowStr, trace
 } from './lineage-residue-observe'
-import { TEXT_B, type HistoryScalars, clickMainSave, historyOf, noteScalars, releaseAndAwaitReturn } from './lineage-residue-journey'
+import { TEXT_B, type HistoryScalars, clickMainSave, historyOf, noteScalars, releaseAndAwaitReturn, returnToGraph } from './lineage-residue-journey'
+import { armBroadcastRecorder, readBroadcastOrder } from '../w7-lifecycle-env'
 
 /** 删夹步骤只认的固定目标夹 id（非主夹）：C1／C2 旅程所在夹；夹内只种既定锚文献一张卡，主图因此为空。 */
 export const TARGET_FOLDER_ID = 'q2-non-main-folder'
 const GHOST_TITLE = '原文件夹已删除'
-const UNFINALIZED = '课题未定稿'
-const SEALED = '课题已定稿'
+const UNFINALIZED = '当前文件夹未定稿'
+const SEALED = '当前文件夹已定稿'
 /** 首轮结果行的两种实字：C1＝改存换代后重枚举判有新修改；C2＝参与者收口报冲突。 */
 export const CHANGED_RESULT = '保存期间有新修改'
 export const CONFLICT_RESULT = '保存冲突'
@@ -48,58 +45,54 @@ type DialogRef = { __q2Dialog?: DialogState }
 const DIALOG = '[data-testid="conflict-dialog"]'
 
 // ── 删夹与库回读 ──
-/** 与 e2e-env.liveDbScript 同一解析规则：workspaces 物化前库在数据目录根。 */
-function liveDbFile(userData: string): string {
-  const materialized = join(userData, 'workspaces', 'default', 'synapse.db')
-  return existsSync(materialized) ? materialized : join(userData, 'synapse.db')
-}
-
-/**
- * 只删本例新库的目标夹。这是既定隔离夹的测试造态前提修正（主控裁决），不是产品修改：顺序与
- * folders.service.ts 的域删除一致——先删夹内文献，再删夹行。迁移 026:51 的 papers.folder_id 非空且外键
- * ON DELETE SET NULL，夹内还有文献时直接删夹行会撞非空约束（主控实测 EXIT=1）。
- * 严格限定，任一不成立即拒绝、不动库：
- * 0. 数据目录是本例新建的临时目录（basename 以 synapse-q0- 开头）；目标夹等于调用面世界所在夹、等于固定的
- *    TARGET_FOLDER_ID（q2-non-main-folder）、不是主图；调用时点在首笔 upsert 已被扣住之后（迹线里有它在本夹的
- *    held-before、尚无 return）。
- * 1. 该夹含且仅含既定种子的那一篇文献（id、title 都对上，共一行）。
- * 2. 完整字面量按参数绑定删这一篇（DELETE FROM papers WHERE id = ? AND folder_id = ?），实核 changes=1。
- * 3. 原样调用现有 kill-folder.mjs（不改脚本、不关外键、不动其他夹），必须实际成功。
- * 4. 独立连接核计数并落证：原夹三处为零，主图一行未删。
- */
-export async function killFolder(j: ResidueWorld, folderId: string): Promise<void> {
+/** 受控交错仅用于构造冲突。直接删库行会漏掉提交后的历史淘汰；待写已上报时正式删除会被 S1 拒绝。 */
+export async function deleteOnReturn(j: ResidueWorld): Promise<number> {
+  const folderId = j.folderId
   const dir = basename(j.userData)
   if (!dir.startsWith('synapse-q0-')) throw new Error(`不是本例新建的临时数据目录，拒绝删夹：${dir}`)
   // 判主图放最前：先与固定 id 比较会把入参收窄成那个字面量，再比 __main__ 会被类型检查判为无交集。
-  if (folderId === MAIN_GRAPH_ID || j.folderId !== folderId || folderId !== TARGET_FOLDER_ID) {
-    throw new Error(`目标夹不符，拒绝删夹：世界 ${j.folderId}，传入 ${folderId}`)
+  if (folderId === MAIN_GRAPH_ID || folderId !== TARGET_FOLDER_ID) {
+    throw new Error(`目标夹不符，拒绝删夹：${folderId}`)
   }
-  const held = await trace(j)
-  const heldId = held.filter((r) => r.ch === CH.UP && r.phase === 'held-before' && r.folderId === folderId).at(-1)?.id
-  if (heldId === undefined || held.some((r) => r.ch === CH.UP && r.phase === 'return' && r.id === heldId)) {
-    throw new Error('删夹时点不在首笔 upsert 被扣期间，拒绝删夹')
-  }
+  expect(ackedPending(await trace(j))?.pending).toBe(false)
   const papers = await liveDbScript(j.userData, 'all', 'SELECT id, title FROM papers WHERE folder_id = ?', [folderId]) as
     Array<{ id: string; title: string }> | null
   expect(papers).toEqual([{ id: JOURNEY_PAPER.id, title: JOURNEY_PAPER.title }])
-  const removed = await liveDbScript(j.userData, 'run', 'DELETE FROM papers WHERE id = ? AND folder_id = ?', [JOURNEY_PAPER.id, folderId]) as
-    { changes?: unknown } | null
-  if (removed === null || typeof removed.changes !== 'number') throw new Error('删文献未回传 changes 实值：不当成成功')
-  j.evidence('kill-folder-paper-removed', { changes: removed.changes, paperId: JOURNEY_PAPER.id })
-  if (removed.changes !== 1) throw new Error(`删文献 changes=${removed.changes}，应为 1`)
-  const db = liveDbFile(j.userData)
-  if (!existsSync(db)) throw new Error('目标库文件不在场：拒绝对不存在的路径删夹')
-  const code = await new Promise<number | null>((resolve, reject) => {
-    const child = spawn(process.execPath, [join(process.cwd(), 'tests', 'e2e', 'kill-folder.mjs')], {
-      env: { ...process.env, SEED_DB: db, SEED_FOLDER_ID: folderId }, stdio: 'inherit' })
-    child.on('exit', (exit) => resolve(exit)); child.on('error', reject)
-  })
-  j.evidence('kill-folder', { exitCode: code, folderId })
-  if (code !== 0) throw new Error(`kill-folder 退出码 ${code ?? 'null'}`)
-  expect(await folderCounts(j, folderId, 'kill-folder-after')).toEqual(GONE)
-  const main = await scalar(j, 'SELECT COUNT(*) AS c FROM collections WHERE id = ?', MAIN_GRAPH_ID)
-  j.evidence('kill-folder-main-kept', { count: main })
-  expect(main).toBe(1)
+  await control(j, { do: 'hold-delete', folderId })
+  const [result, back] = await Promise.all([
+    j.win.evaluate((id) => window.api.folders.delete({ id }), folderId),
+    (async () => {
+      await expect.poll(async () => pick(await trace(j), 'folders/delete', 'held-delete').length).toBe(1)
+      return returnToGraph(j)
+    })()
+  ])
+  expect(result).toEqual({ ok: true, data: { ok: true } })
+  return back
+}
+
+/** 首笔 upsert 仍在委托前。删夹只推进一次版本，首轮冲突本身不得再动历史。 */
+export async function afterFolderDelete(j: ResidueWorld, back: number, before: HistoryScalars): Promise<HistoryScalars> {
+  const rows = after(await trace(j), back)
+  const delegated = pick(rows, 'folders/delete', 'delegate')[0]!.seq
+  expect(pick(rows, 'folders/list', 'return')[0]!.seq).toBeLessThan(delegated)
+  expect(delegated).toBeLessThan(pick(rows, CH.DIRTY).find((r) => r.pending === true)!.seq)
+  expect(rows.filter((r) => r.phase === 'held-event').map((r) => r.ch)).toEqual(['folders/changed/event', CH.EVENT])
+  expect(await scalar(j, 'SELECT COUNT(*) AS c FROM papers WHERE id = ?', JOURNEY_PAPER.id)).toBe(0)
+  expect(await scalar(j, 'SELECT COUNT(*) AS c FROM collections WHERE id = ?', MAIN_GRAPH_ID)).toBe(1)
+  const history = await historyOf(j, 'deleted-history')
+  expect([history.version, history.past, history.future]).toEqual([before.version + 1, '', 0])
+  return history
+}
+
+/** 首轮结果已核实。交付本次删除发出的原通知；确认实际页面收到双播再重试。 */
+async function deliverDeleteEvents(j: ResidueWorld): Promise<void> {
+  const disarm = await armBroadcastRecorder(j.win)
+  try {
+    await control(j, { do: 'deliver-delete' })
+    await expect.poll(() => readBroadcastOrder(j.win)).toEqual(['folders', 'lineage'])
+  } finally {
+    await disarm()
+  }
 }
 
 /** 单值计数。计数行缺失或不是数字即抛，不当成零。 */
@@ -177,7 +170,7 @@ export async function awaitGhostDialog(j: ResidueWorld, back: number, clickMark:
   await expect(win.getByTestId('lineage-save-error')).toHaveCount(0)
   await j.shot?.('ghost-dialog-waiting')
   const rows = await trace(j)
-  expect(after(rows, clickMark).filter((r) => r.ch === CH.SUB && r.op === 'finalize-topic')).toEqual([])
+  expect(after(rows, clickMark).filter((r) => r.ch === CH.SUB && String(r.op).startsWith('finalize-'))).toEqual([])
   const v = judgeGhostRejected({ rows, since: clickMark, noteId: newId, folderId: j.folderId })
   j.evidence('ghost-verdict', { ...v })
   expect([v.ok, v.reason, typeof v.requestId]).toEqual([true, undefined, 'number'])
@@ -199,7 +192,7 @@ export async function chooseDiscard(j: ResidueWorld): Promise<number> {
 }
 
 /**
- * 首轮不定稿：零条 finalize-topic 到达、结果行为指定实字的未定稿且不含已定稿、主钮不再 busy、历史栈与版本不变。
+ * 首轮不定稿：零条 finalize-folder 到达、结果行为指定实字的未定稿且不含已定稿、主钮不再 busy、历史栈与版本不变。
  * 保存告警只落证据：CONFLICT 分支不写 lastWriteError（lineage-write-queue 的拒绝型分支只发瞬时 toast），
  * 真实拒因以迹线结果行的 message 为准（judgeGhostRejected）。
  */
@@ -214,7 +207,7 @@ export async function expectRoundNotSealed(j: ResidueWorld, clickMark: number, b
   const error = (await alert.count()) === 1 ? await alert.innerText() : ''
   await j.shot?.('first-round-not-sealed')
   j.evidence('first-round-outcome', { result, error })
-  const seals = after(await trace(j), clickMark).filter((r) => r.ch === CH.SUB && r.op === 'finalize-topic')
+  const seals = after(await trace(j), clickMark).filter((r) => r.ch === CH.SUB && String(r.op).startsWith('finalize-'))
   expect([seals.map((r) => r.phase), result.includes(resultText), result.includes(UNFINALIZED), result.includes(SEALED)]).toEqual([[], true, true, false])
   const now = await historyOf(j, 'first-round-history')
   expect([now.version, now.past, now.future, now.ids.join()]).toEqual([before.version, before.past, before.future, before.ids.join()])
@@ -296,12 +289,14 @@ export async function expectMainCleanAndPickerRefreshed(j: ResidueWorld, deadFol
 
 /**
  * 二次显式 S：可信点击后结果行为已定稿、封口请求四段齐全且 committed、版本较点击前加一、两侧清空、
- * 告警不在、Q/F 与草稿全清。定稿对各图的链尾读只落证据：C2 的活动图仍是已删夹，二次 S 合法重读它，
- * 所以本件不设「本图零重读」这条封口核对。
+ * 告警不在、Q/F 与草稿全清。结构双播允许触发重读，不得改变已经按依赖淘汰后的历史。
  */
-export async function sealAgain(j: ResidueWorld, deadFolderId: string): Promise<void> {
+export async function sealAgain(j: ResidueWorld, deadFolderId: string, deleted: HistoryScalars): Promise<void> {
   const { win } = j
+  await deliverDeleteEvents(j)
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
   const pre = await historyOf(j, 'pre-seal-history')
+  expect(pre).toEqual(deleted)
   const since = await mark(j, 'seal-again-click')
   await clickMainSave(j)
   const line = win.getByTestId('lineage-finalize-result')
@@ -313,7 +308,7 @@ export async function sealAgain(j: ResidueWorld, deadFolderId: string): Promise<
     return [rowBool(p, 'dirty'), rowBool(p, 'pending')]
   }).toEqual([false, false])
   const post = after(await trace(j), since)
-  const fin = post.filter((r) => r.ch === CH.SUB && r.op === 'finalize-topic')
+  const fin = post.filter((r) => r.ch === CH.SUB && r.op === 'finalize-folder')
   expect(fin.map((r) => r.phase)).toEqual(['ask', 'delegate', 'result', 'return'])
   expect([rowBool(fin[2], 'ok'), rowStr(fin[2], 'status')]).toEqual([true, 'committed'])
   const h = await historyOf(j, 'sealed-history')

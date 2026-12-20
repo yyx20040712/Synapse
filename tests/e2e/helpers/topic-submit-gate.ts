@@ -14,6 +14,7 @@
  * 释放器只驻 main（__topicSubmitGate）——renderer 不可调用；finally 全放＋uninstall
  * 恢复原 handler 表；旅程各用独立 app：专属 app.close=原 handler 表随进程消亡。
  */
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { expect, type ElectronApplication } from '@playwright/test'
 
 export interface TopicGateEvent {
@@ -21,8 +22,9 @@ export interface TopicGateEvent {
   /** 通道短名：submit／snapshot／start／acknowledge／cancel，或旧通道全名。 */
   ch: string
   where: 'receive' | 'hold-before' | 'delegate' | 'result' | 'hold-reply' | 'return'
-  /** 意图：单元命令／undo/redo／finalize-topic。 */
+  /** 意图：单元命令／undo/redo／finalize-folder。 */
   op: string
+  source?: FolderContext
   /** 外层提交信封代际。 */
   gen?: string
   /** 请求号。 */
@@ -166,13 +168,14 @@ export async function installTopicGate(app: ElectronApplication, plan: TopicGate
         } | undefined
         const op = name === 'scope-boundary'
           ? `scope-boundary:${String(req.domain ?? '?')}`
-          : String(unitObj?.command ?? req.direction ?? (req.finalize !== undefined ? 'finalize-topic' : Object.keys(req)[0] ?? ''))
+          : String(unitObj?.command ?? req.direction ?? (req.finalize !== undefined ? (req.finalize as { kind?: string } | null)?.kind ?? 'finalize-invalid' : Object.keys(req)[0] ?? ''))
         const commentBefore = typeof unitObj?.forward?.before?.comment === 'string' ? unitObj.forward.before.comment : undefined
         const commentAfter = typeof unitObj?.forward?.after?.comment === 'string' ? unitObj.forward.after.comment : undefined
         const info: Omit<TopicGateEvent, 'n' | 'where'> = {
           ch: name,
           op,
           ...(typeof envelope.generation === 'string' ? { gen: envelope.generation } : {}),
+          ...(req.source ? { source: req.source as FolderContext } : {}),
           ...(typeof req.requestId === 'number' ? { id: req.requestId } : {}),
           ...(typeof req.originInstance === 'string' ? { origin: req.originInstance } : {}),
           ...(unitObj?.unitId !== undefined ? { unit: unitObj.unitId } : {}),

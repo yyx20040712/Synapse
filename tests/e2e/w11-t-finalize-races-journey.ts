@@ -4,11 +4,9 @@
  * tests/e2e/w5-topic-finalize-isolation.spec.ts 发起——guardHistoryCase 在任何
  * 启动前、@history-isolation 相）。真实 IO 测试世界：
  *
- * - 旅程一（D 延迟→changed→显式重发成功）：先扣篇 A 的真实批注写（main 测试
- *   世界委托提交后扣回执交付），图主钮忙态、封口未派发时正常切阅读器在另一篇
- *   B 改文字，再回图页放 A——两次输入各观察修订效果，结果行 changed、封口零次；
- *   图页 Ctrl+S 显式重发成功，核两篇正文、U、清史版本与恰一次封口。不以 clean
- *   图或 busy 按钮模拟实写。扣交付事件核外层信封代际非空且属于目标会话。
+ * - 旅程一（R15）：甲已提交、扣回执时在乙实写。图页定稿等待甲时不再接受切篇或新编辑；
+ *   核实甲乙真实行、忙态零封口、原请求交付后只定稿一次。修订前进不清史由
+ *   topic-finalize-races.test.tsx 的受控交错另验，不给忙时编辑开旁路。
  * - 旅程二（回炉 B2/B3：I 拒一次·目标行键＋另一图真提交=partial 对照）：触发器
  *   **限定甲篇目标批注行键**中止真实写事务（真实失败终态回执；主控裁决口径：
  *   首笔失败终态断言「恰一笔首发匹配/一个原号终态/同号传输重试为零」后暂不
@@ -60,8 +58,7 @@ const PARTIAL_NOTE = 'W11-T partial 乙图悬浮笔记正文'
  *  范围隔离）＋注入/partial 结算不误伤异夹（行级幸存断言） */
 const PARTIAL_PAPER_MAIN = 'w11t-partial-paper-main'
 const PARTIAL_TITLE_MAIN = 'W11-T partial 异夹文献'
-const CHANGED_MESSAGE = '保存期间有新修改，课题未定稿'
-const GATE_FOLDER_TEXT = '请先到脉络图定稿课题，再切换'
+const GATE_FOLDER_TEXT = '请先到脉络图定稿当前文件夹，再切换'
 
 /** 旅程一夹具：同图两节点两篇（PDF 文本不同——papers.sha256 唯一约束）。 */
 export async function seedFinalizeRacesFixture(u: string): Promise<void> {
@@ -134,7 +131,7 @@ async function snapshot(win: Page): Promise<{ generation: string; version: numbe
   })
 }
 
-/** 旅程一：D 扣交付→busy→另一篇改文字→changed→显式重发成功（§5 真窗宿主）。 */
+/** 旅程一：扣甲交付→乙篇实写→定稿忙时拒切→交付后只定稿一次（§5 真窗宿主）。 */
 export async function runFinalizeRacesJourney(
   app: ElectronApplication,
   win: Page,
@@ -161,6 +158,14 @@ export async function runFinalizeRacesJourney(
     expect(held.gen, '外层信封代际非空').toBeTruthy()
     expect(held.gen).toBe(await sessionGenerationOf(win))
 
+    // 甲仍扣着。定稿前允许正常输入乙，并确认乙先收到真实提交结果。
+    await switchTab(win, RACES_TITLE_B)
+    await editAnnotationComment(win, RACES_COMMENT_B)
+    const echoB = await waitForFinalizeEvent(app, 'return', 'annotation-comment-save')
+    expect(echoB.paper, '乙篇写不扣留（真实落库）').toBe(RACES_PAPER_B)
+    expect(echoB.status).toBe('committed')
+    expect(echoB.gen, '乙篇写代际同会话').toBe(held.gen)
+
     // ── 图主钮忙态、封口尚未派发（主钮点击→收口在途→busy 投影） ──
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     const mainButton = win.getByTestId('lineage-save-btn')
@@ -169,31 +174,31 @@ export async function runFinalizeRacesJourney(
     await expect(mainButton.locator('.spinner'), '忙态 spinner=定稿中').toBeVisible()
     expect(await finalizeSealEvents(app), '封口未派发').toHaveLength(0)
 
-    // ── 正常切阅读器，在已开的另一篇 B 改文字（真实写在途期修订前进） ──
+    // 图页忙时，阅读器原入口已拒绝进入，不让旧测试绕开此判定。
+    const before = await snapshot(win)
     await win.getByRole('button', { name: '阅读器', exact: true }).click()
-    await switchTab(win, RACES_TITLE_B)
-    await editAnnotationComment(win, RACES_COMMENT_B)
-    const echoB = await waitForFinalizeEvent(app, 'return', 'annotation-comment-save')
-    expect(echoB.paper, '乙篇写不扣留（真实落库）').toBe(RACES_PAPER_B)
-    expect(echoB.status).toBe('committed')
-    expect(echoB.gen, '乙篇写代际同会话').toBe(held.gen)
-
-    // ── 回图页放 A：两次输入各观察修订效果——checking 判 changed、封口零次 ──
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
-    await releaseFinalizeGate(app)
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText(CHANGED_MESSAGE, { timeout: 15_000 })
-    expect(await finalizeSealEvents(app), '封口零次（收口在途期的竞态不伪判定）').toHaveLength(0)
+    await expect(win.getByText('定稿进行中，请稍候', { exact: true })).toBeVisible()
+    await expect(mainButton).toBeDisabled()
+    await expect(win.getByRole('tab').filter({ hasText: RACES_TITLE_B })).toHaveCount(0)
+    await win.keyboard.press('Control+s')
+    expect(await finalizeSealEvents(app)).toHaveLength(0)
+    expect(await snapshot(win)).toEqual(before)
     expect(await commentOf(userData, RACES_PAPER_A)).toBe(RACES_COMMENT_A)
     expect(await commentOf(userData, RACES_PAPER_B)).toBe(RACES_COMMENT_B)
-
-    // ── 图页 Ctrl+S 显式重发成功：两篇正文、U、清史版本与恰一次封口 ──
-    await win.getByTestId('lineage-save-btn').scrollIntoViewIfNeeded()
-    await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await releaseFinalizeGate(app)
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     const seals = await finalizeSealEvents(app)
     expect(seals, '恰一次封口').toHaveLength(1)
-    const sealResult = (await finalizeGateTrace(app)).find((e) => e.op === 'finalize-topic' && e.where === 'result')
-    expect(sealResult?.status).toBe('committed')
+    const sealResult = (await finalizeGateTrace(app)).find((e) => e.op === 'finalize-folder' && e.where === 'result')
+    expect(held.id).toBeDefined()
+    expect(echoB.id).toBe(held.id! + 1)
+    expect(seals[0]).toMatchObject({ id: echoB.id! + 1, op: 'finalize-folder', gen: held.gen, source: held.source })
+    expect(seals[0]?.source).toMatchObject({ folderId: RACES_FOLDER, generation: held.gen })
+    expect(sealResult).toMatchObject({ status: 'committed', id: seals[0]?.id, gen: held.gen, cv: before.version + 1 })
+    const delivered = (await finalizeGateTrace(app)).filter(e => e.op === 'annotation-comment-save' && e.where === 'return')
+    expect(delivered.map(e => [e.gen, e.id, e.paper])).toEqual([
+      [held.gen, echoB.id, RACES_PAPER_B], [held.gen, held.id, RACES_PAPER_A]
+    ])
     const cleared = await snapshot(win)
     expect(cleared.past, '清史=两侧清空').toHaveLength(0)
     expect(cleared.future).toHaveLength(0)
@@ -302,7 +307,7 @@ export async function runFinalizePartialJourney(
     // settle 消费乙图在途悬浮笔记写（lineage 分支实际提交）＋甲篇 reader 失败→partial
     await releaseFinalizeGate(app)
     const result = win.getByTestId('lineage-finalize-result')
-    await expect(result).toContainText('课题未定稿', { timeout: 15_000 })
+    await expect(result).toContainText('当前文件夹未定稿', { timeout: 15_000 })
     await expect(result).toContainText('已写入的修改已保留', { timeout: 5_000 })
     // 失败项归属甲篇（结果行含甲篇 id——不被乙图成功遮蔽）
     await expect(result).toContainText(PARTIAL_PAPER)

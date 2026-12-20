@@ -120,8 +120,11 @@ describe('W6a 真实 store 夹具：blocked 时 query 等价+零 load IPC（验�
 
 describe('W6a 真实 store 夹具：定稿后放行与同值路径（验收 #5/#6）', () => {
   it('定稿成功（真实凭证）选异夹：放行→select(expected=主图实夹) 核准换装（offset 归零+清选中+load 恰一次）', async () => {
-    await finalizeSuccessfully()
+    // [T6.4] 定稿来源=已核活动夹且须与定稿桥同代：先绑定历史桥再首核（实核回执
+    // 携绑定代），定稿在该已核 C 上建立凭证——boot 首读在前，定稿仍零业务读
+    await ensureTopicHistorySession()
     await bootToFolderCurrent(MAIN)
+    await finalizeSuccessfully()
     const expectedCtx = currentCtx() // 已绑历史代=定稿桥 GENERATION——expected 取实核回执
     expect(plainReadScopes(), '定稿零业务读；boot 首读恰一').toEqual([folderScopeOf(MAIN)])
     expect(topicFinalizeCredential(), '前提：真实定稿凭证（封口向量）在场').not.toBeNull()

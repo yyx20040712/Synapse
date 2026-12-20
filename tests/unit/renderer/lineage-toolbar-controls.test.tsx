@@ -142,14 +142,14 @@ describe('[B5 §6.2/§6.3] 三模式命令面＋保存钮 title 恒定＋history
     host = null
   }
 
-  it('[02d] 主钮 title/aria 恒为「定稿课题」＋清双侧说明可发现；IO 告警与重试入口不随主钮语义变化', () => {
+  it('[02d] 主钮 title/aria 恒为「定稿当前文件夹」＋清双侧说明可发现；IO 告警与重试入口不随主钮语义变化', () => {
     mountToolbar()
-    const TITLE = '定稿课题'
+    const TITLE = '定稿当前文件夹'
     expect(btn('lineage-save-btn').title).toBe(TITLE)
     expect(btn('lineage-save-btn').getAttribute('aria-label')).toBe(TITLE)
     const descId = btn('lineage-save-btn').getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
-    expect(document.getElementById(descId!)?.textContent).toContain('清空本课题的全局撤销和重做')
+    expect(document.getElementById(descId!)?.textContent).toContain('清空当前文件夹的撤销和重做')
     // save 来源失败：主保存钮名称不变；重试入口=告警内的 lineage-save-retry
     setState({ saveStatus: 'error', lastWriteError: '写入失败', queue: [{ kind: 'remove-edge', id: 'e1' }], lastWriteErrorSource: 'save' })
     expect(btn('lineage-save-btn').title).toBe(TITLE)

@@ -88,7 +88,7 @@ export interface NoteWorldLog {
   noteSubmits: number[]
   /** 全部提交到达桥的请求号（总评、和解、定稿等——确认水位按它核对） */
   sentIds: number[]
-  /** 其余提交的命令名（定稿封口=finalize-topic） */
+  /** 其余提交的命令名（定稿封口=finalize-folder） */
   otherSubmits: string[]
   /** 到达协调器的请求号 */
   mainReceived: number[]
@@ -223,7 +223,7 @@ export function createNoteWorld(
     log.sentIds.push(req.request.requestId)
     const faulted = isNote && (faults.papers === null || faults.papers.includes(unit.scopeId[0] ?? ''))
     if (isNote) log.noteSubmits.push(req.request.requestId)
-    else log.otherSubmits.push(unit?.command ?? ('finalize' in req.request ? 'finalize-topic' : 'other'))
+    else log.otherSubmits.push(unit?.command ?? ('finalize' in req.request ? req.request.finalize.kind : 'other'))
     if (isNote && holdRemaining > 0) {
       holdRemaining -= 1
       log.held += 1
@@ -289,7 +289,7 @@ export function createNoteWorld(
       // store 更新包在 act 内：已挂载的面板/工具栏订阅 reader store
       act(() => {
         useReaderStore.setState({
-          tabs: { ...reader.tabs, [paperId]: makeTab(paperId, { instanceId, editRevision: 0 }) },
+          tabs: { ...reader.tabs, [paperId]: makeTab(paperId, { folderId: '__main__', instanceId, editRevision: 0 }) },
           order: [...reader.order, paperId],
           activeId: paperId
         })
@@ -309,7 +309,7 @@ export function createNoteWorld(
       const reader = useReaderStore.getState()
       act(() => {
         useReaderStore.setState({
-          tabs: { ...reader.tabs, [paperId]: makeTab(paperId, { instanceId, editRevision: 0 }) },
+          tabs: { ...reader.tabs, [paperId]: makeTab(paperId, { folderId: '__main__', instanceId, editRevision: 0 }) },
           order: [...reader.order, paperId]
         })
       })

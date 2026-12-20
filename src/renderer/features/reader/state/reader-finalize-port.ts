@@ -18,7 +18,7 @@
  * - readerTabCloseoutVerdict：全局定稿专用追加面（逐篇路径不调用）——等待该篇
  *   comment 收口句柄实际终态并读失败凭据（waitForPaperCommentCloseouts——凭据
  *   不随句柄释放消失；不把 failed/cancelled/not-ready/unknown 当 clean），加
- *   卸载残留草稿检查（hasPendingAnnotationDrafts）。手持无主失败草稿不静默丢。
+ *   全部篇完成后由 participants 统一检查卸载残留稿，不能归给先完成的篇。
  * - clearReaderTabUnfinalized：全局定稿成功后按捕获修订清 U（组合根调用；
  *   revision 已前进的新编辑不被旧回执误清——store.finalizeTabUnfinalized 判据）。
  *
@@ -33,7 +33,7 @@
  * 消费 flush-only 段，不逐篇调用带 clearRedo 副作用的完整 finalizeTab；
  * 主控裁决 2）。
  */
-import { allDraftFlushHandles, hasPendingAnnotationDrafts, type AnnotationDraftFlush } from '../interact/annotation-draft-registry'
+import { allDraftFlushHandles, type AnnotationDraftFlush } from '../interact/annotation-draft-registry'
 import { waitForPaperCommentCloseouts } from '../interact/annotation-comment-isolation'
 import { hasRegisteredPaperCloseoutWaits, waitForPaperCloseoutWaits } from '../../../shared/history/note-topic-ports'
 import { papersFailedInRound, type WriteRound } from '../../../shared/history/write-round'
@@ -169,8 +169,6 @@ export async function readerTabCloseoutVerdict(input: {
     }).catch(() => 'failed' as const)
     if (noteVerdict !== 'ok') return 'failed'
   }
-  // 卸载残留（已尝试未落盘/恢复携带）草稿——手持无主失败草稿不静默丢
-  if (hasPendingAnnotationDrafts()) return 'failed'
   return 'ok'
 }
 

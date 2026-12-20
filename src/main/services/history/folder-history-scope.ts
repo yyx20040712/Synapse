@@ -36,6 +36,12 @@
  * select 同步终检共用；写前校验接入共用同一函数。一次调用内按篇/夹/行去重
  * 查询（记忆已判结果），不跨异步缓存；满额栈首重挂可能自截消费资格且版本
  * 不动——资格不按版本缓存，每次查询实算。
+ *
+ * ── [T6.4 去重] 同一判定内已实读的实体不再查库 ──
+ * 调用方可传入本次同步判定的局部实读表（FolderReadTable）：来源核、目标夹/篇
+ * 核实已实读的夹与篇，整栈归属核对同一实体取表。表按次新建，不跨请求、await、
+ * admit、事务或业务写沿用；只省去同一实体的重复查询，逐单元的归属、载荷与资
+ * 格判定照做。
  */
 import type { FolderContext, FolderWork } from '../../../shared/history/folder-context'
 import type { Folder } from '../../../shared/models/folder'
@@ -83,19 +89,40 @@ interface InspectionMemo {
   note(paperId: string): Note | null
 }
 
-function createMemo(reads: FolderHistoryReads): InspectionMemo {
-  function memoize<K, V>(fetch: (key: K) => V): (key: K) => V {
-    const cache = new Map<K, V>()
-    return (key) => {
-      if (!cache.has(key)) cache.set(key, fetch(key))
-      return cache.get(key) as V
-    }
-  }
+/**
+ * [T6.4 去重] 一次同步判定内的局部实读表：夹在场与篇归属的实读结果。先行
+ * 的核实（来源夹、可选目标夹/篇）把刚实读的结果记入，随后同一同步段内的整栈
+ * 归属核与工作事实查询对同一实体取表，不再查库；表内没有的照常实读并记入。
+ * 每次判定新建（select/readWork、每次正逆向准入、和解门、定稿队列执行各一
+ * 张），不跨请求、await、admit、事务前后或业务写沿用。来源核始终实读后记入，
+ * 不从表取值代替核实。
+ */
+export interface FolderReadTable {
+  /** 夹在场（folders.repo.findById 的结果；null=缺席） */
+  folder: Map<string, Folder | null>
+  /** 篇实夹（papers.repo.folderIdOf 的结果；null=缺行） */
+  paperFolder: Map<string, string | null>
+}
+
+export function createFolderReadTable(): FolderReadTable {
+  return { folder: new Map(), paperFolder: new Map() }
+}
+
+/** 取表；未记则实读并记入。读取异常不记入，原样上抛。 */
+export function readOnce<V>(cache: Map<string, V>, key: string, read: (key: string) => V): V {
+  if (!cache.has(key)) cache.set(key, read(key))
+  return cache.get(key) as V
+}
+
+/** 记忆的夹与篇部分即调用方的本次判定表（缺省=本调用自建一张，仅本次有效） */
+function createMemo(reads: FolderHistoryReads, table: FolderReadTable = createFolderReadTable()): InspectionMemo {
+  const annotations = new Map<string, Annotation | null>()
+  const notes = new Map<string, Note | null>()
   return {
-    paperFolder: memoize((paperId) => reads.folderIdOfPaper(paperId)),
-    folder: memoize((folderId) => reads.findFolder(folderId)),
-    annotation: memoize((annotationId) => reads.findAnnotation(annotationId)),
-    note: memoize((paperId) => reads.findNoteByPaper(paperId))
+    paperFolder: (paperId) => readOnce(table.paperFolder, paperId, (id) => reads.folderIdOfPaper(id)),
+    folder: (folderId) => readOnce(table.folder, folderId, (id) => reads.findFolder(id)),
+    annotation: (annotationId) => readOnce(annotations, annotationId, (id) => reads.findAnnotation(id)),
+    note: (paperId) => readOnce(notes, paperId, (id) => reads.findNoteByPaper(id))
   }
 }
 
@@ -103,16 +130,18 @@ function createMemo(reads: FolderHistoryReads): InspectionMemo {
  * 只读判定入口（同步零 await；判定与库读同一同步段）。发布故障拒绝：投影
  * 未发布成功时事实面不完整，不猜无工作。查询发现正常工作是成功事实；混入、
  * 来源不明、应淘汰仍在栈、读库异常以明确冲突上抛。
+ * table=调用方本次判定的局部实读表（可缺省）：先前核实已实读的夹与篇取表。
  */
 export function inspectFolderHistory(
   session: TopicSessionState,
   source: FolderContext,
-  reads: FolderHistoryReads
+  reads: FolderHistoryReads,
+  table?: FolderReadTable
 ): FolderHistoryFacts {
   if (session.publishFault) {
     conflict('课题历史发布故障未恢复，工作事实不明')
   }
-  const memo = createMemo(reads)
+  const memo = createMemo(reads, table)
   const snapshot = session.stack.snapshot()
   for (const unit of [...snapshot.past, ...snapshot.future]) {
     assertStackUnitOwnership(session, unit, source, memo)
@@ -133,18 +162,27 @@ export function inspectFolderHistory(
  * 存在异夹归属项，提交会清掉或挤出异夹有效工作——必须在业务写前（正向/逆向
  * 领域执行面）与和解实际变动前拒绝。同夹有效工作（本夹历史/资格/在途）与
  * 自身在途不是拒因；违规以 FolderHistoryScopeError 冲突上抛，零写零变。
+ * [T6.4 去重] 放行时返回本次核指定项的函数：同一同步段内随后的声明单元/
+ * 逆向实顶/和解原件核复用同一次读口记忆（同实体不再实读；载荷核逐单元照做，
+ * 同 ID 不同载荷仍拒）。记忆只在本次调用内有效，不跨 await 或事务——各准入点
+ * 与事务内结算面再核重新调用。[T6.4 去重] table=调用方本次判定的局部实
+ * 读表（可缺省）：来源核已实读的夹直接取表，不再读同一图夹。
  */
 export function assertStackOwnership(
   session: TopicSessionState,
   source: FolderContext,
-  reads: FolderHistoryReads
-): void {
-  const memo = createMemo(reads)
+  reads: FolderHistoryReads,
+  table?: FolderReadTable
+): (units: readonly TopicHistoryUnit[]) => void {
+  const memo = createMemo(reads, table)
   const snapshot = session.stack.snapshot()
   for (const unit of [...snapshot.past, ...snapshot.future]) {
     assertStackUnitOwnership(session, unit, source, memo)
   }
   anyRecoverableGrant(session, source, snapshot, memo)
+  return (units) => {
+    for (const unit of units) assertUnitOwnershipCore(unit, source, memo)
+  }
 }
 
 /**

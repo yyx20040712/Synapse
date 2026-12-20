@@ -83,9 +83,9 @@ async function runReloadEditJourney(withGate: boolean): Promise<void> {
     await expectPf1SubmitSequence(j.app, [
       'floating-note-add',
       'floating-note-edit',
-      'finalize-topic',
+      'finalize-folder',
       'floating-note-edit',
-      'finalize-topic'
+      'finalize-folder'
     ])
     await expectPf1NoLegacy(j.app)
   }

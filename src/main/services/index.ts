@@ -199,7 +199,13 @@ export interface ServiceBundle {
 
 export function createServices(deps: ServiceDeps): ServiceBundle {
   const access = createFolderWriteAccess(deps.activeFolderScope, deps.repos)
-  const readerDeps = { repos: deps.repos, currentWorkspaceId: deps.currentWorkspaceId, requirePaperScope: access.paper }
+  // [T6.4 去重] reader 普通总评/标注：守卫以一次 folderIdOf 同判缺篇与归属，
+  // 范围口只核已安装范围并比对（access.paperFolder）；库域仍用 access.paper。
+  const readerDeps = {
+    repos: deps.repos,
+    currentWorkspaceId: deps.currentWorkspaceId,
+    requirePaperScope: (_paperId: string, folderId: string) => access.paperFolder(folderId)
+  }
   const aiSensor = createAiSensorService({ rootDir: deps.aiSensorRootDir })
   // [F-VISFB-42] 派生图表资产合同服务（提取会话状态机+资产守卫）——folders/
   //  papers delete 清理出口注入（folderDeps.figureAssets）；[F-VISFB-43] 任务

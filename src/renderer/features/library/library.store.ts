@@ -36,7 +36,8 @@
 import { create } from 'zustand'
 import { api, ApiClientError, unwrap } from '../../api/client'
 import { requestOpenPaper } from '../../shared/open-paper-bus'
-import { installRendererHistorySourceReader } from '../../shared/history/renderer-history-source'
+import { installRendererHistorySourceReader, sameFolderContext } from '../../shared/history/renderer-history-source'
+import { getTopicFinalizeView, setTopicFinalizeView } from '../../app/topic-finalize/result-store'
 import { installLibraryStarProjection, mergeStarProjection, starWatermark } from './library-star-projection'
 import type { FolderContext } from '@shared/history/folder-context'
 import type { LibraryQuery, PaperSummary } from '@shared/models/paper'
@@ -261,13 +262,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     },
     installActiveContext: (ctx, locate) => {
       const cur = get().ctx
-      const changed =
-        cur === null ||
-        cur.workspaceId !== ctx.workspaceId ||
-        cur.generation !== ctx.generation ||
-        cur.folderId !== ctx.folderId ||
-        cur.folderEpoch !== ctx.folderEpoch
-      if (!changed) {
+      if (sameFolderContext(cur, ctx)) {
         // 同夹重核不动筛选和输入。侧板回库定位另回到首页，主题节点显式清选。
         set({
           ctxState: 'ready', ctxError: null, pendingFolderId: null,
@@ -282,6 +277,8 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
       // loading；挂起显示读标置位（落定沿/调用方发起，中间夹不读）
       loadSeq += 1
       needsLoad = true
+      // 换夹不能沿用旧成功提示；原夹消失后回退主图仍需展示改存或放弃的结果。
+      if (getTopicFinalizeView().kind === 'success') setTopicFinalizeView({ kind: 'idle' })
       set({
         ctx,
         ctxState: 'ready',

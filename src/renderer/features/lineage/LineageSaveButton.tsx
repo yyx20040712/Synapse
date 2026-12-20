@@ -18,8 +18,8 @@
  * .lg-btn.save、sr-only「保存」。
  *
  * [W11 片 F] 隔离档定稿模式（finalize prop 在场=工具栏按档传入；undefined=常规
- * 档四态原语义逐位不变——负锚）：主保存钮=全课题定稿入口（取代 W5 薄钮旁路，
- * 一个清楚标明范围的图命令/结果行）。title/aria=「定稿课题」（原薄钮名称迁驻），
+ * 档四态原语义逐位不变——负锚）：主保存钮=当前夹定稿入口（取代 W5 薄钮旁路，
+ * 一个清楚标明范围的图命令/结果行）。title/aria=「定稿当前文件夹」（原薄钮名称迁驻），
  * 清双侧说明沿 aria-describedby 承载（说明含「撤销」子串不进 title——避免与既有
  * 撤销钮 title 选择器子串碰撞）。可用性=定稿单飞 busy ∨ quit 冻结才禁用：不依赖
  * 当前图 ready/Q/U/tab、不以两侧空禁用——有全局历史但无脏 IO 也能显式定稿清两侧
@@ -32,9 +32,9 @@ import type { SaveUiState } from '../../shared/save-status'
 const SAVE_ALL_TITLE = '保存全部修改（Ctrl+S——落库并标记为已保存）'
 
 /** [W11 片 F] 隔离档定稿钮恒定名称（title 与 aria-label 同源单值——原 W5 薄钮名称迁驻主钮） */
-const FINALIZE_TITLE = '定稿课题'
+const FINALIZE_TITLE = '定稿当前文件夹'
 /** 清双侧说明（accessible description 经 aria-describedby——原 W5 薄钮说明迁驻） */
-const FINALIZE_DESC = '定稿成功后清空本课题的全局撤销和重做'
+const FINALIZE_DESC = '定稿成功后清空当前文件夹的撤销和重做'
 const FINALIZE_DESC_ID = 'lineage-finalize-desc'
 
 export function LineageSaveButton(props: {
@@ -73,7 +73,7 @@ export function LineageSaveButton(props: {
         ) : (
           <SaveIcon marked={state === 'dirty'} />
         )}
-        <span className="sr-only">{finalizeMode ? '定稿课题' : '保存'}</span>
+        <span className="sr-only">{finalizeMode ? FINALIZE_TITLE : '保存'}</span>
       </button>
       {finalizeMode && <span id={FINALIZE_DESC_ID} className="sr-only">{FINALIZE_DESC}</span>}
     </>

@@ -194,7 +194,9 @@ function closeFlushError(paperId: string): CloseFlushFailure | null {
  * ACTIVE tab 挂载句柄复扫收敛（R1 语义原样迁入）：每轮快照全量句柄 flush
  * （clean=no-op 零写；全 {saved,clean} 且无新句柄=稳定止）；failed/达顶未收敛
  * →markTabDirty（IO 失败残留——错误面原因单源）；每轮顶部+达顶前活动位守卫
- * （关 A 在途窗内切走即停——close 不越权消费新活动篇句柄）。
+ * （关 A 在途窗内切走即停——close 不越权消费新活动篇句柄）。首轮顶部与
+ * closeFlushPhase 的活动位守卫同同步段（其间无让出），沿用该次守卫不重查；
+ * 等待后的续轮与达顶前照常重查。
  * [L3b-r3] 每句柄经 reportFailure 上报失败目标：仅总评独败不置标注脏（不清既有
  * 真脏），按等待落定后的未决查态报待确认；批注目标、无归因、抛错、混合失败
  * 与既有标注脏仍保留标注保护。默认重试选项不变（只加 reportFailure）。
@@ -203,7 +205,8 @@ function closeFlushError(paperId: string): CloseFlushFailure | null {
 async function flushMountedDraftHandles(paperId: string): Promise<CloseFlushFailure | null> {
   const seen = new Set<unknown>()
   for (let round = 0; round < 3; round++) {
-    if (useReaderStore.getState().activeId !== paperId) {
+    // 首轮沿 closeFlushPhase 同同步段的活动位守卫；等待后的续轮必须重查
+    if (round > 0 && useReaderStore.getState().activeId !== paperId) {
       return null
     }
     const handles = allDraftFlushHandles()

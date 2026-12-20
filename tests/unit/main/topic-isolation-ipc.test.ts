@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
 
 import { registerTopicHistoryIsolationIpc } from '../../../src/main/ipc/topic-isolation'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { currentProbeFolder, installProbeSession, probeScopePorts } from './topic-probe-source'
 import { fixtureSource } from '../../utils/history-folder-fixture'
 import { ok } from '../../../src/shared/app-error'
 import { topicScopeBoundaryResSchema } from '../../../src/shared/history/topic-scope-boundary'
@@ -99,13 +100,15 @@ describe('W2 隔离 IPC binding', () => {
   })
 
   it('start 同步读取同一代的真实确认末号，未确认的已提交请求不被回收或覆盖', async () => {
-    const real = createTopicHistoryCoordinator({ domainAdapters: new Map(), withTransaction: (fn) => fn() })
-    const gen = real.newSession('next').sessionGeneration
+    const real: ReturnType<typeof createTopicHistoryCoordinator> = createTopicHistoryCoordinator({
+      domainAdapters: new Map(), withTransaction: (fn) => fn(), ...probeScopePorts(() => real)
+    })
+    const gen = installProbeSession(real, 'next')
     const generation = vi.fn(() => gen)
     registerTopicHistoryIsolationIpc({ coordinator: real, workspaceId: () => 'next', generation, scopeBoundary })
     const start = handlers.get('topic-history/start') as (_e: unknown, raw: unknown) => Promise<unknown>
     const seal = (requestId: number, expectedHistoryVersion: number) => ({
-      requestId, finalize: { kind: 'finalize-topic' as const, expectedHistoryVersion }
+      requestId, source: currentProbeFolder(), finalize: { kind: 'finalize-folder' as const, expectedHistoryVersion }
     })
     expect((await real.submit(gen, seal(1, 0))).status).toBe('committed')
     expect(real.acknowledgeThrough(gen, 1)).toBe(true)

@@ -111,13 +111,14 @@ export interface TopicHistoryReconcileRequest {
 }
 
 /**
- * W5 课题全局定稿请求：零领域/SQL 写，条件双侧过期（past 与 future 同时清）。
- * 载荷只含期望历史版本；generation 由既有 submit 通道绑定，本请求不携带。
+ * [W5 / T6.4] 定稿当前文件夹：核实来源独占后同时结束两侧历史，零业务写。
+ * 不是单篇操作，不带实例；后续选夹是独立请求，不在定稿中指定目标。
  */
 export interface TopicHistoryFinalizeRequest {
   requestId: number
+  source: FolderContext
   finalize: {
-    kind: 'finalize-topic'
+    kind: 'finalize-folder'
     expectedHistoryVersion: number
   }
 }

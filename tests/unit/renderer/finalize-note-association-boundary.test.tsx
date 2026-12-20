@@ -24,6 +24,9 @@ import { ensureTopicHistorySession, resetTopicHistoryClientForTests } from '../.
 import { resetTopicFinalizeIntentsForTests } from '../../../src/renderer/shared/history/topic-finalize-intent-registry'
 import { resetTopicFinalizeCoordinatorForTests, runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetTopicFinalizeViewForTests } from '../../../src/renderer/app/topic-finalize/result-store'
+// [T6.4] 来源夹定稿起步读已核活动夹（currentRendererHistorySource）：本件按本档
+// 桥的课题与会话代显式安装主图夹，定稿来源与会话同代同课题；随用例拆装复位。
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 import {
@@ -97,11 +100,13 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  installFixtureFolder('default', generation)
 })
 
 afterEach(() => {
   resetLineageSessionsForTests()
   resetNoteAssociationsForTests()
+  resetFixtureFolder()
   resetTopicHistoryClientForTests()
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()

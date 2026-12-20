@@ -51,7 +51,7 @@ describe('W7b 快照导入前置门·无桥世界', () => {
     expect(stubApi.snapshot.importFromFile).not.toHaveBeenCalled()
     expect(toastSpy).toHaveBeenCalledTimes(1)
     expect(toastSpy).toHaveBeenCalledWith('请先定稿保存，再导入快照', 'info')
-    expect(toastStoreSpy).not.toHaveBeenCalledWith('请先到脉络图定稿课题，再切换', 'info')
+    expect(toastStoreSpy).not.toHaveBeenCalledWith('请先到脉络图定稿当前文件夹，再切换', 'info')
   })
 
   it('quitDirty（notes 待写，需打开 tab）→blocked；notes 清后仍拦（打开篇=参与者非空、无凭证不直通）', async () => {

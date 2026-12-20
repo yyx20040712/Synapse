@@ -21,7 +21,7 @@
  *   LineageSidePanel 消费）。
  *
  * ── [T6.1-B] 图快捷键接线随外壳驻本件（自 LineagePage 迁入，注释随逻辑迁移）
- * ─── [B4 L1 §10.3] Ctrl+S（显式保存→[W12-E2 02d] 课题定稿单飞）三模式统一生
+ * ─── [B4 L1 §10.3] Ctrl+S（显式保存→[W12-E2 02d] 文件夹定稿单飞）三模式统一生
  * 效（拆件内含 editable 分层）；[F-UIRES-03 C1] Esc 分层退出键盘接线（delta-W3a
  * ——拆件 use-lineage-esc）。本件由 LineagePage 在投影与已核 C 一致后渲染——
  * 投影一致前两键盘面不挂（不装旧图快捷键）。
@@ -38,7 +38,8 @@
  *   （侧板跳转三回调与星标回调=LineagePage 组合根的编排体，经 props 透传——跳转接缝三方
  *   头注锚定〔LineagePage+LineageSidePanel+open-paper-bus〕仍指 LineagePage，不随本件迁移）
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type SyntheticEvent } from 'react'
+import { topicFinalizeBusy } from '../../app/topic-finalize/finalize-coordinator'
 import { useFolderCommandsBlocked } from '../../app/folder-command-state'
 import { RetryButton } from '../../shared/ui/RetryButton'
 import { useLineageStore } from './lineage.store'
@@ -61,7 +62,19 @@ export type LineagePageBodyProps = Pick<
 /** 图名兜底（folders 未落定期/主图——folders 单源缺省值） */
 const DEFAULT_GRAPH_NAME = '主图'
 
+/** R15 只拦新手势。不能用 inert 让已开的空笔记失焦，也不拦原拖拽落位和写入回执。 */
+function blockEditDuringFinalize(event: SyntheticEvent | Event): void {
+  if (!topicFinalizeBusy()) return
+  if (event.target instanceof Element && event.target.closest('.nav-graph')) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
+  useEffect(() => {
+    document.addEventListener('beforeinput', blockEditDuringFinalize, true)
+    return () => document.removeEventListener('beforeinput', blockEditDuringFinalize, true)
+  }, [])
   // React 18 通过空字符串传递 inert。只隔离原图操作区，保留编辑节点和选图入口。
   const readOnly = useFolderCommandsBlocked() ? { inert: '' } : {}
   const status = useLineageStore((s) => s.status)
@@ -93,7 +106,7 @@ export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
     return () => setLineageHistorySelectSink(null)
   }, [])
 
-  // [B4 L1 §10.3→W12-E2 02d] Ctrl+S=课题定稿单飞（撤销/重做三键唯一拥有者=
+  // [B4 L1 §10.3→W12-E2 02d] Ctrl+S=文件夹定稿单飞（撤销/重做三键唯一拥有者=
   // App keymap topic-history-global，本页零注册零拦截——三模式统一生效注释随
   // 拆件头注）；[F-UIRES-03 C1] Esc 分层退出键盘接线。接线随外壳驻本件——投
   // 影一致前不挂（[T6.1-B] 不装旧图快捷键）
@@ -102,7 +115,13 @@ export function LineagePageBody(props: LineagePageBodyProps): JSX.Element {
 
   return (
     // min-w-0：外层页面不设最小宽度——工具栏横滚只发生在 .lg-toolbar-scroll（§3.2），不撑宽 body/画布/侧栏
-    <div className="flex h-full min-w-0 flex-col">
+    <div className="flex h-full min-w-0 flex-col"
+      onPointerDownCapture={blockEditDuringFinalize}
+      onClickCapture={blockEditDuringFinalize}
+      onDoubleClickCapture={blockEditDuringFinalize}
+      onContextMenuCapture={blockEditDuringFinalize}
+      onKeyDownCapture={blockEditDuringFinalize}
+    >
       {/* [B5 §3.1/§3.2] 单排工具栏=稳定外壳首子（三态常驻；写失败告警=其内横滚容器的兄弟节点） */}
       <LineageToolbar graphName={graphName} panes={panes} />
       <div className="flex min-h-0 min-w-0 flex-1 gap-1 p-1">

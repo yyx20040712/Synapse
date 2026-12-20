@@ -249,7 +249,7 @@ test.describe('创建回执越过用户边界', () => {
       const menu = win.getByTestId('lineage-nav-graph-menu')
       await expect(menu).toBeVisible({ timeout: 5_000 })
       await menu.locator(`[data-folder-id="${FOLDER_B.id}"]`, { hasText: FOLDER_B.name }).click()
-      await expect(win.getByText('请先定稿课题，再切换')).toBeVisible() // W6b 真实拒绝文案
+      await expect(win.getByText('请先定稿当前文件夹，再切换')).toBeVisible() // W6b 真实拒绝文案
       await expect(picker).toContainText('主图', { timeout: 5_000 }) // 零 setFolder——留在原图
       await expect(win.locator('[data-testid="lineage-nav-graph-menu"]')).toHaveCount(0) // 菜单收起
       await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })).toBeVisible() // 原图仍在

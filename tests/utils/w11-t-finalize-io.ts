@@ -185,7 +185,7 @@ export function setupFinalizeIoWorld(): FinalizeIoWorld {
       useReaderStore.setState((s) => ({
         tabs: {
           ...s.tabs,
-          [paperId]: makeTab(paperId, {
+          [paperId]: makeTab(paperId, { folderId: '__main__',
             instanceId: opts.instanceId,
             editRevision: opts.editRevision ?? 0,
             unfinalized: opts.unfinalized ?? false,

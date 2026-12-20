@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { FolderContext } from '../../../shared/history/folder-context'
+import type { ActiveFolderScope } from './active-folder-scope'
 import {
   isSameTopicHistoryRequest,
   type TextLocalReconcileJudge,
@@ -35,7 +36,8 @@ import {
   FolderHistoryScopeError,
   inspectFolderHistory,
   type FolderHistoryFacts,
-  type FolderHistoryReads
+  type FolderHistoryReads,
+  type FolderReadTable
 } from './folder-history-scope'
 import { enqueueRequest } from './topic-history-enqueue'
 import { submitSourceRejectionReason } from './topic-history-submit-gate'
@@ -67,9 +69,9 @@ export function createTopicHistoryCoordinator(input: {
   /**
    * [T6.3-B] 写前来源核端口（组合根注入同一 ActiveFolderScope 实例的
    * requireCurrent——同步无副作用，不 resolve 不安装）。生产缺失必须拒：
-   * 非定稿请求入口按 source-missing 拒绝，不豁免。
+   * 所有新请求均按 source-missing 拒绝。
    */
-  requireCurrent?: (source: FolderContext) => void
+  requireCurrent?: ActiveFolderScope['requireCurrent']
 }) {
   const {
     processEpoch = randomUUID(), domainAdapters, withTransaction, reconcileJudge,
@@ -160,7 +162,8 @@ export function createTopicHistoryCoordinator(input: {
     }
     session.requests.set(requestId, record)
     // [T6.3-B] 登记冻结后同步核 C 与 session：错代/越界形成可确认的拒绝终态
-    // （同号同载荷重试复用）；cancel 原账不做新授权。定稿不核来源。
+    // （同号同载荷重试复用）；cancel 原账不做新授权。定稿也核来源，不要求篇实例。
+    // 等待后的准入重新查库，不沿用登记时的读取结果。
     const sourceReject = submitSourceRejectionReason(requireCurrent, request)
     if (sourceReject !== null) {
       finishRecord(active, session, record, 'rejected', sourceReject)
@@ -365,8 +368,10 @@ export function createTopicHistoryCoordinator(input: {
    * [T6.2-D1] 只读工作事实（判定单源=folder-history-scope；不经 IPC 写面，
    * 不装范围、不移栈、不摘资格）。失代与进程锁先拒；publishFault 与归属冲突
    * 在判定内闭合——都拒绝，不猜无工作；读口未注入=装配缺失明确失败。
+   * table=调用方本次判定的局部实读表（可缺省）：先前核实已实读的夹与篇，
+   * 整栈归属核取表不再查库。
    */
-  function readFolderHistory(source: FolderContext): FolderHistoryFacts {
+  function readFolderHistory(source: FolderContext, table?: FolderReadTable): FolderHistoryFacts {
     const session = sessionFor(source.generation)
     if (!session || !session.active) {
       throw new FolderHistoryScopeError('CONFLICT', '课题历史会话不活跃，无法读取工作事实')
@@ -377,7 +382,7 @@ export function createTopicHistoryCoordinator(input: {
     if (folderHistoryReads === undefined) {
       throw new FolderHistoryScopeError('CONFLICT', '工作事实读口未装配')
     }
-    return inspectFolderHistory(session, source, folderHistoryReads)
+    return inspectFolderHistory(session, source, folderHistoryReads, table)
   }
 
   return {

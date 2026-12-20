@@ -51,7 +51,7 @@ import {
 import { reopenScene, runScene, type Scene } from './helpers/lineage-quit-scene'
 
 /** W6b 定稿门文案（=src/renderer/app/topic-finalize/switch-gate.ts 的 TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH） */
-const GATE_TEXT = '请先定稿课题，再切换'
+const GATE_TEXT = '请先定稿当前文件夹，再切换'
 /** 链 2 的世界（旧件 id 沿用）：主图为空；甲图、乙图各带锚文献卡，乙图另有一张卡 */
 const OWN_A = { id: 'f-own-a', name: '甲图', paperId: 'e2e-own-a', title: '甲图锚文献', year: 2021 } as const
 const OWN_B = { id: 'f-own-b', name: '乙图', paperId: 'e2e-own-b', title: '乙图锚文献', year: 2022 } as const

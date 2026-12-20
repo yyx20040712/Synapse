@@ -20,8 +20,12 @@ export class ReaderExpectationError extends DomainError {}
 export interface ReaderConditionalWriteDeps {
   repos: Pick<Repos, 'annotations' | 'notes' | 'papers' | 'withTransaction'>
   currentWorkspaceId?: () => string
-  /** 普通写在原事务内核实篇归属；历史适配器由协调器核来源与原实例。 */
-  requirePaperScope?: (paperId: string) => void
+  /**
+   * 普通写在原事务内核实篇归属；历史适配器由协调器核来源与原实例。
+   * [T6.4 去重] 第二参=本守卫以一次 folderIdOf 实读的篇归属（缺篇已先判）：
+   * 接收方只核已安装范围并比对归属，不再二次实读。
+   */
+  requirePaperScope?: (paperId: string, folderId: string) => void
 }
 
 function conflict(reason: ReaderHistoryConflictReason, message: string): never {
@@ -85,11 +89,24 @@ function requireWorkspace(deps: ReaderConditionalWriteDeps, expectedWorkspaceId:
   }
 }
 
+/** 条件写缺篇拒因单源（HISTORY_PAPER_MISSING——存在核与归属核共用） */
+function paperMissing(paperId: string): never {
+  conflict('HISTORY_PAPER_MISSING', `条件写文献不存在：${paperId}`)
+}
+
 function requirePaper(deps: ReaderConditionalWriteDeps, expectedPaperId: string): void {
-  if (deps.repos.papers.findById(expectedPaperId) === null) {
-    conflict('HISTORY_PAPER_MISSING', `条件写文献不存在：${expectedPaperId}`)
+  const requireScope = deps.requirePaperScope
+  if (requireScope === undefined) {
+    // 无范围口（历史适配器与无 scope 装配）：只核存在
+    if (deps.repos.papers.findById(expectedPaperId) === null) paperMissing(expectedPaperId)
+    return
   }
-  deps.requirePaperScope?.(expectedPaperId)
+  // [T6.4 去重] 一次 folderIdOf 同判缺篇与归属：papers.folder_id 列级 NOT NULL
+  // （papers.repo folderIdOf 头注——null 仅表示行未命中）。缺篇仍先于范围核、
+  // 原因码不变；归属交范围口比对，不再 findById 之后又 folderIdOf。
+  const folderId = deps.repos.papers.folderIdOf(expectedPaperId)
+  if (folderId === null) paperMissing(expectedPaperId)
+  requireScope(expectedPaperId, folderId)
 }
 
 function requireRequestIdentity(expectedPaperId: string, requestPaperId: string): void

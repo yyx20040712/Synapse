@@ -1,5 +1,5 @@
 /**
- * [W5a-3] topic-finalize/finalize-coordinator —— 课题全局定稿状态机（单飞）。
+ * [W5a-3] topic-finalize/finalize-coordinator —— 当前文件夹定稿状态机（单飞）。
  *
  * ── 状态与迁移（w5 实现计划 W5a-3；W5r1 审核返工修订）──
  * 缺传输（桥缺席）→unavailable；未绑定→会话失败；可用 idle→capturing→settling→checking→sealing→
@@ -20,20 +20,20 @@
  *   订按新修订保留，不补认作已定稿、不扩大关联清理范围（关联按边界判读）。
  *
  * ── 写入轮次（L3b-r3；renderer/shared/history/write-round）──
- * 普通新全局定稿通过入口门、排除 unknownFlight 后，在 capturing、发布忙态和
+ * 普通新定稿通过入口门、排除 unknownFlight 后，在 capturing、发布忙态和
  * 第一次 await 之前同步取严格轮起点与涉及身份（打开篇、在途及未打开的待写篇），
- * 与稍后捕获的身份合并，沿 settleParticipants 下传：轮内某篇实际写失败后同轮
+ * 与参与者一起捕获，沿 settleParticipants 下传：轮内某篇实际写失败后同轮
  * 收口不再为该篇派发；封口前末次按轮检查，本轮失败过的篇不被稍后转净的状态
  * 遮住。忙碌返回与同号核账路径不另取起点（不重新捕获/收口）。
  *
  * ── sealing 短窗口 ──
  * 最后修订核对、取号冻结与请求组装在同一无 await 段完成（renderer→main 的最后
- * 窗口）；等待 IPC 回执期间的新用户编辑按原归属保留——响应 committed 仅确认
+ * 窗口）；等待 IPC 回执期间不接收新编辑，已接收的写按原归属保留——响应 committed 仅确认
  * 捕获修订向量，返回后有后续输入=当前态立即是「新修订未定稿」（凭证谓词按
  * 修订+实例身份比对，不以成功回执覆盖新 U）。
  *
  * ── 凭证（主控裁决 9；W5r1 #9 身份条件收紧）──
- * credential={workspaceId, sessionGeneration, sealedHistoryVersion, finalizeRequestId}
+ * credential={source, workspaceId, sessionGeneration, sealedHistoryVersion, finalizeRequestId}
  * +捕获修订/实例向量。isCurrentFinalized()=当前课题 generation 匹配、投影版本
  * 未前进、reader tab 与 lineage entry 的修订且 tab 实例均与捕获一致。W5 无 UI
  * 消费（W6 才接）。
@@ -45,35 +45,25 @@
  * （各成员在测试消费者清零后才拆容器）。
  */
 import {
-  acknowledgeReady,
-  allocateTopicHistoryRequestId,
-  api,
-  ensureTopicHistorySession,
-  observeAndRefresh,
-  peekTopicHistorySession,
-  type TopicHistoryClientState,
-  type TopicHistorySubmitResponseData
+  allocateTopicHistoryRequestId, ensureTopicHistorySession, peekTopicHistorySession, type TopicHistoryClientState
 } from '../../shared/history/topic-history-client'
+import { currentRendererHistorySource, sameFolderContext } from '../../shared/history/renderer-history-source'
+import type { FolderContext } from '@shared/history/folder-context'
+import { submitFinalizeRequest, confirmEcho } from './finalize-receipt'
 import { settleTopicFinalizeIntent } from '../../shared/history/topic-finalize-intent-registry'
-import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import {
   beginStrictWriteRound,
   endWriteRound,
-  mergeWriteRoundIdentities,
   papersFailedInRound,
   type WriteRound
 } from '../../shared/history/write-round'
 import { recordTopicFinalizeBoundary } from '../../shared/history/topic-finalize-boundary'
 import { clearTopicAssociationsBeforeBoundary } from './association-boundary'
-import type { TopicHistoryRequest } from '@shared/history/topic-contract'
-import {
-  topicHistoryRequestSchema,
-  topicHistoryResponseSchema,
-  topicHistorySnapshotSchema
-} from '@shared/history/topic-isolation-surface'
+import type { TopicHistoryFinalizeRequest } from '@shared/history/topic-contract'
 import {
   captureParticipants,
   captureRoundIdentities,
+  sourceParticipants,
   participantsChangedSinceCapture,
   settleParticipants,
   clearParticipantUnfinalized,
@@ -84,7 +74,6 @@ import {
 import { setTopicFinalizeView } from './result-store'
 import { quitWriteBlocked } from '../quit-closing-gate'
 import { isWorkspaceSwitchPreparing } from '../workspace-switch'
-import { unwrap } from '../../api/client'
 import { noteDraftPending } from '../../features/lineage/lineage-note-draft'
 import { lineageCommandOutstanding } from '../../features/lineage/lineage-forward-exit'
 
@@ -100,6 +89,7 @@ export type TopicFinalizeOutcome =
   | { outcome: 'unconfirmed'; message: string }
 
 export interface TopicFinalizeCredential {
+  source: FolderContext
   workspaceId: string
   sessionGeneration: string
   sealedHistoryVersion: number
@@ -108,7 +98,7 @@ export interface TopicFinalizeCredential {
   capture: FinalizeCaptureVector
 }
 
-let flight: Promise<TopicFinalizeOutcome> | null = null
+let busy = false
 let credential: TopicFinalizeCredential | null = null
 /**
  * 未完成核账的已发令请求（审核 #3/#8）：冻结请求与首次封口向量——同号核账
@@ -116,7 +106,7 @@ let credential: TopicFinalizeCredential | null = null
  */
 interface UnknownFlight {
   generation: string
-  request: TopicHistoryRequest
+  request: TopicHistoryFinalizeRequest
   frozenCapture: FinalizeCapture
   reason: 'receipt-lost' | 'echo-unconfirmed'
   /**
@@ -127,13 +117,13 @@ interface UnknownFlight {
   sealedVersion?: number
 }
 let unknownFlight: UnknownFlight | null = null
-/** 本轮写入轮次起点（普通新全局定稿取；结论出具后随 flight 结束注销）。 */
+/** 本轮写入轮次起点（普通新定稿取；结论出具后随 flight 结束注销）。 */
 let activeRound: WriteRound | null = null
 /** 当前相位（呈现/测试钩子读面）。 */
 let phase: 'idle' | 'capturing' | 'settling' | 'checking' | 'sealing' | 'outcome-unknown' = 'idle'
 
 export function topicFinalizeBusy(): boolean {
-  return flight !== null
+  return busy
 }
 
 export function topicFinalizePhase(): typeof phase {
@@ -150,7 +140,7 @@ export function topicFinalizeCredential(): TopicFinalizeCredential | null {
  * 修订且 tab 实例均与首次封口向量一致。不靠 U OR/栈空/单篇按钮。
  */
 export function isCurrentFinalized(): boolean {
-  if (credential === null) return false
+  if (credential === null || !sameFolderContext(currentRendererHistorySource(), credential.source)) return false
   // 凭证只确认首次封口向量；任何新草稿或全 registry 未决正向写都不得复用。
   if (noteDraftPending() || lineageCommandOutstanding()) return false
   const session = peekTopicHistorySession()
@@ -168,7 +158,7 @@ export function isCurrentFinalized(): boolean {
   }
   for (const entry of current.lineageEntries) {
     const before = credential.capture.lineageEntries.find((item) => item.folderId === entry.folderId)
-    if (before === undefined || entry.editRevision !== before.editRevision) return false
+    if (!before || entry.sessionGeneration !== before.sessionGeneration || entry.editRevision !== before.editRevision) return false
   }
   return true
 }
@@ -184,58 +174,12 @@ export function hasTopicFinalizeUnknownFlight(): boolean {
 
 /** 测试隔离锚（生产代码不调用）：清凭证与冻结请求。 */
 export function resetTopicFinalizeCoordinatorForTests(): void {
-  flight = null
+  busy = false
   credential = null
   unknownFlight = null
   if (activeRound !== null) endWriteRound(activeRound)
   activeRound = null
   phase = 'idle'
-}
-
-function finalizeRequest(requestId: number, expectedHistoryVersion: number): TopicHistoryRequest {
-  return { requestId, finalize: { kind: 'finalize-topic', expectedHistoryVersion } }
-}
-
-/**
- * 提交并观察（响应观察+连续确认尝试）；throw=丢回执——调用方转 outcome-unknown。
- */
-async function submitFinalizeRequest(
-  session: TopicHistoryClientState,
-  request: TopicHistoryRequest
-): Promise<{ status: string; reason?: string; committedVersion?: number }> {
-  const response: TopicHistorySubmitResponseData = topicHistoryResponseSchema.parse(
-    await unwrap(api().submit({ generation: session.generation, request }))
-  )
-  await observeAndRefresh(session, response).catch(() => undefined)
-  if (response.currentGeneration !== session.generation) {
-    return { status: 'stale', reason: 'generation-stale' }
-  }
-  await acknowledgeReady(session).catch(() => false)
-  return {
-    status: response.status,
-    ...(response.reason === undefined ? {} : { reason: response.reason }),
-    ...(response.committedVersion === undefined ? {} : { committedVersion: response.committedVersion })
-  }
-}
-
-/**
- * W5r1（审核 #8）+W5r2（R2-P5）：权威回显确认——显式权威快照核对（不吞错：
- * 版本已推进到封口边界且同代）并**消费该快照**（projection.refresh 单调接受，
- * 恢复窗内投影未更新就报成功会让凭证谓词读到旧版本）+连续确认完成。任一失
- * 败=false（不得把未读到边界当作成功回显）。
- */
-async function confirmEcho(session: TopicHistoryClientState, committedVersion: number): Promise<boolean> {
-  try {
-    const snapshot = topicHistorySnapshotSchema.parse(
-      await unwrap(api().snapshot({ generation: session.generation }))
-    )
-    if (snapshot.generation !== session.generation) return false
-    if (snapshot.version < committedVersion) return false
-    session.projection.refresh(snapshot)
-  } catch {
-    return false
-  }
-  return await acknowledgeReady(session).catch(() => false)
 }
 
 /**
@@ -245,7 +189,7 @@ async function confirmEcho(session: TopicHistoryClientState, committedVersion: n
  */
 async function settleCommittedFinalize(
   session: TopicHistoryClientState,
-  request: TopicHistoryRequest,
+  request: TopicHistoryFinalizeRequest,
   committedVersion: number,
   frozenCapture: FinalizeCapture
 ): Promise<TopicFinalizeOutcome> {
@@ -254,7 +198,7 @@ async function settleCommittedFinalize(
     sealedVersion: committedVersion,
     finalizeRequestId: request.requestId
   })
-  const echoConfirmed = await confirmEcho(session, committedVersion)
+  const echoConfirmed = await confirmEcho(session, committedVersion, request.requestId)
   if (!echoConfirmed) {
     unknownFlight = {
       generation: session.generation,
@@ -268,6 +212,7 @@ async function settleCommittedFinalize(
   }
   const vector = finalizeCaptureVector(frozenCapture)
   credential = {
+    source: request.source,
     workspaceId: session.workspaceId,
     sessionGeneration: session.generation,
     sealedHistoryVersion: committedVersion,
@@ -276,7 +221,7 @@ async function settleCommittedFinalize(
   }
   // 成功边界：按首次封口向量清参与者 U、按封口边界清旧 comment/总评关联（审核 #5：
   // 原代际+封口版本判旧——边界后新关联一律保留；总评侧=W11 片 F 补接遗留，即时生效）
-  clearParticipantUnfinalized(vector)
+  if (sameFolderContext(currentRendererHistorySource(), request.source)) clearParticipantUnfinalized(vector, request.source.folderId)
   clearTopicAssociationsBeforeBoundary({
     generation: session.generation,
     sealedVersion: committedVersion
@@ -317,10 +262,11 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
     }
     let response
     try {
-      response = await submitFinalizeRequest(
-        session,
-        topicHistoryRequestSchema.parse(frozen.request) as TopicHistoryRequest
-      )
+      response = await submitFinalizeRequest(session, frozen.request)
+      if (response.reason === 'request-reclaimed' && frozen.sealedVersion === undefined) {
+        phase = 'outcome-unknown'
+        return { outcome: 'unknown', message: '无法核实原定稿结果，请勿重复定稿' }
+      }
     } catch {
       phase = 'outcome-unknown'
       return frozen.reason === 'echo-unconfirmed'
@@ -344,37 +290,40 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
       return { outcome: 'cancelled', message: '课题历史会话已变化，定稿未执行' }
     }
     const reason = response.reason !== undefined ? response.reason : '定稿被拒绝'
-    return { outcome: 'failed', message: `课题未定稿：${reason}` }
+    return { outcome: 'failed', message: `当前文件夹未定稿：${reason}` }
   }
-  // L3b-r3：本轮起点——capturing、忙态与第一次 await 之前同步取（首个异步窗口内
-  // 落定的失败同样属于本轮）；涉及身份先取同步快照，稍后与捕获的身份合并
-  const round = beginStrictWriteRound(captureRoundIdentities(currentReaderHistoryWorkspaceId()))
+  // L3b-r3：在首次等待和忙态通知前，固定同一来源的参与者及已接收写入的结果。
+  const source = currentRendererHistorySource()
+  if (!source) return { outcome: 'failed', message: '请先核实当前文件夹' }
+  const round = beginStrictWriteRound(captureRoundIdentities(source.workspaceId))
   activeRound = round
   phase = 'capturing'
-  setTopicFinalizeView({ kind: 'busy' })
-  // #7：启动/捕获失败（未发令）=受控失败终态，可显式重试
   let session: TopicHistoryClientState
   let capture: FinalizeCapture
   try {
+    capture = captureParticipants(source.workspaceId, source.generation, true)
+    setTopicFinalizeView({ kind: 'busy' })
     session = await ensureTopicHistorySession()
-    capture = captureParticipants(session.workspaceId, session.generation, true)
   } catch {
     return { outcome: 'failed', message: '课题历史会话不可用，请重试' }
   }
-  mergeWriteRoundIdentities(
-    round,
-    capture.readerTabs.map((tab) => ({ workspaceId: capture.workspaceId, paperId: tab.paperId, instanceId: tab.instanceId }))
-  )
+  if (session.generation !== source.generation || session.workspaceId !== source.workspaceId ||
+      !sameFolderContext(currentRendererHistorySource(), source) || participantsChangedSinceCapture(capture)) {
+    return { outcome: 'changed', message: '保存期间有新修改，当前文件夹未定稿' }
+  }
+  const participants = sourceParticipants(capture, source.folderId)
+  if (!participants) return { outcome: 'failed', message: '有其他文件夹的工作尚未完成，请核实后重试' }
   phase = 'settling'
   let settled
   try {
-    settled = await settleParticipants(capture, round)
+    settled = await settleParticipants(participants, round)
+    capture.noteDraft = participants.noteDraft
   } catch {
-    return { outcome: 'failed', message: '课题定稿：收口过程异常，请重试' }
+    return { outcome: 'failed', message: '当前文件夹定稿：收口过程异常，请重试' }
   }
   phase = 'checking'
-  if (participantsChangedSinceCapture(capture)) {
-    return { outcome: 'changed', message: '保存期间有新修改，课题未定稿' }
+  if (!sameFolderContext(currentRendererHistorySource(), source) || participantsChangedSinceCapture(capture)) {
+    return { outcome: 'changed', message: '保存期间有新修改，当前文件夹未定稿' }
   }
   if (!settled.ok) {
     const first = settled.failures[0]
@@ -382,14 +331,14 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
     const message = first?.message ?? ''
     const detail = message === '' ? '' : ` ${message}`
     if (settled.anySuccess) {
-      return { outcome: 'partial', message: `课题未定稿：${label}${detail}；已写入的修改已保留` }
+      return { outcome: 'partial', message: `当前文件夹未定稿：${label}${detail}；已写入的修改已保留` }
     }
-    return { outcome: 'failed', message: `课题未定稿：${label}${detail}` }
+    return { outcome: 'failed', message: `当前文件夹未定稿：${label}${detail}` }
   }
   // L3b-r3：封口前末次按轮检查——本轮涉及篇有实际写失败即不封口（参与者收口
   // 已逐篇报失败；此处拦收口未报到的转净状态）
   if (papersFailedInRound(round).size > 0) {
-    return { outcome: 'failed', message: '课题未定稿：本轮有保存失败的修改，请重试' }
+    return { outcome: 'failed', message: '当前文件夹未定稿：本轮有保存失败的修改，请重试' }
   }
   // sealing：取号冻结与请求组装；最后修订核对在 checking 相位，与取号之间无
   // await——renderer→main 的最后窗口；发令前最后取消复核——#6
@@ -398,38 +347,37 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
     return { outcome: 'cancelled', message: '退出或课题切换进行中，定稿未执行' }
   }
   const snapshot = session.projection.snapshot
-  if (snapshot === null || snapshot.generation !== session.generation) {
+  if (peekTopicHistorySession() !== session || snapshot?.status !== 'active' || snapshot.generation !== session.generation) {
     return { outcome: 'cancelled', message: '课题历史会话已变化，定稿未执行' }
   }
   const requestId = allocateTopicHistoryRequestId(session)
-  const request = { generation: session.generation, request: finalizeRequest(requestId, snapshot.version) }
+  const request: TopicHistoryFinalizeRequest = {
+    requestId, source, finalize: { kind: 'finalize-folder', expectedHistoryVersion: snapshot.version }
+  }
   let response
   try {
-    response = await submitFinalizeRequest(
-      session,
-      topicHistoryRequestSchema.parse(request.request) as TopicHistoryRequest
-    )
+    response = await submitFinalizeRequest(session, request)
   } catch {
     // 发令后证据不足：冻结首次封口向量（审核 #3）
     settleTopicFinalizeIntent(requestId)
-    unknownFlight = { generation: session.generation, request: request.request, frozenCapture: capture, reason: 'receipt-lost' }
+    unknownFlight = { generation: session.generation, request, frozenCapture: capture, reason: 'receipt-lost' }
     phase = 'outcome-unknown'
     return { outcome: 'unknown', message: '定稿结果未知：请再次执行定稿核对' }
   }
   if (response.status === 'committed' && response.committedVersion !== undefined) {
-    return await settleCommittedFinalize(session, request.request, response.committedVersion, capture)
+    return await settleCommittedFinalize(session, request, response.committedVersion, capture)
   }
   if (response.status === 'stale' || response.status === 'cancelled') {
     return { outcome: 'cancelled', message: '课题历史会话已变化，定稿未执行' }
   }
   const reason = response.reason !== undefined ? response.reason : '定稿被拒绝'
-  return { outcome: 'failed', message: `课题未定稿：${reason}` }
+  return { outcome: 'failed', message: `当前文件夹未定稿：${reason}` }
 }
 
 function present(outcome: TopicFinalizeOutcome): TopicFinalizeOutcome {
   switch (outcome.outcome) {
     case 'success':
-      setTopicFinalizeView({ kind: 'success', message: '课题已定稿（全局撤销/重做已清空）' })
+      setTopicFinalizeView({ kind: 'success', message: '当前文件夹已定稿（撤销和重做已清空）' })
       break
     case 'failed':
       setTopicFinalizeView({ kind: 'failed', message: outcome.message })
@@ -455,16 +403,15 @@ function present(outcome: TopicFinalizeOutcome): TopicFinalizeOutcome {
   return outcome
 }
 
-/** 课题全局定稿单飞入口（图按钮/图页 Ctrl+S 共用；busy 立即返回不排队）。 */
+/** 当前文件夹定稿单飞入口（图按钮/图页 Ctrl+S 共用；busy 立即返回不排队）。 */
 export async function runTopicGlobalFinalize(): Promise<TopicFinalizeOutcome> {
-  if (flight !== null) return { outcome: 'busy' }
-  const run = runFinalize()
-  flight = run
+  if (busy) return { outcome: 'busy' }
+  busy = true
   try {
-    const outcome = await run
+    const outcome = await runFinalize()
     return present(outcome)
   } finally {
-    flight = null
+    busy = false
     phase = 'idle'
     // L3b-r3：结论已出具，本轮注销（其后落定的失败不归本轮）
     if (activeRound !== null) {

@@ -31,7 +31,7 @@ import { runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize
 import { resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 const CONFIRMED = '已核实保存结果，请再次选择目标课题'
-const FINALIZE_PENDING = '课题定稿结果待核对，请先再次执行定稿完成核对'
+const FINALIZE_PENDING = '当前文件夹定稿结果待核对，请先再次执行定稿完成核对'
 const UNSETTLED = '课题仍有未核实的保存记录，请稍后重试切换课题'
 const CONFIRM_FAILED = '保存结果核实未完成，请稍后重试切换课题'
 

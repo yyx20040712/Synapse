@@ -21,7 +21,7 @@ import {
   setTopicHistoryFixtureDb,
   undoRequest
 } from './topic-history-coordinator-fixtures'
-import { installProbeSession, probeScopePorts } from './topic-probe-source'
+import { currentProbeFolder, installProbeSession, probeScopePorts } from './topic-probe-source'
 import { singleKindKey, type TopicEntityDeps, type TopicEntityKey } from '../../../src/shared/history/topic-entity-deps'
 import type { TopicHistoryDomain, TopicHistoryDomainAdapter, TopicHistoryDomainInput, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
@@ -206,7 +206,8 @@ describe('协调器集成：三次准入与生命周期防线', () => {
     expect(harness.coordinator.acknowledgeThrough(generation, 1)).toBe(true)
     const finalized = await harness.coordinator.submit(generation, {
       requestId: 2,
-      finalize: { kind: 'finalize-topic', expectedHistoryVersion: harness.coordinator.getSnapshot(generation).version }
+      source: currentProbeFolder(),
+      finalize: { kind: 'finalize-folder', expectedHistoryVersion: harness.coordinator.getSnapshot(generation).version }
     })
     expect(finalized.status).toBe('committed')
     expect(harness.coordinator.getSnapshot(generation).past).toHaveLength(0)

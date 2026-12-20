@@ -149,9 +149,10 @@ export function makeWriteHarness(options: WriteHarnessOptions = {}): WriteHarnes
     ...(options.injectPorts === false
       ? {}
       : {
-          requireCurrent: (source: FolderContext) => {
+          // [T6.4 去重] 与组合根同型：本次判定的局部实读表透传到同一 scope 实例
+          requireCurrent: (source, table) => {
             if (scopeRef === null) throw new Error('scope 未装配')
-            scopeRef.requireCurrent(source)
+            scopeRef.requireCurrent(source, table)
           },
           folderHistoryReads: {
             folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId),
@@ -170,9 +171,9 @@ export function makeWriteHarness(options: WriteHarnessOptions = {}): WriteHarnes
     isAssembled: () => true,
     findFolder: (folderId) => repos.folders.findById(folderId),
     folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId),
-    readFolderHistory: (source) => {
+    readFolderHistory: (source, table) => {
       if (coordinatorRef === null) throw new Error('协调器未装配')
-      return coordinatorRef.readFolderHistory(source)
+      return coordinatorRef.readFolderHistory(source, table)
     }
   })
   scopeRef = scope

@@ -13,6 +13,7 @@
  * lineage-topic-write-payload.test.ts:220-235 与 w11-x-b8-first-undo.spec.ts 真窗
  * 共同承载（e3-impl-plan §5.2）。
  */
+import { fixtureSource } from '../../../utils/history-folder-fixture'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { press } from '../w8-key-routing-steps'
 import {
@@ -177,7 +178,7 @@ it('格 A 图域全成员真实链：十二类正向各一提交落库（不封�
   const session = peekTopicHistorySession()
   expect(session).not.toBeNull()
   const requestId = allocateTopicHistoryRequestId(session!)
-  const raw = await bridge().submit({ generation: session!.generation, request: { requestId, finalize: { kind: 'finalize-topic', expectedHistoryVersion: snap().version } } })
+  const raw = await bridge().submit({ generation: session!.generation, request: { requestId, source: fixtureSource(session!.workspaceId, session!.generation, FOLDER_A), finalize: { kind: 'finalize-folder', expectedHistoryVersion: snap().version } } })
   const response = topicHistoryResponseSchema.parse((raw as { data: unknown }).data)
   expect(response.status).toBe('committed')
   await observeAndRefresh(session!, response)

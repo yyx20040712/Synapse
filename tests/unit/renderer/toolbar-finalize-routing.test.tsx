@@ -2,7 +2,7 @@
 /**
  * W11 片 F 入口范围路由（W12-E2 02d 起=唯一语义，无档位分域）：图**主保存钮**
  * （LineageSaveButton 槽位）取代 W5 薄钮旁路——title/sr-only/清双侧说明明示
- * 「定稿课题」全课题范围、无 IO 也可显式定稿（不依赖图 ready/Q/U、不以两侧空
+ * 「定稿当前文件夹」全课题范围、无 IO 也可显式定稿（不依赖图 ready/Q/U、不以两侧空
  * 禁用）、busy/quit 冻结禁用、点击恰一次 finalize IPC 且零 saveActiveFolder 落
  * 库；图页 Ctrl+S（含悬浮笔记框内）与主钮同一单飞（已有待写先 drain 成功再恰
  * 一 finalize——成功清双侧/队列/U 按修订，零旧 fireCommit+saveActiveFolder）。
@@ -169,17 +169,17 @@ function ShortcutHost(): JSX.Element {
 }
 
 describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W5 薄钮旁路）', () => {
-  it('主钮 title/sr-only=定稿课题＋清双侧说明可发现；W5 薄钮退役零在场；saved 且图未 ready 仍可点', async () => {
+  it('主钮 title/sr-only=定稿当前文件夹＋清双侧说明可发现；W5 薄钮退役零在场；saved 且图未 ready 仍可点', async () => {
     setIdleCleanNotReady()
     await mountToolbar()
     const button = saveButton()
-    expect(button.getAttribute('title')).toBe('定稿课题')
-    expect(button.textContent).toContain('定稿课题')
-    expect(button.querySelector('span.sr-only')?.textContent).toBe('定稿课题')
+    expect(button.getAttribute('title')).toBe('定稿当前文件夹')
+    expect(button.textContent).toContain('定稿当前文件夹')
+    expect(button.querySelector('span.sr-only')?.textContent).toBe('定稿当前文件夹')
     // 范围明示（一个清楚标明范围的图命令/结果行）：清双侧说明=accessible description
     const descId = button.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
-    expect(document.getElementById(descId!)?.textContent).toContain('清空本课题的全局撤销和重做')
+    expect(document.getElementById(descId!)?.textContent).toContain('清空当前文件夹的撤销和重做')
     // 无 IO 仍可显式定稿：saved 且 !canSave 不禁用（不依赖图 ready/Q/U/tab）
     expect(button.disabled, 'saved 且图未 ready 不禁用（显式全局清两侧）').toBe(false)
     // W5 薄钮退役（本片使命——既有存在锁迁主钮后的负锚）
@@ -222,7 +222,7 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
     await render(<LineageFinalizeResultLine />)
     const line = host!.querySelector('[data-testid="lineage-finalize-result"]')
     expect(line).not.toBeNull()
-    expect(line!.textContent).toContain('课题已定稿')
+    expect(line!.textContent).toContain('当前文件夹已定稿')
   })
 
   it('图页 Ctrl+S（含悬浮笔记框内）同达课题定稿：恰一次 IPC 且零 fireCommit', async () => {

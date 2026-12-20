@@ -47,6 +47,9 @@ import {
 } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 import { fixtureSource } from '../../utils/history-folder-fixture'
+// [T6.4] 来源夹定稿起步读已核活动夹（currentRendererHistorySource）：隔离档凭证
+// 面各例按本档桥的课题与会话代显式安装主图夹（真实 IO 世界另按其真实代换装）。
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
   peekTopicHistorySession,
@@ -109,8 +112,9 @@ function installBridge(): void {
 }
 
 function seedReaderTab(paperId: string): void {
+  // [T6.4] 签归来源夹：定稿只收口来源夹的参与者，种子签显式带主图夹 ID
   useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, [paperId]: makeTab(paperId, { instanceId: 'i1', editRevision: 0, unfinalized: true } as never) },
+    tabs: { ...s.tabs, [paperId]: makeTab(paperId, { folderId: MAIN_GRAPH_ID, instanceId: 'i1', editRevision: 0, unfinalized: true } as never) },
     order: [...s.order, paperId],
     activeId: paperId
   }))
@@ -152,12 +156,14 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  installFixtureFolder('default', generation)
   toastStoreSpy.mockClear()
 })
 
 afterEach(() => {
   cancelFolderNavigation()
   closeFinalizeIoWorlds()
+  resetFixtureFolder()
   resetLineageSessionsForTests()
   setNoteDraftPending(false)
   resetTopicHistoryClientForTests()
@@ -304,8 +310,8 @@ describe('W6 隔离档真实入口（工作前提=真实本地待写——已核
   })
 
   it('文案三常量逐字断言（裁决书已决 3）', () => {
-    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先到脉络图定稿课题，再切换')
-    expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).toBe('请先定稿课题，再切换')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED).toBe('请先到脉络图定稿当前文件夹，再切换')
+    expect(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH).toBe('请先定稿当前文件夹，再切换')
     expect(TOPIC_SWITCH_FINALIZE_BUSY).toBe('定稿进行中，请稍候')
   })
 })

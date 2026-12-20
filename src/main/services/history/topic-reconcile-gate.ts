@@ -4,8 +4,10 @@
  * 原件实例（originInstance 与结算单元 sourceInstance 等值，缺席身份保守不
  * 命中）。既有拒因（版本、future 侧、资格全等、原锚）在 runReconcileSettlement
  * 内保留原序，本门不消费任何结算状态；拒绝零移栈零版本零资格零发布。
+ * [T6.4 去重] 本门每次执行新建一张局部实读表：requireCurrent 实读的来源夹
+ * 交整栈归属核取用，同一准入内同一图夹只查库一次。
  */
-import type { FolderContext } from '../../../shared/history/folder-context'
+import type { ActiveFolderScope } from './active-folder-scope'
 import type {
   TextLocalReconcileJudge,
   TopicHistoryReconcileRequest,
@@ -16,7 +18,11 @@ import { annotationSchema } from '../../../shared/models/annotation'
 import { noteSchema } from '../../../shared/models/note'
 import { sameAnnotationFingerprint, sameNoteFingerprint } from '../reader-write-guard'
 import { isReconcileRequest } from './topic-history-state'
-import { assertStackOwnership, assertUnitsOwnership, type FolderHistoryReads } from './folder-history-scope'
+import {
+  assertStackOwnership,
+  createFolderReadTable,
+  type FolderHistoryReads
+} from './folder-history-scope'
 import type { TopicSessionState } from './topic-history-state'
 
 /**
@@ -27,7 +33,7 @@ import type { TopicSessionState } from './topic-history-state'
  * 既有载荷冲突原因词）。
  */
 export function reconcileGateRejectionReason(input: {
-  requireCurrent?: (source: FolderContext) => void
+  requireCurrent?: ActiveFolderScope['requireCurrent']
   folderHistoryReads: FolderHistoryReads
   session: TopicSessionState
   request: TopicHistoryRequest
@@ -42,16 +48,20 @@ export function reconcileGateRejectionReason(input: {
   ) {
     return 'source-missing'
   }
+  const table = createFolderReadTable()
   try {
-    requireCurrent(request.source)
+    requireCurrent(request.source, table)
   } catch {
     return 'source-scope-conflict'
   }
   const reads = folderHistoryReads
+  // [T6.4 去重] 整栈核与下方原件核共用同一次读口记忆——同一同步段，不跨 await
+  // 或事务（和解结算内另有读口，不沿用本记忆）。
+  let assertSelected: (units: readonly TopicHistoryUnit[]) => void
   try {
     // [b-review] 和解实际变动前整栈归属核：removePastUnit/replaceUnits（双侧）
     // 与重挂容量裁决（摘资格）都不得清掉或挤出异夹有效工作。
-    assertStackOwnership(session, request.source, reads)
+    assertSelected = assertStackOwnership(session, request.source, reads, table)
   } catch {
     return 'source-scope-conflict'
   }
@@ -71,7 +81,7 @@ export function reconcileGateRejectionReason(input: {
   // 按原 payload 冲突拒绝），本门不重复判定。
   if (unit === null) return null
   try {
-    assertUnitsOwnership(request.source, [unit], reads)
+    assertSelected([unit])
   } catch {
     return 'source-scope-conflict'
   }

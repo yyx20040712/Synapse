@@ -85,7 +85,7 @@ async function regularSnapshotJourney(explicitLineage: boolean): Promise<void> {
     await expect(graphSave).toBeVisible({ timeout: 10_000 })
     await graphSave.scrollIntoViewIfNeeded()
     await graphSave.click()
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await win.getByRole('button', { name: '设置', exact: true }).click()
     await win.getByRole('button', { name: '数据与网络' }).click()
     await win.getByRole('button', { name: '从文件导入快照' }).click()

@@ -159,7 +159,7 @@ test.describe('悬浮笔记冒烟 e2e（F-VISFB-63——创建/拖动/删除全�
     const noteBg = await win.locator('.tl-note').evaluate((el) => getComputedStyle(el).backgroundColor)
     expect(noteBg).not.toBe('rgba(0, 0, 0, 0)')
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await finalizeTopicS(win) // 显式定稿 S（课题已定稿结果行——旧 disabled 锚退役）
+    await finalizeTopicS(win) // 显式定稿 S（当前文件夹已定稿结果行——旧 disabled 锚退役）
     await reloadToLineage(win)
     await expect(win.locator('.tl-note-text')).toHaveText('悬浮笔记正文甲')
     await app.close()
@@ -218,7 +218,7 @@ test.describe('悬浮笔记冒烟 e2e（F-VISFB-63——创建/拖动/删除全�
       expect(String(((e.fwd ?? {}) as { noteId?: unknown }).noteId ?? ''), '柄拖写同 ID（forward.noteId）').toBe(noteId)
     }
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await finalizeTopicS(win) // 显式定稿 S（课题已定稿结果行——旧 disabled 锚退役）
+    await finalizeTopicS(win) // 显式定稿 S（当前文件夹已定稿结果行——旧 disabled 锚退役）
     await reloadToLineage(win)
     const persisted = await win.locator('.tl-note').evaluate((el) => ({ left: el.style.left, top: el.style.top }))
     expect(persisted).toEqual(after)
@@ -244,7 +244,7 @@ test.describe('悬浮笔记冒烟 e2e（F-VISFB-63——创建/拖动/删除全�
     await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-select').click()
     const s1 = await finalizePf1S(app, win)
-    await expectPf1SubmitSequence(app, ['floating-note-add', 'floating-note-edit', 'finalize-topic'])
+    await expectPf1SubmitSequence(app, ['floating-note-add', 'floating-note-edit', 'finalize-folder'])
 
     await reloadToLineage(win)
     const reloadedNote = win.locator(`.tl-note[data-note-id="${originalId}"]`)
@@ -282,9 +282,9 @@ test.describe('悬浮笔记冒烟 e2e（F-VISFB-63——创建/拖动/删除全�
     await expectPf1SubmitSequence(app, [
       'floating-note-add',
       'floating-note-edit',
-      'finalize-topic',
+      'finalize-folder',
       'floating-note-remove',
-      'finalize-topic'
+      'finalize-folder'
     ])
     await expectPf1NoLegacy(app)
 
@@ -346,7 +346,7 @@ test.describe('F-KEEPOPN-01 真机闭环（B5-E13——idle 提交 saving 窗的
     await clickBlank(win) // blur 收口（正文已落库——零写单元）
     await expect(win.locator('.tl-note-text')).toHaveText(HEAD + TAIL)
     await expect(win.getByTestId('lineage-save-btn')).toBeEnabled({ timeout: 10_000 })
-    await finalizeTopicS(win) // [#25] 最后显式定稿 S（课题已定稿结果行——旧 disabled 锚退役）
+    await finalizeTopicS(win) // [#25] 最后显式定稿 S（当前文件夹已定稿结果行——旧 disabled 锚退役）
     await reloadToLineage(win)
     await expect(win.locator('.tl-note-text')).toHaveText(HEAD + TAIL)
     await app.close()

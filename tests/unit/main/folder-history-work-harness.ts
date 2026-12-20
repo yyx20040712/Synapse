@@ -22,7 +22,8 @@ export function makeWorkHarness() {
     ]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
     reconcileJudge: createReaderTextReconcileJudge(),
-    requireCurrent: (source): void => scope.requireCurrent(source),
+    // [T6.4 去重] 与组合根同型：本次判定的局部实读表经两个端口透传
+    requireCurrent: (source, table): void => scope.requireCurrent(source, table),
     folderHistoryReads: {
       folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId),
       findFolder: (folderId) => repos.folders.findById(folderId),
@@ -41,7 +42,7 @@ export function makeWorkHarness() {
     isAssembled: () => true,
     findFolder: (folderId) => repos.folders.findById(folderId),
     folderIdOfPaper: (paperId) => repos.papers.folderIdOf(paperId),
-    readFolderHistory: (source) => coordinator.readFolderHistory(source)
+    readFolderHistory: (source, table) => coordinator.readFolderHistory(source, table)
   })
   let requestSeq = 0
   return {

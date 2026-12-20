@@ -37,7 +37,7 @@ const FOLDER_A = 'w8-folder-a'
 const FOLDER_B = 'w8-folder-b'
 const GRAPH_A = 'W8 甲图'
 const GRAPH_B = 'W8 乙图'
-const W6B_BLOCKED = '请先定稿课题，再切换'
+const W6B_BLOCKED = '请先定稿当前文件夹，再切换'
 
 /** 槽位读数（活库单源；[W12-E1① 批三] 拖卡迁移后 x/y 断言面换 slot 断言面）。 */
 async function slotOf(userData: string, title: string): Promise<number | null> {
@@ -123,7 +123,7 @@ test('W8 场景3 B→A 定稿切换链：W6b 拦→定稿清双侧→放行→A 
 
     // 经真实定稿（图页 Ctrl+S=W5 命令）成功；切前断言双方为空
     await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     const finalized = await topicSnapshot(win)
     expect(finalized.past).toEqual([])
     expect(finalized.future).toEqual([])
@@ -218,7 +218,7 @@ test('W8 场景3b 定稿失败窗：仍在 B、双侧保持、无定位、picker
     expect(rejection.failedResult.gen, '代际属于目标会话').toBe(await sessionGenerationOf(win))
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹未定稿', { timeout: 15_000 })
     // 失败写零新增/零改：种子批注 comment 保持库内旧值
     const seedRow = (await liveDbScript(userData, 'all', 'SELECT comment FROM annotations WHERE id = ?', ['w8-scope-b-seed'])) as Array<{ comment: string }>
     expect(seedRow[0]?.comment).toBe(SEED_COMMENT)

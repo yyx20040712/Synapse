@@ -62,7 +62,7 @@ export async function addViaByDoubleClick(win: Page, waitForVia: () => Promise<b
 /** 图主保存定稿（隔离档=W1 课题定稿——调用方断言 lineage-finalize-result 实字）。 */
 export async function finalizeGraph(win: Page): Promise<void> {
   await win.getByTestId('lineage-save-btn').click()
-  await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+  await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
 }
 
 /** 真实高亮：选区→选区栏高亮点击（到此为止——不等待「标注 N 条」回显）。 */

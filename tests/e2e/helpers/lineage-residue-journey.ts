@@ -356,7 +356,7 @@ export async function confirmRemount(j: ResidueWorld, back: number, oldId: strin
 export async function clickMainSave(j: ResidueWorld): Promise<void> {
   const btn = j.win.getByTestId(SAVE_BTN)
   await expect(btn).toBeEnabled()
-  await expect(btn).toHaveAttribute('title', '定稿课题')
+  await expect(btn).toHaveAttribute('title', '定稿当前文件夹')
   await btn.scrollIntoViewIfNeeded()
   await mark(j, 'click-main-save', { trusted: true })
   await btn.click()
@@ -370,7 +370,7 @@ export async function awaitHeldBefore(j: ResidueWorld, back: number, timeout = 8
   return first
 }
 
-/** 扣住期间：提示可见、主钮 busy（定稿中、禁用、title 仍为定稿课题）、无结果行与告警、库无新行、Q 仍在。 */
+/** 扣住期间：提示可见、主钮 busy（定稿中、禁用、title 仍为定稿当前文件夹）、无结果行与告警、库无新行、Q 仍在。 */
 export async function expectHeldBusy(j: ResidueWorld, newId: string): Promise<void> {
   const { win } = j
   await j.shot?.('held-before-delegate')
@@ -381,7 +381,7 @@ export async function expectHeldBusy(j: ResidueWorld, newId: string): Promise<vo
   if ((await editor.count()) === 1) await expect(editor).toBeInViewport()
   const btn = win.getByTestId(SAVE_BTN)
   await expect(btn).toBeDisabled()
-  await expect(btn).toHaveAttribute('title', '定稿课题')
+  await expect(btn).toHaveAttribute('title', '定稿当前文件夹')
   await expect(btn.locator('[aria-label="定稿中"]')).toBeVisible()
   await expect(win.getByTestId('lineage-finalize-result')).toHaveCount(0)
   await expect(win.getByTestId('lineage-save-error')).toHaveCount(0)

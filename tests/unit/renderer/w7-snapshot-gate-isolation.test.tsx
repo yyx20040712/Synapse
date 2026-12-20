@@ -24,6 +24,11 @@ import {
 } from './w7-snapshot-gate-fixture'
 
 import { makeTab } from '../../utils/factories'
+// [T6.4] 来源夹定稿起步读已核活动夹（currentRendererHistorySource）：凭证面各例
+// 在宿主挂载前定稿，按本档已知会话代（resetGateCommonEnv 同值）显式安装主图夹
+// ——真实组合根核实回同值不改写来源，凭证来源对象跨挂载保持同一。
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -82,8 +87,9 @@ function installBridge(pastUnitIds: string[] = []): void {
 }
 
 function seedReaderTab(paperId: string, unfinalized = false): void {
+  // [T6.4] 签归来源夹：定稿只收口来源夹的参与者，种子签显式带主图夹 ID
   useReaderStore.setState((s) => ({
-    tabs: { ...s.tabs, [paperId]: makeTab(paperId, { instanceId: 'i1', editRevision: 0, unfinalized } as never) },
+    tabs: { ...s.tabs, [paperId]: makeTab(paperId, { folderId: MAIN_GRAPH_ID, instanceId: 'i1', editRevision: 0, unfinalized } as never) },
     order: [...s.order, paperId],
     activeId: paperId
   }))
@@ -109,11 +115,13 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  installFixtureFolder('default', generation)
 })
 
 afterEach(async () => {
   await teardownGateHost()
   closeFinalizeIoWorlds()
+  resetFixtureFolder()
   resetLineageSessionsForTests()
   resetTabLanes()
   resetTopicHistoryClientForTests()

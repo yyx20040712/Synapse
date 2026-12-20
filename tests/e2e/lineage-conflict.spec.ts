@@ -7,9 +7,9 @@
  * 副本的路径里，普通队列中笔记 upsert 的生产入口是「原行缺席的非空内存残稿重挂」。现行来源＝非主夹上
  * 的单笔残稿：库页真实选中非主夹后进图（可见选择、图名、笔记行与请求同夹），界面建空笔记，甲稿由产品
  * idle 提交并扣住回执，原框续写乙后离图，图外经真实 IPC 删原行，回图时原行缺席、残稿以新 id 排进该夹
- * 普通队列。回图前装好委托前闸，主保存钮可信点击把这一笔扣在委托前；此刻删测试夹
- * （helpers/lineage-residue-ghost 的 killFolder：先按域删除顺序移除夹内唯一文献，再用现有
- * kill-folder.mjs），独立连接核原夹确实消失后放行，真实服务以 CONFLICT/GHOST_FOLDER 拒绝并弹询问。
+ * 普通队列。C1/C2 让正式删夹在回图读完目录后、待写再次上报前提交，按依赖淘汰旧图历史；
+ * 结构双播延迟到首轮冲突处置后交付。这是受控交错，不代表界面允许在定稿中删夹。
+ * 主保存钮可信点击把首笔 upsert 扣在委托前；独立连接核原夹消失后放行，真实服务以 CONFLICT/GHOST_FOLDER 拒绝并弹询问。
  * 世界装配＝helpers/lineage-residue-world；旅程、观察器与闸＝helpers/lineage-residue-journey 与
  * lineage-residue-observe；删夹、询问旅程与判别＝helpers/lineage-residue-ghost。
  *
@@ -23,8 +23,8 @@
  * 「C3 无无槽双笔真窗证据，仅组件＋普通队列＋SQLite 联验」。
  *
  * [02a 实测合同·r13/r14] 询问解决后被打断的保存不自动续走，也无非伪成功行（队列重定向／丢弃后保留
- * 可重试）——「二次显式保存才定稿」合约保留：首轮不封口（零 finalize-topic、历史栈与版本不变、结果行
- * 为未定稿实字），二次显式 S 才落库＋封口（课题已定稿）。
+ * 可重试）——「二次显式保存才定稿」合约保留：首轮不封口（零 finalize-folder、历史栈与版本不变、结果行
+ * 为未定稿实字），二次显式 S 才落库＋封口（当前文件夹已定稿）。
  * S=显式定稿（主保存钮可信点击——旧 disabled 锚退役）；G=异值切图前置义务（S 先签发凭证）。
  */
 import { expect, test } from '@playwright/test'
@@ -44,7 +44,7 @@ import {
   CHANGED_RESULT, CONFLICT_RESULT, GONE, TARGET_FOLDER_ID, awaitGhostDialog, chooseDiscard, chooseRemap,
   dialogScalars, expectDiscardedEverywhere, expectMainCleanAndPickerRefreshed, expectRemappedToMain,
   expectReselectMainStillShown, expectRoundNotSealed, folderCounts, ghostMessage, judgeDiscarded, judgeGhostRejected,
-  judgeRemapped, killFolder, sealAgain, unwatchDialog, watchDialog
+  judgeRemapped, afterFolderDelete, deleteOnReturn, sealAgain, unwatchDialog, watchDialog
 } from './helpers/lineage-residue-ghost'
 import {
   WIDE,
@@ -64,9 +64,9 @@ interface Remounted { back: number; newId: string; oldId: string; history: Histo
  * 排进本夹普通队列；回图前已装好委托前闸并缩到新 id。回图之后、点击之前不截图——截图会挤占产品 idle 的
  * 时间窗；扣住之后的截图沿 Q0 expectHeldBusy 保留。
  */
-async function remounted(j: ResidueWorld): Promise<Remounted> {
+async function remounted(j: ResidueWorld, enter = returnToGraph): Promise<Remounted> {
   const { id, history } = await residueToOutside(j)
-  const back = await returnToGraph(j)
+  const back = await enter(j)
   const newId = await confirmRemount(j, back, id)
   return { back, newId, oldId: id, history }
 }
@@ -96,17 +96,17 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
   test('C1 主图分支：非主夹显式保存撞真实删夹，只问一次→改存同 id 回唯一主图、不切图即见；首轮不定稿，二次显式保存定稿', async ({}, info) => {
     await runResidueWorld('c1-remap', info, async (j) => {
       await watchDialog(j)
-      const r = await remounted(j)
+      const r = await remounted(j, deleteOnReturn)
       const clickMark = await explicitHeld(j, r)
-      // 首笔被扣在委托前期间删夹：先核原夹三处计数为零，再放行真实处理器。
-      await killFolder(j, FOLDER.id)
+      // 首笔仍扣在委托前：先核淘汰和原夹三处计数，再放行真实处理器。
+      const deleted = await afterFolderDelete(j, r.back, r.history)
       expect(await folderCounts(j, FOLDER.id, 'c1-folder-killed')).toEqual(GONE)
       await j.shot?.('c1-folder-killed-while-held')
       await awaitGhostDialog(j, r.back, clickMark, r.newId)
       const decide = await chooseRemap(j)
-      await expectRoundNotSealed(j, clickMark, r.history, CHANGED_RESULT)
+      await expectRoundNotSealed(j, clickMark, deleted, CHANGED_RESULT)
       await expectRemappedToMain(j, decide, r.newId, FOLDER.id)
-      await sealAgain(j, FOLDER.id)
+      await sealAgain(j, FOLDER.id, deleted)
       await expectReselectMainStillShown(j, r.newId, FOLDER.id)
       expect((await dialogScalars(j, 'c1-dialog-end')).opens).toBe(1)
       await unwatchDialog(j)
@@ -117,15 +117,15 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
   test('C2 放弃分支：非主夹显式保存撞真实删夹，只问一次→放弃后两处零行、主图无幽灵行；首轮不定稿，二次显式保存定稿', async ({}, info) => {
     await runResidueWorld('c2-discard', info, async (j) => {
       await watchDialog(j)
-      const r = await remounted(j)
+      const r = await remounted(j, deleteOnReturn)
       const clickMark = await explicitHeld(j, r)
-      await killFolder(j, FOLDER.id)
+      const deleted = await afterFolderDelete(j, r.back, r.history)
       expect(await folderCounts(j, FOLDER.id, 'c2-folder-killed')).toEqual(GONE)
       await awaitGhostDialog(j, r.back, clickMark, r.newId)
       const decide = await chooseDiscard(j)
-      await expectRoundNotSealed(j, clickMark, r.history, CONFLICT_RESULT)
+      await expectRoundNotSealed(j, clickMark, deleted, CONFLICT_RESULT)
       await expectDiscardedEverywhere(j, decide, FOLDER.id)
-      await sealAgain(j, FOLDER.id)
+      await sealAgain(j, FOLDER.id, deleted)
       await expectMainCleanAndPickerRefreshed(j, FOLDER.id)
       expect((await dialogScalars(j, 'c2-dialog-end')).opens).toBe(1)
       await unwatchDialog(j)
@@ -140,7 +140,7 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
       const clickMark = await explicitHeld(j, r)
       // 不删夹：放行真实处理器后本笔正常落原夹，首轮显式保存即提交成功（不弹降级询问）。
       const { outcome, error } = await releaseAndAwaitOutcome(j, r.back)
-      expect([outcome.includes('课题已定稿'), error]).toEqual([true, ''])
+      expect([outcome.includes('当前文件夹已定稿'), error]).toEqual([true, ''])
       const dlg = await dialogScalars(j, 'c-alive-dialog-end')
       expect([dlg.opens, dlg.visible, dlg.text, await j.win.getByTestId('conflict-dialog').count()]).toEqual([0, false, '', 0])
       expect(await j.win.getByTestId('lineage-save-error').count()).toBe(0)
@@ -151,7 +151,7 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
       }).toEqual([false, false])
       const all = await trace(j)
       const post = after(all, r.back)
-      const fin = post.filter((x) => x.ch === CH.SUB && x.op === 'finalize-topic')
+      const fin = post.filter((x) => x.ch === CH.SUB && x.op === 'finalize-folder')
       const done = pick(post, CH.UP, 'return')[0]
       expect(fin.map((x) => x.phase)).toEqual(['ask', 'delegate', 'result', 'return'])
       expect([rowBool(fin[2], 'ok'), rowStr(fin[2], 'status'), (done?.seq ?? 0) < (fin[0]?.seq ?? 0)]).toEqual([true, 'committed', true])

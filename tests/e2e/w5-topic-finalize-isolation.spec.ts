@@ -1,8 +1,8 @@
 /**
  * W5 隔离验收：显式隔离构建 + 临时课题目录。真实工具栏与真实快捷键驱动课题
  * 全局定稿（不用新桥代按——桥只作 W1 snapshot/失败注入检查面）：范围实字可见
- * （定稿本篇/定稿课题+清双侧说明）、显式全局定稿清 W1 两侧且零新 SQL、逐篇保
- * 存不清全局 future、失败注入呈现「课题未定稿」且可显式重试成功、定稿后文章
+ * （定稿本篇/定稿当前文件夹+清双侧说明）、显式全局定稿清 W1 两侧且零新 SQL、逐篇保
+ * 存不清全局 future、失败注入呈现「当前文件夹未定稿」且可显式重试成功、定稿后文章
  * 与图的真实渲染文本不丢（旧数据不清）。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
@@ -146,22 +146,22 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     expect(await readerSave.textContent()).toContain('定稿本篇')
     await expect(readerSave.locator('span.sr-only')).toHaveText('定稿本篇')
 
-    // 去脉络：主保存钮（W11 片 F 隔离档定稿面——W5 薄钮退役）定稿课题文案可见+说明可发现（清双侧说明）
+    // 去脉络：主保存钮（W11 片 F 隔离档定稿面——W5 薄钮退役）定稿当前文件夹文案可见+说明可发现（清双侧说明）
     await win.getByRole('button', { name: '脉络' }).click()
     const finalizeButton = win.getByTestId('lineage-save-btn')
     await expect(finalizeButton).toBeVisible({ timeout: 10_000 })
-    expect(await finalizeButton.textContent()).toContain('定稿课题')
-    await expect(finalizeButton.locator('span.sr-only')).toHaveText('定稿课题')
+    expect(await finalizeButton.textContent()).toContain('定稿当前文件夹')
+    await expect(finalizeButton.locator('span.sr-only')).toHaveText('定稿当前文件夹')
     await expect(win.getByTestId('lineage-finalize-btn')).toHaveCount(0)
     // 清双侧说明=accessible description（aria-describedby 指向的说明可发现）
     const descId = await finalizeButton.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
-    await expect(win.locator(`#${descId}`)).toContainText('清空本课题的全局撤销和重做')
+    await expect(win.locator(`#${descId}`)).toContainText('清空当前文件夹的撤销和重做')
 
     // 全局定稿（真实图页 Ctrl+S——隔离档与按钮同命令；按钮 click 在失败注入段另行使用）
     await finalizeButton.scrollIntoViewIfNeeded()
     await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 10_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 10_000 })
     const cleared = await topicSnapshot(win)
     expect(cleared.past).toHaveLength(0)
     expect(cleared.future).toHaveLength(0)
@@ -189,7 +189,7 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     // 失败窗（[W11-T 回炉 B2] 真实 reader 写一次被拒——触发器**限定目标批注行键**
     // 中止真实写事务、真实失败终态回执，非注入；按主控裁决口径：首笔失败终态断言
     // 「恰一笔首发匹配＋同号传输重试为零」后暂不解除，定稿 failed 断言完成后解除，
-    // 武装窗内产品级新号重试逐笔归属断言）：定稿呈现「课题未定稿」，撤销/重做未清
+    // 武装窗内产品级新号重试逐笔归属断言）：定稿呈现「当前文件夹未定稿」，撤销/重做未清
     // 可显式恢复成功
     await installFinalizeIoGate(app)
     const failureTargetId = await annotationIdOf(userData, PAPER_ID)
@@ -213,7 +213,7 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
     expect(rejection.failedResult.gen, '代际属于目标会话').toBe(await sessionGenerationOf(win))
     await win.getByRole('button', { name: '脉络' }).click()
     await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题未定稿', { timeout: 10_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹未定稿', { timeout: 10_000 })
     const failedSnapshot = await topicSnapshot(win)
     expect(failedSnapshot.past.length + failedSnapshot.future.length).toBeGreaterThan(0)
     // 失败写零业务回滚：库行 comment 保持库内旧值（行数不变）
@@ -238,7 +238,7 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
       .toBe('W11-T 失败窗批注正文')
     await win.getByRole('button', { name: '脉络' }).click()
     await win.getByTestId('lineage-save-btn').click()
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 10_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 10_000 })
     const finalSnapshot = await topicSnapshot(win)
     expect(finalSnapshot.past).toHaveLength(0)
     expect(finalSnapshot.future).toHaveLength(0)
@@ -252,7 +252,7 @@ test('W5 隔离真实入口全局定稿：清两侧零新 SQL、逐篇不清、�
 
 // [W11-T] 定稿竞态真窗旅程（真实 IO 测试世界；旅程体=兄弟件
 // w11-t-finalize-races-journey——每旅程独立夹=每旅程新 profile）
-test('W11-T 定稿竞态旅程：扣甲篇真实写→主钮忙态封口未派发→乙篇改文字→放甲 changed→Ctrl+S 显式重发成功', { tag: '@history-isolation' }, async () => {
+test('W11-T 定稿竞态旅程：扣甲篇真实写→乙篇改文字→主钮忙态拒切篇且不提前封口→放甲后仅一次定稿', { tag: '@history-isolation' }, async () => {
   guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w11t-races-'))
   const migrationApp = await launchIsolation(userData)
@@ -333,14 +333,14 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     // 零工作定稿对照：空栈定稿=结果行成功＋两侧保持空＋零业务行＋零提交单元
     const graphSave = win.getByTestId('lineage-save-btn')
     await expect(graphSave).toBeVisible({ timeout: 10_000 })
-    expect(await graphSave.textContent()).toContain('定稿课题')
+    expect(await graphSave.textContent()).toContain('定稿当前文件夹')
     const descId = await graphSave.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
-    await expect(win.locator(`#${descId}`)).toContainText('清空本课题的全局撤销和重做')
+    await expect(win.locator(`#${descId}`)).toContainText('清空当前文件夹的撤销和重做')
     await graphSave.scrollIntoViewIfNeeded()
     if (sVia === 'button') await graphSave.click()
     else await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 10_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 10_000 })
     const emptySides = await topicSnapshot(win)
     expect(emptySides.past).toHaveLength(0)
     expect(emptySides.future).toHaveLength(0)
@@ -383,9 +383,9 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     await expect(w5TabBar.getByTestId('tab-dirty-dot')).toHaveCount(0, { timeout: 15_000 })
     await expect.poll(async () => (await topicSnapshot(win)).past, { timeout: 10_000 }).toEqual(['annotation-create'])
     expect(await annotationRows(userData)).toHaveLength(1)
-    // S（真实图主钮/快捷键）清两侧：busy 用真实扣回执观察——扣 finalize-topic
+    // S（真实图主钮/快捷键）清两侧：busy 用真实扣回执观察——扣 finalize-folder
     // committed 回执期间主钮 busy 恒禁用（不把 loading/已保存/无改动当禁用）
-    await installFinalizeIoGate(app, { holdReplyOp: 'finalize-topic' })
+    await installFinalizeIoGate(app, { holdReplyOp: 'finalize-folder' })
     await win.getByRole('button', { name: '脉络' }).click()
     const mainBtn = win.getByTestId('lineage-save-btn')
     await mainBtn.scrollIntoViewIfNeeded()
@@ -393,7 +393,7 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     else await win.keyboard.press('Control+s')
     await expect(mainBtn).toBeDisabled({ timeout: 10_000 })
     await releaseFinalizeGate(app)
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await expect.poll(async () => (await topicSnapshot(win)).past, { timeout: 10_000 }).toHaveLength(0)
     await expect.poll(async () => (await topicSnapshot(win)).future, { timeout: 10_000 }).toHaveLength(0)
     // 定稿零业务回滚：高亮行保留

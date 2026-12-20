@@ -2,7 +2,7 @@
 /**
  * [T6.3-B] 严格来源协议面：非定稿正向/逆向/两种 text-local-reconcile 在请求
  * 顶层必填严格 source: FolderContext（不在 reconcile 载荷内），和解补必填
- * originInstance；start/H/ack/边界/定稿不扩。覆盖严格解析（缺来源/混形拒绝）、
+ * originInstance；start/H/ack/边界不扩，定稿只带来源和期望版本。覆盖严格解析（缺来源/混形拒绝）、
  * canonical 等值区分来源与 cloneRequest 深拷贝。
  */
 import { describe, expect, it } from 'vitest'
@@ -143,12 +143,13 @@ describe('submit 信封严格来源（schema 级）', () => {
     expect(() => topicHistorySubmitReqSchema.parse({ generation: 'gen-1', request: mixed })).toThrow()
   })
 
-  it('定稿不扩来源：finalize 不携带 source 照常解析；附 source 反而拒绝', () => {
-    expect(() => topicHistorySubmitReqSchema.parse({ generation: 'gen-1', request: finalizeRequest }))
-      .not.toThrow()
-    expect(() => topicHistorySubmitReqSchema.parse({
-      generation: 'gen-1', request: { ...finalizeRequest, source: C() }
-    })).toThrow()
+  it('定稿只接受带来源的新命令，旧命令有无来源都拒绝', () => {
+    const parse = (request: unknown) => topicHistorySubmitReqSchema.parse({ generation: 'gen-1', request })
+    const next = { requestId: 5, finalize: { kind: 'finalize-folder', expectedHistoryVersion: 1 } }
+    expect(parse({ ...next, source: C() }).request).toEqual({ ...next, source: C() })
+    expect(() => parse(next)).toThrow()
+    expect(() => parse(finalizeRequest)).toThrow()
+    expect(() => parse({ ...finalizeRequest, source: C() })).toThrow()
   })
 
   it('start 与 acknowledge 信封保持无载荷/无来源（不扩 start/H/ack）', () => {

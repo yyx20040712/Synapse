@@ -16,7 +16,7 @@ import {
 
 export const PF1_LEGACY_CHANNELS = [...DEFAULT_LEGACY_CHANNELS, 'lineage/remove-floating-note'] as const
 
-type Pf1Operation = 'floating-note-add' | 'floating-note-edit' | 'floating-note-remove' | 'finalize-topic'
+type Pf1Operation = 'floating-note-add' | 'floating-note-edit' | 'floating-note-remove' | 'finalize-folder'
 
 interface Pf1NoteExpectation {
   noteId: string
@@ -96,7 +96,7 @@ export async function expectPf1Committed(
   expect(result.gen, '提交代际非空').toEqual(expect.any(String))
   expect(result.id, '请求号为正整数').toEqual(expect.any(Number))
   expect(result.id!).toBeGreaterThan(0)
-  if (op !== 'finalize-topic') {
+  if (op !== 'finalize-folder') {
     expect(result.unit, '笔记历史单元 ID 非空').toEqual(expect.any(String))
     expect(result.unit!).not.toBe('')
   }
@@ -110,10 +110,10 @@ export async function finalizePf1S(app: ElectronApplication, win: Page): Promise
   const from = await pf1Mark(app)
   const button = win.getByTestId('lineage-save-btn')
   await expect(button).toBeEnabled({ timeout: 15_000 })
-  expect(await button.textContent()).toContain('定稿课题')
+  expect(await button.textContent()).toContain('定稿当前文件夹')
   await button.click()
-  const result = await expectPf1Committed(app, from, 'finalize-topic')
-  await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+  const result = await expectPf1Committed(app, from, 'finalize-folder')
+  await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
   const sides = await topicGateSnapshot(app)
   expect(sides.p, '本次 S 后 past 空').toEqual([])
   expect(sides.f, '本次 S 后 future 空').toEqual([])

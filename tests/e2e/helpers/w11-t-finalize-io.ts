@@ -18,6 +18,7 @@
  * - 记录方法/外层信封代际/篇/实例/原号/目标行与阶段
  *   （receive/delegate/result/hold-reply/return；generation 在外层提交信封）。
  */
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { liveDbScript } from '../e2e-env'
 
@@ -26,8 +27,9 @@ export interface FinalizeIoEvent {
   where: 'receive' | 'delegate' | 'result' | 'hold-reply' | 'return'
   /** 通道名（恒 submit——本门只包装 submit）。 */
   name: string
-  /** 意图：单元命令／undo/redo／finalize-topic。 */
+  /** 意图：单元命令／undo/redo／finalize-folder。 */
   op: string
+  source?: FolderContext
   /** 外层提交信封代际（回炉 W2 项：generation 在信封、不在内层 request）。 */
   gen?: string
   /** 请求号。 */
@@ -82,12 +84,13 @@ export async function installFinalizeIoGate(app: ElectronApplication, plan: Fina
       const envelope = (raw ?? {}) as { generation?: unknown; request?: Record<string, unknown> }
       const req = envelope.request ?? (raw as Record<string, unknown>) ?? {}
       const unitObj = req.unit as { unitId?: string; command?: string; scopeId?: string[]; forward?: { annotationId?: unknown } } | undefined
-      const op = String(unitObj?.command ?? req.direction ?? (req.finalize !== undefined ? 'finalize-topic' : Object.keys(req)[0] ?? ''))
+      const op = String(unitObj?.command ?? req.direction ?? (req.finalize !== undefined ? (req.finalize as { kind?: string } | null)?.kind ?? 'finalize-invalid' : Object.keys(req)[0] ?? ''))
       const annotationId = typeof unitObj?.forward?.annotationId === 'string' ? unitObj.forward.annotationId : undefined
       const info: Omit<FinalizeIoEvent, 'n' | 'where'> = {
         name: 'submit',
         op,
         ...(typeof envelope.generation === 'string' ? { gen: envelope.generation } : {}),
+        ...(req.source ? { source: req.source as FolderContext } : {}),
         ...(typeof req.requestId === 'number' ? { id: req.requestId } : {}),
         ...(typeof req.originInstance === 'string' ? { origin: req.originInstance } : {}),
         ...(unitObj?.unitId !== undefined ? { unit: unitObj.unitId } : {}),
@@ -160,9 +163,9 @@ export async function waitForFinalizeEvent(
   return (await hit()).at(-1)!
 }
 
-/** 封口（finalize-topic）提交事件（一次封口/零封口断言）。 */
+/** 封口（finalize-folder）提交事件（一次封口/零封口断言）。 */
 export async function finalizeSealEvents(app: ElectronApplication): Promise<FinalizeIoEvent[]> {
-  return (await finalizeGateTrace(app)).filter((e) => e.op === 'finalize-topic' && e.where === 'receive')
+  return (await finalizeGateTrace(app)).filter((e) => e.op.startsWith('finalize-') && e.where === 'receive')
 }
 
 const REJECT_TRIGGER = 'w11t_reject_annotation_update'

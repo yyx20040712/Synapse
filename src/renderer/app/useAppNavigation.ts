@@ -8,6 +8,7 @@ import {
   cancelFolderNavigation, canLeaveEditor, currentNavigationId, setWorkspaceNavigationPending, workspaceNavigationPending
 } from './folder-navigation'
 import { quitUserCommandFrozen } from './quit-closing-gate'
+import { canStartNavigation } from './folder-work'
 import type { ViewId } from './Rail'
 import { switchViewWithFlush } from './view-flush'
 
@@ -50,6 +51,8 @@ export function useAppNavigation() {
   // 裸侧栏恢复只允许当前夹的原实例，不按旧签的所属夹自动切走。
   function onRailView(next: ViewId): void {
     if (workspaceNavigationPending()) return changeView(next)
+    // 空阅读器不经过选篇判定。图页定稿时在取消原导航前统一拒绝侧栏切换。
+    if (view === 'lineage' && !canStartNavigation()) return
     cancelFolderNavigation(next === 'library' ? 'library' : 'other')
     if (next === 'reader' && view !== 'reader') restoreReaderFromRail(() => changeView(next))
     else changeView(next)

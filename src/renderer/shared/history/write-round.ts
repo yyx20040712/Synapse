@@ -1,14 +1,14 @@
 /**
  * 写入轮次起点与逐身份失败序号（L3b-r3）。
  *
- * 区分「一次操作内的多次检查」与「后一次用户重试」。课题定稿与本篇显式保存
+ * 区分「一次操作内的多次检查」与「后一次用户重试」。文件夹定稿与本篇显式保存
  * 会出具成功结论并清账，是严格轮：严格轮内某篇的实际写失败或核实未决按原身份
  * 记入失败序号；此后同轮收口不再为该篇派发，也不因稍后状态转净而报成功
  * （V04：本轮发生失败不能在同一轮悄悄重试并清史）。后一次独立操作取新起点，
  * 此前的失败不计入，重试才可成功。
  *
  * ── 起点取值时点 ──
- * - 课题定稿：通过入口门、排除待核实定稿后，在 capturing、发布忙态和第一次
+ * - 文件夹定稿：通过入口门、排除待核实定稿后，在 capturing、发布忙态和第一次
  *   await 之前同步取（首个异步窗口内落定的失败同样属于本轮）。
  * - 显式保存：准入后、通知与第一次等待之前。
  * - 直接调用未传起点：收口入口取默认轮。默认轮起点=当前序号且非严格——退出、
@@ -27,7 +27,7 @@
  *
  * ── 架构层 ──
  * 驻 renderer/shared：notes（记失败、派发前复查）、reader（起点透传、显式
- * 保存取起点）与课题定稿组合根（取起点、合并身份、末次检查）共用，各 feature
+ * 保存取起点）与文件夹定稿组合根（取起点、登记身份、末次检查）共用，各 feature
  * 域不互引。纯模块级状态，无 React/window.api 依赖。
  */
 
@@ -46,7 +46,7 @@ export function writeIdentityKey(identity: WriteIdentity): string {
 export interface WriteRound {
   /** 起点序号：此后记录的失败属于本轮。 */
   readonly cut: number
-  /** 严格轮=出具成功结论的操作（课题定稿、显式保存）；默认轮恒 false。 */
+  /** 严格轮=出具成功结论的操作（文件夹定稿、显式保存）；默认轮恒 false。 */
   readonly strict: boolean
   /** 本轮涉及身份（键→篇）；末次检查逐身份遍历，不只看最新 pending。 */
   readonly identities: ReadonlyMap<string, string>
@@ -81,16 +81,6 @@ export function beginStrictWriteRound(identities: Iterable<WriteIdentity> = []):
 export function endWriteRound(round: WriteRound): void {
   const index = activeRounds.indexOf(round)
   if (index >= 0) activeRounds.splice(index, 1)
-}
-
-/**
- * 与稍后捕获的身份合并：起点不变，身份并入同一轮对象（在途登记项不替换，
- * 调用方持有的起点引用始终有效）。
- */
-export function mergeWriteRoundIdentities(round: WriteRound, identities: Iterable<WriteIdentity>): void {
-  // 轮对象只由 beginStrictWriteRound 构造，identities 即其可变映射的只读视图
-  const map = round.identities as Map<string, string>
-  for (const identity of identities) map.set(writeIdentityKey(identity), identity.paperId)
 }
 
 /** 该篇最新的在途严格轮（无在途严格轮=undefined）。 */

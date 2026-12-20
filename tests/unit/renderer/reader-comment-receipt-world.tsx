@@ -113,12 +113,12 @@ function factsOf(req: Envelope): ReceiptFacts {
     }
     direction?: unknown
     reconcile?: unknown
-    finalize?: unknown
+    finalize?: { kind: string }
   }
   const unit = body.unit
   const command = typeof unit?.command === 'string'
     ? unit.command
-    : body.finalize !== undefined ? 'finalize-topic'
+    : body.finalize !== undefined ? body.finalize.kind
       : body.direction !== undefined ? 'reverse'
         : body.reconcile !== undefined ? 'reconcile' : 'other'
   const annotationId = typeof unit?.forward?.annotationId === 'string' ? unit.forward.annotationId : ''

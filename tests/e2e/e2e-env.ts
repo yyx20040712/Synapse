@@ -223,7 +223,7 @@ export async function seedAnnotation(userData: string, row: AnnotationSeedRow): 
 /**
  * [B4 L2 回炉 W-C] 活库读写助手——测试进程之外的独立子进程打开**运行中应用的当前课题库**
  * （默认课题位 workspaces/default/synapse.db；workspaces 物化迁库前=userData 根 synapse.db）。
- * 形态=kill-folder.mjs / reading-time-replay.spec 读库子进程同型：独立进程经 WAL 与运行中
+ * 与 reading-time-replay.spec 的读库子进程同型：独立进程经 WAL 与运行中
  * app 共存；[F-ELE-02] v13 N-API 单绑定——子进程直接 require。SQL 与参数经 JSON 规格传入
  * 子进程，子进程内 prepare 预编译+参数绑定（不经 shell）。
  *

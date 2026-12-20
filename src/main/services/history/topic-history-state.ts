@@ -161,7 +161,11 @@ export function cloneRequest(request: TopicHistoryRequest): TopicHistoryRequest 
     } as TopicHistoryReconcileRequest
   }
   if (isFinalizeRequest(request)) {
-    return { requestId: request.requestId, finalize: { ...request.finalize } }
+    return Object.freeze({
+      requestId: request.requestId,
+      source: Object.freeze({ ...request.source }),
+      finalize: Object.freeze({ ...request.finalize })
+    })
   }
   return {
     ...request,

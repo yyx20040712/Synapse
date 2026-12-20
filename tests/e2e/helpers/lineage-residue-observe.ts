@@ -8,7 +8,8 @@
  * - system/set-quit-dirty 的到达行取 dirty 与 lineagePending；结果行只回 ack，所以成功的结果行
  *   另附同一请求到达时的 dirty／pending。读面只认被确认的结果行，不回查到达行，也不默认赋值。
  * - better-sqlite3 Statement.run 只记 floating_notes 写语句的类型与 changes（最小 SQL 字段）。
- * - webContents.send 只记 lineage/changed/event 的发出次序。
+ * - webContents.send 记录 lineage/changed/event。仅 C1/C2 让已发出的删夹请求等回图列表读完再委托，
+ *   原样暂存该次删除的结构双播，首轮冲突处置后交付。历史通知和待写上报不拦截。
  * 不改参数、回执或产品全局；不经任何恢复通道或恢复文件取证，也不以旧 recovery/* 是否注册为前提。
  * 两道闸（同一时刻至多一道，各只命中一次，放行后委托原处理器）：
  * - hold-first-edit（扣甲）：原处理器真实提交后、committed 回执交付前扣住；
@@ -33,7 +34,7 @@ export const MARK_PAPER = 'q0-trusted-save-click-marker'
 /** 业务写通道；topic-history/submit 另按意图排除定稿、撤销与重做。 */
 const BUSINESS = new Set<string>([CH.UP, CH.DEL, CH.UNIT, 'lineage/upsert-edge', 'lineage/remove-edge',
   'lineage/patch-node', 'lineage/remove-node', 'lineage/upsert-line-types'])
-const NON_WRITE_OPS = new Set(['finalize-topic', 'undo', 'redo'])
+const NON_WRITE_OPS = new Set(['finalize-folder', 'undo', 'redo'])
 
 export type TraceRow = { seq: number; ms: number; phase: string; ch: string; [field: string]: unknown }
 export type EvidenceSink = (stage: string, details?: Record<string, unknown>) => void
@@ -42,6 +43,7 @@ export type Gate =
   | { kind: 'hold-first-edit'; noteId: string; content: string }
   | { kind: 'before-upsert'; folderId: string; noteId?: string }
 export type Control = { do: 'arm'; gate: Gate } | { do: 'narrow'; noteId: string } | { do: 'release' } | { do: 'free' }
+  | { do: 'hold-delete'; folderId: string } | { do: 'deliver-delete' }
 export interface Verdict { ok: boolean; reason?: string; markerSeq?: number; writeSeq?: number }
 export interface ResidueWorld {
   app: ElectronApplication
@@ -67,6 +69,7 @@ interface MainIpc { _invokeHandlers: Map<string, MainHandler>; removeHandler(cha
 interface SqlStatement { source: string; run(...args: unknown[]): { changes: number | bigint } }
 type SqlRun = (this: SqlStatement, ...args: unknown[]) => { changes: number | bigint }
 interface MainCtl {
+  deletion?: { folderId: string; resume?: () => void; active: boolean; events: Array<() => void> }
   rows: TraceRow[]; gate: Gate | null; used: boolean; release: (() => void) | null
   add(phase: string, ch: string, fields?: Record<string, unknown>): void; restore(): void
 }
@@ -166,6 +169,11 @@ export async function observeResidue(j: ResidueWorld): Promise<void> {
       const wc = w.webContents as unknown as Sender
       const original = wc.send
       const wrapped: Sender['send'] = (channel, ...args) => {
+        if (ctl.deletion?.active && (channel === 'folders/changed/event' || channel === c.EVENT)) {
+          add('held-event', channel)
+          ctl.deletion.events.push(() => { add('emit', channel); original.call(wc, channel, ...args) })
+          return
+        }
         if (channel === c.EVENT) add('emit', channel)
         return original.call(wc, channel, ...args)
       }
@@ -187,10 +195,10 @@ export async function observeResidue(j: ResidueWorld): Promise<void> {
         const bodyBag = bag(body)
         const unit = bag(bodyBag.unit)
         const forward = bag(unit.forward)
-        const op = str(unit.command) ?? (bodyBag.finalize !== undefined ? 'finalize-topic' : str(bodyBag.direction))
+        const op = str(unit.command) ?? (bodyBag.finalize !== undefined ? str(bag(bodyBag.finalize).kind) ?? 'finalize-invalid' : str(bodyBag.direction))
         const id = ++serial
         const asked = askFields(ch, raw, bodyBag, forward)
-        add('ask', ch, { id, op, ...asked })
+        add('ask', ch, { id, op, ...asked, gen: str(raw.generation), source: bodyBag.source })
         const gate = ctl.gate
         if (!ctl.used && gate !== null && gate.kind === 'before-upsert' && ch === c.UP) {
           const folderId = str(raw.folderId)
@@ -200,6 +208,12 @@ export async function observeResidue(j: ResidueWorld): Promise<void> {
             add('held-before', ch, { id, noteId, folderId, content: str(raw.content) })
             await new Promise<void>((resolve) => { ctl.release = resolve })
           }
+        }
+        const deletion = ctl.deletion
+        if (deletion && ch === 'folders/delete' && raw.id === deletion.folderId) {
+          add('held-delete', ch, { id, folderId: raw.id })
+          await new Promise<void>((resolve) => { deletion.resume = resolve })
+          deletion.active = true
         }
         add('delegate', ch, { id, op })
         try {
@@ -223,10 +237,16 @@ export async function observeResidue(j: ResidueWorld): Promise<void> {
             await new Promise<void>((resolve) => { ctl.release = resolve })
           }
           add('return', ch, { id, op })
+          if (ch === 'folders/list' && ok && deletion?.resume) {
+            deletion.resume()
+            delete deletion.resume
+          }
           return out
         } catch (err) {
           add('threw', ch, { id, op })
           throw err
+        } finally {
+          if (ch === 'folders/delete' && deletion) deletion.active = false
         }
       }
       im.removeHandler(ch)
@@ -270,6 +290,17 @@ export async function control(j: ResidueWorld, action: Control): Promise<void> {
   await j.app.evaluate((_, a) => {
     const ctl = (globalThis as unknown as MainRef).__q0Residue
     if (ctl === undefined) throw new Error('观察器未安装')
+    // 删夹和回图后的首笔 upsert 有一段重叠，不能复用笔记闸的放行口。
+    if (a.do === 'hold-delete') {
+      ctl.deletion = { folderId: a.folderId, active: false, events: [] }
+      return
+    }
+    if (a.do === 'deliver-delete') {
+      if (!ctl.deletion || ctl.deletion.active) throw new Error('删夹尚未完成')
+      for (const send of ctl.deletion.events) send()
+      delete ctl.deletion
+      return
+    }
     const release = ctl.release
     if (a.do === 'arm') {
       if (ctl.gate !== null || ctl.used || release !== null) throw new Error('闸非全新：先放行或撤闸')
@@ -444,7 +475,7 @@ export function judgeExplicitFirst(x: ExplicitInput): ExplicitVerdict {
   if (first.folderId !== x.folderId) return no('folder-mismatch')
   if (first.content !== x.text) return no('content-mismatch')
   if (writes.length !== 1) return no('more-than-one-write')
-  const sealed = win.find((r) => r.phase === 'ask' && r.ch === CH.SUB && r.op === 'finalize-topic')
+  const sealed = win.find((r) => r.phase === 'ask' && r.ch === CH.SUB && String(r.op).startsWith('finalize-'))
   const done = win.find((r) => r.phase === 'return' && r.ch === CH.UP)
   if (sealed !== undefined && done !== undefined && sealed.seq < done.seq) return no('finalize-before-write-returned')
   const armed = win.find((r) => r.phase === 'result' && r.ch === CH.DIRTY && r.pending === true)

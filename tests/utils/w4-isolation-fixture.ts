@@ -30,6 +30,7 @@ import { resetCommentIsolationForTests } from '../../src/renderer/features/reade
 import { installNoteTopicBridgeFromAssembly } from '../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 // [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
 // ＋固定主图夹；装配单源=renderer-fixture-folder——严格四字段比较＋live 仓储）
+import { fixtureSource } from './history-folder-fixture'
 import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from './renderer-fixture-folder'
 import type { TopicHistoryRequest } from '../../src/shared/history/topic-contract'
 import type { TopicHistoryEvictedEvent } from '../../src/shared/history/topic-isolation-surface'
@@ -60,6 +61,11 @@ export let db: Db
 export let repos: Repos
 export let generation: string
 export let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
+
+/** W4 真实单夹库的直接定稿请求，随本次安装的代绑定。 */
+export function w4Finalize(requestId: number, expectedHistoryVersion: number): TopicHistoryRequest {
+  return { requestId, source: fixtureSource('default', generation, '__main__'), finalize: { kind: 'finalize-folder', expectedHistoryVersion } }
+}
 
 export function insertAnnotation(comment: string): Annotation {
   return repos.annotations.insert(paperId, {

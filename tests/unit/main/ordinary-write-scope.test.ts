@@ -99,6 +99,35 @@ describe('普通写的生产装配：在实际来源内写，结构操作另核�
     expect(repos.tags.isAttached('b', first.id)).toBe(true)
   })
 
+  it.each(['悬浮笔记', '色行名'])('在主图保存%s只核一次主图实存', async (kind) => {
+    const { api, repos, resolve } = world()
+    await resolve('甲')
+    const read = vi.spyOn(repos.folders, 'findById')
+    const folderId = MAIN_GRAPH_ID
+    if (kind === '悬浮笔记') {
+      const saved = await api.lineage.upsertFloatingNote({ folderId, content: '主图正文', x: 1, y: 2 })
+      expect(repos.lineageHistory.getFloatingNote(saved.id)?.content).toBe('主图正文')
+    } else {
+      await api.lineage.upsertLineTypes({ folderId, names: ['甲', '乙', '丙', '丁', '戊', '己'] })
+      expect(repos.lineage.getLineTypeNames(folderId)[0]).toBe('甲')
+    }
+    expect(read.mock.calls).toEqual([[folderId]])
+  })
+
+  it('改边只核一次共用端点，保留旧端点和新端点的归属检查', async () => {
+    const { api, repos, resolve } = world()
+    await resolve('甲')
+    const node = (slot: number) => repos.lineage.upsertNode({
+      paperId: null, title: `节点${slot}`, folderId: MAIN_GRAPH_ID, year: 2024, month: 1, slot, x: null, y: null
+    }).id
+    const from = node(1), oldTo = node(2), to = node(3)
+    const { id } = repos.lineage.upsertEdge({ fromNode: from, toNode: oldTo, label: '原连线' })
+    const read = vi.spyOn(repos.lineageHistory, 'getNode')
+    await api.lineage.upsertEdge({ id, from, to })
+    expect(repos.lineageHistory.getEdge(id)?.toNode).toBe(to)
+    expect(read.mock.calls).toEqual([[from], [oldTo], [to]])
+  })
+
   it('图写核已存实体和边两端，不能借本夹端点改写旁夹旧边或同 ID 笔记', async () => {
     const h = world()
     const { api, repos, other } = h
