@@ -5,6 +5,9 @@ import { expect, test, type Page } from '@playwright/test'
 import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, switchLineageGraph } from './e2e-env'
 import { annotationRowsOf, highlightOnce, seedPaperPdf, topicSnapshot } from './helpers/w8-history-fixture'
 import { readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
+import { noteBody, openNotesPanel, readNoteRow } from './helpers/reader-scope-fixture'
+import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { installT3Observer, readTaps, tapsOf, uninstallT3Observer } from './helpers/lineage-t3-observe'
 
 const delta = { id: 'delta', name: '河口调查' }
 const bay = { id: 'bay', name: '湾区调查' }
@@ -55,6 +58,70 @@ async function cancel(win: Page) {
   await notice.getByRole('button', { name: '取消', exact: true }).click()
   await expect(notice).toHaveCount(0)
 }
+
+test('未读主图时先看另一空图：回库改主夹文献标题和年月，再进空图仍可定稿', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'synapse-unread-'))
+  await bootstrapMigrations(dir)
+  await seedPaperPdf(dir, a.id, a.title, a.text)
+  await seedLineageGraph(dir, {
+    folders: [bay], nodes: [{ paperId: a.id, title: a.title, year: 2025, folderId: '__main__' }]
+  })
+  const app = await launch(dir)
+  try {
+    const win = await app.firstWindow()
+    await installT3Observer(app)
+    const list = win.locator('.lib-row .lib-r-title')
+    const title = win.getByTestId('lineage-graph-title')
+    const openBay = async () => {
+      await row(win, bay.id).scrollIntoViewIfNeeded()
+      await row(win, bay.id).click({ button: 'right' })
+      await win.getByTestId('folder-menu').getByRole('menuitem', { name: '在脉络图中打开' }).click()
+      await expect(title).toHaveText(bay.name)
+      await expect(win.locator('.tl-content')).toBeVisible()
+      await expect(win.locator('.tl-card')).toHaveCount(0)
+    }
+    await expect(list).toHaveText([a.title])
+    await openBay()
+    await rail(win, '文献库').click()
+    await expect(row(win, bay.id)).toHaveAttribute('aria-current', 'true')
+    await expect(list).toHaveCount(0)
+    // 回库只显示空夹。要编辑主夹文献，必须先选主夹，但不必打开主图。
+    await row(win, '__main__').click()
+    await expect(list).toHaveText([a.title])
+    await list.click()
+    if (await win.locator('.lib-drawer').count() === 0) await win.locator('.lib-detail-toggle').click()
+    await win.getByRole('button', { name: '编辑元数据' }).click()
+    const dialog = win.getByRole('dialog')
+    const revised = '修订径流年表'
+    await dialog.getByLabel('标题').fill(revised)
+    await dialog.getByLabel('年份').fill('2020')
+    await dialog.getByLabel('月份').fill('5')
+    const prior = tapsOf(readTaps(), 'graph-return').length
+    expect(prior).toBeGreaterThan(0)
+    await dialog.getByRole('button', { name: '保存' }).click()
+    await expect(list).toHaveText([revised])
+    expect(await liveDbScript(dir, 'get',
+      'SELECT p.title, p.folder_id, n.year, n.month FROM papers p JOIN lineage_nodes n ON n.paper_id = p.id WHERE p.id = ?',
+      [a.id])).toEqual({ title: revised, folder_id: '__main__', year: 2020, month: 5 })
+    await expect.poll(() => tapsOf(readTaps(), 'graph-return').length).toBeGreaterThan(prior)
+    await openBay()
+    const before = await topicSnapshot(win)
+    expect(before.past).toEqual([])
+    expect(before.future).toEqual([])
+    const source = await currentFolder(win, before.workspaceId)
+    expect(source.folderId).toBe(bay.id)
+    await finalizeTopicS(win)
+    await expect(title).toHaveText(bay.name)
+    expect(await currentFolder(win, before.workspaceId)).toEqual(source)
+    expect(await topicSnapshot(win)).toEqual({ ...before, version: before.version + 1 })
+    const taps = readTaps()
+    const reads = tapsOf(taps, 'graph-ask')
+    expect([...new Set(reads.map(r => r.folderId))]).toEqual([bay.id])
+    expect(tapsOf(taps, 'graph-return').map(r => [r.id, r.ok, r.slots])).toEqual(reads.map(r => [r.id, true, []]))
+  } finally {
+    try { await uninstallT3Observer(app) } finally { await app.close() }
+  }
+})
 
 test('只读切夹、旧标签回选与关页：跳过异夹邻篇，最后回本夹文献库，不发空定稿', async () => {
   const { app } = await scene()
@@ -109,6 +176,84 @@ test('有实际修改时点击异夹旧标签：就地取消，保留活动篇�
     expect(await annotationRowsOf(dir, c.id)).toHaveLength(0)
     await rail(win, '文献库').click()
     await expect(row(win, delta.id)).toHaveAttribute('aria-current', 'true')
+  } finally {
+    await app.close()
+  }
+})
+
+// 读主端实际夹和序号，能识别误入后又跳回来源的情况。
+async function currentFolder(win: Page, workspaceId: string) {
+  return win.evaluate(async id => {
+    const result = await window.api.workspaces.folderContext({ kind: 'resolve', workspaceId: id })
+    if (!result.ok) throw new Error(result.error.message)
+    return result.data
+  }, workspaceId)
+}
+
+test('清空已有总评并撤销重做：取消旧签切换，定稿后手动重选才进入一次', async () => {
+  const { app, dir } = await scene()
+  try {
+    const win = await app.firstWindow()
+    await read(win, c)
+    await rail(win, '文献库').click()
+    await read(win, a)
+    const panel = await openNotesPanel(win)
+    const body = noteBody(win)
+    const text = '年径流总量已复核'
+    await body.fill(text)
+    await body.press('Control+s')
+    await expect(panel.getByText('已保存', { exact: true })).toBeVisible()
+    const saved = await readNoteRow(dir, a.id)
+    if (!saved) throw new Error('保存后缺少原篇总评')
+    expect(saved.contentMd).toBe(text)
+    const empty = { id: saved.id, contentMd: '' }
+    await body.fill('')
+    await body.blur()
+    await expect.poll(() => readNoteRow(dir, a.id)).toEqual(empty)
+    await expect(panel.getByText('已保存', { exact: true })).toBeVisible()
+    const cleared = await topicSnapshot(win)
+    expect(cleared.past.map(u => [u.command, ...u.scopeId])).toEqual([
+      ['paper-note-save', a.id], ['paper-note-save', a.id]
+    ])
+    await readerUndoButton(win).click()
+    await expect(body).toHaveValue(text)
+    expect(await readNoteRow(dir, a.id)).toEqual(saved)
+    expect((await topicSnapshot(win)).future).toEqual(cleared.past.slice(1))
+    await readerRedoButton(win).click()
+    await expect(body).toHaveValue('')
+    expect(await readNoteRow(dir, a.id)).toEqual(empty)
+    const before = await topicSnapshot(win)
+    expect(before.past).toEqual(cleared.past)
+    expect(before.future).toEqual([])
+
+    const context = () => currentFolder(win, before.workspaceId)
+    const source = await context()
+    expect(source.folderId).toBe(delta.id)
+    await tab(win, c.id).click()
+    await cancel(win)
+    await active(win, a)
+    await expect(win.getByText(c.text)).toHaveCount(0)
+    expect(await context()).toEqual(source)
+    expect(await topicSnapshot(win)).toEqual(before)
+    await rail(win, '脉络').click()
+    const title = win.getByTestId('lineage-graph-title')
+    await expect(title).toHaveText(delta.name)
+    await finalizeTopicS(win)
+    await expect(title).toHaveText(delta.name)
+    expect(await context()).toEqual(source)
+    const sealed = await topicSnapshot(win)
+    expect(sealed).toEqual({ ...before, version: before.version + 1, past: [], future: [] })
+    await rail(win, '阅读器').click()
+    await active(win, a)
+    await expect(tab(win, c.id)).toHaveAttribute('aria-selected', 'false')
+    expect(await context()).toEqual(source)
+    await tab(win, c.id).click()
+    await active(win, c)
+    await expect(win.getByText(a.text)).toHaveCount(0)
+    expect(await context()).toEqual({ ...source, folderId: bay.id, folderEpoch: source.folderEpoch + 1 })
+    expect(await topicSnapshot(win)).toEqual(sealed)
+    expect(await readNoteRow(dir, a.id)).toEqual(empty)
+    expect(await readNoteRow(dir, c.id)).toBeNull()
   } finally {
     await app.close()
   }

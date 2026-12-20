@@ -27,6 +27,7 @@ import {
   annotationIdOf,
   armAnnotationWriteRejection,
   disarmAnnotationWriteRejection,
+  finalizeSealEvents,
   installFinalizeIoGate,
   assertRejectionsAttributed,
   releaseAllFinalizeGate,
@@ -241,7 +242,7 @@ test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题
 
 test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍候」（[W11-T] 扣交付）', async () => {
   guardHistoryCase()
-  const { app, win } = await setupStage(seedPaperAndGraph)
+  const { app, win, userData } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     // [W11-T] 真实写在途：D 门武装→批注正文 blur→委托提交后扣回执交付
@@ -252,17 +253,43 @@ test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍
     // [W11-T 回炉 W2 项] 外层信封代际非空且属于目标会话
     expect(heldBusy.gen, '外层信封代际非空').toBeTruthy()
     expect(heldBusy.gen).toBe(await sessionGenerationOf(win))
+    expect(heldBusy.status).toBe('committed')
     await gotoFinalizeAndClick(win)
-    await win.getByRole('button', { name: '文献库', exact: true }).click()
-    const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
-    await folderRow.scrollIntoViewIfNeeded()
-    await folderRow.click()
+    const library = win.getByRole('button', { name: '文献库', exact: true })
+    const picker = win.getByTestId('lineage-nav-graph')
+    const title = win.getByTestId('lineage-graph-title')
+    // [T6.5 / INV-187] 侧栏先拦离图；仍可从图选择器尝试进入同一个异夹。
+    await library.click()
     await expectGateToast(win, BUSY_TEXT)
-    await expect(folderRow).not.toHaveAttribute('aria-current', 'true')
+    await expect(title).toHaveText('主图')
+    await expect(win.locator('.lib-fn-row')).toHaveCount(0)
+    // 等首条消失，不能用侧栏提示替选夹作证。
+    await expect(win.getByText(BUSY_TEXT)).toHaveCount(0, { timeout: 8_000 })
+    await picker.click()
+    const target = win.getByRole('option', { name: FOLDER_NAME, exact: true })
+    await target.scrollIntoViewIfNeeded()
+    await target.click()
+    await expectGateToast(win, BUSY_TEXT)
+    await expect(picker).toContainText('主图')
+    await expect(win.locator('.tl-card', { hasText: 'W6 主图节点' })).toBeVisible()
+    expect(await finalizeSealEvents(app)).toHaveLength(0)
     // 收尾：测试进程释放扣交付让定稿落定（环境清场，不残留在途写）
     await releaseFinalizeGate(app)
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
+    await expect(title).toHaveText('主图')
+    await library.click()
+    const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
+    await expect(win.locator('.lib-fn-row[aria-current="true"]')).toContainText('主图')
+    await expect(win.getByText(TITLE)).toBeVisible()
+    await expect(folderRow).not.toHaveAttribute('aria-current', 'true')
+    await folderRow.scrollIntoViewIfNeeded()
+    await folderRow.click()
+    await expect(folderRow).toHaveAttribute('aria-current', 'true')
+    await expect(win.getByText(TITLE)).toHaveCount(0)
+    expect(await liveDbScript(userData, 'all', 'SELECT comment FROM annotations WHERE paper_id = ?', [PAPER_ID]))
+      .toEqual([{ comment: 'W6 busy 在途批注正文' }])
+    expect((await finalizeSealEvents(app)).map(e => [e.op, e.gen, e.source?.folderId]))
+      .toEqual([['finalize-folder', heldBusy.gen, '__main__']])
   } finally {
     await releaseAllFinalizeGate(app)
     await app.close()

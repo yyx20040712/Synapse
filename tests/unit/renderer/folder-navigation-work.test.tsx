@@ -28,9 +28,11 @@ const facts = (overrides: Partial<FolderWork> = {}): FolderWork => ({
 const detailStub = vi.fn()
 const enrichFetch = vi.fn()
 const foldersCreate = vi.fn()
+const upsert = vi.fn()
+const attach = vi.fn()
 makeApiStub({
   library: { ...api.library, detail: detailStub },
-  tags: { list: vi.fn(async () => ({ ok: true as const, data: [] })) },
+  tags: { list: vi.fn(async () => ({ ok: true as const, data: [] })), upsert, attach },
   enrich: { fetch: enrichFetch },
   folders: { ...api.folders, create: foldersCreate }
 })
@@ -222,6 +224,49 @@ it('增强在途选异夹：零切换就地出确认，解除后未续切手动�
   await clickFolderRow(F_YI)
   expect(currentCtx().folderId).toBe(F_YI)
   expect(selectCalls()).toHaveLength(selects + 1)
+})
+
+it('标签已创建、挂接未完成时选乙：保留甲篇输入，完成后手动重选才切夹', async () => {
+  const tag = { id: 't-flow', name: '径流', color: null }
+  const held = deferred()
+  await act(async () => { stubLibraryDetail('p-a') })
+  upsert.mockResolvedValueOnce(ok(tag))
+  attach.mockImplementationOnce(async () => {
+    await held.promise
+    return ok({ ok: true })
+  })
+  await openDetailActions()
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="新增标签"]')
+  if (!input) throw new Error('详情中缺少新增标签输入框')
+  const before = selectCalls().length
+  try {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, tag.name)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(upsert.mock.calls).toEqual([[{ folderId: F_JIA, name: tag.name }]])
+    expect(attach.mock.calls).toEqual([[{ paperId: 'p-a', tagId: tag.id }]])
+    await clickFolderRow(F_YI)
+    expect(noticeText()).toContain('请等待正在处理的操作完成')
+    expect(selectedFolderIds()).toEqual([F_JIA])
+    expect(rowTitles()).toEqual(JIA_TITLES)
+    expect(input.value).toBe(tag.name)
+    expect(selectCalls()).toHaveLength(before)
+  } finally {
+    await act(async () => { held.release() })
+  }
+  await settleTurns()
+  expect(input.value).toBe('')
+  expect(currentCtx().folderId).toBe(F_JIA)
+  expect(selectCalls()).toHaveLength(before)
+  await act(async () => { notice()?.querySelector('button')?.click() })
+  await clickFolderRow(F_YI)
+  expect(selectedFolderIds()).toEqual([F_YI])
+  expect(selectCalls()).toHaveLength(before + 1)
+  expect(attach).toHaveBeenCalledTimes(1)
 })
 
 it('新建夹在途选异夹：零切换就地出确认，落定后未续切手动进入乙', async () => {
