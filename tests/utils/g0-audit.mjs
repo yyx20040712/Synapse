@@ -59,7 +59,7 @@ function readLedger(dir, runId) {
   return ledger
 }
 
-function attachments(record, name) {
+export function attachments(record, name) {
   return record.attachments.filter((a) => a.name === name).map((a) => JSON.parse(a.body.toString('utf8')))
 }
 

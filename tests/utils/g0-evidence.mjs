@@ -4,15 +4,16 @@ import { readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { readProcessIdentity } from './test-run-root.mjs'
-import { g0SlotName } from './g0-identity.ts'
+import { G0_SLOT_COUNT, g0PathsFor, g0SlotName } from './g0-identity.ts'
+import { G0_GRANT_BYTES_MAX, G0_RETAINED_BYTES_MAX } from './g0-budget.ts'
 import { roundLocations } from './g0-locations.mjs'
-import { dirIdentity, entries, newArchive, original, readDoc, store } from './g0-archive.mjs'
+import { dirIdentity, entries, newArchive, original, readDoc, receiptStamp, store } from './g0-archive.mjs'
 
 const pending = new WeakMap()
 const callPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const slotNames = Array.from({ length: 16 }, (_, i) => g0SlotName(i))
+const slotNames = Array.from({ length: G0_SLOT_COUNT }, (_, i) => g0SlotName(i))
 
-function snapshot(slots) {
+export function snapshot(slots) {
   try {
     return Object.fromEntries(entries(slots).filter(({ name }) => slotNames.includes(name))
       .map(({ name }) => [name, dirIdentity(join(slots, name))]))
@@ -102,9 +103,12 @@ export function linkIssued(owner, t2) {
   }
   if (t2 && ledgerDirectory(request, t2.runId) !== t2.dir) throw new Error('非本次 T2 轮目录')
   const grant = { runId, root, tmp, xdg, attempts, receiptId, owner: issuer }
-  store(join(dir, 'issued.json'), { callId: request.callId, slot, grant, t2 })
+  const paths = g0PathsFor(root.path)
+  const stamp = receiptStamp(paths.grant, G0_GRANT_BYTES_MAX)
+  store(join(dir, 'issued.json'), { callId: request.callId, slot, grant, t2, stamp })
   return (retained, cliExitCode) => {
-    store(join(dir, 'retained.json'), { callId: request.callId, runId, retained, cliExitCode })
+    const stamp = retained ? receiptStamp(paths.retained, G0_RETAINED_BYTES_MAX) : null
+    store(join(dir, 'retained.json'), { callId: request.callId, runId, retained, cliExitCode, stamp })
   }
 }
 

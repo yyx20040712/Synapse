@@ -3,6 +3,7 @@ import { inventory, readDoc, store } from './g0-archive.mjs'
 import { audit } from './g0-audit.mjs'
 import { capture } from './g0-capture.mjs'
 import { claimRound } from './g0-evidence.mjs'
+import { inspectRound } from './g0-inspect.mjs'
 
 /** [F-G0RECLAIM-01] 只给出处置建议；不能用测试结果替代归属和停用证明。 */
 export function decide(check) {
@@ -27,7 +28,7 @@ export function finishRound(context, outcome) {
     passed: request.history ? outcome.judge === 'pass' && outcome.result.ok === true : wrapper?.code === 0,
     interrupted: wrapper?.cancelled !== false || Boolean(wrapper?.signal || outcome.signal),
     complete: false, persisted: false,
-    // G0.4 的独立归属和停用证明尚未接入。留置不等于释放，不能由签发关联推断。
+    // G0.4 只读核验。没有独立停用证明时，归属明确也不得移存。
     bound: false, idle: false
   }
   try {
@@ -46,20 +47,29 @@ export function finishRound(context, outcome) {
   } catch (error) {
     report.gaps.push(`对账：${error.message}`)
   }
+  let files
   try {
     store(join(dir, 'checks.json'), report)
-    const files = inventory(dir)
+    files = inventory(dir)
     store(join(dir, 'manifest.json'), { callId: request.callId, files })
     check.persisted = report.errors.length === 0
   } catch (error) {
     report.errors.push(`证据清单：${error.message}`)
   }
-  const action = decide(check)
+  let storage = { reason: check.interrupted ? '本轮已中断' : report.errors[0] }
+  if (check.persisted && !check.interrupted) {
+    try {
+      storage = { tree: inspectRound(state, report, files), reason: '未证明停用' }
+      check.bound = true
+    } catch (error) {
+      storage = { reason: error.message }
+    }
+  }
   try {
-    store(join(dir, 'decision.json'), { check, action, unsafeToContinue: report.unsafeToContinue })
+    store(join(dir, 'decision.json'), { check, action: decide(check), storage, unsafeToContinue: report.unsafeToContinue })
   } catch (error) {
     report.errors.push(`处置记录：${error.message}`)
     check.persisted = false
   }
-  return { dir, check, action, gaps: report.gaps, errors: report.errors, unsafeToContinue: report.unsafeToContinue }
+  return { dir, check, action: decide(check), storage, gaps: report.gaps, errors: report.errors, unsafeToContinue: report.unsafeToContinue }
 }

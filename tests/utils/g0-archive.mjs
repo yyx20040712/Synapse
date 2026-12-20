@@ -49,24 +49,35 @@ export function entries(path) {
   return directory(path, false, (fd) => readdirSync(fdPath(fd), { withFileTypes: true }))
 }
 
-export function original(path) {
+export function withDirectory(path, use) {
+  return directory(path, false, use)
+}
+
+function readSource(path, maxBytes) {
   return directory(dirname(path), false, (parent) => {
     const fd = openSync(join(fdPath(parent), basename(path)), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     try {
       const st = fstatSync(fd)
-      if (!st.isFile() || st.nlink !== 1 || st.uid !== process.getuid() || st.size > 64 * 1024 * 1024) {
-        throw new Error(`原件非常规单链文件、非本用户或超过 64 MiB：${path}`)
+      if (!st.isFile() || st.nlink !== 1 || st.uid !== process.getuid() || st.size > maxBytes) {
+        throw new Error(`原件非常规单链文件、非本用户或超过 ${maxBytes} 字节：${path}`)
       }
       const data = readFileSync(fd)
       if (st.size !== data.length || st.ctimeMs !== fstatSync(fd).ctimeMs) throw new Error(`读取时原件变化：${path}`)
-      return data
+      return { data, st }
     } finally {
       closeSync(fd)
     }
   })
 }
 
+export const original = (path) => readSource(path, 64 * 1024 * 1024).data
 export const readDoc = (path) => JSON.parse(original(path).toString('utf8'))
+
+// 只在签发和收口时记录原件身份与摘要，不把 grant 的 nonce 写进父层交接。
+export function receiptStamp(path, limit) {
+  const { st, data } = readSource(path, limit)
+  return { dev: st.dev, ino: st.ino, sha256: digest(data) }
+}
 
 export function store(path, data) {
   const bytes = Buffer.isBuffer(data) ? data : Buffer.from(`${JSON.stringify(data)}\n`)

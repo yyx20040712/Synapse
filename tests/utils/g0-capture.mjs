@@ -79,7 +79,7 @@ function captureAttempts(state, issued, copy, report) {
   if (!/^r(?:0\d|1[0-5])$/.test(slot) || request.sideSlots[slot] || grant.root.path !== base ||
       !isDeepStrictEqual(dirIdentity(base), { dev: grant.root.dev, ino: grant.root.ino })) throw new Error('签发槽身份变化')
   const attempts = join(base, 'attempts')
-  if (!isDeepStrictEqual(dirIdentity(attempts), { dev: grant.attempts.dev, ino: grant.attempts.ino })) throw new Error('尝试目录身份变化')
+  if (!isDeepStrictEqual(dirIdentity(attempts), { dev: grant.attempts.dev, ino: grant.attempts.ino })) throw new Error('尝试目录身份变化（attempts）')
   copy(join(base, 'retained.json'), 'owner/retained.json')
   const registered = new Set()
   const dirs = new Set()
