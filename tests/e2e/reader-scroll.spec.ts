@@ -296,11 +296,13 @@ test.describe('reader-scroll —— F-05 程序滚动单容器收敛', () => {
      *  +TabBar bbox 顶在视口内+ReaderPage 根 overflow-hidden（防御纵深在位） */
     const outerState = (): Promise<{ docTop: number; mainTop: number; barTop: number; rootOverflow: string }> =>
       win.evaluate(() => {
-        const readerRoot = document.querySelector('main')?.firstElementChild ?? null
+        // 公共栏和阅读器同在 main 内；两种阅读器布局都把文献标签栏直接放在根下。
+        const tabBar = document.querySelector('main [role="tablist"][aria-label="打开的文献"]')
+        const readerRoot = tabBar?.parentElement ?? null
         return {
           docTop: document.scrollingElement?.scrollTop ?? -1,
           mainTop: (document.querySelector('main') as HTMLElement | null)?.scrollTop ?? -1,
-          barTop: document.querySelector('[role="tablist"]')?.getBoundingClientRect().top ?? -9999,
+          barTop: tabBar?.getBoundingClientRect().top ?? -9999,
           rootOverflow: readerRoot === null ? 'missing' : getComputedStyle(readerRoot).overflowY
         }
       })

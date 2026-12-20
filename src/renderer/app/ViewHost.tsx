@@ -1,5 +1,6 @@
 /**
- * [B2 §3.1] ViewHost —— 四视图条件挂载路由（纯路由件，不订阅任何域 store）。
+ * [B2 §3.1] ViewHost —— 视图路由和工作区上沿装配，不订阅任何域 store。
+ * 图页有上沿时，定稿成功回执占用已有的夹状态位置，不增减画布上方的行数。
  *
  * - props：view（当前视图）+ changeView（视图切换回调，随契约保留；四视图内部
  *   当前无切换消费，路由回调仍由 App/Rail 持有）+ quitDirty（WorkspacesPage
@@ -18,6 +19,7 @@ import { lazy, memo, Suspense } from 'react'
 import { LibraryPage } from '../features/library/LibraryPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
 import { LineagePage } from '../features/lineage/LineagePage'
+import { LineageSuccessInWorkspace } from '../features/lineage/lineage-finalize-ui'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
 import { ErrorBoundary } from './ErrorBoundary'
 import { WorkspaceBar } from './WorkspaceBar'
@@ -56,7 +58,11 @@ export const ViewHost = memo(function ViewHost(props: ViewHostProps): JSX.Elemen
           </Suspense>
         )}
         {props.view === 'settings' && <SettingsPage snapshotImportBlocked={props.snapshotImportBlocked} />}
-        {props.view === 'lineage' && <LineagePage />}
+        {props.view === 'lineage' && (
+          <LineageSuccessInWorkspace.Provider value={business}>
+            <LineagePage />
+          </LineageSuccessInWorkspace.Provider>
+        )}
         {props.view === 'workspaces' && (
           <WorkspacesPage
             dirty={props.quitDirty}

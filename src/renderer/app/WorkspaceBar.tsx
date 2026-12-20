@@ -41,6 +41,8 @@ function WorkspaceStatus({ view, source }: { view: BusinessView; source: FolderC
   const { writeLabel, status, issues, graphIssue, result, recheck } = useWorkspaceStatus(source)
   const blocked = useFolderCommandsBlocked() || result.kind === 'busy'
   const showGraphIssue = view !== 'lineage' && graphIssue !== null
+  // 改稿当帧夹状态先变化，上次成功回执随后才清除。
+  const graphSuccess = view === 'lineage' && status === '已定稿' && result.kind === 'success' ? result.message : null
   const resultMessage = view !== 'lineage' && result.kind !== 'success' && 'message' in result ? result.message : null
   return (
     <section className="workspace-bar" data-testid="workspace-bar" aria-label="当前工作区">
@@ -54,7 +56,9 @@ function WorkspaceStatus({ view, source }: { view: BusinessView; source: FolderC
         </div>
         <div className="workspace-progress" aria-live="polite">
           <span>本地{writeLabel}</span>
-          <span className="workspace-folder-state">{status}</span>
+          {graphSuccess !== null ? (
+            <span className="workspace-folder-state" role="status" data-testid="lineage-finalize-result">{graphSuccess}</span>
+          ) : <span className="workspace-folder-state">{status}</span>}
           {status === '无法核实' && (
             <button type="button" aria-label="重试核实定稿状态" onClick={recheck}>重试</button>
           )}

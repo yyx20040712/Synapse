@@ -40,7 +40,8 @@
  * 文件夹」＋清双侧说明；W5 薄钮 LineageFinalizeButton 退役删除——一个清楚标明范
  * 围的图命令/结果行），命令=requestFolderFinalize（与图页/悬浮笔记框 Ctrl+S 同一
  * 入口函数，再到 runTopicGlobalFinalize 单飞）；saveActiveFolder/undo/redo 旧调用面删除。
- * 结果行=LineageFinalizeResultLine 只读呈现（原 W5b 槽位沿承）。
+ * 结果行=LineageFinalizeResultLine 只读呈现（原 W5b 槽位沿承）；工作区上沿已承接
+ * 成功回执时，壳内只显示其余终态，不为成功回执留空行。
  */
 import { LineageEditTools } from './LineageEditTools'
 import { LineageModeBar, LineageFocusClearButton } from './LineageModeBar'

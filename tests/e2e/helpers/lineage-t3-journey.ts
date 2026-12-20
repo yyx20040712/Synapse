@@ -265,6 +265,9 @@ async function journey(j: T3Journey): Promise<void> {
   await unchanged('restored', base)
   // 下一次显式定稿才成功；原操作不重发
   await finalizeTopicS(win, app)
+  await expect(result).toBeVisible()
+  await expect(result).toContainText('当前文件夹已定稿', { useInnerText: true })
+  const sealedMessage = await result.textContent()
   const sealed = await topicGateSnapshot(app)
   expect(sealed, '定稿提交一代、双侧清空').toEqual({ v: base.v + 1, p: [], f: [] })
   expect(await receives(CMD), '不重发原操作').toHaveLength(1)
@@ -316,10 +319,12 @@ async function journey(j: T3Journey): Promise<void> {
   expect(await receives(CMD), '重读不重发调序').toHaveLength(2)
   await unchanged('read-only-retry', sealed)
   // 定稿拒绝、无新封口、告警保留
-  const sealedMessage = await result.textContent()
+  await expect(result, '新修改撤下上次定稿成功提示').toHaveCount(0)
   await expect(btn).toBeEnabled()
   await btn.click()
   await expect(result, '定稿拒绝').toContainText('当前文件夹未定稿')
+  await expect(result).toBeVisible()
+  await expect(result).toContainText('保存失败', { useInnerText: true })
   const secondMessage = await result.textContent()
   expect(secondMessage, '本轮结论为新结果').not.toBe(sealedMessage)
   expect(secondMessage).toContain('保存失败')
