@@ -2,7 +2,8 @@
  * [SR-LIB-05] FilterBar —— 搜索与筛选栏（T3-P3 密度列表语汇重制）
  *
  * ── 行为层 ──
- * - FTS 搜索框（useDebounce 300ms 后回写 store.query.search；空串回 undefined 清条件）
+ * - 同一搜索框默认查当前夹（useDebounce 300ms 后回写 store.query.search；空串清条件）。
+ *   课题检索只改独立会话，切回时不覆盖普通筛选和选篇。
  *   ——皮肤=.lib-search 290px（mockup .search 逐值）；占位提示=叠加 span
  *   （HTML 占位属性名属 quality 占位标记关卡禁词——空值时显示等价承载）
  * - 下拉：年份（library.store 列表数据推导）、排序三选——统一 .lib-sort 语汇
@@ -31,7 +32,8 @@
  * ── 生命周期层 ── / ── 文化层 ──
  * - 搜索首帧不回写（初值即 query.search，防挂载重复 load）；空选项值 '' 统一映射 undefined
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { startTopicSearch, type TopicSearch } from './topic-search'
 import type { LibraryQuery, LibrarySort } from '@shared/models/paper'
 import { useDebounce } from '../../shared/hooks/useDebounce'
 import { useLibraryStore } from './library.store'
@@ -60,47 +62,79 @@ export function FilterBar(props: {
   const loadLibrary = useLibraryStore((s) => s.load)
   // [T6.1-B] 标签域=已核夹单源读数
   const ctxFolderId = useLibraryStore((s) => (s.ctx !== null ? s.ctx.folderId : null))
-  const [text, setText] = useState(query.search ?? '')
-  const debounced = useDebounce(text, 300)
+  const topic = useLibraryStore((s) => s.topicSearch)
+  const setTopic = useLibraryStore((s) => s.setTopicSearch)
+  const input = useRef<HTMLInputElement>(null)
+  const [localText, setLocalText] = useState(query.search ?? '')
+  const debounced = useDebounce(localText, 300)
+  const text = topic?.text ?? localText
+  const filters = topic ?? query
+  const scopeLabel = topic ? '返回当前文件夹' : '课题检索'
 
-  // 防抖搜索回写：初值即 query.search（首帧相等不回写，防挂载重复 load）
+  // 防抖搜索回写：初值即 query.search（首帧相等不回写，防挂载重复 load）。
   useEffect(() => {
     const next = debounced === '' ? undefined : debounced
-    if (next !== query.search) onChange({ search: next })
-    // query.search 只会因本回写而变，入 deps 会在父重渲染后再比对一次（幂等）
+    if (!topic && next !== query.search) onChange({ search: next })
   }, [debounced])
 
-  // 年份选项：当前列表数据推导（非空年份去重降序）
-  const years = Array.from(new Set(papers.map((p) => p.year).filter((y): y is number => y !== null))).sort(
-    (a, b) => b - a
-  )
+  function switchScope() {
+    // 可见词随范围切走；撤销还未提交的普通防抖，避免稍后冲掉原选篇。
+    setLocalText(query.search ?? '')
+    setTopic(topic ? null : startTopicSearch(query, text))
+    input.current?.focus()
+  }
+
+  function update(patch: Partial<Pick<TopicSearch, 'sort' | 'year' | 'text'>>) {
+    if (topic) {
+      const cleared = patch.text !== undefined && !patch.text.trim() && (patch.text === '' || !!topic.text.trim())
+      setTopic(cleared ? null : { ...topic, ...patch, offset: 0, selectedId: null })
+    } else if (patch.text !== undefined) setLocalText(patch.text)
+    else onChange(patch)
+  }
+
+  // 年份选项仍取自普通列表；保留已选年份，即使当前页没有该年文献。
+  const years = new Set(papers.map((p) => p.year).filter((y): y is number => y !== null))
+  if (filters.year !== undefined) years.add(filters.year)
 
   return (
     <div className="lib-filter-row">
-      <div className="lib-search">
+      <div
+        className="lib-search"
+        onKeyDown={(e) => {
+          if (topic && e.key === 'Escape' && !e.nativeEvent.isComposing) switchScope()
+        }}
+      >
         <svg aria-hidden="true" viewBox="0 0 24 24">
           <circle cx="10.5" cy="10.5" r="6.5" />
           <path d="M15.5 15.5L21 21" />
         </svg>
         <input
+          ref={input}
           aria-label="搜索文献"
+          maxLength={200}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => update({ text: e.target.value })}
         />
         {text === '' && (
           <span className="lib-search-ph" aria-hidden="true">
-            全文检索：标题、摘要、作者…
+            {topic ? '课题检索' : '当前文件夹'}：标题、摘要、作者…
           </span>
         )}
+        <button type="button" className="lib-scope" aria-label={scopeLabel} onClick={switchScope}>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            {topic ? <path d="M3 6h7l2 3h9v11H3z" /> : <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />}
+          </svg>
+          <span role="tooltip">{scopeLabel}{topic && '（Esc）'}</span>
+        </button>
       </div>
       <select
         aria-label="按年份筛选"
-        className={`lib-sort${query.year !== undefined ? ' lib-sort-on' : ''}`}
-        value={query.year ?? ''}
-        onChange={(e) => onChange({ year: e.target.value === '' ? undefined : Number(e.target.value) })}
+        className={`lib-sort${filters.year !== undefined ? ' lib-sort-on' : ''}`}
+        value={filters.year ?? ''}
+        onChange={(e) => update({ year: e.target.value === '' ? undefined : Number(e.target.value) })}
       >
         <option value="">全部年份</option>
-        {years.map((y) => (
+        {[...years].sort((a, b) => b - a).map((y) => (
           <option key={y} value={y}>
             {y}
           </option>
@@ -109,8 +143,8 @@ export function FilterBar(props: {
       <select
         aria-label="排序方式"
         className="lib-sort"
-        value={query.sort}
-        onChange={(e) => onChange({ sort: e.target.value as LibrarySort })}
+        value={filters.sort}
+        onChange={(e) => update({ sort: e.target.value as LibrarySort })}
       >
         {Object.entries(SORT_LABEL).map(([value, label]) => (
           <option key={value} value={value}>
@@ -122,17 +156,19 @@ export function FilterBar(props: {
       {/* 弹性空档吸收余宽（窄窗 flex-wrap 换行——library.css 既有行为） */}
       {/* [F-TAGS-02/DB-1 U4→T6.1-B] 标签域=已核夹（ctx.folderId 单源—— */}
       {/* 不在组件猜主图） */}
-      <TagDropdown
-        folderId={ctxFolderId ?? ''}
-        selectedTagIds={query.tagIds ?? []}
-        onFilterChange={(ids) => onChange({ tagIds: ids.length > 0 ? ids : undefined })}
-        onMutated={() => void loadLibrary()}
-        onColorMapChange={props.onTagColorMap}
-      />
+      {!topic && (
+        <TagDropdown
+          folderId={ctxFolderId ?? ''}
+          selectedTagIds={query.tagIds ?? []}
+          onFilterChange={(ids) => onChange({ tagIds: ids.length > 0 ? ids : undefined })}
+          onMutated={() => void loadLibrary()}
+          onColorMapChange={props.onTagColorMap}
+        />
+      )}
       <div className="lib-filter-spacer" />
       {/* [v2 第二期] 详情开关（aria-pressed=当前开态；与详情头「收起详情」
           钮双入口——v2 稿 heading「详情」钮+inspector close 同构） */}
-      {props.detailOpen !== undefined && props.onDetailToggle !== undefined && (
+      {!topic && props.detailOpen !== undefined && props.onDetailToggle !== undefined && (
         <button
           type="button"
           className={`lib-sort lib-detail-toggle${props.detailOpen ? ' lib-sort-on' : ''}`}

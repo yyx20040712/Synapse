@@ -31,15 +31,15 @@ import type { PaperSummary } from '@shared/models/paper'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { useImportBusyStore } from '../../shared/import-busy.store'
 import { RetryButton } from '../../shared/ui/RetryButton'
-import { requestActiveFolderRecheck, requestLibrarySelection } from '../../app/folder-navigation'
+import { requestActiveFolderRecheck } from '../../app/folder-navigation'
 import { FilterBar } from './FilterBar'
 import { FolderNav } from './FolderNav'
 import { ImportDropZone } from './ImportDropZone'
 import { LibraryDragGhost } from './LibraryDragGhost'
 import { PaperDeleteDialog } from './PaperDeleteDialog'
-import { PaperDetailPanel } from './PaperDetailPanel'
+import { LibraryBody } from './LibraryBody'
 import { PaneSeparator } from './PaneSeparator'
-import { PaperList } from './PaperList'
+import { TopicSearchResults } from './TopicSearchResults'
 import { PaperRowMenu } from './PaperRowMenu'
 import { useLibraryDnd } from './library-dnd.store'
 import { canUseLibraryRows, useLibraryStore } from './library.store'
@@ -47,13 +47,7 @@ import { useDetailOpen } from './use-detail-open'
 import { movePaperToFolder } from './paper-move'
 import { togglePaperStar } from './paper-star'
 import { useCascadeGuard } from './useCascadeGuard'
-import { useLibPaneWidths } from './use-lib-pane-widths'
-import {
-  LIB_DRAWER_MAX_WIDTH,
-  LIB_DRAWER_MIN_WIDTH,
-  LIB_FNAV_MAX_WIDTH,
-  LIB_FNAV_MIN_WIDTH
-} from './use-lib-pane-widths'
+import { useLibPaneWidths, LIB_FNAV_MAX_WIDTH, LIB_FNAV_MIN_WIDTH } from './use-lib-pane-widths'
 import { usePaperDeleteFlow, type PaperDeletePrompt } from './usePaperDelete'
 // 文献库皮肤（lib-* 类挂载点——feature 树全件共享；T3-P3 核心域+
 // [F-UIRES-01] 资源管理器形态域分域拆件=library-explorer.css[CSS 450 上限]）
@@ -63,8 +57,7 @@ import './library-explorer.css'
 export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
   const papers = useLibraryStore((s) => s.papers)
   const query = useLibraryStore((s) => s.query)
-  const selectedId = useLibraryStore((s) => s.selectedId)
-  const loading = useLibraryStore((s) => s.loading)
+  const topic = useLibraryStore((s) => s.topicSearch)
   const error = useLibraryStore((s) => s.error)
   const load = useLibraryStore((s) => s.load)
   const setQuery = useLibraryStore((s) => s.setQuery)
@@ -75,7 +68,7 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
   const ctxError = useLibraryStore((s) => s.ctxError)
   // [T6.1-B] 旧行只读准入（canUseLibraryRows 单一谓词——行只读显示+行菜单
   // 准入；在途选夹/读未落定/失败窗内旧行仅展示，写权随行发布恢复）
-  const rowsReady = useLibraryStore(canUseLibraryRows)
+  const rowsReady = useLibraryStore(canUseLibraryRows) && !topic
   // [F-TAGS-01] 标签颜色映射（tags 域数据经 TagDropdown→FilterBar 上抛——
   // 跨域白名单墙下的合规通道；下发 PaperRow 徽标着色，INV-86 三面之三）
   const [tagColorByName, setTagColorByName] = useState<ReadonlyMap<string, string | null>>(
@@ -169,7 +162,7 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
             <RetryButton onClick={() => void requestActiveFolderRecheck()} />
           </div>
         )}
-        {error !== null && (
+        {!topic && error !== null && (
           <div
             className="mx-[18px] mb-2 flex items-center justify-between rounded border px-3 py-2 text-xs"
             style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
@@ -180,42 +173,14 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
             <RetryButton onClick={() => void load()} />
           </div>
         )}
-        <div className="lib-body">
-          <div className="lib-main-col">
-          {loading && (
-            <p className="px-1 py-0.5 text-xs" style={{ color: 'var(--text-dim)' }}>
-              正在加载文献列表…
-            </p>
-          )}
-            <PaperList
-              papers={papers}
-              offset={query.offset}
-              selectedId={selectedId}
-              onSelect={requestLibrarySelection}
-              onOpen={openPaper}
-              tagColorByName={tagColorByName}
-              hitPaperId={rowMenu?.paper.id ?? null}
-              onRowContextMenu={(paper, pos) => setRowMenu({ paper, anchor: pos })}
-              disabled={!rowsReady}
-            />
-          </div>
-          {detail.open && (
-            <>
-              <PaneSeparator
-                label="右栏宽度"
-                now={panes.drawerWidth}
-                min={LIB_DRAWER_MIN_WIDTH}
-                max={LIB_DRAWER_MAX_WIDTH}
-                onPointerDown={(ev) => panes.onResizeStart('drawer', ev)}
-                onKeyDown={(ev) => panes.onResizeKey('drawer', ev)}
-                onReset={() => panes.onReset('drawer')}
-              />
-              <aside className="lib-drawer">
-                <PaperDetailPanel paperId={selectedId} onCollapse={detail.close} />
-              </aside>
-            </>
-          )}
-        </div>
+        <LibraryBody
+          panes={panes}
+          detail={detail}
+          tagColorByName={tagColorByName}
+          hitPaperId={rowMenu?.paper.id ?? null}
+          onRowContextMenu={(paper, pos) => setRowMenu({ paper, anchor: pos })}
+        />
+        {topic && <TopicSearchResults search={topic} />}
       </div>
       {/* [T6.1-B] 菜单只挂当前已发布行（原行失效即关——上方 effect 收口；
           不保留撤下的行快照；呈现准入=canUseLibraryRows） */}

@@ -39,6 +39,7 @@ import { requestOpenPaper } from '../../shared/open-paper-bus'
 import { installRendererHistorySourceReader, sameFolderContext } from '../../shared/history/renderer-history-source'
 import { getTopicFinalizeView, setTopicFinalizeView } from '../../app/topic-finalize/result-store'
 import { installLibraryStarProjection, mergeStarProjection, starWatermark } from './library-star-projection'
+import type { TopicSearch } from './topic-search'
 import type { FolderContext } from '@shared/history/folder-context'
 import type { LibraryQuery, PaperSummary } from '@shared/models/paper'
 
@@ -51,6 +52,9 @@ export interface LibraryStore {
   total: number
   query: LibraryQuery
   selectedId: string | null
+  /** 课题检索不接管普通列表；换装或显式定位回库时让位给新的范围或选篇。 */
+  topicSearch: TopicSearch | null
+  setTopicSearch(search: TopicSearch | null): void
   loading: boolean
   error: string | null
   /** [v2 第二期 2026-11-19] 详情抽屉收起/展开会话态（null=本会话未定——
@@ -112,6 +116,7 @@ export function createLibraryStoreInitialState() {
     total: 0,
     query: { sort: 'added_desc', offset: 0, limit: 50 } as LibraryQuery,
     selectedId: null as string | null,
+    topicSearch: null as TopicSearch | null,
     loading: false,
     error: null as string | null,
     detailOpen: null as boolean | null,
@@ -161,6 +166,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
   let needsLoad = false
   return {
     ...createLibraryStoreInitialState(),
+    setTopicSearch: (topicSearch) => set({ topicSearch }),
     // 列表型错误契约：失败不抛、保留旧 papers/total，写 error 供内联展示
     load: async () => {
       const st = get()
@@ -266,7 +272,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
         // 同夹重核不动筛选和输入。侧板回库定位另回到首页，主题节点显式清选。
         set({
           ctxState: 'ready', ctxError: null, pendingFolderId: null,
-          ...(locate === undefined ? {} : { query: { ...get().query, offset: 0 }, selectedId: locate })
+          ...(locate === undefined ? {} : { query: { ...get().query, offset: 0 }, selectedId: locate, topicSearch: null })
         })
         return 'unchanged'
       }
@@ -287,6 +293,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
         papers: [],
         total: 0,
         selectedId: locate ?? null,
+        topicSearch: null,
         error: null,
         loading: false,
         query: {
@@ -311,7 +318,7 @@ export const useLibraryStore = create<LibraryStore>()((set, get) => {
     reselectCurrentFolder: () => {
       const q = get().query
       if (q.folderScope?.kind !== 'folder') return
-      set({ query: { ...q, offset: 0 }, selectedId: null })
+      set({ query: { ...q, offset: 0 }, selectedId: null, topicSearch: null })
       void get().load()
     }
   }

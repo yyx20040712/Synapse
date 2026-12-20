@@ -32,7 +32,7 @@ import type { PaperSummary } from '@shared/models/paper'
 import { PaperRow } from './PaperRow'
 
 /** 计算键盘导航的目标下标；返回 null 表示该按键不属于列表导航，交回默认行为 */
-function nextIndexForKey(key: string, currentIndex: number, lastIndex: number): number | null {
+export function nextIndexForKey(key: string, currentIndex: number, lastIndex: number): number | null {
   switch (key) {
     case 'ArrowDown':
       // 无选中时 ↓ 从首行开始；否则下移一格，到底不再移动
