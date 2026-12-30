@@ -13,6 +13,7 @@
 - 只加载本地内容（打包产物 / dev server）；`will-navigate` 阻止（唯一例外=同 URL 重载——课题切换 location.reload）；`setWindowOpenHandler` 一律 deny；权限请求最小放行清单仅 `clipboard-sanitized-write`（其余全拒）
 - CSP：`default-src 'self'; script-src 'self'; worker-src 'self' blob:(pdf.js); style-src 'self' 'unsafe-inline'; img-src 'self' app-file: data: blob:; font-src 'self' data:; connect-src 'self' app-file:(受管文件协议，阅读器取数通道); object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`
 - 无 unsafe-eval；无 iframe 嵌套内容
+- 笔记正文一律按不可信文本处理。总评、批注和独立悬浮笔记分别传入正文，不扫描 PDF、引文、自动评估或整个页面。共享预览只将通过[单式检查](adr/0038-note-formula-rendering.md#内容与资源限制)的表达式交给本地排版器，拒绝宏定义、外链、外部资源、HTML 和样式命令。失败回显带界符的原文，不记录原文或排版异常内容。悬浮笔记只在当前聚焦的原输入框执行纯文本 `insertText`。复制只向剪贴板写当前原串，不读取剪贴板；粘贴仍由原编辑框接收。不扩展权限或 CSP。见 `tests/security/note-formula.test.ts`、INV-211。
 
 ## 3. IPC 与注入防护（机检：契约/单测）
 
@@ -34,7 +35,8 @@
 
 ## 5. 供应链
 
-- lockfile 入库；`npm ci` 冻结；运行时依赖（better-sqlite3/pdfjs-dist/react/react-dom/zod/zustand 共 6 个，预算 ≤15）精确固定版本，无 `^` 范围；Electron 在 devDependencies 精确固定版本（随构建进产物）
+- `package-lock.json` 入库，`npm ci` 冻结安装。直接运行时依赖共 7 个（better-sqlite3、katex、pdfjs-dist、react、react-dom、zod、zustand），预算 ≤15，版本精确固定。Electron 在 devDependencies 精确固定版本，随构建进入产物。
+- KaTeX 的浏览器模块不导入命令行依赖。锁定版本、字体、压缩后声明和安装目录按 [ADR-0038](adr/0038-note-formula-rendering.md#依赖与构建边界) 分别核实。
 - 依赖变更需 `[dep-change]` 提交尾注（CI 检查）；新依赖需 ADR；CI `npm audit --omit=dev --audit-level=high`
 - Actions 钉主版本
 - Electron 44.4.3（当期支持线，升级门流程见 ADR-0006；44 于 2027-03-02 出支持线，打包发布前复核）
