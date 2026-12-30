@@ -98,10 +98,16 @@ test('UI02 年月、卡内文字均为常规字，短刊名、编号和指标完
     expect.soft(metrics.filter((item) => item.size !== '12px' || item.weight !== '400')).toEqual([])
     for (const item of [short, ...['.c-no', '.c-tag-more', '.c-cited', '.c-if'].map((selector) => card.locator(selector))]) {
       await expect(item).toBeInViewport({ ratio: 0.99 })
-      const fit = await item.evaluate((el) => {
+      const { fit, dimensions } = await item.evaluate((el) => {
         const row = el.parentElement!
-        return el.scrollWidth <= el.clientWidth && el.scrollHeight <= row.clientHeight && row.scrollWidth <= row.clientWidth
+        const fit = el.scrollWidth <= el.clientWidth && el.scrollHeight <= row.clientHeight && row.scrollWidth <= row.clientWidth
+        const measure = (node: Element) => ({
+          width: node.clientWidth, scrollWidth: node.scrollWidth, height: node.clientHeight,
+          scrollHeight: node.scrollHeight, lineHeight: getComputedStyle(node).lineHeight
+        })
+        return { fit, dimensions: fit ? null : { item: el.className, child: measure(el), row: measure(row) } }
       })
+      if (!fit) console.log('UI02-CARD-FIT', JSON.stringify(dimensions))
       expect.soft(fit, await item.textContent() ?? '').toBe(true)
     }
     await checkRows(card)
