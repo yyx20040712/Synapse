@@ -2,7 +2,7 @@
 /** [B4 L2 §8.1/§8.3][T6.2] 同图重挂复用驻留数据。目录请求拒绝时不替用户写入；
  *  另测已核范围与旧投影不同的挂载接缝，观察已接收的写，不借导航放行制造旧投影。 */
 import { act } from 'react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 
 import {
@@ -54,9 +54,19 @@ const state = () => useLineageStore.getState()
 beforeEach(() => {
   // 世界装配（store/registry/历史后端/桩复位）；本件写回执=节点级 echo（落库形状）
   resetLineageWorld()
+  // jsdom 不做布局。补齐画布、月框与三张同列卡片的矩形，让两条边按真实几何规则走线。
+  const measure = HTMLElement.prototype.getBoundingClientRect
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const row = ['A', 'B', 'C'].indexOf(this.dataset.nodeId ?? '')
+    if (row >= 0) return new DOMRect(100, 100 + row * 180, 128, 72)
+    if (this.classList.contains('month-frame')) return new DOMRect(66, 40, 500, 540)
+    if (this.classList.contains('tl-content')) return new DOMRect(0, 0, 600, 640)
+    return measure.call(this)
+  })
   stubApi.lineage.graph.mockReset()
   stubApi.lineage.patchNode.mockReset()
   stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
+  return () => { rect.mockRestore() }
 })
 
 afterEach(async () => {
@@ -126,6 +136,9 @@ async function openSource(): Promise<void> {
   await verifyCurrentFolder(MAIN)
   await mount(<LineagePage />)
   await flush()
+  // 让原图的首帧走线在卸载前完成，不依赖宿主能否在一帧内切页。
+  await act(async () => { await new Promise<number>(requestAnimationFrame) })
+  expect(host?.querySelectorAll('path.tl-edge').length).toBe(2)
   expect(host?.textContent).toContain('扩散模型起点')
   await unmount()
   stubApi.lineage.graph.mockClear()
