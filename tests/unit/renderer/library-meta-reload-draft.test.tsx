@@ -36,6 +36,7 @@ import {
 } from './library-meta-reload-fixture'
 import { makeFolderContext } from './folder-scope-fixture'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
+import { folderRowsOnly } from './library-directory-fixture'
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 
@@ -61,6 +62,7 @@ async function renderTree(paperId: string | null): Promise<void> {
         <FolderNav
           query={QUERY}
           onMutated={() => { void useLibraryStore.getState().load() }}
+          renderDirectory={folderRowsOnly}
         />
         <ListProbe />
         <PaperDetailPanel paperId={paperId} />

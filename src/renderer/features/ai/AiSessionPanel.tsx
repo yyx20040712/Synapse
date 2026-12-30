@@ -115,9 +115,7 @@ export function AiSessionPanel(props: { scope: AiScope; anchorId: string | null 
             className="flex max-h-40 shrink-0 flex-col gap-1.5 overflow-y-auto border-t p-2"
             style={{ borderColor: 'var(--border)' }}
           >
-            <h3 className="m-0 text-[11px] font-medium" style={{ color: 'var(--text-dim)' }}>
-              任务
-            </h3>
+            <h3 className="m-0 text-xs">任务</h3>
             {tasksEntry === undefined || tasksEntry.status === 'loading' ? (
               <div className="text-xs" style={{ color: 'var(--text-dim)' }}>
                 正在加载任务…

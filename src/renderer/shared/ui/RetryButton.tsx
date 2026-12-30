@@ -2,9 +2,9 @@
  * [F-UIRES-02 批 B] RetryButton —— 共享重试钮（工单：F-UIRES-02 / strong）
  *
  * ── 行为层 ──
- * - 全域 13 处文字重试钮的统一图标化形态（Reader 系 2/Library 3/Lineage 5/
- *   Workspaces 1/Settings 1/ErrorBoundary 1——survey §3 簇 1）：圆形箭头
- *   图标+悬停汉字提示；点击上抛 onClick（重试语义由消费面定义）
+ * - 各域与首屏重试共用圆形箭头图标与悬停汉字提示（survey §3 簇 1）。
+ *   点击上抛 onClick；重试语义由调用者定义，例如课题清单、核夹和文件夹目录
+ *   分别重试原来的读取。
  *
  * ── 接口层 ──
  * - export function RetryButton(props: { onClick(): void; className?: string;

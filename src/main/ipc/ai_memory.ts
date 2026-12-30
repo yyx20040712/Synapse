@@ -8,15 +8,14 @@ import type { ApiHandlers } from '../../shared/ipc/api-surface'
 import type { IpcDeps } from './ipc-deps'
 
 export function createAiMemoryIpc(deps: IpcDeps): ApiHandlers['ai_memory'] {
-  const m = deps.services.aiMemoryManual
   return {
-    listByScope: async (req) => ({ items: await m.listByScope(req) }),
-    create: async (req) => ({ item: await m.create(req) }),
-    update: async (req) => ({ item: await m.update(req) }),
+    listByScope: async (req) => ({ items: await deps.services.aiMemoryManual.listByScope(req) }),
+    create: async (req) => ({ item: await deps.services.aiMemoryManual.create(req) }),
+    update: async (req) => ({ item: await deps.services.aiMemoryManual.update(req) }),
     delete: async (req) => {
-      await m.delete(req.id)
+      await deps.services.aiMemoryManual.delete(req.id)
       return { ok: true as const }
     },
-    setPinned: async (req) => ({ item: await m.setPinned(req.id, req.pinned) })
+    setPinned: async (req) => ({ item: await deps.services.aiMemoryManual.setPinned(req.id, req.pinned) })
   }
 }

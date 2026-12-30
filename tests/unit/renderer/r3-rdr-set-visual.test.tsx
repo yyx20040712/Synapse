@@ -32,6 +32,7 @@ vi.mock('../../../src/renderer/features/settings/ZcodeLinkSection', () => ({
 
 import { makeTab } from '../../utils/factories'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
 import { SettingsPage } from '../../../src/renderer/features/settings/SettingsPage'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -74,15 +75,7 @@ afterEach(() => {
 describe('T3-P4 ReaderToolbar —— panel 底工具栏皮肤（mockup .toolbar 语汇）', () => {
   it('工具条根挂 rdr-toolbar-shell 类；theme-reader.css 值面=--panel 底+--line 下缘（B6 横滚壳承载皮肤）', () => {
     mount(
-      <ReaderToolbar
-        page={0}
-        totalPages={10}
-        zoom={1}
-        color="yellow"
-        onNavigate={() => undefined}
-        onZoom={() => undefined}
-        onColor={() => undefined}
-      />
+      <ReaderToolbar {...toolbarProps()} />
     )
     const bar = host?.firstElementChild as HTMLElement
     expect(bar, '工具条根元素应在场').toBeDefined()
@@ -192,8 +185,8 @@ describe('[前端四期 B2] SettingsPage —— 五类归并皮肤（v2 setting-
 
   it('新皮肤材质锁（settings.css 文本）：nav active=accent-soft 底；组=border-bottom 分隔；主题卡 active=accent 描边+双演示岛同名重绑', () => {
     // nav 竖排+active 态（v2 .settings-nav .nav-item.active）
-    expect(cssSettings, 'nav 项 active=accent 字色').toMatch(
-      /\.settings-nav-item\.active\s*\{[^}]*color:\s*var\(--accent\)/
+    expect(cssSettings, 'nav 项 active=ink 字色').toMatch(
+      /\.settings-nav-item\.active\s*\{[^}]*color:\s*var\(--ink\)/
     )
     expect(cssSettings, 'nav 项 active=accent-soft 底').toMatch(
       /\.settings-nav-item\.active\s*\{[^}]*background:\s*var\(--accent-soft\)/

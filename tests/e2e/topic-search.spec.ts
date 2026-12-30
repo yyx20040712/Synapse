@@ -7,6 +7,7 @@
  * 「上一页」；无匹配含「未找到相关文献」；检索时普通行 .lib-row 卸载。各题在普通行
  * 出现后先核范围钮在场：实现前即红，不等到动作超时。
  */
+import { openTopicCreate, workspaceName } from './helpers/workspace-directory'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -400,12 +401,12 @@ test('快速换词与切课题后旧回执迟到：新列表不混入旧结果',
     await search(win).fill('丰水期')
     await waitTap(app, 'held', '丰水期')
     const origin = await win.evaluate(() => performance.timeOrigin)
-    await rail(win, '课题').click()
+    await openTopicCreate(win)
     await win.getByLabel('新课题名称').fill(NEW_TOPIC)
     const create = win.getByRole('button', { name: '创建并切换' })
     await create.scrollIntoViewIfNeeded()
     await create.click()
-    await expect(win.locator('.rail-ws .lb')).toHaveText(NEW_TOPIC, { timeout: 20_000 })
+    await expect(workspaceName(win)).toHaveText(NEW_TOPIC, { timeout: 20_000 })
     expect(await win.evaluate(() => performance.timeOrigin)).toBeGreaterThan(origin)
     await releaseHeld(app)
     await waitTap(app, 'return', '丰水期')

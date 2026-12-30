@@ -13,6 +13,7 @@
  * - 2026-08-25 拆分：队列纯逻辑移 toast-store.ts（.ts 消费方可导入，不被
  *   tsconfig.node 的 jsx 关卡拦）；本文件再导出 showToast，既有消费方零改动
  */
+import { commandLabel } from './command-label'
 import { type CSSProperties, useEffect, useState } from 'react'
 import { dismiss, getToastItems, subscribeToasts, type ToastItem, type ToastKind } from './toast-store'
 import { ICON_X } from '../icons'
@@ -60,15 +61,14 @@ function ToastCard(props: { item: ToastItem; onClose: () => void }): JSX.Element
   return (
     <div
       role={item.kind === 'error' ? 'alert' : 'status'}
-      className="pointer-events-auto flex items-start gap-2 rounded border px-3 py-2 text-sm"
+      className="pointer-events-auto flex items-start gap-2 rounded border px-3 py-2 text-xs"
       style={{ ...CARD_STYLE, borderLeft: `3px solid ${KIND_COLOR[item.kind]}` }}
     >
       <span className="min-w-0 flex-1 break-words">{item.message}</span>
       {/* [F-UIRES-02 批 B] 关闭 X 图标化：ICON_X+title/aria-label 同源「关闭通知」 */}
       <button
         type="button"
-        aria-label="关闭通知"
-        title="关闭通知"
+        {...commandLabel('关闭通知')}
         className="syn-icon-btn shrink-0 rounded px-1 text-xs leading-none"
         style={{ color: 'var(--text-dim)' }}
         onClick={onClose}

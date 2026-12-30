@@ -20,9 +20,11 @@
  *   window.location.reload()（ADR-0018 裁决：全新 stores 零 stale 态）→ true
  *
  * ── 接口层 ──
- * - export const useWorkspaceStore / selectCurrentName（当前课题名推导 helper）
- * - [F-WS-02] isGuideState / selectDisplayWsName / WS_GUIDE_LABEL（默认课题
- *   引导态判定与显示名推导——INV-87；rail 标签消费[B5 C 2026-11-25 状态条消费面整删退役]）
+ * - export const useWorkspaceStore / selectCurrentName（当前课题名推导 helper：
+ *   工作区公共条课题名位消费，引导态同显实名，无当前课题返回空串）
+ * - [F-WS-02] isGuideState / WS_GUIDE_LABEL（默认课题引导态判定与引导说明用词
+ *   ——INV-87；「待选择」显示位=目录引导说明 WorkspaceDirectory，不由公共条替代
+ *   [rail 标签与 B5 C 2026-11-25 状态条消费面均已退役]）
  *
  * ── 架构层 ──
  * - 只 import api/client 与 shared 模型；禁止 import 组件
@@ -89,14 +91,14 @@ export function createWorkspaceStoreInitialState() {
   return { items: [] as WorkspaceItem[], currentId: '', loading: false, error: null as string | null }
 }
 
-/** 当前课题名（items+currentId 推导——L0 态 list 合成 default 亦走同一路径） */
+/** 当前课题名（items+currentId 推导——L0 态 list 合成 default 亦走同一路径）。
+ *  工作区公共条与目录行都用实名，引导态不换成「待选择」；无当前课题返回空串。 */
 export function selectCurrentName(s: Pick<WorkspaceStore, 'items' | 'currentId'>): string {
   return s.items.find((w) => w.id === s.currentId)?.name ?? ''
 }
 
 // ── [F-WS-02] 默认课题引导态（INV-87——D2 批语「默认课题显示为待选择」）──
-/** 引导态显示名（三条件成立时的课题名显示位取值；管理页卡片显示实名不受
- *  此影响——本页外显示位=rail 标签） */
+/** 引导态说明显示「待选择」，目录行保留课题实名。 */
 export const WS_GUIDE_LABEL = '待选择'
 
 /** 引导态三条件判定（纯推导无独立存储）：当前课题=default ∧ paperCount=0
@@ -111,12 +113,6 @@ export function isGuideState(s: Pick<WorkspaceStore, 'items' | 'currentId'>): bo
     cur.paperCount === 0 &&
     cur.name === DEFAULT_WS_NAME
   )
-}
-
-/** 课题名显示位推导（rail 标签消费）：引导态=待选择，否则当前实名；
- *  无当前课题=空串（调用方各自兜底） */
-export function selectDisplayWsName(s: Pick<WorkspaceStore, 'items' | 'currentId'>): string {
-  return isGuideState(s) ? WS_GUIDE_LABEL : selectCurrentName(s)
 }
 
 export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
@@ -158,7 +154,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => {
     },
     switchTo: async (id, { dirty, prepare, gate, recheck, afterSwitch, onSwitchFailed }) => {
       if (id === get().currentId) return false
-      // [F-UNDOHIST-02 W6] 幂等后、confirm 前。核实期间清单刷新也可能改变当前卡。
+      // [F-UNDOHIST-02 W6] 幂等后、confirm 前。核实期间清单刷新也可能改变当前课题。
       const source = get().currentId
       if (gate && await gate(id)) return false
       if (get().currentId !== source) return false

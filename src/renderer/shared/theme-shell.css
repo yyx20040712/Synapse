@@ -48,8 +48,8 @@
 .wordmark {
   font-family: var(--serif);
   font-style: italic;
-  font-weight: 700;
-  font-size: var(--fs-signature);
+  font-weight: var(--fw-regular);
+  font-size: var(--fs-body);
   letter-spacing: 2.5px;
   color: var(--ink);
   display: flex;
@@ -63,7 +63,7 @@
 
 /* 全局搜索（水平居中——绝对定位 left50% 平移，脱离 flex 流不受左右簇宽度
    影响）：320px panel 底 line 描边 8px 圆角；v1 展示性（可聚焦可输入无
-   动作）；右缘 Ctrl K 键帽提示（mono） */
+   动作）；右缘 Ctrl K 键帽提示。输入框的焦点边框由整条搜索栏承载。 */
 .gsearch {
   position: absolute;
   left: 50%;
@@ -78,6 +78,7 @@
   width: 320px;
   -webkit-app-region: no-drag;
 }
+.gsearch:focus-within { border-color: var(--accent); }
 .gsearch svg {
   width: 13px;
   height: 13px;
@@ -92,7 +93,7 @@
   border: 0;
   background: transparent;
   font-family: inherit;
-  font-size: var(--fs-caption);
+  font-size: var(--fs-body);
   color: var(--ink);
   outline: none;
   padding: 0;
@@ -104,19 +105,18 @@
   left: 38px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: var(--fs-caption);
-  color: var(--faint);
+  font-size: var(--fs-body);
+  color: var(--dim);
   pointer-events: none;
 }
 .gsearch .k {
   margin-left: auto;
   flex: none;
-  font-family: var(--mono);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 1px 5px;
-  color: var(--faint);
+  color: var(--dim);
 }
 
 /* ══ R2-SET1 界面缩放三档：--ui-scale 挂 documentElement（App effect 单点写，
@@ -170,7 +170,7 @@
   border: 0;
   background: transparent;
   color: var(--dim);
-  font-size: var(--fs-caption);
+  font-size: var(--fs-body);
   cursor: pointer;
   padding: 0;
   transition:
@@ -208,10 +208,9 @@
   color: var(--close-red-ink);
 }
 
-/* ══ T3-P2 B站式窄轨侧栏（72px，无 logo——A15）：课题→下载→三视图→
-   （贴底）设置；图标上置 19px+10px 标签下置；hover=--line-soft；
-   active=accent 软胶囊（mockup L58-67 逐值）。F-LIBUI-01：rail-gap 12px
-   楔子与 rail-ws-dot 色点退役——全栏 gap 3px 等距（用户反馈 §0-2/§0-1a）══ */
+/* ══ T3-P2 窄轨侧栏（72px）：图标上置，设置贴底。UI01 选中项与其余项同字重，
+   底色取侧栏与软件图标之间的混色。F-LIBUI-01：全栏 gap 3px 等距，
+   不加分隔块和课题色点（用户反馈 §0-2/§0-1a）。══ */
 .rail {
   width: 72px;
   flex: none;
@@ -222,8 +221,7 @@
   padding: 0 0 10px;
   gap: 3px;
 }
-/* [v2 第二期] 轨顶品牌区：高对齐顶栏 38px+底线，三节点 logo（svg 规格沿
-   .rail-item svg 消费面同源——stroke currentColor/1.6，色走 accent） */
+/* [v2 第二期] 轨顶品牌区：高对齐顶栏 38px+底线；UI01 使用独立图标，不继承线框样式。 */
 .rail-brand {
   height: 38px;
   flex: none;
@@ -231,17 +229,7 @@
   place-items: center;
   width: 100%;
   border-bottom: 1px solid var(--line);
-  color: var(--accent);
   margin-bottom: 11px;
-}
-.rail-brand svg {
-  width: 24px;
-  height: 24px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .rail-item {
   width: 60px;
@@ -251,7 +239,7 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  color: var(--dim);
+  color: var(--ink);
   position: relative;
   cursor: pointer;
   border: 0;
@@ -259,6 +247,7 @@
   font-family: inherit;
 }
 .rail-item svg {
+  color: var(--dim);
   width: 19px;
   height: 19px;
   flex: none;
@@ -267,7 +256,8 @@
   stroke-width: 1.5;
 }
 .rail-item .lb {
-  font-size: var(--fs-micro);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
   letter-spacing: 0.5px;
   max-width: 100%;
   overflow: hidden;
@@ -278,9 +268,11 @@
   background: var(--line-soft);
 }
 .rail-item.active {
-  color: var(--accent);
+  color: var(--ink);
   background: var(--accent-soft);
 }
+.rail-item.active svg { color: var(--accent); }
+.rail-item:focus-visible { outline: 2px solid var(--accent); }
 /* [B4-A R2 §10.1] rail U 角标（未定稿 OR）：右上角 6px 圆点（.rdr-dirty-dot
    同形——rail 载体自持类，token 单源） */
 .rail-dot {
@@ -295,9 +287,8 @@
 .rail-item.active .rail-dot {
   background: var(--accent);
 }
-/* ══ [F-WS-02] 引导态浅色禁用（D2 批语：默认课题三条件[INV-87]未破时
-   课题钮以下全禁用）：disabled 属性+降权浅色；hover 归零防残影；课题钮
-   自身不挂 disabled=引导出路恒可达 ══ */
+/* [F-WS-02 / UI01] 引导和核实期间侧栏禁用，仍可用文献库目录或主区重试。 */
+.rail-item:disabled svg { color: inherit; }
 .rail-item:disabled,
 .rail-item:disabled:hover {
   color: var(--faint);
@@ -349,12 +340,12 @@
   color: var(--text);
 }
 .conflict-overlay [role='alertdialog'] > div:first-child {
-  font-weight: 600;
-  font-size: var(--fs-title);
+  font-weight: var(--fw-regular);
+  font-size: var(--fs-body);
 }
 .conflict-overlay .conflict-dialog-body {
   margin: 0;
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   color: var(--text-dim);
   line-height: 1.6;
 }

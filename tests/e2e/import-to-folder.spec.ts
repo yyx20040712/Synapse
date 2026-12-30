@@ -17,7 +17,7 @@ import { MAIN_GRAPH } from './workspaces-l2-fixture'
  * [F-ALIGN-01 D3 2026-10-04] main 侧单跳：①folder 目标导入→main 侧落夹+建
  * 节点（原 renderer 逐 imported moveFolder 后挂接链删除——夹计数 0→1 直达，
  * 无中间挂接步）；②无筛选态导入→主图落点（节点建在主图）；③S2 导入进行中
- * 禁切导航行/图（busy 全局信号）。断言锚真实渲染文本（导入到：X）。
+ * 禁切目录行（busy 全局信号）。断言锚真实渲染文本（导入到：X）。
  */
 
 /** 真实 PDF 落受管存储位（sha 寻址——corpus-export 同型）+返回路径 */
@@ -78,8 +78,7 @@ test('导入到当前文件夹：真实 PDF 导入→[F-ALIGN-01 D3] main 侧单
 
   // 脉络页：该文件夹图含新节点（节点在 importOne 事务内建——main 侧单跳）
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '调研计划' }).click()
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('调研计划')
   await expect(nodeCard(win, '自动入图论文')).toBeVisible({ timeout: 10_000 })
 
   await app.close()
@@ -122,7 +121,7 @@ test('无筛选态：导入→主图落点（[F-ALIGN-01 D3] 目标恒定=主图
   await app.close()
 })
 
-test('S2：导入进行中禁切导航行与图（busy 全局信号→导航行/切换器 disabled）', async () => {
+test('S2：导入进行中禁切目录行（当前主图与异夹均禁用）', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ff02-imp3-'))
   await bootstrapMigrations(userData)
   // [RR1-14/e2e F4] 预播种破引导态（同 F3——建夹路径依赖新建入口可达）
@@ -144,10 +143,7 @@ test('S2：导入进行中禁切导航行与图（busy 全局信号→导航行/
   await arrangeDialogs(app, attemptDir, { open: paths })
   await win.getByRole('button', { name: '导入 PDF', exact: true }).click()
 
-  // busy 窗口内：导航行禁切（导入中切换会被拒——S2；[T6.1-B] 「全部文献」
-  // 虚拟行退役——busy 禁用面=当前主图行与异夹行）。跨页消费面
-  // （脉络页图下拉同 busy 禁切）=单测承载（e2e 跨页导航与 busy 窗口存在
-  // 结构性竞态，不锚不稳定断言）
+  // [S2 / T6.1-B] 导入期间当前主图行与异夹行均不能切换。
   await expect(row).toBeDisabled({ timeout: 30_000 })
   await expect(win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH.id}"]`)).toBeDisabled()
 

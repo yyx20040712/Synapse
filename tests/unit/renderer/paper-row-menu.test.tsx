@@ -40,7 +40,7 @@ stubApiEvents({
   onImportProgress: vi.fn(() => () => undefined)
 })
 
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -142,7 +142,7 @@ afterEach(async () => {
 describe('F-UIRES-01 U4 PaperRowMenu 两项版（P-10/P-12）', () => {
   it('右键行→菜单弹出：四项文本（在阅读器中打开/星标[F-STAR-01 A2 点亮——P-10 退出条件：不渲染禁用项→点亮即渲染]/移动到文件夹/删除文献[批 B 点亮]）', async () => {
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await rightClickRow('p1')
     expect(menu()).not.toBeNull()
     expect(menu()?.textContent).toContain('在阅读器中打开')
@@ -153,7 +153,7 @@ describe('F-UIRES-01 U4 PaperRowMenu 两项版（P-10/P-12）', () => {
 
   it('命中行=按下即高亮（.hit 类挂右键行）；他行不挂', async () => {
     setList([scopeSummary('p1', 'f-1'), scopeSummary('p2', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await rightClickRow('p2')
     expect(row('p2')?.classList.contains('hit')).toBe(true)
     expect(row('p1')?.classList.contains('hit')).toBe(false)
@@ -166,7 +166,7 @@ describe('F-UIRES-01 U4 PaperRowMenu 两项版（P-10/P-12）', () => {
       seen.push('fired')
     }
     window.addEventListener(OPEN_PAPER_EVENT, listener)
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await rightClickRow('p1')
     await act(async () => {
       ;[...(menu()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
@@ -183,7 +183,7 @@ describe('F-UIRES-01 U4 PaperRowMenu 两项版（P-10/P-12）', () => {
 
   it('移动子面：folders.list 自取+子项=文件夹清单（[F-ALIGN-01 D5]「未归档（移出）」零残留负锚）', async () => {
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await rightClickRow('p1')
     await act(async () => {
       ;[...(menu()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
@@ -203,7 +203,7 @@ describe('[T6.1 proofs 对照] 范围前置（原入口初始无夹→已核夹�
   it('初始无夹：未核夹零普通列表请求+未核实提示+零行；安装实夹后首读按该夹范围', async () => {
     // 原入口初始无夹（createLibraryStoreInitialState——ctx=null/ctxState=idle）
     resetLibraryScope()
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     expect(stubApi.library.list.mock.calls.length, '未核夹零普通列表请求').toBe(0)
     expect(page.host()?.querySelector('[role="alert"]')?.textContent).toContain('未核实')
     expect(row('p1'), '未核夹零行').toBeUndefined()
@@ -211,7 +211,7 @@ describe('[T6.1 proofs 对照] 范围前置（原入口初始无夹→已核夹�
     // 局部显式安装实夹后：首笔普通读精确携带该夹 scope，列表实读发布
     act(() => { installScopeFolder(SCOPE) })
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     expect((stubApi.library.list.mock.calls[0]?.[0] as { folderScope?: unknown })?.folderScope, '首读=已核实夹').toEqual({ kind: 'folder', folderId: 'f-1' })
     expect(row('p1'), '已核夹后列表按实夹发布').toBeDefined()
   })
@@ -238,7 +238,7 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
     // [T6.1] 「仍在场」合法观察=同夹幂等移动（INV-88 同值幂等）的真实回包：
     // 异夹假回包（回包行实属他夹）触发越域整批拒，不可用于证明可见
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p1' })
     })
@@ -258,7 +258,7 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: { ...scopeDetail('p1', SCOPE.folderId), title: '论文p1' } })
     useLibraryStore.setState({ detailOpen: true })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => { page.rowByTitle('论文p1')!.click() })
     // [T6.2] 行点击选中经真实核准链异步落定（显式 act 交接——断言零改）
     await flushAct()
@@ -292,7 +292,7 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
   it('移动已受理后继续选择同夹旁篇，原篇移出后的回执不清旁篇选择（对照 active-folder-actions）', async () => {
     const held = deferred()
     setList([scopeSummary('p1', 'f-1'), scopeSummary('p2', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     stubApi.papers.moveFolder.mockImplementationOnce(async () => {
       await held.promise
       return { ok: true as const, data: { ok: true } }
@@ -331,7 +331,7 @@ describe('F-UIRES-01 U4 菜单移动链（moveFolder+收尾两分支）', () => 
 
   it('失败→拒因中文 toast（ApiClientError.message 透传）+列表保持', async () => {
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await openMoveSub()
     stubApi.papers.moveFolder.mockResolvedValue({
       ok: false,

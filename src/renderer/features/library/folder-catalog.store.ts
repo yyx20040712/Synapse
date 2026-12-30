@@ -24,9 +24,8 @@
  *
  * ── 架构层 ──
  * - 只 import api/client 与 shared 模型；禁止 import 组件
- * - 只在 library 域内消费（FolderNav/ImportDropZone/PaperRowMenu）；reader/
- *   lineage 零反向依赖（plan §4.1 红线——NavGraphPicker 的 folders.list 自取
- *   属 lineage 域既有形态，本件不收）
+ * - 目录、导入、行菜单与工作区路径共用。图页按 INV-183 另读清单，
+ *   不用库页缓存代替回图首拉，也不从图域引用本 store。
  * - 计数载荷单源不变（RR1-2：全部=Σ folders.paperCount，FolderNav 派生）
  *
  * ── 生命周期层 ── / ── 文化层 ──

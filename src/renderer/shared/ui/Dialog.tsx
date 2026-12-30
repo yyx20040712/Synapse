@@ -17,6 +17,7 @@
  * ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
  * - open=false 返回 null；不用 <dialog> 元素（样式可控性）
  */
+import { commandLabel } from './command-label'
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { ICON_X } from '../icons'
@@ -124,7 +125,7 @@ export function Dialog(props: {
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex items-center justify-between border-b px-4 py-2 text-sm font-medium"
+          className="flex items-center justify-between border-b px-4 py-2 text-xs"
           style={{
             borderColor: 'var(--gold)',
             background: 'var(--panel-glass)',
@@ -136,8 +137,7 @@ export function Dialog(props: {
               ICON_X+title/aria-label 同源「关闭对话框」——文字 ✕ 退役 */}
           <button
             type="button"
-            aria-label="关闭对话框"
-            title="关闭对话框"
+            {...commandLabel('关闭对话框')}
             className="syn-icon-btn rounded px-1 text-xs"
             style={{ color: 'var(--text-dim)' }}
             onClick={onClose}
@@ -145,7 +145,7 @@ export function Dialog(props: {
             {ICON_X}
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-4 py-3 text-sm">{children}</div>
+        <div className="min-h-0 flex-1 overflow-auto px-4 py-3 text-xs">{children}</div>
         {actions !== undefined && (
           <div
             className="flex justify-end gap-2 border-t px-4 py-2"

@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import type { FolderContext } from '@shared/history/folder-context'
 import type { FolderPaperWriteIssue } from '../features/reader/state/folder-paper-writes'
+import { SAVE_LABEL } from '../shared/save-status'
 import { getToastItems, subscribeToasts } from '../shared/ui/toast-store'
 import { useFolderCatalog } from '../features/library/folder-catalog.store'
 import { useLibraryStore } from '../features/library/library.store'
 import { useVisibleReaderTab } from '../features/reader/state/useActiveTab'
-import { selectDisplayWsName, useWorkspaceStore } from '../features/workspaces/workspace.store'
+import { selectCurrentName, useWorkspaceStore } from '../features/workspaces/workspace.store'
 import { requestOpenPaper } from '../shared/open-paper-bus'
 import { useFolderCommandsBlocked } from './folder-command-state'
 import { requestFolderSelection } from './folder-navigation'
@@ -19,7 +20,7 @@ type BusinessView = 'library' | 'reader' | 'lineage'
 function PaperIssueText({ issue }: { issue: FolderPaperWriteIssue }): JSX.Element {
   const notified = useSyncExternalStore(subscribeToasts, () =>
     getToastItems().some((item) => item.kind !== 'success' && item.message === issue.message))
-  const summary = issue.state === 'unknown' ? '结果待确认' : '保存失败'
+  const summary = SAVE_LABEL[issue.state]
   return <span>《{issue.title}》：{notified ? summary : issue.message}</span>
 }
 
@@ -36,16 +37,21 @@ export function WorkspaceBar({ view }: { view: BusinessView }): JSX.Element | nu
 }
 
 function WorkspaceStatus({ view, source }: { view: BusinessView; source: FolderContext }): JSX.Element {
-  const topic = useWorkspaceStore(selectDisplayWsName)
+  // 课题名位=实名：工具位和只读上沿只在非引导态挂载，「待选择」由目录引导说明承担。
+  const topic = useWorkspaceStore(selectCurrentName)
   const folder = useFolderCatalog((s) => s.folders?.find((f) => f.id === source.folderId)?.name)
-  const { writeLabel, status, issues, graphIssue, result, recheck } = useWorkspaceStatus(source)
+  const { writeState, writeLabel, status, issues, graphIssue, result, recheck } = useWorkspaceStatus(source)
   const blocked = useFolderCommandsBlocked() || result.kind === 'busy'
   const showGraphIssue = view !== 'lineage' && graphIssue !== null
   // 改稿当帧夹状态先变化，上次成功回执随后才清除。
   const graphSuccess = view === 'lineage' && status === '已定稿' && result.kind === 'success' ? result.message : null
   const resultMessage = view !== 'lineage' && result.kind !== 'success' && 'message' in result ? result.message : null
   return (
-    <section className="workspace-bar" data-testid="workspace-bar" aria-label="当前工作区">
+    <section
+      className={view === 'library' ? 'workspace-tools' : 'workspace-bar'}
+      data-testid={view === 'library' ? undefined : 'workspace-bar'}
+      aria-label="当前工作区"
+    >
       <div className="workspace-line">
         <div className="workspace-path">
           <span title={topic}>{topic}</span>
@@ -54,21 +60,23 @@ function WorkspaceStatus({ view, source }: { view: BusinessView; source: FolderC
           </svg>
           <span title={folder}>{folder ?? '当前文件夹'}</span>
         </div>
-        <div className="workspace-progress" aria-live="polite">
-          <span>本地{writeLabel}</span>
-          {graphSuccess !== null ? (
-            <span className="workspace-folder-state" role="status" data-testid="lineage-finalize-result">{graphSuccess}</span>
-          ) : <span className="workspace-folder-state">{status}</span>}
-          {status === '无法核实' && (
-            <button type="button" aria-label="重试核实定稿状态" onClick={recheck}>重试</button>
+        <div className="workspace-controls">
+          <div className="workspace-progress" aria-live="polite" data-save-state={writeState}>
+            {writeLabel && <span>本地{writeLabel}</span>}
+            {graphSuccess !== null ? (
+              <span className="workspace-folder-state" role="status" data-testid="lineage-finalize-result">{graphSuccess}</span>
+            ) : <span className="workspace-folder-state">{status}</span>}
+            {status === '无法核实' && (
+              <button type="button" aria-label="重试核实定稿状态" onClick={recheck}>重试</button>
+            )}
+          </div>
+          {view !== 'lineage' && (
+            <div className="workspace-actions">
+              {view === 'library' ? <WorkspaceHistoryButtons surface="workspace" /> : <ReaderHistoryFallback />}
+              <FolderFinalizeButton />
+            </div>
           )}
         </div>
-        {view !== 'lineage' && (
-          <div className="workspace-actions">
-            {view === 'library' ? <WorkspaceHistoryButtons surface="workspace" /> : <ReaderHistoryFallback />}
-            <FolderFinalizeButton />
-          </div>
-        )}
       </div>
       {(resultMessage || showGraphIssue || issues.length > 0) && (
         <div className="workspace-issues" role="alert">

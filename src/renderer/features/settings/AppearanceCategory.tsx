@@ -22,6 +22,7 @@
  */
 import type { AppSettings } from '@shared/ipc/schemas'
 import { Button } from '../../shared/ui/Button'
+import { SAVE_SETTINGS } from './settings-category'
 import { ThemeChoices } from './ThemeChoices'
 import { UiScaleSection } from './UiScaleSection'
 
@@ -37,7 +38,7 @@ export function AppearanceCategory(props: {
         <h3>界面主题</h3>
         <p className="setting-group-note">
           正常模式使用清亮的灰绿中性色；护眼模式将界面与 PDF 纸面统一为较浅的低刺激暖米色。
-          选中主题卡后点「保存设置」生效。
+          选中主题卡后点「{SAVE_SETTINGS}」生效。
         </p>
         <ThemeChoices value={props.theme} onPick={props.onThemePick} />
       </section>
@@ -59,7 +60,7 @@ export function AppearanceCategory(props: {
 
       <div className="settings-save">
         <Button variant="primary" size="sm" loading={props.saving} onClick={props.onSave}>
-          保存设置
+          {SAVE_SETTINGS}
         </Button>
       </div>
     </>

@@ -64,7 +64,7 @@ import type { Collection } from '../../../shared/models/collection'
 import type { PaperSummary } from '../../../shared/models/paper'
 import type { PaperRow, Repos } from '../../db/repos'
 import { DomainError } from '../shared/domain-error'
-import { normalizeMonthSlot } from '../lineage/lineage.write-guards'
+import { normalizeMonthSlot, resolveSlotWidth } from '../lineage/lineage.write-guards'
 import type { FileStore } from './file-store'
 import type { PdfMetaExtraction } from './pdf-meta.extract'
 
@@ -266,7 +266,8 @@ export function createImportService(deps: {
         // [回炉码 2/k1-W4→F-ALIGN-01 D3] 落夹即自动入图（全形态统一）：
         // 节点 folder=papers.folder_id（setFolderId 先行——INV-88 统一规则同源）；
         // year 取抽取元数据、month 无源=null 缺省归未定年月组（W6 漏格）、
-        // slot=目标图组现行 max+1（normalizeMonthSlot 新建分支单源）
+        // slot=目标图组现行 max+1（normalizeMonthSlot 新建分支单源）；[UI02-6 月内
+        // 占槽] slotWidth 沿目标图组现行值（手调组采纳其宽/自动组=自动）
         repos.papers.setFolderId(row.id, folderId)
         const seed = {
           paperId: row.id,
@@ -277,8 +278,9 @@ export function createImportService(deps: {
           month: null,
           folderId
         }
-        const { month, slot } = normalizeMonthSlot(seed, repos.lineage.listGraph().nodes)
-        repos.lineage.upsertNode({ ...seed, month, slot })
+        const graphNodes = repos.lineage.listGraph().nodes
+        const { month, slot } = normalizeMonthSlot(seed, graphNodes)
+        repos.lineage.upsertNode({ ...seed, month, slot, slotWidth: resolveSlotWidth(seed, graphNodes) })
         return 'imported'
       })
       if (txOutcome === 'duplicate') {

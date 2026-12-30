@@ -3,7 +3,7 @@
  * 红线；R9 拆件预案）：分隔线/文件夹列表（含行内重命名编辑行）/底部新建
  * 内联输入。行为与皮肤零变（拆件纯搬家——注释契约在 FolderNav 头）。
  * [批 α 2026-10-03] ①新建钮文字去「+」前缀（svg 加号承载语义——双加号
- * 视觉修复）；②文件夹行双击进重命名（用户裁决翻转——与课题卡/WorkspacesPage
+ * 视觉修复）；②文件夹行双击进重命名（用户裁决翻转——与课题行
  * 范式统一）。仅渲染目录中的真实文件夹。
  * [F-ALIGN-01 D5 2026-10-04] 第三筛选态虚拟行随 D5 退役删除；分隔线保留
  * （列表段与新建入口的视觉分隔语义不随行消亡）。
@@ -32,9 +32,8 @@ export function FolderNavRows(props: {
   dndOver: DndTarget | null
   setRenaming(state: RenameState | null): void
   setCreating(v: boolean): void
-  /** [RR2-4] 会话开口版（清 skipBlur 标记）——F2/底部入口进入编辑用 */
+  /** [RR2-4] 会话开口版（清 skipBlur 标记）——F2 进入编辑用，新建由目录头触发。 */
   openRenaming(state: RenameState): void
-  openCreating(): void
   /** [RR1-4] 提交回调（viaBlur：Enter 直提=false/失焦过标记门=true） */
   submitCreate(name: string, viaBlur: boolean): void
   submitRename(state: RenameState, viaBlur: boolean): void
@@ -98,6 +97,11 @@ export function FolderNavRows(props: {
               props.onFolderContextMenu(f, { x: e.clientX, y: e.clientY })
             }}
             onKeyDown={(e) => {
+              if (!importBusy && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+                e.preventDefault()
+                const rect = e.currentTarget.getBoundingClientRect()
+                props.onFolderContextMenu(f, { x: rect.left + 12, y: rect.bottom })
+              }
               if (!importBusy && e.key === 'F2') {
                 e.preventDefault()
                 props.openRenaming({ folderId: f.id, value: f.name })
@@ -127,8 +131,8 @@ export function FolderNavRows(props: {
           </button>
         )
       })}
-      <div className="lib-fn-new">
-        {creating ? (
+      {creating && (
+        <div className="lib-fn-new">
           <div className="lib-fn-edit">
             <input
               aria-label="新文件夹名"
@@ -148,20 +152,8 @@ export function FolderNavRows(props: {
               ↵ 确定 · Esc 取消
             </span>
           </div>
-        ) : (
-          <button
-            type="button"
-            className="lib-fn-new-btn"
-            disabled={importBusy}
-            onClick={props.openCreating}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            新建文件夹
-          </button>
-        )}
-      </div>
+        </div>
+      )}
     </>
   )
 }

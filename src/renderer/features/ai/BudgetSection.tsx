@@ -5,18 +5,18 @@
  * =budget-form.ts 拆件（250 行组件红线）。
  *
  * ── 态空间表（状态机前置——先于实现定型）──
- * 态 = clean | dirty | invalid | saving | saved
+ * 态 = clean | dirty | invalid | saving
  *   clean（初值=store 投影；settings 未载入=AI_BUDGET_DEFAULTS 投影）
  *     --输入变化且全表合法且≠水合快照--> dirty
  *     --输入变化且全表合法且=水合快照--> clean（改回原值）
  *   clean|dirty --输入变化且任一非法（负数/清空/非整数/档内合计超限/agent
  *     单发超轮）--> invalid
  *   invalid --输入修回合法--> dirty
- *   dirty --保存点击--> saving --成功--> saved --2s--> clean
+ *   dirty --保存点击--> saving --成功--> clean（R21 更新水合快照，正常写入静默）
  *   saving --失败--> dirty（toast 错误；表单保留可重试——沿域内先例）
  *   任意表单态 --恢复默认点击--> 表单=AI_BUDGET_DEFAULTS 投影，按「≠水合
  *     快照」重算态（用户改过→dirty 可保存；本就=默认→clean 无变更零保存）
- *   saved --期间输入再变--> dirty（2s 定时器作废）
+ *   写入后继续输入，按新水合快照重算，不用计时器改表单状态。
  * 不变量：
  *   - 表单字符串化单源（输入框 value 恒 string；保存前才组装数字载荷）；
  *     越界行内红字+保存禁用**不静默 clamp**（§1.5 逐字）。
@@ -54,9 +54,7 @@ import {
   type BudgetForm
 } from './budget-form'
 
-const SAVED_TEXT = '已保存'
-
-type BudgetStatus = 'clean' | 'dirty' | 'invalid' | 'saving' | 'saved'
+type BudgetStatus = 'clean' | 'dirty' | 'invalid' | 'saving'
 
 export function BudgetSection(props: {
   settings: AppSettings | null
@@ -76,7 +74,6 @@ export function BudgetSection(props: {
   /** 水合快照（settings 首达进表单后定格——此后 store 替换不回填防抹草稿） */
   const hydratedRef = useRef<BudgetForm | null>(null)
   const [status, setStatus] = useState<BudgetStatus>('clean')
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (hydratedRef.current === null && settings !== null) {
@@ -88,26 +85,12 @@ export function BudgetSection(props: {
     }
   }, [settings])
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current)
-    },
-    []
-  )
-
   const { values, fieldErrors, tierErrs, agentErr } = validate(form)
   const invalid =
     status !== 'saving' &&
     (Object.keys(fieldErrors).length > 0 ||
       Object.keys(tierErrs).length > 0 ||
       agentErr !== null)
-
-  function clearSavedTimer(): void {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-  }
 
   function recalcStatus(next: BudgetForm): void {
     const v = validate(next)
@@ -120,14 +103,12 @@ export function BudgetSection(props: {
   }
 
   function updateField(key: string, raw: string): void {
-    clearSavedTimer()
     const next = { ...form, [key]: raw }
     setForm(next)
     recalcStatus(next)
   }
 
   function resetDefaults(): void {
-    clearSavedTimer()
     const next = defaultsForm()
     setForm(next)
     recalcStatus(next)
@@ -146,11 +127,7 @@ export function BudgetSection(props: {
         aiBudgets: values
       })
       hydratedRef.current = project(values)
-      setStatus('saved')
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null
-        setStatus('clean')
-      }, 2000)
+      setStatus('clean')
     } catch (e: unknown) {
       setStatus('dirty')
       showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')
@@ -188,7 +165,7 @@ export function BudgetSection(props: {
     const tierErr = tierErrs[t.key] ?? null
     return (
       <div key={t.key} className="flex flex-col gap-1">
-        <span className="text-xs font-medium">{t.label}</span>
+        <span className="text-xs">{t.label}</span>
         {TIER_FIELDS.map((f) => fieldRow(`${t.label} ${f.label}`, tierKey(t.key, f.key)))}
         {tierErr !== null && (
           <span className="text-xs" style={{ color: 'var(--danger)' }}>
@@ -200,10 +177,10 @@ export function BudgetSection(props: {
   }
 
   return (
-    <div data-testid="ai-budget-section" className="flex flex-col gap-3 text-sm">
+    <div data-testid="ai-budget-section" className="flex flex-col gap-3 text-xs">
       {TIERS.map(tierBlock)}
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium">代理拉取</span>
+        <span className="text-xs">代理拉取</span>
         {AGENT_FIELDS.map((f) => fieldRow(`代理 ${f.label}`, `agent.${f.key}`))}
         {agentErr !== null && (
           <span className="text-xs" style={{ color: 'var(--danger)' }}>
@@ -218,11 +195,6 @@ export function BudgetSection(props: {
         <Button variant="ghost" size="sm" disabled={status === 'saving'} onClick={resetDefaults}>
           恢复默认
         </Button>
-        {status === 'saved' && (
-          <span className="text-xs" style={{ color: 'var(--ok)' }}>
-            {SAVED_TEXT}
-          </span>
-        )}
         <span className="text-xs" style={{ color: 'var(--text-dim)' }}>
           于下次对话生效
         </span>

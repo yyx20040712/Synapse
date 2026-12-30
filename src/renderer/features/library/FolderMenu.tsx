@@ -7,7 +7,7 @@
  * 预告流后必被拒=预告失真，删除入口不进场；重命名（S3 图名 1:1 联动）与
  * 「在脉络图中打开」保留。
  */
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import { MENU_ITEM_STYLE } from '../../shared/ui-constants'
 import type { Folder } from '@shared/models/folder'
@@ -35,10 +35,26 @@ export function FolderMenu(props: {
 }): JSX.Element {
   const { folder, anchor, busy } = props
 
-  // Esc 关闭：挂 document 捕获，unmount 成对移除（TagLifecycleMenu 先例形态）
+  const menu = useRef<HTMLDivElement>(null)
+  const origin = useRef(document.activeElement)
+  useLayoutEffect(() => {
+    const node = menu.current
+    if (!node) return
+    // 键盘锚点和右键坐标都在屏幕域。末行向上贴边，界面缩放后仍能点到进图命令。
+    const rect = node.getBoundingClientRect()
+    const zoom = node.offsetWidth ? rect.width / node.offsetWidth : 1
+    node.style.left = `${Math.max(0, Math.min(anchor.x, window.innerWidth - rect.width)) / zoom}px`
+    node.style.top = `${Math.max(0, Math.min(anchor.y, window.innerHeight - rect.height)) / zoom}px`
+    node.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
+  }, [anchor])
+
+  // Esc 关闭：挂 document，unmount 成对移除（TagLifecycleMenu 先例形态）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') props.onClose()
+      if (e.key === 'Escape') {
+        props.onClose()
+        if (origin.current instanceof HTMLElement) origin.current.focus()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -48,19 +64,27 @@ export function FolderMenu(props: {
       {/* 透明遮罩：点击任意处关闭（菜单本体 stopPropagation） */}
       <div className="fixed inset-0 z-(--z-pop-veil)" onClick={props.onClose} />
       <div
+        ref={menu}
         role="menu"
         aria-label={`文件夹菜单：${folder.name}`}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
+          const index = items.indexOf(event.target as HTMLButtonElement)
+          items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+        }}
         data-testid="folder-menu"
         className="fixed z-(--z-pop) w-44 rounded border py-1 shadow-lg"
         style={{
-          left: anchor.x,
-          top: anchor.y,
           background: 'var(--panel)',
           borderColor: 'var(--border)'
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-3 py-1 text-[10px] tracking-wide" style={{ color: 'var(--faint)' }}>
+        {/* 操作对象行：字号与字色驻 library-explorer.css .lib-menu-head（UI01 第 3 项——
+            不在类名里写 arbitrary 字号） */}
+        <div className="lib-menu-head">
           {`● ${folder.name}`}
         </div>
         <button

@@ -124,9 +124,7 @@ export function PinsTab(): JSX.Element {
       ) : (
         SCOPE_GROUPS.filter(({ scope }) => entry.groups[scope].length > 0).map(({ scope, label }) => (
           <div key={scope} className="flex flex-col gap-1">
-            <h4 className="m-0 text-[11px] font-medium" style={{ color: 'var(--text-dim)' }}>
-              {label}
-            </h4>
+            <h4 className="m-0 text-xs">{label}</h4>
             {entry.groups[scope].map((m) => (
               <div
                 key={m.id}
@@ -152,7 +150,7 @@ export function PinsTab(): JSX.Element {
                 </div>
                 <p className="m-0 min-w-0 whitespace-pre-wrap break-words leading-5">{m.content}</p>
                 {rowErrors[m.id] !== undefined && (
-                  <span role="alert" className="text-[10px]" style={{ color: 'var(--danger)' }}>
+                  <span role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
                     {rowErrors[m.id]}
                   </span>
                 )}

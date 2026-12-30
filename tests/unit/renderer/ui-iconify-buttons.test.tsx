@@ -254,7 +254,7 @@ describe('F-UIRES-02 批 B 脉络域', () => {
       queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
     })
     useLineageViewStore.setState({
-      mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+      focusSet: [], navCollapsed: false, navWidth: 208,
       tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
@@ -289,7 +289,7 @@ describe('F-UIRES-02 批 B 脉络域', () => {
       undoStack: [], redoStack: [], folderId: '__main__'
     })
     useLineageViewStore.setState({
-      mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208,
+      focusSet: [], navCollapsed: false, navWidth: 208,
       tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
@@ -334,7 +334,7 @@ describe('F-UIRES-02 批 B 脉络域', () => {
       queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
     })
     useLineageViewStore.setState({
-      mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+      focusSet: [], navCollapsed: false, navWidth: 208,
       tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null

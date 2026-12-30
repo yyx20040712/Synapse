@@ -15,9 +15,12 @@
  *   onMutated 联动（计数/列表刷新）
  *
  * ── 接口层 ──
- * - export function FolderNav(props: { query; onMutated; guideHidden? })
+ * - export function FolderNav(props: { query; onMutated; guideHidden?; renderDirectory })
  *   （[T6.1-B] onChange 随范围收紧退役——行点击/右键进图改走
  *   app/folder-navigation 的 requestFolderSelection 唯一请求入口）
+ *   [UI01] renderDirectory 必传：课题目录由组合根装配（ViewHost 恒注入
+ *   WorkspaceDirectory）；本件只给出文件夹行、新建文件夹入口与其在途，
+ *   不自带「文件夹」标题行与「新建文件夹」按钮
  *
  * ── 架构层 ──
  * - 目录数据=folder-catalog.store 共享读面（B2①收口——folders.list 域内单飞
@@ -33,9 +36,12 @@ import type { Folder } from '@shared/models/folder'
 import type { LibraryQuery } from '@shared/models/paper'
 import { useImportBusyStore } from '../../shared/import-busy.store'
 import { requestFolderSelection, requestActiveFolderRecheck } from '../../app/folder-navigation'
+import { useDirectoryFolderRecheck } from '../../app/use-directory-folder-recheck'
 import { FolderDeleteDialog } from './FolderDialogs'
 import { FolderMenu } from './FolderMenu'
 import { FolderNavRows } from './FolderNavRows'
+import { DirectoryPane, type RenderDirectory } from './DirectoryPane'
+import { RetryButton } from '../../shared/ui/RetryButton'
 import { useFolderCatalog } from './folder-catalog.store'
 import { useCascadeGuard } from './useCascadeGuard'
 import { useFolderDeleteFlow } from './useFolderDelete'
@@ -54,6 +60,9 @@ export function FolderNav(props: {
   onMutated: () => void
   /** [INV-87] 引导态（App isGuideState 注入）——隐藏分隔线/列表/新建 */
   guideHidden?: boolean
+  /** [UI01] 课题目录（组合根装配，必传）：收文件夹行、新建文件夹入口（引导态
+   *  不给）与其在途、当前课题实时篇数；本件不另出标题行或按钮。 */
+  renderDirectory: RenderDirectory
 }): JSX.Element {
   const { query, onMutated } = props
   const guideHidden = props.guideHidden ?? false
@@ -83,27 +92,26 @@ export function FolderNav(props: {
     void loadFolders()
   }, [loadFolders])
 
-  // folders.changed 派生语义（组件层保留——订阅收口在 store）：首拉（seen=null）
-  // 与自驱重载（新建/重命名/删除流 reload——计数不变）不触发联动，仅失效沿
-  // 落定后判别+联动。[T6.1-B] 目录显示当前夹消失=只触发重核（并发删除的实
-  // 处置在主端+重核安装；目录旧快照/单事件不是删除证明）；未消失沿=onMutated
-  //（计数面同沿刷新——moveFolder/删除/新建全走 folders.changed 广播）
+  // [UI01 / E4] 图页回库时即使没收到通知，也要用首次成功的新清单检查缺夹。
+  // 首帧可能仍持有上次目录；上面的挂载效应已同步置 loading，不能提前消费旧快照。
+  // [T6.1-B] 首拉和自驱重载不触发列表联动。之后只处理 folders.changed 失效沿，
+  // 缺夹只请主端重核；未消失才联动篇数和列表（移动、删除、新建共用该广播）。
+  const recheckOpening = useDirectoryFolderRecheck()
   const seenInvRef = useRef<number | null>(null)
   useEffect(() => {
     if (catalogLoading || catalogError !== null || folders === null) return
-    if (seenInvRef.current === null) {
-      seenInvRef.current = invalidations
-      return
-    }
+    const first = seenInvRef.current === null
+    if (first && useFolderCatalog.getState().loading) return
     if (invalidations === seenInvRef.current) return
     seenInvRef.current = invalidations
     const scope = query.folderScope
     if (scope?.kind === 'folder' && !folders.some((f) => f.id === scope.folderId)) {
-      void requestActiveFolderRecheck()
+      if (!first) requestActiveFolderRecheck()
+      else if (!guideHidden) recheckOpening(scope.folderId)
       return
     }
-    onMutated()
-  }, [folders, invalidations, catalogLoading, catalogError, onMutated, query.folderScope])
+    if (!first) onMutated()
+  }, [folders, invalidations, catalogLoading, catalogError, onMutated, query.folderScope, guideHidden, recheckOpening])
 
   // [RR1] 行内编辑流拆件（新建/重命名/提交门/在途守卫——useFolderNavEdit）
   const edit = useFolderNavEdit({
@@ -119,39 +127,44 @@ export function FolderNav(props: {
     requestFolderSelection(folderId, { kind: 'lineage' })
   }
 
-  return (
-    <nav
-      className="lib-fnav"
-      aria-label="文件夹导航"
-      onDragOver={navDragOver}
-      onDrop={navDrop}
-    >
-      <div className="lib-fnav-head">
-        文件夹
-        {!guideHidden && <span className="lib-fnav-hint">右键：重命名 / 删除</span>}
-      </div>
-      {!guideHidden && (
-        <FolderNavRows
-          folders={folders ?? []}
-          scope={scope}
-          importBusy={importBusy}
-          renaming={edit.renaming}
-          creating={edit.creating}
-          dndOver={dndOver}
-          setRenaming={edit.setRenaming}
-          setCreating={edit.setCreating}
-          openRenaming={edit.openRenaming}
-          openCreating={edit.openCreating}
-          submitCreate={edit.commitCreate}
-          submitRename={edit.commitRename}
-          skipBlur={edit.skipBlur}
-          onSelectFolder={(folderId) => requestFolderSelection(folderId)}
-          onFolderContextMenu={(f, pos) => setMenu({ folder: f, anchor: pos })}
-          onRowDragOver={rowDragOver}
-          onRowDragLeave={rowDragLeave}
-          onRowDrop={rowDrop}
-        />
+  const rows = !guideHidden && (
+    <>
+      {catalogError !== null && (
+        <div role="alert" className="directory-load-error">
+          <span>{catalogError}</span>
+          <RetryButton onClick={() => void loadFolders()} />
+        </div>
       )}
+      <FolderNavRows
+        folders={folders ?? []}
+        scope={scope}
+        importBusy={importBusy}
+        renaming={edit.renaming}
+        creating={edit.creating}
+        dndOver={dndOver}
+        setRenaming={edit.setRenaming}
+        setCreating={edit.setCreating}
+        openRenaming={edit.openRenaming}
+        submitCreate={edit.commitCreate}
+        submitRename={edit.commitRename}
+        skipBlur={edit.skipBlur}
+        onSelectFolder={(folderId) => requestFolderSelection(folderId)}
+        onFolderContextMenu={(f, pos) => setMenu({ folder: f, anchor: pos })}
+        onRowDragOver={rowDragOver}
+        onRowDragLeave={rowDragLeave}
+        onRowDrop={rowDrop}
+      />
+    </>
+  )
+
+  return (
+    <DirectoryPane activeId={scope?.kind === 'folder' ? scope.folderId : undefined} onDragOver={navDragOver} onDrop={navDrop}>
+      {props.renderDirectory({
+        children: rows,
+        onCreateFolder: guideHidden ? undefined : edit.openCreating,
+        folderBusy: importBusy || edit.creating,
+        currentCount: folders?.reduce((sum, f) => sum + f.paperCount, 0)
+      })}
 
       {menu !== null && (
         <FolderMenu
@@ -181,6 +194,6 @@ export function FolderNav(props: {
         />
       )}
       {cascade.dialog}
-    </nav>
+    </DirectoryPane>
   )
 }

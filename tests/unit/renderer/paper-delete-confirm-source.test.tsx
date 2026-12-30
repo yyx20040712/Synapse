@@ -28,7 +28,7 @@ stubApiEvents({
   onImportProgress: vi.fn(() => () => undefined)
 })
 
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 import {
   createLibraryHarness,
@@ -125,7 +125,7 @@ describe('T6.3 文献删除确认支路：来源复核与在途登记', () => {
           release = () => resolve({ ok: true as const, data: { ok: true } })
         })
     )
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(dialog() != null, '保护弹窗在场').toBe(true)
     await act(async () => {
@@ -148,7 +148,7 @@ describe('T6.3 文献删除确认支路：来源复核与在途登记', () => {
       ok: true,
       data: scopeDetail('p1', 'f-1', { edgeCount: 3 })
     })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(dialog() != null, '保护弹窗在场').toBe(true)
     // 弹窗开着期间范围实例换代：同夹 f-1 新实例（甲→乙→甲归来的旧意图——

@@ -21,6 +21,8 @@ import { installTopicBusinessSurfaces } from './app/topic-business-assembly'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('找不到 #root 挂载点')
+// UI01：首屏挂载前选定系统字体的优先顺序，与阅读主题无关。
+document.documentElement.dataset.fontPlatform = navigator.platform
 // W12-E2 02a：统一撤销启动档=唯一交付档 lineage 直配（URL query 取档链随 E2
 // 删除——query 不能增加授权也不能关闭撤销；档位诊断只属 main 侧装配点）。
 configureReaderHistoryBackend('lineage')

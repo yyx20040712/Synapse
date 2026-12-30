@@ -10,6 +10,7 @@
  * - 列表刷新失败沿用 store 的列表型错误合同，不改报为标签写入失败。
  * - chip 颜色与前缀建议均读取当前 folderId 的 store 分桶。
  */
+import { commandLabel } from '../../shared/ui/command-label'
 import { useEffect, useRef, useState } from 'react'
 import { TAG_NAME_MAX } from '@shared/models/tag'
 import { api, unwrap, ApiClientError } from '../../api/client'
@@ -184,7 +185,7 @@ export function TagEditor(props: {
           ref={inputRef}
           aria-label="新增标签"
           maxLength={TAG_NAME_MAX}
-          className="rounded border px-2 py-1 text-xs disabled:opacity-50"
+          className="min-w-0 flex-1 rounded border px-2 py-1 text-xs disabled:opacity-50"
           style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}
           value={input}
           disabled={busy}
@@ -211,8 +212,7 @@ export function TagEditor(props: {
         {/* [F-UIRES-02 批 B R8] 「添加」文字钮→ICON_PLUS（aria-label 受锁锚+title 同源） */}
         <button
           type="button"
-          aria-label="添加标签"
-          title="添加标签"
+          {...commandLabel('添加标签')}
           className="syn-icon-btn rounded border px-2 py-1 text-xs disabled:opacity-50"
           style={{ borderColor: 'var(--border)' }}
           disabled={busy}

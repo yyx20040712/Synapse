@@ -89,7 +89,7 @@ export function MetaEditDialog(props: {
       </span>
       {node === 'input' ? (
         <input
-          className="rounded border px-2 py-1 text-sm"
+          className="rounded border px-2 py-1 text-xs"
           style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
           value={form[key]}
           onChange={(e) => setForm({ ...form, [key]: e.target.value })}
@@ -108,7 +108,7 @@ export function MetaEditDialog(props: {
       ) : (
         <textarea
           rows={4}
-          className="resize-none rounded border px-2 py-1 text-sm"
+          className="resize-none rounded border px-2 py-1 text-xs"
           style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}
           value={form[key]}
           onChange={(e) => setForm({ ...form, [key]: e.target.value })}

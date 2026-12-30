@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 import { OTHER, setupEntryWorld, SOURCE, WITH_HISTORY } from './w6-entry-world'
 import { CLEAN_FOLDER_WORK } from './local-entry-fixture'
@@ -9,6 +9,7 @@ import { useLibraryStore } from '../../../src/renderer/features/library/library.
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { makeTab } from '../../utils/factories'
 import { structuralWriteBlocked } from '../../../src/renderer/app/structural-write-gate'
+import { OPEN_LINEAGE_EVENT } from '../../../src/renderer/shared/open-lineage-bus'
 
 const library = useLibraryStore.getState
 
@@ -18,15 +19,19 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it.each(['row', 'picker'] as const)('%s：真实夹 id 一致才豁免，异值有历史拒绝一次，零提前换装', async (kind) => {
+// [UI01] 目录右键可进异夹图；「返回原图处理」只进当前夹。只有获准的进图请求才广播。
+it.each(['row', 'lineage'] as const)('%s：真实夹 id 一致才豁免，异值有历史拒绝一次，零提前换装、零进图广播；同值仅进图请求广播一次', async (kind) => {
+  const lineageBroadcast = vi.fn()
+  window.addEventListener(OPEN_LINEAGE_EVENT, lineageBroadcast)
+  onTestFinished(() => window.removeEventListener(OPEN_LINEAGE_EVENT, lineageBroadcast))
   const { folderWork, folderContext, ctx } = setupEntryWorld(WITH_HISTORY)
-  const reselect = vi.fn()
-  expect(await requestFolderNavigation({ kind, targetFolderId: OTHER, reselect })).toBe('blocked')
+  expect(await requestFolderNavigation({ kind, targetFolderId: OTHER })).toBe('blocked')
   expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-  expect(toastStoreSpy).toHaveBeenCalledWith(kind === 'row' ? '请先在文献库、阅读器或脉络图定稿当前文件夹，再切换' : '请先定稿当前文件夹，再切换', 'info')
+  expect(toastStoreSpy).toHaveBeenCalledWith('请先在文献库、阅读器或脉络图定稿当前文件夹，再切换', 'info')
+  expect(lineageBroadcast, '异值拒绝零进图广播').not.toHaveBeenCalled()
   expect(library().ctx).toEqual(ctx)
-  expect(await requestFolderNavigation({ kind, targetFolderId: `${SOURCE}`, reselect })).toBe('entered')
-  expect(reselect).toHaveBeenCalledTimes(kind === 'picker' ? 1 : 0)
+  expect(await requestFolderNavigation({ kind, targetFolderId: `${SOURCE}` })).toBe('entered')
+  expect(lineageBroadcast, '同值豁免：进图请求恰一次广播，行点击零广播').toHaveBeenCalledTimes(kind === 'lineage' ? 1 : 0)
   expect(folderWork.mock.calls).toEqual([[{ expected: ctx, target: { targetFolderId: OTHER } }]])
   expect(folderContext).not.toHaveBeenCalled()
   expect(toastStoreSpy).toHaveBeenCalledTimes(1)

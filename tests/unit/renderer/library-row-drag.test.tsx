@@ -46,7 +46,6 @@ stubApiEvents({
   onImportProgress: vi.fn(() => () => undefined)
 })
 
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useLibraryDnd, PAPER_DRAG_MIME } from '../../../src/renderer/features/library/library-dnd.store'
 import { useImportBusyStore } from '../../../src/renderer/shared/import-busy.store'
@@ -58,6 +57,7 @@ import {
   scopeDetail, scopeSummary,
   type ScopeSeed
 } from './paper-row-scope-world'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -142,7 +142,7 @@ afterEach(async () => {
 
 describe('F-UIRES-01 U4 行拖拽源（dragstart/faded/ghost）', () => {
   it('dragstart：设自定义 MIME（载荷=paperId）+源行挂 faded 态（.dragging）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     const r = page.rowByTitle('移动甲文献')
     expect(r).toBeDefined()
     const ev = dragEvent('dragstart', [])
@@ -155,7 +155,7 @@ describe('F-UIRES-01 U4 行拖拽源（dragstart/faded/ghost）', () => {
   })
 
   it('ghost 跟随：dragover 更新坐标+目标名（题名截断→目标）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -175,7 +175,7 @@ describe('F-UIRES-01 U4 行拖拽源（dragstart/faded/ghost）', () => {
 
   it('题名截断：长题名 ghost 截断（≤12 字符+省略号——TITLE_LIMIT 单源）', async () => {
     byFolder['__main__'] = [scopeSummary('p9', '__main__', '很长的论文标题需要被截断处理的情况甲乙丙丁')]
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('很长的论文标题需要被截断处理的情况甲乙丙丁')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -190,7 +190,7 @@ describe('F-UIRES-01 U4 行拖拽源（dragstart/faded/ghost）', () => {
   })
 
   it('dragend：拖拽态全清（faded/ghost/候选高亮离场）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     const r = page.rowByTitle('移动甲文献')!
     act(() => {
       r.dispatchEvent(dragEvent('dragstart', []))
@@ -205,7 +205,7 @@ describe('F-UIRES-01 U4 行拖拽源（dragstart/faded/ghost）', () => {
 
 describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', () => {
   it('文件夹行 dragover：候选高亮（.drop）+「移入 ↩」徽标；虚拟行退役负锚+非目标区拖悬零高亮/投放零写（原「全部文献」=非目标等强替代）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -216,17 +216,17 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
     expect(page.navRowByLabel('方法工具箱')?.textContent).toContain('移入')
     // [T6.1] 虚拟行退役负锚：「全部文献」行不在左栏（在场即红；真实同名夹不受禁）
     expect(page.navRowByLabel('全部文献'), '虚拟行已退役——在场即红').toBeUndefined()
-    // 移出行清候选后，向真实在场的非目标区（导航头）拖悬：零高亮零徽标
+    // 移出行清候选后，向真实在场的非目标区（列表分隔线）拖悬：零高亮零徽标
     act(() => {
       page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('dragleave', [PAPER_DRAG_MIME]))
     })
     act(() => {
-      page.host()?.querySelector('.lib-fnav-head')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME]))
+      page.host()?.querySelector('.lib-fn-sep')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME]))
     })
     expect(anyNavDrop(), '非目标区拖悬不点亮任何夹行').toBe(false)
     // 非目标区投放=取消：零 moveFolder 零 toast（空白释放取消通道——over 已清）
     await act(async () => {
-      page.host()?.querySelector('.lib-fnav-head')!.dispatchEvent(dragEvent('drop', [PAPER_DRAG_MIME]))
+      page.host()?.querySelector('.lib-fn-sep')!.dispatchEvent(dragEvent('drop', [PAPER_DRAG_MIME]))
     })
     await page.settle()
     expect(stubApi.papers.moveFolder, '非目标区投放零写').not.toHaveBeenCalled()
@@ -235,12 +235,12 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
   })
 
   it('[F-ALIGN-01 D5] 未归档行零残留：左栏无未归档行（域退役负锚——在场即红）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     expect(page.navRowByLabel('未归档')).toBeUndefined()
   })
 
   it('两域判别：OS 文件拖入（types 含 Files 无内部 MIME）左栏行不响应（无高亮零 dropEffect）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('dragover', ['Files']))
     })
@@ -251,7 +251,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
     // [T6.1] 源行与夹一致（p1 实属当前已核夹主图）；异夹移动后来源夹重取无原篇
     stubApi.library.detail.mockResolvedValue({ ok: true, data: { ...scopeDetail('p1', SCOPE.folderId), title: '移动甲文献' } })
     useLibraryStore.setState({ detailOpen: true })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => { page.rowByTitle('移动甲文献')!.click() })
     expect(page.host()?.querySelector('.lib-dr-title')?.textContent).toBe('移动甲文献')
     expect(page.host()?.querySelector('.lib-dr-actions') !== null).toBe(true)
@@ -285,7 +285,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
   it('drop→成功收尾：行仍在视图→选中保持', async () => {
     // [T6.1] 「仍在场」合法观察=同夹幂等移动（INV-88 同值幂等）的真实回包：
     // 异夹假回包（回包行实属他夹）会触发越域整批拒，不可用于证明可见
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p1' })
     })
@@ -303,7 +303,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
   })
 
   it('drag 期目标行消失（folders.changed 后 folderId 不在列表）→no-op+toast「目标文件夹已不存在」', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -328,7 +328,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
   })
 
   it('RR1-3 空白释放=取消：dragover 行后 dragleave/移至空白 drop→零 IPC 零 toast', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -353,7 +353,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
   })
 
   it('RR1-3 原处释放=取消：dragover 行后原地 drop 于行自身 stopPropagation 路径外无残留 over 执行（容器 drop 通道=零 IPC）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -372,7 +372,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
   })
 
   it('失败→拒因中文 toast（非静默 no-op）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -390,7 +390,7 @@ describe('F-UIRES-01 U4 拖放目标（左栏行——仅响应内部 MIME）', 
 
 describe('F-UIRES-01 U4 busy 双重校验+上升沿取消（§2.5）', () => {
   it('busy 期 dragstart 拒启（dnd 零置位+无 faded）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       useImportBusyStore.getState().setBusy(true)
     })
@@ -404,7 +404,7 @@ describe('F-UIRES-01 U4 busy 双重校验+上升沿取消（§2.5）', () => {
   })
 
   it('busy 上升沿取消进行中拖拽（高亮/ghost 即清）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -422,7 +422,7 @@ describe('F-UIRES-01 U4 busy 双重校验+上升沿取消（§2.5）', () => {
   })
 
   it('busy 期 drop 双重校验：零 moveFolder+短路提示', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => {
       page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', []))
     })
@@ -438,7 +438,7 @@ describe('F-UIRES-01 U4 busy 双重校验+上升沿取消（§2.5）', () => {
   })
 
   it('两域判别（导入条侧）：内部 MIME dragover 导入条不亮（仅 Files 亮）', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     const bar = page.host()?.querySelector('.lib-dropzone')
     act(() => {
       bar!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME]))
@@ -468,7 +468,7 @@ describe.each(['p1', 'p2'])('F-STRUCTGATE-01 移动 p1，%s 打开且未定稿�
     await page.settle()
   }
   it('菜单口：U 在拦（零 IPC/选中不动/提示恰一）；菜单照常关', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await menuToSub()
     clickBtn('[data-testid="paper-move-sub"]', '方法工具箱')
     await page.settle()
@@ -479,7 +479,7 @@ describe.each(['p1', 'p2'])('F-STRUCTGATE-01 移动 p1，%s 打开且未定稿�
     expect(page.host()?.querySelector('[data-testid="paper-row-menu"]'), '菜单照常关').toBeNull()
   })
   it('两 DnD 口拦：行 drop 与容器 drop（候选在场）均零 IPC、拖拽照常结束', async () => {
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     act(() => { page.rowByTitle('移动甲文献')!.dispatchEvent(dragEvent('dragstart', [])) })
     act(() => { page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('dragover', [PAPER_DRAG_MIME])) })
     await act(async () => { page.navRowByLabel('方法工具箱')!.dispatchEvent(dragEvent('drop', [PAPER_DRAG_MIME])) })

@@ -60,7 +60,7 @@ import {
   type AnnotationPopupActions
 } from '../../../src/renderer/features/reader/interact/annotation-popups-actions'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
-import { setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import type { Annotation } from '../../../src/shared/models/annotation'
 // [W12-E2 02b] 真桥世界旋钮（仅 topic 写观察格安装；在途=门扣，失败=执行刻
 // workspace 陈旧——严格条件写拒绝的真实失败路）
@@ -125,7 +125,7 @@ beforeEach(() => {
     redoStack: []
   })
   useLineageViewStore.setState({ focusSet: ['n-1'] })
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
   wsReleaseGateStaleSafe()
 })
 function wsReleaseGateStaleSafe(): void {

@@ -7,7 +7,7 @@
  * - 头区：.lib-dr-id 行（左=短号 id 前 8 位+…，右=入库状态点「● 文案」——
  *   enrich 态映射色：failed=signal「增强失败」/pending=faint「待增强」/
  *   done=ok「已入库」/manual=ok「手动维护」[自裁：manual 沿 done 色档]）
- *   +.lib-dr-title 14px/600/1.6 行高
+ *   +.lib-dr-title：与列表题名同字重，长标题可换行
  * - [F-UIRES-04 批 3c] 重排（§4.5 E 裁决布局——滚动承载 .lib-dr 全区）：
  *   .lib-dr-head→DrMetrics（现状原位）→「标 签」节【上移，TagEditor 驻留
  *   key=detail.id 重挂竞态守卫+onChanged 双刷新链逐字零改，仅位置自 body
@@ -34,6 +34,7 @@
  * - 验收：paper-detail-export/clip/cited/notes-off 受锁面+paper-detail-drawer
  *   新件全绿（tests/unit/renderer/）
  */
+import { commandLabel } from '../../shared/ui/command-label'
 import { useEffect, useState } from 'react'
 import type { EnrichStatus, PaperDetail } from '@shared/models/paper'
 import { useActivePaperDetail } from './use-active-paper-detail'
@@ -58,7 +59,7 @@ const DR_STATUS: Record<EnrichStatus, { text: string; cls: string }> = {
   failed: { text: '增强失败', cls: 'lib-dr-status-signal' }
 }
 
-/** 短号：id 前 8 位+…（≤8 位整串——mono 规格表语汇） */
+/** 短号：id 前 8 位+…（≤8 位显示整串） */
 function shortId(id: string): string {
   return id.length > 8 ? `${id.slice(0, 8)}…` : id
 }
@@ -150,8 +151,7 @@ export function PaperDetailPanel(props: {
               <button
                 type="button"
                 className="lib-dr-collapse"
-                aria-label="收起详情"
-                title="收起详情"
+                {...commandLabel('收起详情')}
                 onClick={props.onCollapse}
               >
                 {ICON_X}

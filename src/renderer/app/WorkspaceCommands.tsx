@@ -4,20 +4,20 @@
  * ── 行为层 ──
  * - FolderFinalizeButton({ graphSaving? })＝「定稿当前文件夹」。
  *   graphSaving 非 undefined 即图页：占脉络图原保存槽（data-testid=lineage-save-btn、
- *   .lg-btn.save、.spinner），普通保存在途时 spinner 可见但不禁用——只有定稿在途
- *   或冻结才禁用；spinner 的名称随在途的种类给出（普通保存「保存中」、文件夹
+ *   .lg-btn.save、.spinner），普通写入在途时 spinner 可见但不因此禁用；
+ *   spinner 的名称随在途的种类给出（普通保存「保存中」、文件夹
  *   定稿「定稿中」）。其余面（阅读器与文献库的顶部公共栏）
  *   data-testid=folder-finalize。
  *   两形态的名称与可访问说明相同：title/aria-label/sr-only「定稿当前文件夹」，
  *   说明「定稿成功后清空当前文件夹的撤销和重做」。提示只在图页列 Ctrl+S：
  *   图页 Ctrl+S 与本钮同一入口，其余面没有定稿快捷键。
- * - 可用性＝定稿在途（结果 store 的 busy 投影）∨ 文件夹命令受阻（范围未公布、
- *   交换或重核中）∨ 退出冻结。不以两侧历史为空禁用：无 IO 工作也可显式定稿。
+ * - [RW4 / R20] 范围未公布、交换或重核中、退出冻结、定稿在途时禁用。
+ *   无需定稿或资格未核实时也禁用。原号核账和同来源失败重试由公共判定保留。
  * - 点击＝requestFolderFinalize——与图页 Ctrl+S 同一函数（先判受阻、退出、组词、
  *   在途，接受时收起切换通知再交协调器）。本件不另写判据。
  * - 鼠标按下不转移焦点：编辑器不因点击定稿钮而失焦，后续点击的可用性不被抢先
  *   改变。非图页形态保留按钮的原生 Space 激活，且不把 Space 冒泡给页面级滚动。
- * - 图标＝文件夹加勾，与「保存本篇」的软盘不同形：两个后果不靠颜色区分。
+ * - [D8] 叠放的双软盘与「保存本篇」的单软盘不同形，两个后果不靠颜色区分。
  * - WorkspaceHistoryButtons({ surface })＝撤销｜重做。三个面同源
  *   useTopicToolbarHistory（课题级方向可执行态与同一入场槽）。各面的原名称、
  *   testid、样式类与可用性逐位保留：
@@ -39,6 +39,8 @@
  * 既有件。本件不持状态、不另推导可用性；不在 reader 命令栏挂定稿钮（阅读器的
  * 定稿钮由顶部公共栏承载）。
  */
+import { SAVE_LABEL } from '../shared/save-status'
+import { HISTORY_NAME } from '../shared/ui/command-label'
 import { useSyncExternalStore } from 'react'
 import { subscribeQuitFreezeChanged } from '../shared/command-freeze-events'
 import { ICON_REDO, ICON_UNDO } from '../shared/icons'
@@ -48,32 +50,24 @@ import { useFolderCommandsBlocked } from './folder-command-state'
 import { quitUserCommandFrozen } from './quit-closing-gate'
 import { useTopicToolbarHistory } from './topic-history/use-topic-history-toolbar'
 import { requestFolderFinalize } from './topic-finalize/folder-command'
-import { useTopicFinalizeView } from './topic-finalize/result-store'
+import { useLibraryStore } from '../features/library/library.store'
+import { canRequestFinalize, useFolderFinalizeState } from './topic-finalize/folder-finalize-state'
 
 const FOLDER_FINALIZE_NAME = '定稿当前文件夹'
 const FOLDER_FINALIZE_DESC = '定稿成功后清空当前文件夹的撤销和重做'
 /** 非图页形态的外框（与 SaveStateButton 同族；secondary＝不与「保存本篇」的主色钮争主位）。 */
 const FOLDER_FINALIZE_SKIN = 'syn-btn-secondary syn-icon-btn rounded border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50'
 
-/** 文件夹加勾：与「保存本篇」的软盘（ICON_SAVE）不共用任何路径。 */
+/** 前后错开，保留完整的前盘轮廓；与「保存本篇」（ICON_SAVE）不共用路径。 */
 function FolderFinalizeGlyph(): JSX.Element {
   return (
-    <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.6l2.2 2.5h8.2A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path
-        d="m8.4 13.6 2.5 2.5 4.7-4.9"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M6 6V2h12l4 4v12h-4" />
+        <path d="M2 6h12l4 4v12H2Z" />
+        <path d="M6 6v5h7V6" />
+        <path d="M6 22v-7h8v7" />
+      </g>
     </svg>
   )
 }
@@ -84,7 +78,9 @@ export function FolderFinalizeButton(props: { graphSaving?: boolean }): JSX.Elem
   const blocked = useFolderCommandsBlocked()
   // 退出冻结：按钮持续读用户冻结事实（收口豁免只属于原命令入口，不在此重启用钮）。
   const quitFrozen = useSyncExternalStore(subscribeQuitFreezeChanged, quitUserCommandFrozen)
-  const finalizing = useTopicFinalizeView().kind === 'busy'
+  const source = useLibraryStore(s => s.ctx)
+  const { state } = useFolderFinalizeState(source)
+  const finalizing = state === 'busy'
   const busy = finalizing || props.graphSaving === true
   const tip = useCommandTip()
   const bind = tip.bind(graph ? [`${FOLDER_FINALIZE_NAME}（Ctrl+S）`, FOLDER_FINALIZE_DESC] : [FOLDER_FINALIZE_NAME, FOLDER_FINALIZE_DESC])
@@ -95,7 +91,7 @@ export function FolderFinalizeButton(props: { graphSaving?: boolean }): JSX.Elem
         ref={bind.ref}
         className={graph ? 'lg-btn save' : FOLDER_FINALIZE_SKIN}
         data-testid={graph ? 'lineage-save-btn' : 'folder-finalize'}
-        disabled={finalizing || blocked || quitFrozen}
+        disabled={blocked || quitFrozen || !canRequestFinalize(state)}
         aria-busy={busy || undefined}
         title={FOLDER_FINALIZE_NAME}
         aria-label={FOLDER_FINALIZE_NAME}
@@ -109,7 +105,7 @@ export function FolderFinalizeButton(props: { graphSaving?: boolean }): JSX.Elem
         {busy ? (
           graph ? (
             // 两种在途各自具名：普通保存在途「保存中」，文件夹定稿在途「定稿中」。
-            <span className="spinner" aria-label={finalizing ? '定稿中' : '保存中'} />
+            <span className="spinner" aria-label={finalizing ? '定稿中' : SAVE_LABEL.saving} />
           ) : (
             <span className="syn-cmd-spinner" aria-hidden="true" />
           )
@@ -140,27 +136,26 @@ const HISTORY_SKIN = {
   reader: {
     className: 'rdr-tool-btn shrink-0 disabled:opacity-50',
     testIds: ['reader-toolbar-undo', 'reader-toolbar-redo'],
-    names: ['撤销', '重做'],
+    names: [HISTORY_NAME.undo, HISTORY_NAME.redo],
     busyAttribute: false,
     keepSpace: true
   },
   lineage: {
     className: 'lg-btn ghost syn-icon-btn',
     testIds: ['lineage-undo', 'lineage-redo'],
-    names: ['撤销（Ctrl+Z）', '重做（Ctrl+Y）'],
+    names: [`${HISTORY_NAME.undo}（Ctrl+Z）`, `${HISTORY_NAME.redo}（Ctrl+Y）`],
     busyAttribute: true,
     keepSpace: false
   },
   workspace: {
     className: 'syn-icon-btn disabled:opacity-50',
     testIds: ['workspace-undo', 'workspace-redo'],
-    names: ['撤销', '重做'],
+    names: [HISTORY_NAME.undo, HISTORY_NAME.redo],
     busyAttribute: true,
     keepSpace: true
   }
 } as const satisfies Record<HistorySurface, HistorySkin>
 
-const HISTORY_NAME = { undo: '撤销', redo: '重做' } as const
 const HISTORY_SHORTCUT = { undo: 'Ctrl+Z', redo: 'Ctrl+Y / Ctrl+Shift+Z' } as const
 
 function HistoryButton(props: {

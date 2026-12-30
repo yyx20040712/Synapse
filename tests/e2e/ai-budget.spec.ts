@@ -1,3 +1,4 @@
+import { expectSetting } from './helpers/settings-on-disk'
 import { test, expect, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { mkdtemp } from 'node:fs/promises'
@@ -46,7 +47,9 @@ test('E4 预算节：持久化+校验+恢复默认（真实 settings.set 落盘�
   // 8000→9000→保存→reload→9000（settings.get 挂载回读）
   await capInput.fill('9000')
   await section.getByRole('button', { name: '保存预算' }).click()
-  await expect(section.getByText('已保存')).toBeVisible({ timeout: 10_000 })
+  await expectSetting(userData, (settings) => settings.aiBudgets.paper.cap, 9000)
+  await expect(section.getByRole('button', { name: '保存预算' })).toBeDisabled()
+  expect(await section.textContent()).not.toContain('已保存')
   await win.reload()
   await openBudgetSection(win)
   await expect(win.getByTestId('ai-budget-section').locator('input[aria-label="文献档 上限"]')).toHaveValue('9000', { timeout: 10_000 })

@@ -20,23 +20,18 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { makeApiStub } from '../../utils/api-client-mock'
 
 const tasksList = vi.fn()
 const pinsList = vi.fn()
 const memList = vi.fn()
 const zcodeDetect = vi.fn()
 makeApiStub({
-  folders: { list: vi.fn() },
   lineage: { graph: vi.fn(), upsertNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn() },
   ai_tasks: { list: tasksList, cancel: vi.fn() },
   ai_messages: { listPinned: pinsList, setPinned: vi.fn() },
   ai_memory: { listByScope: memList, create: vi.fn(), update: vi.fn(), delete: vi.fn(), setPinned: vi.fn() },
   ai_sensor: { zcodeDetect, zcodeInstall: vi.fn() }
-})
-stubApiEvents({
-  // NavGraphPicker 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
-  onFoldersChanged: vi.fn(() => () => undefined)
 })
 
 import { SideCapRow } from '../../../src/renderer/features/lineage/SideCapRow'
@@ -203,7 +198,6 @@ beforeEach(() => {
     folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'browse',
     focusSet: [],
     navCollapsed: false,
     navWidth: 208,

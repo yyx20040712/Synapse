@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { useFolderCatalog } from '../features/library/folder-catalog.store'
 import { showToast } from '../shared/ui/toast-store'
-import { TOPIC_SWITCH_FINALIZE_REQUIRED, TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from './topic-finalize/switch-gate'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED } from './topic-finalize/switch-gate'
 
 interface Notice {
   folderId: string
@@ -21,10 +21,10 @@ export function dismissFolderNotice(notice = current): void {
   for (const notify of listeners) notify()
 }
 
-export function showFolderNotice(folderId: string, pending: boolean, graph: boolean): void {
+export function showFolderNotice(folderId: string, pending: boolean): void {
   current = { folderId, pending }
   for (const notify of listeners) notify()
-  showToast(graph ? TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH : TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+  showToast(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
 }
 
 /** 仅告知本次未切换；取消或从任一视图主动定稿均不续做旧请求。 */

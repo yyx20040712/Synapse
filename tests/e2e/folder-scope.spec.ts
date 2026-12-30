@@ -1,13 +1,12 @@
+import { createWorkspaceAndSwitch, expectTopicTotal, topicRow, workspaceName } from './helpers/workspace-directory'
 import { expect, test, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch } from './e2e-env'
-import {
-  createWorkspaceAndSwitch, currentWsCard, L2_FOLDER_A, L2_FOLDER_B, L2_PAPER, railWsName, seedL2Fixture
-} from './workspaces-l2-fixture'
+import { L2_FOLDER_A, L2_FOLDER_B, L2_PAPER, seedL2Fixture } from './workspaces-l2-fixture'
 
-// R16：课题卡统计整库，夹行统计本夹，普通列表只显示本夹命中文献。
+// R16：课题行统计整库，夹行统计本夹，普通列表只显示本夹命中文献。
 const main = '__main__'
 const folder = (win: Page, id: string) => win.locator(`.lib-fn-row[data-folder-id="${id}"]`)
 const titles = (win: Page) => win.locator('.lib-row .lib-r-title')
@@ -33,9 +32,8 @@ async function expectFolder(win: Page, id: string, name: string, papers: string[
 }
 
 async function selectWorkspace(win: Page, name: string): Promise<void> {
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await win.locator('.ws-card', { hasText: name }).click()
-  await expect(railWsName(win)).toHaveText(name, { timeout: 20_000 })
+  await topicRow(win, name).click()
+  await expect(workspaceName(win)).toHaveText(name, { timeout: 20_000 })
 }
 
 test('当前夹只在本次运行按课题恢复，重载、同名夹和改名主图不混列', async () => {
@@ -43,7 +41,7 @@ test('当前夹只在本次运行按课题恢复，重载、同名夹和改名�
   const app = await launch(dir)
   try {
     const win = await app.firstWindow()
-    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    await expect(workspaceName(win)).toHaveText('默认课题', { timeout: 20_000 })
     await expect(titles(win).filter({ hasText: L2_PAPER.title })).toBeVisible()
     await expect(titles(win)).toHaveText([L2_PAPER.title])
     await expectFolder(win, main, '主图', [L2_PAPER.title])
@@ -57,12 +55,9 @@ test('当前夹只在本次运行按课题恢复，重载、同名夹和改名�
     await expectFolder(win, L2_FOLDER_B.id, L2_FOLDER_B.name, ['乙图文献'])
     await win.reload()
     await expectFolder(win, L2_FOLDER_B.id, L2_FOLDER_B.name, ['乙图文献'])
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(currentWsCard(win)).toContainText('默认课题')
-    await expect(currentWsCard(win).locator('.ct')).toHaveText('3 篇')
-    await win.getByRole('button', { name: '文献库', exact: true }).click()
+    await expectTopicTotal(win, '默认课题', '3 篇')
     await createWorkspaceAndSwitch(win, '另一课题')
-    await expect(railWsName(win)).toHaveText('另一课题', { timeout: 20_000 })
+    await expect(workspaceName(win)).toHaveText('另一课题', { timeout: 20_000 })
     await expectFolder(win, main, '主图', [])
     await win.getByRole('button', { name: '新建文件夹', exact: true }).click()
     const input = win.getByLabel('新文件夹名')
@@ -85,7 +80,7 @@ test('当前夹只在本次运行按课题恢复，重载、同名夹和改名�
   const restarted = await launch(dir)
   try {
     const win = await restarted.firstWindow()
-    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    await expect(workspaceName(win)).toHaveText('默认课题', { timeout: 20_000 })
     await expectFolder(win, main, '基础资料', [L2_PAPER.title])
   } finally {
     await restarted.close()
@@ -96,7 +91,7 @@ test('删除当前夹后只回主图，保留异夹文献并更新课题总数',
   const app = await launch(await seed())
   try {
     const win = await app.firstWindow()
-    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    await expect(workspaceName(win)).toHaveText('默认课题', { timeout: 20_000 })
     const row = folder(win, L2_FOLDER_A.id)
     await row.click()
     await expect(titles(win)).toHaveText(['甲图文献'])
@@ -109,8 +104,7 @@ test('删除当前夹后只回主图，保留异夹文献并更新课题总数',
     await expectFolder(win, main, '主图', [L2_PAPER.title])
     await folder(win, L2_FOLDER_B.id).click()
     await expectFolder(win, L2_FOLDER_B.id, L2_FOLDER_B.name, ['乙图文献'])
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(currentWsCard(win).locator('.ct')).toHaveText('2 篇')
+    await expectTopicTotal(win, '默认课题', '2 篇')
   } finally {
     await app.close()
   }
@@ -120,7 +114,7 @@ test('移动文献后来源夹不再展示它，目标夹读到移入篇与原�
   const app = await launch(await seed())
   try {
     const win = await app.firstWindow()
-    await expect(railWsName(win)).toHaveText('默认课题', { timeout: 20_000 })
+    await expect(workspaceName(win)).toHaveText('默认课题', { timeout: 20_000 })
     const row = win.locator('.lib-row', { hasText: L2_PAPER.title })
     await expect(row.locator('.lib-r-title')).toHaveText(L2_PAPER.title)
     await row.click({ button: 'right' })

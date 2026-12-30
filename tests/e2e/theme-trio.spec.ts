@@ -1,3 +1,4 @@
+import { expectSetting } from './helpers/settings-on-disk'
 import { test, expect, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -24,12 +25,12 @@ import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
  * [前端四期 B2 2026-11-20 用户裁决] 主题控件=v2 预览卡两张（非下拉）——
  * label=卡主标（正常模式/护眼模式）。
  */
-async function switchTheme(win: Page, label: string): Promise<void> {
+async function switchTheme(win: Page, userData: string, label: '正常模式' | '护眼模式'): Promise<void> {
   await win.getByRole('button', { name: '设置' }).click()
   await win.getByRole('button', { name: '外观' }).click()
   await win.getByRole('button', { name: new RegExp(label) }).click()
   await win.getByRole('button', { name: '保存设置' }).click()
-  await expect(win.getByText('设置已保存')).toBeVisible()
+  await expectSetting(userData, (settings) => settings.theme, label === '护眼模式' ? 'sepia' : 'light')
   await win.getByRole('button', { name: '阅读器' }).click()
 }
 
@@ -69,7 +70,7 @@ test('主题两档：预览卡恰两张（正常/护眼）；启动初态 light�
   await cards.nth(1).click()
   await expect(cards.nth(1)).toHaveAttribute('aria-pressed', 'true')
   await win.getByRole('button', { name: '保存设置' }).click()
-  await expect(win.getByText('设置已保存')).toBeVisible()
+  await expectSetting(userData, (settings) => settings.theme, 'sepia')
   await expect(win.locator('html')).toHaveAttribute('data-theme', 'sepia')
   await expect
     .poll(() => win.evaluate(() => getComputedStyle(document.body).backgroundColor))
@@ -86,6 +87,7 @@ test('主题两档：预览卡恰两张（正常/护眼）；启动初态 light�
   // 收尾恢复正常模式（终态=light——防污染其他 spec）
   await cards.nth(0).click()
   await win.getByRole('button', { name: '保存设置' }).click()
+  await expectSetting(userData, (settings) => settings.theme, 'light')
   await expect(win.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect
     .poll(() => win.evaluate(() => getComputedStyle(document.body).backgroundColor))
@@ -165,7 +167,7 @@ test('阅读器纸面两主题：light 暖白纸→sepia 奶油纸，canvas 恒�
   expect(light.canvasFilter, '两主题均无反色（B1 反位规则已删除）').toBe('none')
 
   // —— 护眼模式：页盒=--paper #fdf8ec 奶油纸（不反色——filter 仍 none）
-  await switchTheme(win, '护眼模式')
+  await switchTheme(win, userData, '护眼模式')
   await expect(win.locator('html')).toHaveAttribute('data-theme', 'sepia')
   await expect(win.getByText(`P1 ${PDF_KNOWN_TEXT}`).first()).toBeVisible({ timeout: 20_000 })
   await waitForPaperState('rgb(253, 248, 236)', 'none')
@@ -174,7 +176,7 @@ test('阅读器纸面两主题：light 暖白纸→sepia 奶油纸，canvas 恒�
   expect(sepia.canvasFilter, '护眼不反位（奶油纸正读）').toBe('none')
 
   // 收尾恢复正常模式（终态=light——防污染其他 spec，本文件两测同纪律）
-  await switchTheme(win, '正常模式')
+  await switchTheme(win, userData, '正常模式')
   await expect(win.locator('html')).toHaveAttribute('data-theme', 'light')
   await waitForPaperState('rgb(255, 254, 251)', 'none')
   const restored = await snapshot()

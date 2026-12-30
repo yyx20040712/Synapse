@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
 
 /**
  * [P7E-06→F-UIRES-01 批 A U3→批 tagrows→F-UIRES-03 B1 2026-10-05] 标签多选
@@ -111,3 +111,88 @@ test('标签多选过滤：面板勾选两标签交集→取消一个→清空�
 
   await app.close()
 })
+
+for (const count of [3, 24]) {
+  test(`UI01 标签筛选：${count} 行列表滚轮不带动文献，末行完整可勾选和改名`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'synapse-tag-scroll-'))
+    await bootstrapMigrations(dir)
+    const tags = Array.from({ length: count }, (_, i) => `河网${String(i + 1).padStart(2, '0')}`)
+    const last = tags[count - 1]!
+    for (let i = 0; i < 18; i++) {
+      const sha = String(i).padStart(64, 'a')
+      await seedPaperRow(dir, `aa/aa/${sha}.pdf`, sha, `水文研究 ${i}`, `flow-${i}`)
+    }
+      const folder = { id: 'river', name: '长江中下游径流分析与城市供水调度'.repeat(5) }
+    await seedLineageGraph(dir, {
+      folders: [folder],
+      nodes: Array.from({ length: 18 }, (_, i) => ({
+        paperId: `flow-${i}`, title: `水文研究 ${i}`, year: 2026, folderId: folder.id, libraryTags: i === 0 ? tags : []
+      }))
+    })
+    const app = await launch(dir)
+    try {
+      const win = await app.firstWindow()
+      await win.setViewportSize({ width: 1024, height: 768 })
+      if (count === 24) {
+        await win.getByRole('button', { name: '设置', exact: true }).click()
+        await win.getByRole('button', { name: '外观', exact: true }).click()
+        await win.getByRole('button', { name: '大 125%', exact: true }).click()
+        await expect(win.locator('.app-content-row')).toHaveCSS('zoom', '1.25')
+        await win.getByRole('button', { name: '文献库', exact: true }).click()
+      }
+      await win.locator('.lib-fn-row[data-folder-id="river"]').click({ timeout: 20_000 })
+      const papers = win.locator('.lib-list')
+      await expect(papers.locator('.lib-row')).toHaveCount(18, { timeout: 20_000 })
+      expect(await papers.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+      await win.locator('.lib-dd-btn').click()
+      const panel = win.getByRole('group', { name: '标签筛选面板' })
+      const list = panel.locator('.lib-dd-list')
+      const rows = list.locator('.lib-dd-row')
+      await expect(rows).toHaveCount(count)
+      const before = await papers.evaluate((el) => el.scrollTop)
+      const overflow = await list.evaluate((el) => el.scrollHeight - el.clientHeight)
+      expect(overflow > 0).toBe(count === 24)
+      await list.hover()
+      await win.mouse.wheel(0, 1500)
+      await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeCloseTo(overflow, 0)
+      const row = rows.last()
+      const edit = row.getByRole('button', { name: `编辑标签：${last}` })
+      const check = row.getByRole('checkbox', { name: `筛选：${last}` })
+      const shots = process.env.SYNAPSE_SHOT_DIR
+      if (shots) await win.screenshot({ path: join(shots, `tags-${count}.png`) })
+      await expect(panel).toBeInViewport({ ratio: 0.999 })
+      await expect(row).toBeInViewport({ ratio: 0.99 })
+      await expect(row.locator('.lib-dd-chip')).toHaveText(last)
+      await expect(row.locator('.lib-dd-ct')).toHaveText('1')
+      await expect(edit).toHaveText('编辑')
+      await expect(panel.getByLabel('全选')).toBeInViewport({ ratio: 0.99 })
+      const clear = panel.getByRole('button', { name: '清空已选' })
+      await expect(clear).toBeInViewport({ ratio: 0.99 })
+      expect(await papers.evaluate((el) => el.scrollTop)).toBe(before)
+      // pointer-events:none 的渐变不会阻止点击；另核实末行没有被列表内的装饰层覆盖。
+      const covered = await row.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        return [...el.parentElement!.children].some((child) => {
+          const box = child.getBoundingClientRect()
+          return child !== el && box.top < rect.bottom && box.bottom > rect.top &&
+            getComputedStyle(child).backgroundImage !== 'none'
+        })
+      })
+      expect.soft(covered, `${last} 上方不能有渐变遮罩`).toBe(false)
+      await check.click()
+      await expect(check).toHaveAttribute('aria-checked', 'true')
+      await expect(papers.locator('.lib-row')).toHaveCount(1)
+      await expect(papers.locator('.lib-r-title')).toHaveText('水文研究 0')
+      await edit.click()
+      const input = row.getByLabel(`重命名标签：${last}`)
+      await expect(input).toHaveValue(last)
+      await input.fill(`${last}新`)
+      await row.getByRole('button', { name: '保存' }).click()
+      await expect(row.locator('.lib-dd-chip')).toHaveText(`${last}新`)
+      await clear.click()
+      await expect(papers.locator('.lib-row')).toHaveCount(18)
+    } finally {
+      await app.close()
+    }
+  })
+}

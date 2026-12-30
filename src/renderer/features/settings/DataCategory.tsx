@@ -26,8 +26,9 @@ import { showToast } from '../../shared/ui/Toast'
 import { OP_FAILED } from '../../shared/ui-constants'
 import { useSettingsStore } from './settings.store'
 import { SyncKeySection } from './SyncKeySection'
+import type { SnapshotImportProps } from './SnapshotImportButton'
 
-export function DataCategory({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
+export function DataCategory(props: SnapshotImportProps = {}): JSX.Element {
   const diag = useSettingsStore((s) => s.diag)
   const diagnose = useSettingsStore((s) => s.diagnose)
   const [diagnosing, setDiagnosing] = useState(false)
@@ -90,7 +91,7 @@ export function DataCategory({ snapshotImportBlocked }: { snapshotImportBlocked?
 
       {/* [F-DBCAMP-01 DB-3 U2] 同步密钥节（自持——§13.9 已裁：文本串+二维码/
           导入单入口；直调 window.api.snapshot.*） */}
-      <SyncKeySection snapshotImportBlocked={snapshotImportBlocked} />
+      <SyncKeySection {...props} />
     </>
   )
 }

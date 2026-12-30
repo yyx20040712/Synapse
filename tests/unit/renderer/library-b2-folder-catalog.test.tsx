@@ -45,6 +45,7 @@ import {
   waitFor
 } from './folder-nav-world'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
+import { folderRowsOnly } from './library-directory-fixture'
 import { useFolderCatalog } from '../../../src/renderer/features/library/folder-catalog.store'
 import { ImportDropZone } from '../../../src/renderer/features/library/ImportDropZone'
 import { PaperRowMenu } from '../../../src/renderer/features/library/PaperRowMenu'
@@ -60,7 +61,7 @@ const PAPER = { id: 'p1', title: '示例文献', isStarred: false }
 function CatalogConsumers(props: { targetFolderId?: string }): JSX.Element {
   return (
     <>
-      <FolderNav query={BASE_QUERY} onMutated={() => undefined} />
+      <FolderNav query={BASE_QUERY} onMutated={() => undefined} renderDirectory={folderRowsOnly} />
       <ImportDropZone onImported={() => undefined} targetFolderId={props.targetFolderId ?? MAIN} />
       <PaperRowMenu
         paper={PAPER}

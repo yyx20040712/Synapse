@@ -2,10 +2,8 @@
  * [W12-E3 批02b 中性拆件] workspaces L2 种子与旅程 helper（自 workspaces.spec.ts
  * 原样迁驻——宿主 500 行门内承接 #69-71 W6 门编排增量；test 注册与标题映射不丢，
  * 断言零改动迁移）。消费=workspaces.spec.ts（#68/#69/#70/#71 四例）。
- * [T6.1-B 等强对照] 原 libraryTotal「全部文献」虚拟行计数随虚拟行退役删除——
- * 篇数锚三面分核（本件 expectFolderView/expectWsCardTotal/expectL2LibraryScope），
- * 消费面=workspaces.spec.ts、lineage-disk-free-startup.spec.ts、folders-crud.spec.ts
- * 等对照区用例（work 首选区合约不动，本件只服务 proofs 对照区）。
+ * [T6.1-B / UI01] 本件核对实夹、目录计数与普通列表。整课题篇数、切换操作
+ * 见 helpers/workspace-directory.ts；不能以任一夹行数代替课题总数。
  */
 import { expect, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
@@ -13,6 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { seedLineageGraph, seedPaperRow } from './e2e-env'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
+import { expectNoteLoaded } from './helpers/save-feedback'
 
 /** 主图文献（真实 PDF——阅读器可打开） */
 export const L2_PAPER = { id: 'e2e-ws-l2-paper', title: '智慧水务 e2e 课题切换文献', year: 2020 } as const
@@ -24,10 +23,6 @@ export const L2_REVIEW = '课题切换前的总评正文'
 export const L2_FAILED_NOTE = '乙图写失败的悬浮笔记'
 export const L2_NEW_WS = '回炉课题丙'
 export const L2_NEW_WS_FAIL = '回炉课题丁'
-/** [B5 wave C] 原状态条课题锚的替代锚（状态条整删）：管理页当前卡（.ws-card.on——实名+.ct 篇数，需管理页在场） */
-export const currentWsCard = (win: Page): Locator => win.locator('.ws-page .ws-card.on')
-/** [B5 wave C] rail 课题短名（管理页不在场时的课题名锚——name 前 4 码点） */
-export const railWsName = (win: Page): Locator => win.locator('.rail-ws .lb')
 
 /** [T6.1-B] 主图=真实夹（id 单源『__main__』——「全部文献」虚拟行与未归档域
  *  随 T6.1-B 退役：普通列表只查已核真实夹，选夹/计数按实 ID 定位） */
@@ -39,7 +34,7 @@ export const folderRow = (win: Page, folderId: string): Locator =>
 
 /**
  * [T6.1-B] 库页当前夹三面锚（原 libraryTotal「全部文献」行计数退役——整课题
- * 篇数改管理页当前卡另核，不以任一夹行数代替）：唯一选中=data-folder-id 实 ID
+ * 篇数在课题行另核，不以任一夹行数代替）：唯一选中=data-folder-id 实 ID
  * 行+aria-current；.lib-fn-nm 真名与 .lib-fn-ct 目录计数精确；普通列表题名行=
  * 筛选命中（多题名数组须按列表真实渲染序：默认排序 added_desc+种子固定
  * added_at——papers.queries ORDER_BY rowid DESC 决胜，后插的先出现）；
@@ -65,25 +60,6 @@ export async function expectFolderView(
   } else {
     await expect(rows).toHaveText([...titles])
   }
-}
-
-/**
- * [T6.1-B] 整课题篇数锚=管理页当前卡（实名+.ct「N 篇」——原状态条与「全部文
- * 献」虚拟行计数位退役；WorkspaceList paperCount=课题级单源）。调用方须先完成
- * 库页观察再进管理页（先验库再进管理页——避免重挂掩盖首屏或迟到响应）；核完
- * 视图停在管理页，下一动作经 rail 原入口继续。
- */
-export async function expectWsCardTotal(
-  win: Page,
-  wsName: string,
-  total: string,
-  stage = '管理页'
-): Promise<void> {
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await expect(win.locator('.ws-page'), `${stage}：管理页在场`).toBeVisible({ timeout: 10_000 })
-  // 实名=卡内 .nm 精确整串（WorkspaceList .nm 单源——不含「N 篇」计数与色标片）
-  await expect(currentWsCard(win).locator('.nm'), `${stage}：当前卡实名`).toHaveText(wsName)
-  await expect(currentWsCard(win).locator('.ct'), `${stage}：整课题篇数实字`).toHaveText(total)
 }
 
 /** [T6.1-B] L2 课题库页快照：主图唯一选中只含主图篇，甲/乙夹目录计数各 1 */
@@ -138,13 +114,15 @@ export async function createNote(win: Page, text: string): Promise<void> {
   await expect(win.locator('.tl-note-text').filter({ hasText: text })).toBeVisible({ timeout: 5_000 })
 }
 
-/** 从文献库打开主图文献并切到「笔记」页签；返回笔记面板（载入完成锚=「已保存」在场） */
-export async function openReaderNotesPanel(win: Page): Promise<Locator> {
+/** 从文献库打开主图文献并切到「笔记」页签；返回笔记面板。R21 后面板无成功文字
+ *  （原载入完成锚=「已保存」在场）：锚=IO 位 saved 且静默＋「笔记正文」可编辑；
+ *  传 expectedBody 时核首读保留应有原文（缺省不断值——既有调用方自断）。 */
+export async function openReaderNotesPanel(win: Page, expectedBody?: string): Promise<Locator> {
   await win.getByRole('button', { name: '文献库' }).click()
   await win.getByText(L2_PAPER.title).first().dblclick()
   await win.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
   const panel = win.getByTestId('reader-notes-panel')
-  await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
+  await expectNoteLoaded(panel, expectedBody, 10_000)
   return panel
 }
 
@@ -153,15 +131,6 @@ export async function typeReaderNote(win: Page, text: string): Promise<void> {
   const panel = await openReaderNotesPanel(win)
   await panel.getByLabel('笔记正文').fill(text)
   await expect(win.getByTestId('reader-toolbar-save')).toBeEnabled()
-}
-
-/** 管理页：新建课题并切换（「创建即切」） */
-export async function createWorkspaceAndSwitch(win: Page, name: string): Promise<void> {
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  const page = win.locator('.ws-page')
-  await expect(page).toBeVisible({ timeout: 10_000 })
-  await page.getByLabel('新课题名称').fill(name)
-  await page.getByRole('button', { name: '创建并切换' }).click()
 }
 
 /** reload 探针：往 window 挂标记——reload 后 window 重建，标记消失 */

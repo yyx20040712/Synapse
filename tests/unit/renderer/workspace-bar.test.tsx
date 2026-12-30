@@ -20,9 +20,9 @@ import type * as toastStore from '../../../src/renderer/shared/ui/toast-store'
 import { ToastHost } from '../../../src/renderer/shared/ui/Toast'
 import type { FolderWork } from '../../../src/shared/history/folder-context'
 
-// 只挂共用上沿和真实历史投影，隔离列表读取。实际跨夹检索和在途写由 V08 真窗覆盖。
+// 只挂库页工具位和真实历史投影，隔离列表读取。实际跨夹检索和在途写由 V08 真窗覆盖。
 vi.mock('../../../src/renderer/features/library/LibraryPage', () => ({
-  LibraryPage: () => <input aria-label="当前页输入" />
+  LibraryPage: ({ workspace }: { workspace?: React.ReactNode }) => <>{workspace}<input aria-label="当前页输入" /></>
 }))
 vi.mock('../../../src/renderer/shared/folder-context-client', async (original) => ({
   ...await original<typeof folderClient>(),
@@ -31,7 +31,12 @@ vi.mock('../../../src/renderer/shared/folder-context-client', async (original) =
 
 let root: Root
 let host: HTMLElement
-const bar = () => host.querySelector('[data-testid="workspace-bar"]')?.textContent ?? ''
+const bar = () => host.querySelector('.workspace-tools')?.textContent ?? ''
+function expectQuietProgress(): void {
+  const progress = host.querySelector('.workspace-progress')
+  expect(progress?.getAttribute('data-save-state')).toBe('saved')
+  expect(progress?.textContent).toBe(progress?.querySelector('.workspace-folder-state')?.textContent)
+}
 const folder = { id: FOLDER_A, name: '上游断面', position: 0, paperCount: 2 }
 async function mount() {
   await act(async () => root.render(<>
@@ -61,6 +66,22 @@ afterEach(() => {
   teardownW8Keys()
 })
 
+it('库页只在核实范围后装入一组工具，失去范围时连同错误处理入口一起撤下', async () => {
+  seedReaderTab('q', 'inst-q')
+  const { tabs } = useReaderStore.getState()
+  useReaderStore.setState({ tabs: { q: { ...tabs.q!, title: '枯水期', dirty: true } } })
+  await mount()
+  const tools = host.querySelector('.workspace-tools')
+  expect(tools !== null, '工具组必须位于库页的工作区槽中').toBe(true)
+  expect(tools?.querySelector('.workspace-path')?.textContent).toContain('上游断面')
+  expect(tools?.querySelector('.workspace-progress')?.textContent).toContain('保存失败')
+  expect(tools?.querySelector('[role="alert"]')?.textContent).toContain('枯水期')
+  expect(tools?.querySelector('[role="alert"] button')?.textContent).toBe('返回原篇处理')
+  expect(tools?.querySelectorAll('.workspace-actions button').length).toBe(3)
+  act(() => useLibraryStore.setState({ ctx: null }))
+  expect(host.querySelectorAll('.workspace-path, .workspace-actions, .workspace-tools, [role="alert"] button').length).toBe(0)
+})
+
 it('核过的目录改名即时更新只读路径；打开未编辑篇不产生待写和额外查夹', async () => {
   seedReaderTab('q', 'inst-q')
   await mount()
@@ -68,7 +89,7 @@ it('核过的目录改名即时更新只读路径；打开未编辑篇不产生�
   act(() => useFolderCatalog.setState({ folders: [{ ...folder, name: '水位观测' }] }))
   expect(bar()).toContain('水位观测')
   expect(bar()).not.toContain('上游断面')
-  expect(bar()).toContain('已保存')
+  expectQuietProgress()
   expect(bar()).not.toContain('未定稿')
   expect(readFolderWork).not.toHaveBeenCalled()
   expect(host.querySelectorAll('[data-testid="folder-finalize"]').length).toBe(1)
@@ -128,7 +149,7 @@ it.each([['history-undo', '撤销'], ['history-redo', '重做']] as const)(
     expect(bar()).not.toContain('重试保存')
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe('返回原图处理')
     act(() => lineageRegistry.update(FOLDER_A, writeFailureCleared()))
-    expect(bar()).toContain('已保存')
+    expectQuietProgress()
     expect(bar()).not.toContain('返回原图处理')
   }
 )
@@ -160,9 +181,26 @@ it('后台文献失败常显原篇与处理入口；恢复后不再挂错误', a
   await mount()
   expect(bar()).toContain('年均流量')
   expect(bar()).toContain('保存失败')
-  expect(host.querySelectorAll('[data-testid="workspace-bar"] [role="alert"] button').length).toBeGreaterThan(0)
+  expect(host.querySelectorAll('.workspace-tools [role="alert"] button').length).toBeGreaterThan(0)
   act(() => useReaderStore.setState({ tabs: { q: { ...tab, dirty: false } } }))
   expect(bar()).not.toContain('保存失败')
-  expect(bar()).toContain('已保存')
+  expectQuietProgress()
   expect(useNotesStore.getState().noteByPaper.q?.pending === true).toBe(false)
+})
+
+it('R21 本地写入静默与夹状态分开，不改写用户输入的文件夹名', async () => {
+  const name = '用户原文：已保存'
+  useFolderCatalog.setState({ folders: [{ ...folder, name }] })
+  await mount()
+  const progress = host.querySelector('.workspace-progress')!
+  expect(bar()).toContain(name)
+  expect(progress.textContent).toBe('无需定稿')
+  expect(progress.getAttribute('data-save-state')).toBe('saved')
+  expect(host.querySelector('[data-testid="folder-finalize"]')?.getAttribute('aria-label')).toBe('定稿当前文件夹')
+  lineageRegistry.ensure(FOLDER_A)
+  act(() => lineageRegistry.update(FOLDER_A, writeFailure('目标不再存在', 'history-undo')))
+  expect(bar()).toContain('撤销失败：目标不再存在')
+  expect(bar()).toContain('返回原图处理')
+  act(() => lineageRegistry.update(FOLDER_A, writeFailureCleared()))
+  expect(progress.textContent).toBe('无需定稿')
 })

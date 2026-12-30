@@ -52,10 +52,10 @@
   color: var(--dim);
 }
 .lib-topic-head { min-height: 36px; border-bottom: 1px solid var(--line); }
-.lib-topic-head strong { color: var(--accent); }
+.lib-topic-head strong { color: var(--ink); }
 .lib-topic-head nav { margin-left: auto; }
 .lib-topic button:not(:disabled) { cursor: pointer; }
-.lib-topic-head button { padding: 4px; color: var(--accent); }
+.lib-topic-head button { padding: 4px; font-weight: var(--fw-regular); color: var(--ink); }
 .lib-topic-head button:disabled { color: var(--faint); }
 .lib-topic-list { overflow-y: auto; flex: 1; min-height: 0; }
 .lib-topic-list [role='option'] {
@@ -76,8 +76,10 @@
   box-shadow: inset 3px 0 var(--accent);
 }
 .lib-topic-citation { display: grid; gap: 3px; }
-.lib-topic-citation strong, .lib-topic-detail strong { color: var(--ink); font-size: var(--fs-strong); }
-.lib-topic-folder { flex: none; max-width: 35%; color: var(--accent); }
+/* [UI01 第 3 项] 题名与文献列表同取正文档；所属夹是提示文字，不充当
+   链接，用 --dim。 */
+.lib-topic-citation strong, .lib-topic-detail strong { color: var(--ink); font-size: var(--fs-body); font-weight: var(--fw-regular); }
+.lib-topic-folder { flex: none; max-width: 35%; color: var(--dim); }
 .lib-topic-detail {
   justify-content: space-between;
   border-top: 1px solid var(--line);

@@ -110,7 +110,7 @@ export function ImportDropZone(props: {
     void loadCatalog()
   }, [loadCatalog])
   const targetName = folders?.find((f) => f.id === targetFolderId)?.name
-  // busy 全局信号（S2 消费源——FolderNav 导航/脉络页图切换器禁切）
+  // busy 全局信号（S2：目录夹行与进图菜单禁用，离夹时仍查在途导入）
   const setImportBusy = useImportBusyStore((s) => s.setBusy)
   // busy 镜像（订阅回调读旧闭包问题——state 与 ref 双写，F-D4；本实例会话面）
   const busyRef = useRef(false)
@@ -212,7 +212,7 @@ export function ImportDropZone(props: {
           <path d="M4 6c0-1 1-2 2-2h4l2 2h6c1 0 2 1 2 2v9c0 1-1 2-2 2H6c-1 0-2-1-2-2z" />
         </svg>
         {`导入到：`}
-        <b>{targetName ?? '…'}</b>
+        <b title={targetName ?? undefined}>{targetName ?? '…'}</b>
       </span>
       {sessionBusy && (
         <span role="status" className="lib-ibar-progress">

@@ -32,7 +32,7 @@
  * ── 生命周期层 ── / ── 文化层 ──
  * - 搜索首帧不回写（初值即 query.search，防挂载重复 load）；空选项值 '' 统一映射 undefined
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { startTopicSearch, type TopicSearch } from './topic-search'
 import type { LibraryQuery, LibrarySort } from '@shared/models/paper'
 import { useDebounce } from '../../shared/hooks/useDebounce'
@@ -47,6 +47,8 @@ const SORT_LABEL: Record<LibrarySort, string> = {
 }
 
 export function FilterBar(props: {
+  /** 当前工作区归属与命令由 ViewHost 装配，课题检索时仍留在搜索框旁。 */
+  workspace?: ReactNode
   query: LibraryQuery
   onChange: (patch: Partial<LibraryQuery>) => void
   /** [F-TAGS-01] 标签颜色映射上抛（TagDropdown 透传——组合根接力） */
@@ -98,86 +100,91 @@ export function FilterBar(props: {
 
   return (
     <div className="lib-filter-row">
-      <div
-        className="lib-search"
-        onKeyDown={(e) => {
-          if (topic && e.key === 'Escape' && !e.nativeEvent.isComposing) switchScope()
-        }}
-      >
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <circle cx="10.5" cy="10.5" r="6.5" />
-          <path d="M15.5 15.5L21 21" />
-        </svg>
-        <input
-          ref={input}
-          aria-label="搜索文献"
-          maxLength={200}
-          value={text}
-          onChange={(e) => update({ text: e.target.value })}
-        />
-        {text === '' && (
-          <span className="lib-search-ph" aria-hidden="true">
-            {topic ? '课题检索' : '当前文件夹'}：标题、摘要、作者…
-          </span>
-        )}
-        <button type="button" className="lib-scope" aria-label={scopeLabel} onClick={switchScope}>
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            {topic ? <path d="M3 6h7l2 3h9v11H3z" /> : <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />}
-          </svg>
-          <span role="tooltip">{scopeLabel}{topic && '（Esc）'}</span>
-        </button>
-      </div>
-      <select
-        aria-label="按年份筛选"
-        className={`lib-sort${filters.year !== undefined ? ' lib-sort-on' : ''}`}
-        value={filters.year ?? ''}
-        onChange={(e) => update({ year: e.target.value === '' ? undefined : Number(e.target.value) })}
-      >
-        <option value="">全部年份</option>
-        {[...years].sort((a, b) => b - a).map((y) => (
-          <option key={y} value={y}>
-            {y}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="排序方式"
-        className="lib-sort"
-        value={filters.sort}
-        onChange={(e) => update({ sort: e.target.value as LibrarySort })}
-      >
-        {Object.entries(SORT_LABEL).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-      {/* [批 α 2026-10-03] 标签钮=排序钮右邻（自行尾移位——逻辑零改仅列序）； */}
-      {/* 弹性空档吸收余宽（窄窗 flex-wrap 换行——library.css 既有行为） */}
-      {/* [F-TAGS-02/DB-1 U4→T6.1-B] 标签域=已核夹（ctx.folderId 单源—— */}
-      {/* 不在组件猜主图） */}
-      {!topic && (
-        <TagDropdown
-          folderId={ctxFolderId ?? ''}
-          selectedTagIds={query.tagIds ?? []}
-          onFilterChange={(ids) => onChange({ tagIds: ids.length > 0 ? ids : undefined })}
-          onMutated={() => void loadLibrary()}
-          onColorMapChange={props.onTagColorMap}
-        />
-      )}
-      <div className="lib-filter-spacer" />
-      {/* [v2 第二期] 详情开关（aria-pressed=当前开态；与详情头「收起详情」
-          钮双入口——v2 稿 heading「详情」钮+inspector close 同构） */}
-      {!topic && props.detailOpen !== undefined && props.onDetailToggle !== undefined && (
-        <button
-          type="button"
-          className={`lib-sort lib-detail-toggle${props.detailOpen ? ' lib-sort-on' : ''}`}
-          aria-pressed={props.detailOpen}
-          onClick={props.onDetailToggle}
+      <div className="lib-filter-query">
+        <div
+          className="lib-search"
+          onKeyDown={(e) => {
+            if (topic && e.key === 'Escape' && !e.nativeEvent.isComposing) switchScope()
+          }}
         >
-          详情
-        </button>
-      )}
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="M15.5 15.5L21 21" />
+          </svg>
+          <input
+            ref={input}
+            aria-label="搜索文献"
+            maxLength={200}
+            value={text}
+            onChange={(e) => update({ text: e.target.value })}
+          />
+          {text === '' && (
+            <span className="lib-search-ph" aria-hidden="true">
+              {topic ? '课题检索' : '当前文件夹'}：标题、摘要、作者…
+            </span>
+          )}
+          <button type="button" className="lib-scope" aria-label={scopeLabel} onClick={switchScope}>
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              {topic ? <path d="M3 6h7l2 3h9v11H3z" /> : <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />}
+            </svg>
+            <span role="tooltip">{scopeLabel}{topic && '（Esc）'}</span>
+          </button>
+        </div>
+        {props.workspace}
+      </div>
+      <div className="lib-filter-options">
+        <select
+          aria-label="按年份筛选"
+          className={`lib-sort${filters.year !== undefined ? ' lib-sort-on' : ''}`}
+          value={filters.year ?? ''}
+          onChange={(e) => update({ year: e.target.value === '' ? undefined : Number(e.target.value) })}
+        >
+          <option value="">全部年份</option>
+          {[...years].sort((a, b) => b - a).map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="排序方式"
+          className="lib-sort"
+          value={filters.sort}
+          onChange={(e) => update({ sort: e.target.value as LibrarySort })}
+        >
+          {Object.entries(SORT_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        {/* [批 α 2026-10-03] 标签钮=排序钮右邻（自行尾移位——逻辑零改仅列序）； */}
+        {/* 弹性空档吸收余宽（窄窗 flex-wrap 换行——library.css 既有行为） */}
+        {/* [F-TAGS-02/DB-1 U4→T6.1-B] 标签域=已核夹（ctx.folderId 单源—— */}
+        {/* 不在组件猜主图） */}
+        {!topic && (
+          <TagDropdown
+            folderId={ctxFolderId ?? ''}
+            selectedTagIds={query.tagIds ?? []}
+            onFilterChange={(ids) => onChange({ tagIds: ids.length > 0 ? ids : undefined })}
+            onMutated={() => void loadLibrary()}
+            onColorMapChange={props.onTagColorMap}
+          />
+        )}
+        <div className="lib-filter-spacer" />
+        {/* [v2 第二期] 详情开关（aria-pressed=当前开态；与详情头「收起详情」
+            钮双入口——v2 稿 heading「详情」钮+inspector close 同构） */}
+        {!topic && props.detailOpen !== undefined && props.onDetailToggle !== undefined && (
+          <button
+            type="button"
+            className={`lib-sort lib-detail-toggle${props.detailOpen ? ' lib-sort-on' : ''}`}
+            aria-pressed={props.detailOpen}
+            onClick={props.onDetailToggle}
+          >
+            详情
+          </button>
+        )}
+      </div>
     </div>
   )
 }

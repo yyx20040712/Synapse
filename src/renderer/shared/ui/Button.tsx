@@ -22,8 +22,8 @@ type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
  *  失效。防线=tests/unit/renderer/theme.test.ts B1 describe） */
 
 const SIZE_CLASS: Record<'sm' | 'md', string> = {
-  sm: 'px-2 py-0.5 text-xs',
-  md: 'px-3 py-1.5 text-sm'
+  sm: 'px-2 py-0.5',
+  md: 'px-3 py-1.5'
 }
 
 export function Button(props: {
@@ -51,7 +51,7 @@ export function Button(props: {
       title={title}
       aria-label={ariaLabel}
       aria-live={ariaLive}
-      className={`syn-btn-${variant} inline-flex items-center gap-1 rounded border ${SIZE_CLASS[size]}${className !== undefined ? ` ${className}` : ''} disabled:cursor-not-allowed disabled:opacity-50`}
+      className={`syn-btn-${variant} inline-flex items-center gap-1 rounded border text-sm ${SIZE_CLASS[size]}${className !== undefined ? ` ${className}` : ''} disabled:cursor-not-allowed disabled:opacity-50`}
       onClick={() => {
         if (!inactive) onClick()
       }}

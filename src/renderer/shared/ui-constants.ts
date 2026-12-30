@@ -7,7 +7,7 @@
  *
  * 消费清单：
  * - OP_FAILED：usePaperDetailActions / ZcodeLinkSection /
- *   SettingsPage / UiScaleSection / WorkspacesPage（[F-WS-02] WorkspaceSection
+ *   SettingsPage / UiScaleSection / useWorkspaceActions（[F-WS-02] WorkspaceSection
  *   与 rail-shared 两消费面随课题管理面迁移/弹层退役删除；
  *   [F-UIRES-03 B2] AI 状态行组件消费面随阅读器 AI 区整删退役）
  *   （意外异常[非 ApiClientError]时的兜底中文消息——toast error 载体；
@@ -15,8 +15,8 @@
  * - STATUS_POLL_MS：ZcodeLinkSection（5s 门控轮询周期
  *   ——组件挂载期间，卸载清 interval，INV-14 成对；
  *   [F-UIRES-03 B2] AI 状态行组件消费面随阅读器 AI 区整删退役）
- * - MENU_ITEM_STYLE：LineageNodeMenu / FolderMenu（fixed 右键菜单
- *   菜单项类名串——两处同型菜单项；原 ITEM_STYLE 旧名退役；TagDropdown
+ * - MENU_ITEM_STYLE：LineageNodeMenu / FolderMenu / WorkspaceTreeMenu（fixed 菜单
+ *   共用菜单项类名；原 ITEM_STYLE 旧名退役；TagDropdown
  *   行菜单已随 TagRowMenu 退役[F-UIRES-03 B1]）
  *
  * 同域单源不驻本件：TAG_OP_FAILED（tags.store）/ COLUMN_GAP_*（pdf-item-
@@ -33,7 +33,7 @@ export const CLIP_FAILED = '复制到剪贴板失败'
 /** 门控轮询周期（组件挂载期间——INV-14 成对清理） */
 export const STATUS_POLL_MS = 5000
 /** fixed 右键菜单菜单项类名（block 全宽行式菜单项——hover 浮起） */
-export const MENU_ITEM_STYLE = 'block w-full rounded px-3 py-1.5 text-left text-xs hover:bg-black/5'
+export const MENU_ITEM_STYLE = 'block w-full rounded px-3 py-1.5 text-left text-sm hover:bg-black/5'
 /**
  * [T3-P2] 主题名标签单一真相源（自 SettingsPage 提取——设置页下拉同源；键类型=
  * schemas AppSettings['theme'] 派生[门一 d1-N7 回炉：手写字面量非结构性单源——

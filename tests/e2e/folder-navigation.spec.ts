@@ -2,11 +2,13 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, switchLineageGraph } from './e2e-env'
+import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 import { annotationRowsOf, highlightOnce, seedPaperPdf, topicSnapshot } from './helpers/w8-history-fixture'
 import { readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
 import { noteBody, openNotesPanel, readNoteRow } from './helpers/reader-scope-fixture'
-import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { expectNoteLoaded, expectNoteSaved } from './helpers/save-feedback'
+import { expectEmptyGraph, renameGraphColor, finalizeTopicS } from './helpers/lineage-finalize-s'
 import { installT3Observer, readTaps, tapsOf, uninstallT3Observer } from './helpers/lineage-t3-observe'
 
 const delta = { id: 'delta', name: '河口调查' }
@@ -59,7 +61,7 @@ async function cancel(win: Page) {
   await expect(notice).toHaveCount(0)
 }
 
-test('未读主图时先看另一空图：回库改主夹文献标题和年月，再进空图仍可定稿', async () => {
+test('未读主图时先看另一空图：回库改主夹文献标题和年月，再进空图只在实际编辑后定稿', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'synapse-unread-'))
   await bootstrapMigrations(dir)
   await seedPaperPdf(dir, a.id, a.title, a.text)
@@ -110,10 +112,15 @@ test('未读主图时先看另一空图：回库改主夹文献标题和年月�
     expect(before.future).toEqual([])
     const source = await currentFolder(win, before.workspaceId)
     expect(source.folderId).toBe(bay.id)
+    await expectEmptyGraph(win)
+    expect(tapsOf(readTaps(), 'submit-return')).toEqual([])
+    expect(await currentFolder(win, before.workspaceId)).toEqual(source)
+    await renameGraphColor(win)
+    const edited = await topicSnapshot(win)
     await finalizeTopicS(win)
     await expect(title).toHaveText(bay.name)
     expect(await currentFolder(win, before.workspaceId)).toEqual(source)
-    expect(await topicSnapshot(win)).toEqual({ ...before, version: before.version + 1 })
+    expect(await topicSnapshot(win)).toEqual({ ...before, version: edited.version + 1 })
     const taps = readTaps()
     const reads = tapsOf(taps, 'graph-ask')
     expect([...new Set(reads.map(r => r.folderId))]).toEqual([bay.id])
@@ -136,7 +143,7 @@ test('只读切夹、旧标签回选与关页：跳过异夹邻篇，最后回�
     await rail(win, '脉络').click()
     await expect(win.getByTestId('lineage-graph-title')).toHaveText(delta.name)
     await expect(win.locator('.tl-card', { hasText: a.title })).toBeVisible()
-    await switchLineageGraph(win, bay.id, bay.name)
+    await switchGraphViaDirectory(win, bay.id, bay.name)
     await expect(win.locator('.tl-card', { hasText: c.title })).toBeVisible()
     await rail(win, '文献库').click()
     await read(win, b)
@@ -197,12 +204,13 @@ test('清空已有总评并撤销重做：取消旧签切换，定稿后手动�
     await read(win, c)
     await rail(win, '文献库').click()
     await read(win, a)
-    const panel = await openNotesPanel(win)
+    // [UX6-A/R21] 首读完成=IO 位 saved 且静默＋「笔记正文」可编辑、原文为空
+    const panel = await openNotesPanel(win, '')
     const body = noteBody(win)
     const text = '年径流总量已复核'
     await body.fill(text)
     await body.press('Control+s')
-    await expect(panel.getByText('已保存', { exact: true })).toBeVisible()
+    await expectNoteSaved(panel, 10_000)
     const saved = await readNoteRow(dir, a.id)
     if (!saved) throw new Error('保存后缺少原篇总评')
     expect(saved.contentMd).toBe(text)
@@ -210,7 +218,7 @@ test('清空已有总评并撤销重做：取消旧签切换，定稿后手动�
     await body.fill('')
     await body.blur()
     await expect.poll(() => readNoteRow(dir, a.id)).toEqual(empty)
-    await expect(panel.getByText('已保存', { exact: true })).toBeVisible()
+    await expectNoteSaved(panel, 10_000)
     const cleared = await topicSnapshot(win)
     expect(cleared.past.map(u => [u.command, ...u.scopeId])).toEqual([
       ['paper-note-save', a.id], ['paper-note-save', a.id]
@@ -269,7 +277,8 @@ test('局部撤销后双侧为空：取消跨夹后仍能在原篇重做总评�
     await win.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
     const panel = win.getByTestId('reader-notes-panel')
     const body = panel.getByLabel('笔记正文')
-    await expect(panel.getByText('已保存')).toBeVisible()
+    // [UX6-A/R21] 首读完成=IO 位 saved 且静默＋「笔记正文」可编辑、原文为空
+    await expectNoteLoaded(panel, '', 10_000)
     await body.fill(text)
     await expect.poll(notes).toEqual([{ paper_id: a.id, content_md: text }])
     const before = await topicSnapshot(win)

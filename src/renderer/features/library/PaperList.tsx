@@ -92,7 +92,7 @@ export function PaperList(props: {
     // [F-ALIGN-01 D5] 空态统一通用「暂无文献」引导（专属变体随 D5 退役删除）
     return (
       <div
-        className="flex h-full flex-col items-center justify-center gap-1 p-8 text-center text-sm"
+        className="flex h-full flex-col items-center justify-center gap-1 p-8 text-center text-xs"
         style={{ color: 'var(--text-dim)' }}
       >
         <p>暂无文献</p>

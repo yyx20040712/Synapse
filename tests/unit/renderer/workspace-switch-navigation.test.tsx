@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 /**
- * [F-FOLDERFLOW-01] 从 App 的课题页发起切换，在真实调用到达 IPC 后点侧栏。
+ * [F-FOLDERFLOW-01] 从 App 的文献库目录发起切换，在真实调用到达 IPC 后点侧栏。
  * 切换期间不加载旧库，也不在失败后补跳。普通刷新和单独改名不限制导航。
  * 创建并切换跨两次等待；冲突后应能选中已建课题，成功只重载一次（ADR-0018）。
+ *
+ * [UI01] 发起面=文献库内目录（.ws-tree），成功/失败/重选与 IPC 次序断言不减：
+ * - 目录挂载不重拉清单：普通刷新=预置已有 error 后点真实 .ws-tree 错误行重试
+ *   发起 load（非创建后刷新），扣住回执期间离页；
+ * - 离页与拒绝导航用非自身视图（设置、阅读器）：目录所在文献库视图点自身
+ *   「文献库」无动作，不能证真拒绝；
+ * - 改名入口=真实右键菜单（openTopicRename）、新建入口=真实「新建」菜单
+ *   （openTopicCreate）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -39,6 +47,7 @@ stubApiEvents({
 })
 
 import { App } from '../../../src/renderer/app/App'
+import { openTopicCreate, openTopicRename } from './workspace-directory-commands'
 import { createWorkspaceStoreInitialState, useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
 
 const ok = <T,>(data: T) => ({ ok: true as const, data })
@@ -76,6 +85,8 @@ const click = async (selector: string) => {
   await act(async () => { element<HTMLButtonElement>(selector).click() })
 }
 const navigate = (name: string) => click(`nav.rail button[aria-label="${name}"]`)
+/** 目录课题行（[UI01] 切换发起目标） */
+const row = (id: string) => `[data-workspace-id="${id}"] .ws-tree-topic`
 
 function fill(label: string, text: string): void {
   const input = element<HTMLInputElement>(`input[aria-label="${label}"]`)
@@ -86,24 +97,24 @@ function fill(label: string, text: string): void {
   })
 }
 
-function stillOnWorkspaces(reads: number): void {
-  expect(activeView()).toBe('课题')
-  expect(element('.ws-page h2').textContent).toBe('课题管理')
+function stillOnLibrary(reads: number): void {
+  expect(activeView()).toBe('文献库')
+  expect(element('.ws-tree-title').textContent).toBe('课题目录')
   expect(libraryReads()).toBe(reads)
 }
 
 async function blockedClick(label: string, reads: number): Promise<void> {
   toastSpy.mockClear()
   await navigate(label)
-  stillOnWorkspaces(reads)
+  stillOnLibrary(reads)
   expect(toastSpy).toHaveBeenCalledWith(busyText, 'info')
 }
 
 async function leaveNormally(): Promise<void> {
   toastSpy.mockClear()
-  await navigate('文献库')
-  expect(activeView()).toBe('文献库')
-  expect(host.querySelector('.ws-page') === null).toBe(true)
+  await navigate('设置')
+  expect(activeView()).toBe('设置')
+  expect(host.querySelector('.ws-tree') === null).toBe(true)
   expect(toastSpy.mock.calls.some(([message]) => message === busyText)).toBe(false)
 }
 
@@ -147,16 +158,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('刷新和改名时可以离页；选卡切换中拒绝导航，失败后只响应新点击', async () => {
+it('普通刷新和改名时可以切往设置；选行切换中拒绝导航（设置/阅读器），失败后只响应新点击', async () => {
+  // 普通刷新（清单已有）：预置清单失败态，点真实 .ws-tree 错误行重试发起 load
+  await act(async () => { useWorkspaceStore.setState({ error: '清单暂不可用' }) })
   const refresh = holdNext('list', list)
-  await navigate('课题')
+  await click('.ws-tree button.ws-retry')
   await refresh.arrived
-  expect(element('.ws-page h2').textContent).toBe('课题管理')
+  expect(api.workspaces.list).toHaveBeenCalledTimes(2)
+  expect(element('.ws-tree-title').textContent).toBe('课题目录')
   await leaveNormally()
   await refresh.release()
 
-  await navigate('课题')
-  await click('.ws-rename')
+  await navigate('文献库')
+  openTopicRename(element<HTMLButtonElement>(row(a.id)))
   const rename = holdNext('rename', ok({ ok: true }))
   fill('课题名称', '样本甲改')
   await click('button.ws-rename-ok')
@@ -164,23 +178,24 @@ it('刷新和改名时可以离页；选卡切换中拒绝导航，失败后只�
   await leaveNormally()
   await rename.release()
 
-  await navigate('课题')
+  await navigate('文献库')
   const switching = holdNext('switch', conflict)
-  await click('.ws-card:not(.on)')
+  await click(row(b.id))
   await switching.arrived
   expect(api.workspaces.switch).toHaveBeenCalledWith({ id: b.id })
   const reads = libraryReads()
-  await blockedClick('文献库', reads)
   await blockedClick('设置', reads)
-  await blockedClick('文献库', reads)
+  await blockedClick('阅读器', reads)
+  await blockedClick('设置', reads)
   await switching.release()
-  stillOnWorkspaces(reads)
+  stillOnLibrary(reads)
   expect(reload).not.toHaveBeenCalled()
+  expect(api.workspaces.switch, '失败后只响应新点击（不自动重发）').toHaveBeenCalledTimes(1)
   await leaveNormally()
 })
 
 it('创建和随后切换期间都不能离页；冲突后可重选新课题，成功只重载一次', async () => {
-  await navigate('课题')
+  openTopicCreate(host)
   const creating = holdNext('create', ok({ id: c.id }))
   const switching = holdNext('switch', conflict)
   fill('新课题名称', c.name)
@@ -191,14 +206,15 @@ it('创建和随后切换期间都不能离页；冲突后可重选新课题，�
   api.workspaces.list.mockResolvedValueOnce(ok({ items: [a, b, c], currentId: a.id }))
   await creating.release()
   await switching.arrived
-  await blockedClick('文献库', reads)
+  await blockedClick('阅读器', reads)
   await switching.release()
-  stillOnWorkspaces(reads)
+  stillOnLibrary(reads)
   expect(reload).not.toHaveBeenCalled()
 
-  const card = [...host.querySelectorAll<HTMLButtonElement>('.ws-card')].find(el => el.querySelector('.nm')?.textContent === c.name)
-  if (!card) throw new Error('新建的课题没有保留')
-  await act(async () => { card.click() })
+  const created = [...host.querySelectorAll<HTMLButtonElement>('.ws-tree-topic')]
+    .find((el) => el.querySelector('.ws-tree-name')?.textContent === c.name)
+  if (!created) throw new Error('新建的课题没有保留')
+  await act(async () => { created.click() })
   // [T6.2] 门→prepare→recheck→switch 的真实异步链落定沿（显式 act 交接——断言零改）
   await flushAct()
   expect(api.workspaces.create).toHaveBeenCalledTimes(1)

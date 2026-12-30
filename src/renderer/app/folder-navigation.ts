@@ -16,8 +16,8 @@ import { showToast } from '../shared/ui/toast-store'
 import { dismissFolderNotice, showFolderNotice } from './FolderNavigationNotice'
 import { canStartNavigation, checkDeparture, hasPendingNavigationWork } from './folder-work'
 import { quitUserCommandFrozen } from './quit-closing-gate'
-import { topicFinalizeBusy, topicFinalizeCredential } from './topic-finalize/finalize-coordinator'
-import { currentNoteEdit, finishNoteBeforeSwitch } from '../features/lineage/lineage-note-navigation'
+import { topicFinalizeBusy } from './topic-finalize/finalize-coordinator'
+import { prepareLineageDeparture } from '../features/lineage/lineage-closeout-port'
 import { isWorkspaceSwitchPreparing } from './workspace-switch'
 import type { FolderContext } from '@shared/history/folder-context'
 
@@ -50,7 +50,6 @@ export async function retryActiveFolderVerify(): Promise<void> {
 
 type Destination =
   | { kind: 'row' | 'lineage' }
-  | { kind: 'picker'; reselect(): void }
   | { kind: 'library'; paperId: string | null }
 
 export type NavigationResult = 'entered' | 'cancelled' | 'blocked' | 'failed' | 'missing'
@@ -161,19 +160,19 @@ async function drain(run: SelectionRun, source: FolderContext, off: () => void):
       const crossing = targetFolderId !== ctx.folderId
       if (crossing) {
         const current = () => stillRequested(request) && !run.recheck
-        const edit = currentNoteEdit()
-        const result = await checkDeparture(ctx, target, current, intent.kind === 'picker')
+        const finishDeparture = prepareLineageDeparture(ctx.folderId)
+        const result = await checkDeparture(ctx, target, current)
         if (!current()) { request.finish('cancelled'); continue }
         if (result !== 'enter') { request.finish(result); continue }
-        // 先在来源图处理仍挂载的编辑器。回收空稿会产生新写，不能沿用查询前的净值。
+        // 跨过异步查询后只接受来源图确认的交接结果，不替编辑器决定怎样处理正文。
         try {
-          if (hasPendingNavigationWork() || !finishNoteBeforeSwitch(ctx, edit, topicFinalizeCredential())) {
-            showFolderNotice(ctx.folderId, true, intent.kind === 'picker')
+          if (hasPendingNavigationWork() || !finishDeparture()) {
+            showFolderNotice(ctx.folderId, true)
             request.finish('blocked')
             continue
           }
         } catch {
-          showToast('无法结束悬浮笔记编辑，请在原图核实后重试', 'error')
+          showToast('无法结束当前图的编辑，请核实后重试', 'error')
           request.finish('failed')
           continue
         }
@@ -231,7 +230,7 @@ async function drain(run: SelectionRun, source: FolderContext, off: () => void):
   effect.finish('entered')
 }
 
-/** 选夹、右键、图选择器和侧板回库沿用同一请求入口。 */
+/** 目录选夹、右键进图和侧板回库沿用同一请求入口。 */
 export function requestFolderSelection(targetFolderId: string, destination: Destination = { kind: 'row' }): void {
   void requestFolderNavigation({ ...destination, targetFolderId })
 }
@@ -258,8 +257,7 @@ export function requestFolderNavigation(intent: Selection): Promise<NavigationRe
   const id = ++sequence
   dismissFolderNotice()
   if (!running && intent.targetFolderId === ctx.folderId && intent.kind !== 'library' && intent.kind !== 'paper') {
-    if (intent.kind === 'picker') intent.reselect()
-    else st.reselectCurrentFolder()
+    st.reselectCurrentFolder()
     if (intent.kind === 'lineage') requestOpenLineage()
     return Promise.resolve('entered')
   }

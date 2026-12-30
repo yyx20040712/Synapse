@@ -5,7 +5,7 @@ import { waitForFolderSelection } from './folder-navigation'
 import { canStartNavigation, checkDeparture, hasPendingNavigationWork } from './folder-work'
 import { confirmSwitchWriteConfirmations } from './workspace-switch-ack'
 
-/** 创建即切与选卡共用。既有选夹已经送达时先等它公布实值，不能拿旧范围核账。 */
+/** 创建即切与选择课题共用。既有选夹已经送达时先等它公布实值，不能拿旧范围核账。 */
 export async function blockWorkspaceEntry(targetId: string): Promise<boolean> {
   const selection = waitForFolderSelection()
   if (selection) await selection
@@ -25,7 +25,7 @@ export async function blockWorkspaceEntry(targetId: string): Promise<boolean> {
     return now.ctx === ctx && now.ctxState === 'ready' && !now.ctxError && now.pendingFolderId === null &&
       ctx.workspaceId === useWorkspaceStore.getState().currentId
   }
-  const result = await checkDeparture(ctx, undefined, current, false)
+  const result = await checkDeparture(ctx, undefined, current)
   return result !== 'enter' || !current() || !canStartNavigation() || hasPendingNavigationWork()
 }
 

@@ -88,7 +88,6 @@ import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import { useLibraryStore, createLibraryStoreInitialState } from '../../../src/renderer/features/library/library.store'
 import { App } from '../../../src/renderer/app/App'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { isLineagePageMounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
@@ -262,7 +261,7 @@ export function typeInto(ta: HTMLTextAreaElement, value: string): void {
 export function blurTa(ta: HTMLTextAreaElement): void {
   act(() => { ta.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
 }
-/** 真实链进入图页编辑态：App 挂载→Rail 脉络→图就绪（真库读数再水化）→edit 模式
+/** 真实链进入图页编辑态：App 挂载→Rail 脉络→图就绪（真库读数再水化）
  *  →点按既有笔记开编辑会话。返回在场 textarea。 */
 export async function bootGraphEditor(): Promise<HTMLTextAreaElement> {
   mountApp()
@@ -271,7 +270,6 @@ export async function bootGraphEditor(): Promise<HTMLTextAreaElement> {
   await turns(16)
   expect(noteEl() !== null, '主图读回笔记').toBe(true)
   expect(lineageRegistry.entry(MAIN)?.data.floatingNotes.map((n) => n.id)).toEqual([NOTE_ID])
-  act(() => { useLineageViewStore.getState().setMode('edit') })
   act(() => { noteEl()!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 150, clientY: 150 })) })
   const ta = taOf()
   expect(ta !== null, '前提：编辑会话已开（textarea 在场）').toBe(true)

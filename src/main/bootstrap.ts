@@ -4,7 +4,7 @@
  * 顺序（不可调换）：userData 定位（R2-SH1 改名迁移：旧派生目录→新目录
  * 「Synapse」——override 时跳过）→ 课题布局（遗留迁移/指针解析——最早段）→
  * 数据层容器装配（课题目录内 db 迁移+fileStore+repos+services）→ 协议注册 →
- * CSP → IPC 注册（workspaces 域在此组合注入）→ 主窗口。
+ * 普通 IPC 注册（workspaces 域在此组合注入）→ 课题历史 IPC 注册 → 应用 CSP → 创建主窗口。
  *
  * 课题化（R1-WS1）：数据层=db+repos+fileStore+services 整体可重建，经稳定
  * facade 容器供 IPC/协议层引用（ipc/index.ts+register.ts 零改动）；switch=
@@ -115,6 +115,10 @@ export type IpcAssemblyProbe = ReturnType<typeof createIpcHandlers> & {
   workspaces: ReturnType<typeof composeWorkspacesHandlers>
 }
 
+function eachAppWindow(send: (win: BrowserWindow) => void): void {
+  for (const win of BrowserWindow.getAllWindows()) send(win)
+}
+
 export async function bootstrap(app: App, controlled?: ControlledMainBinding): Promise<BootstrapContext> {
   const override = process.env.SYNAPSE_USER_DATA
   // [F-TESTSYS-01 T3] 受控 main：userData 已由入口经 G0 验证绑定（首次锁前
@@ -190,29 +194,13 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
         historyDelete: historyDeletePort,
         currentWorkspaceId: () => currentWorkspaceId,
         contactEmail: () => contactEmail,
-        sendProgress: (e) => {
-          for (const win of BrowserWindow.getAllWindows()) {
-            win.webContents.send(EVENT_CHANNELS.importProgress, e)
-          }
-        },
-        sendExportEvent: (e) => {
-          for (const win of BrowserWindow.getAllWindows()) {
-            win.webContents.send(EVENT_CHANNELS.exportCorpus, e)
-          }
-        },
+        sendProgress: (e) => eachAppWindow((win) => win.webContents.send(EVENT_CHANNELS.importProgress, e)),
+        sendExportEvent: (e) => eachAppWindow((win) => win.webContents.send(EVENT_CHANNELS.exportCorpus, e)),
         // [F-FOLDER-01] INV-91 S1 队列闸判定源（main-window 缓存读——renderer
         // useLineageDirty 经 setQuitDirty 载荷 push）+ 双失效通知事件出口
         lineagePending: getLineagePending,
-        sendFoldersChanged: () => {
-          for (const win of BrowserWindow.getAllWindows()) {
-            win.webContents.send(EVENT_CHANNELS.foldersChanged, {})
-          }
-        },
-        sendLineageChanged: () => {
-          for (const win of BrowserWindow.getAllWindows()) {
-            win.webContents.send(EVENT_CHANNELS.lineageChanged, {})
-          }
-        },
+        sendFoldersChanged: () => eachAppWindow((win) => win.webContents.send(EVENT_CHANNELS.foldersChanged, {})),
+        sendLineageChanged: () => eachAppWindow((win) => win.webContents.send(EVENT_CHANNELS.lineageChanged, {})),
         // AI-06：伴随进程协议根（userData/ai-sensor——应用管目录，companion 消费；
         // ADR-0018：协议根保持全局，corpus 导出自当前库天然按课题）
         aiSensorRootDir: join(userDataDir, AI_SENSOR_DIR_NAME),
@@ -266,7 +254,7 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
     }
   })
 
-  // ── 协议 / CSP / IPC ──
+  // ── 协议 / IPC / CSP ──
   // [F-TESTSYS-01 T3] 同一原生对话框出口实例：普通=原生 dialog（零行为变化）；
   // 受控=index 传入的策略出口（打桩计数与 quit 确认同一实例——plan §3）。
   const dialogOutlet = controlled?.outlet ?? dialog

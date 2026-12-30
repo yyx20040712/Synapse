@@ -8,6 +8,7 @@
  * 库写、零双侧、零版本/资格/发布副作用；本夹合法正向不被工作事实误拦。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { replaceStoredAnchor } from '../../utils/annotation-parts'
 import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 import type { Annotation } from '../../../src/shared/models/annotation'
 import type { FolderContext } from '../../../src/shared/history/folder-context'
@@ -426,7 +427,7 @@ describe('写前来源核（真实仓储矩阵）', () => {
     const saved = await h.submitCommentSave('p-a', row, 'B')
     expect(saved.status).toBe('committed')
     // 本地改变端态指纹（quoteText 变化）：逆向期望端态（原 A 行）已不成立
-    h.repos.annotations.update({ ...row, quoteText: '已变化', updatedAt: '2026-01-02T00:00:00.000Z' })
+    replaceStoredAnchor(h.db, { ...row, quoteText: '已变化', updatedAt: '2026-01-02T00:00:00.000Z' })
     await expect(h.submitUndo(saved.settledUnit!.unitId, 1))
       .resolves.toMatchObject({ status: 'rejected', reason: 'conditional-write-conflict' })
     expect(h.repos.annotations.findById(row.id)?.quoteText).toBe('已变化')

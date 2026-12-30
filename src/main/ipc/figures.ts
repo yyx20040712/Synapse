@@ -7,12 +7,11 @@ import type { ApiHandlers } from '../../shared/ipc/api-surface'
 import type { IpcDeps } from './ipc-deps'
 
 export function createFiguresIpc(deps: IpcDeps): ApiHandlers['figures'] {
-  const svc = deps.services.figures
   return {
-    list: async (req) => svc.listForPaper(req.paperId),
-    pending: async () => ({ jobs: svc.listPending() }),
-    begin: async (req) => svc.beginSession(req.paperId),
-    store: (req) => svc.storeAsset(req),
-    complete: async (req) => svc.completeSession(req)
+    list: async (req) => deps.services.figures.listForPaper(req.paperId),
+    pending: async () => ({ jobs: deps.services.figures.listPending() }),
+    begin: async (req) => deps.services.figures.beginSession(req.paperId),
+    store: (req) => deps.services.figures.storeAsset(req),
+    complete: async (req) => deps.services.figures.completeSession(req)
   }
 }

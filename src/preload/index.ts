@@ -68,7 +68,7 @@ function buildDrag(): PreloadDrag {
       const plan = planDroppedImports(files, (f) => webUtils.getPathForFile(f))
       if (plan.kind === 'none') return Promise.resolve(err('INVALID_REQUEST', '仅支持拖入 PDF 文件'))
       if (plan.kind === 'too-many') return Promise.resolve(err('INVALID_REQUEST', '一次最多拖入 100 个文件'))
-      return ipcRenderer.invoke('import/from-paths', { paths: plan.paths, targetFolderId })
+      return ipcRenderer.invoke(API_SURFACE.import_.fromPaths.channel, { paths: plan.paths, targetFolderId })
     }
   }
 }

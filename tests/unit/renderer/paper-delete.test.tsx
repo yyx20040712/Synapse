@@ -36,7 +36,7 @@ stubApiEvents({
   onImportProgress: vi.fn(() => () => undefined)
 })
 
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 import {
@@ -142,7 +142,7 @@ afterEach(async () => {
 describe('F-UIRES-01 批 B 菜单三项版（删除项点亮）', () => {
   it('右键行→菜单三项：在阅读器中打开/移动到文件夹/删除文献（danger）；星标项零渲染（DB 窗口）', async () => {
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await rightClickRow('p1')
     expect(menu()).not.toBeNull()
     expect(menu()?.textContent).toContain('在阅读器中打开')
@@ -161,7 +161,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
   it('静默判据①：无节点（detail.lineage 省略）→直删+无 Dialog+收尾重载', async () => {
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', 'f-1') })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     const listCallsBefore = stubApi.library.list.mock.calls.length
     await clickDeleteMenu('p1')
     expect(stubApi.library.detail).toHaveBeenCalledWith({ paperId: 'p1' })
@@ -173,7 +173,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
   it('静默判据②：节点无边（edgeCount=0）→直删+无 Dialog', async () => {
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', 'f-1', { edgeCount: 0 }) })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(stubApi.papers.delete).toHaveBeenCalledTimes(1)
     expect(stubApi.papers.delete).toHaveBeenCalledWith({ paperId: 'p1' })
@@ -183,7 +183,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
   it('保护分支：节点有边（edgeCount>0）→Dialog 三要素（标题+连带句+图名+连线数）+零直删', async () => {
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', 'f-1', { edgeCount: 3 }) })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(dialog()).not.toBeNull()
     expect(dialog()?.textContent).toContain('删除文献？')
@@ -200,7 +200,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
     const legacyNull = null as unknown as string
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', legacyNull, { edgeCount: 2 }) })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(toastSpy).toHaveBeenCalledWith('无法确认该文献的脉络图状态，已取消删除', 'error')
     expect(stubApi.papers.delete).not.toHaveBeenCalled()
@@ -210,7 +210,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
   it('取消→零 delete 调用+弹窗关闭', async () => {
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', 'f-1', { edgeCount: 3 }) })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     await act(async () => {
       dialogButton('取消')!.click()
@@ -229,7 +229,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: true,
       data: scopeDetail(q.paperId, 'f-1', q.paperId === 'p1' ? { edgeCount: 3 } : undefined)
     }))
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p1' })
     })
@@ -260,7 +260,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: true,
       data: scopeDetail(q.paperId, 'f-1', q.paperId === 'p1' ? { edgeCount: 3 } : undefined)
     }))
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p2' })
     })
@@ -281,7 +281,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: false,
       error: { code: 'CONFLICT', message: '脉络图编辑保存中，请先完成保存再操作文献归属' }
     })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p1' })
     })
@@ -300,7 +300,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: false,
       error: { code: 'CONFLICT', message: '脉络图编辑保存中，请先完成保存再操作文献归属' }
     })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     await act(async () => {
       dialogButton('删除文献')!.click()
@@ -324,7 +324,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: false,
       error: { code: 'NOT_FOUND', message: '文献不存在：p1' }
     })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(toastSpy).toHaveBeenCalledWith('文献不存在：p1', 'error')
     expect(stubApi.papers.delete).not.toHaveBeenCalled()
@@ -343,7 +343,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
   it('在途守卫：异 id 再点→info toast「上一次删除仍在进行」+不执行（预检都不发）', async () => {
     const resolveDetail = hangDetail()
     setList([scopeSummary('p1', 'f-1'), scopeSummary('p2', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     // 在途窗内右键删除另一文献
     await rightClickRow('p2')
@@ -366,7 +366,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
   it('在途守卫：同 id 再点→静默早退（无 toast+仅一次预检/删除）', async () => {
     const resolveDetail = hangDetail()
     setList([scopeSummary('p1', 'f-1')])
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     await clickDeleteMenu('p1') // 同 id 重复点（菜单已收起→重开再点）
     expect(stubApi.library.detail).toHaveBeenCalledTimes(1)
@@ -392,7 +392,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
     const resolveFolders = hangFolders()
     setList([scopeSummary('p1', 'f-1')])
     stubApi.library.detail.mockResolvedValue({ ok: true, data: scopeDetail('p1', 'f-1', { edgeCount: 2 }) })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1') // detail 已落→folders.list 悬置（保护分支后半段）
     await clickDeleteMenu('p1') // 同 id 再点——ref 未释放应早退
     expect(stubApi.library.detail).toHaveBeenCalledTimes(1)
@@ -409,7 +409,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: false,
       error: { code: 'NOT_FOUND', message: '文件夹列表暂不可用' }
     })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(toastSpy).toHaveBeenCalledWith('文件夹列表暂不可用', 'error')
     expect(stubApi.papers.delete).not.toHaveBeenCalled()
@@ -425,7 +425,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
       ok: true,
       data: [{ id: '__main__', name: '主图', position: 0, paperCount: 1 }]
     })
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(dialog()).not.toBeNull()
     expect(dialog()?.textContent).toContain('主图')
@@ -441,7 +441,7 @@ describe('F-UIRES-01 批 B 删除流态空间（§2.4）', () => {
           release = () => resolve({ ok: true as const, data: { ok: true } })
         })
     )
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(stubApi.papers.delete).toHaveBeenCalledWith({ paperId: 'p1' })
     expect(hasPendingNavigationWork(), '静默实删在途计入离夹检查').toBe(true)

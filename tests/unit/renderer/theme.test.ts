@@ -1,7 +1,7 @@
 /**
  * [R3-TH1] theme token 冒烟——防漂移锁（值源=设计定稿摸鱼图）。
  *
- * token 终值单一来源 = 前端改造 v2 设计稿（2026-11-19 定案，设计输入
+ * 两主题配色沿用前端改造 v2 设计稿（2026-11-19 定案，设计输入
  * synapse-redesign-v2.html——亮面 :root 与 sepia 覆写块逐值誊录；计划=
  * docs/design/2026-11-19_frontend-rework-plan.md 第一期）。本用例把 :root
  * 与 sepia 族块的关键值逐行誊录成断言：任何 token 漂移（手改/误删/回退）
@@ -111,7 +111,6 @@ const TOKENS: Array<[string, string]> = [
   ['--mini-card', 'var(--panel-2)'],
   ['--mini-card-line', 'var(--line)'],
   ['--month-dash', 'var(--accent-a55)'],
-  ['--mono', "Consolas, 'Courier New', monospace"],
   ['--serif', 'Georgia, SimSun, serif'],
   ['--shadow-card', '0 1px 3px rgba(20, 26, 40, 0.08)'],
   ['--shadow-drag', '0 12px 32px rgba(20, 26, 40, 0.22)'],
@@ -136,32 +135,16 @@ const TOKENS: Array<[string, string]> = [
   ['--z-anchor-pop', '20'],
   ['--z-pop-veil', '40'],
   ['--z-pop', '50'],
-  // ── P7D-01 批二：字号六档语义刻度（用户裁决 2026-09-08——docs/design/
-  //    2026-09-08_p7d01-b2-fontscale-ruling.md；负锚见批二 describe）──
-  ['--fs-micro', '10px'],
-  ['--fs-caption', '11px'],
+  // P7D-01 保留字号单源与五类负锚；刻度按 UI01 常规界面的配色与字体。
+  // [T3-P2、P3、P6] 字标、表格和画布不另设字号；用途、字族见 ui01-typography。
   ['--fs-body', '12px'],
-  ['--fs-strong', '13px'],
-  ['--fs-title', '14px'],
-  ['--fs-display', '17px'],
-  // [T3-P2] wordmark 签名档（theme-trio final-design §1 用户裁决 18px——INV-61 档位增补登记）
-  ['--fs-signature', '18px'],
-  // ── [T3-P3] 文献库密度列表/规格表抽屉档位与恒定 token（mockup
-  //    2026-09-26_v2_theme-light.html L80-139 逐值——INV-61 档位增补登记；
-  //    --shadow-sel-glow/--shadow-cta/--accent-ink=主题恒定值）──
-  ['--fs-metric', '16px'],
-  ['--fs-nano', '9px'],
+  ['--fs-button', '13px'],
+  ['--fw-regular', '400'],
+  // [T3-P3] 列表和按钮阴影、按钮文字颜色仍按原用途取值。
   ['--shadow-sel-glow', '0 2px 8px rgba(47, 111, 100, 0.14)'],
   ['--shadow-cta', '0 2px 6px rgba(47, 111, 100, 0.3)'],
   ['--accent-ink', '#ffffff'],
-  // ── [T3-P6] 脉络时间线小卡族档位与恒定 token（mockup
-  //    2026-09-26_v2_theme-light.html L203-262 逐值——INV-61 档位增补，
-  //    主控裁决 b/d 授权；10px 复用 --fs-micro 同值不另立）──
-  ['--fs-tl-year', '23px'],
-  ['--fs-tl-title', '9.3px'],
-  ['--fs-tl-idea', '8.2px'],
-  ['--fs-tl-meta', '7.5px'],
-  ['--fs-tl-hint', '10.5px'],
+  // [T3-P6 / UI02] 图卡字号与正文同源，仍保留独立的选中阴影。
   ['--shadow-tl-sel', '0 3px 10px rgba(47, 111, 100, 0.18)'],
   // ── F-CSS-03 颜色 token 化（2026-09-09 用户双裁决：零视觉差口径[值原样
   //    入库,同值合并共享]+语义命名优先[一值一 token,名取主导用途,多用途
@@ -621,7 +604,7 @@ describe('P7D-01 批二 字号六档语义刻度防线（消费面负锚+@theme 
 
   it('@theme 重绑在场（tailwind text-xs/text-sm 并入 --fs-* 单源——漂移即红）', () => {
     expect(css).toContain('--text-xs: var(--fs-body)')
-    expect(css).toContain('--text-sm: var(--fs-title)')
+    expect(css).toContain('--text-sm: var(--fs-button)')
   })
 })
 

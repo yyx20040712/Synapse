@@ -20,6 +20,10 @@
  *
  * 图 Ctrl+S 合约：已被其他监听消费的事件与组词期（事件 isComposing，或编辑宿主
  * 登记为组词中）不触发定稿；其余仍到达定稿协调器。
+ *
+ * [RW4/D8] 图页定稿图形＝前后错位双软盘（四条真实轮廓，与保存本篇的单软盘不
+ * 共用路径）；通知、按下、冻结、组词与快捷键的正控由夹具发布的真实图修改工作
+ * （savedOutsideHistory）承载，初空原生禁用不在本件（v08h-finalize-toolbar-empty）。
  */
 import {
   cleanupTipsWorld, ctrlS, el, enter, leave, mountLineage, mountReader, mountShortcut, mountTabs,
@@ -173,15 +177,53 @@ describe('V08 脉络图：原保存槽＝定稿当前文件夹', () => {
     expect(tips().length).toBe(0)
   })
 
-  it('图标是文件夹加勾：两条描边路径、没有软盘的矩形盒身，与保存本篇的软盘不共用任何路径', async () => {
+  it('图标是前后错位的双软盘：四条真实轮廓、描边无填充宽 1.8（可见属性可经共同组定义），与保存本篇的单软盘不共用任何路径；名称与清撤重说明不变', async () => {
     await mountLineage()
     const glyph = el('[data-testid="lineage-save-btn"] svg')
     expect(glyph.getAttribute('aria-hidden')).toBe('true')
-    const mine = [...glyph.querySelectorAll('path')].map((path) => path.getAttribute('d') ?? '')
-    const floppy = (ICON_SAVE.props as { children: JSX.Element[] }).children.map((node) => node.props.d as string)
-    expect(mine.length, '文件夹轮廓一条＋勾一条').toBe(2)
-    expect(glyph.querySelector('rect'), '软盘图标用矩形盒身，文件夹图标不用').toBeNull()
+    const paths = [...glyph.querySelectorAll('path')]
+    const mine = paths.map((path) => path.getAttribute('d') ?? '')
+    // [D8] 定稿＝叠放双软盘：后盘、前盘盒身、标签与快门四条轮廓缺一不可
+    expect([...mine].sort(), '四条真实轮廓').toEqual([
+      'M2 6h12l4 4v12H2Z', 'M6 22v-7h8v7', 'M6 6V2h12l4 4v12h-4', 'M6 6v5h7V6'
+    ].sort())
+    /** 可见描边属性沿祖先解析（路径自身或共同 <g>/svg 上定义均可——任一路径继承后可见）。 */
+    const attrOf = (path: Element, name: string): string | null => {
+      for (let node: Element | null = path; node !== null; node = node.parentElement) {
+        const value = node.getAttribute(name)
+        if (value !== null) return value
+        if (node === glyph) break
+      }
+      return null
+    }
+    for (const path of paths) {
+      expect([attrOf(path, 'fill'), attrOf(path, 'stroke'), attrOf(path, 'stroke-width')],
+        '描边＝currentColor、无填充、宽 1.8（允许在共同组上定义）').toEqual(['none', 'currentColor', '1.8'])
+    }
+    // 与「保存本篇」的单软盘（ICON_SAVE）不共用任何路径，也不用其矩形盒身
+    const floppy = (ICON_SAVE.props as { children: JSX.Element[] }).children
+      .map((node) => (node.type === 'rect' ? null : node.props.d as string))
+      .filter((d): d is string => d !== null)
     expect(mine.some((d) => floppy.includes(d))).toBe(false)
+    expect(glyph.querySelector('rect') === null, '定稿双软盘不用单软盘的矩形盒身').toBe(true)
+    // 名称与范围说明不随图形改变（D8：同窗两种保存仅凭轮廓区分，不靠文案补辨识）
+    const save = el<HTMLButtonElement>('[data-testid="lineage-save-btn"]')
+    expect(save.getAttribute('title')).toBe('定稿当前文件夹')
+    expect(save.getAttribute('aria-label')).toBe('定稿当前文件夹')
+    const descId = save.getAttribute('aria-describedby')
+    expect(descId !== null, '清撤重说明可发现（aria-describedby）').toBe(true)
+    expect(document.getElementById(descId!)?.textContent).toContain('清空当前文件夹的撤销和重做')
+  })
+
+  it('阅读器保存本篇仍是单软盘：ICON_SAVE 路径与矩形盒身原样，不随定稿双软盘改变', async () => {
+    await mountReader()
+    const glyph = el('[data-testid="reader-toolbar-save"] svg')
+    const floppy = (ICON_SAVE.props as { children: JSX.Element[] }).children
+      .map((node) => (node.type === 'rect' ? null : node.props.d as string))
+      .filter((d): d is string => d !== null)
+    expect([...glyph.querySelectorAll('path')].map((path) => path.getAttribute('d') ?? '').sort())
+      .toEqual([...floppy].sort())
+    expect(glyph.querySelector('rect') !== null, '单软盘保留矩形盒身').toBe(true)
   })
 
   it('撤销与重做提示列快捷键；原 title、aria-label 与 sr-only 保留', async () => {
@@ -207,7 +249,7 @@ describe('V08 脉络图：原保存槽＝定稿当前文件夹', () => {
     const navigate = vi.spyOn(folderNavigation, 'requestFolderNavigation')
     await mountLineage(<FolderNavigationNotice />)
     act(() => {
-      showFolderNotice('__main__', false, false)
+      showFolderNotice('__main__', false)
     })
     expect(view().querySelector('[data-testid="folder-navigation-notice"]')).not.toBeNull()
     const save = el<HTMLButtonElement>('[data-testid="lineage-save-btn"]')
@@ -229,6 +271,8 @@ describe('V08 脉络图：原保存槽＝定稿当前文件夹', () => {
     document.body.appendChild(editor)
     editor.focus()
     try {
+      // [RW4] 前提生效的验证：禁用钮不派发鼠标事件，须先证主钮因真实图修改工作可用
+      expect(el<HTMLButtonElement>('[data-testid="lineage-save-btn"]').disabled, '有图修改工作：主钮可用').toBe(false)
       const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
       act(() => {
         el('[data-testid="lineage-save-btn"]').dispatchEvent(press)

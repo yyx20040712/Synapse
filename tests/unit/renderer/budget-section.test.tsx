@@ -191,7 +191,7 @@ describe('F-DBCAMP-01 U6 BudgetSection —— 17 输入+校验三则+态机+全�
     expect(saveButton().disabled).toBe(true)
   })
 
-  it('保存→set 收到完整 AppSettings 四键（含 aiBudgets——INV-39 全量携带）+saved→2s 回 clean', async () => {
+  it('保存→set 收到完整 AppSettings 四键（含 aiBudgets——INV-39 全量携带）+静默回 clean', async () => {
     vi.useFakeTimers()
     presetSettings(settingsFixture())
     mountSection()
@@ -211,12 +211,12 @@ describe('F-DBCAMP-01 U6 BudgetSection —— 17 输入+校验三则+态机+全�
     expect(req.theme, '全量携带：theme').toBe('sepia')
     expect(req.uiScale, '全量携带：uiScale').toBe('medium')
     expect((req.aiBudgets as AiBudgets).paper.cap, '全量携带：aiBudgets').toBe(9999)
-    expect(host?.textContent ?? '', 'saved 文案').toContain('已保存')
-    expect(saveButton().disabled, 'saved 保存禁用').toBe(true)
+    expect(host?.textContent ?? '', '写入后静默').not.toContain('已保存')
+    expect(saveButton().disabled, '落定后保存禁用').toBe(true)
     act(() => {
       vi.advanceTimersByTime(2000)
     })
-    expect(host?.textContent ?? '', '2s 回 clean：saved 文案退场').not.toContain('已保存')
+    expect(host?.textContent ?? '', '两秒后仍不显示成功文字').not.toContain('已保存')
     expect(saveButton().disabled, 'clean 保存禁用').toBe(true)
   })
 
@@ -277,4 +277,27 @@ describe('F-DBCAMP-01 U6 BudgetSection —— 17 输入+校验三则+态机+全�
     expect(input('文献档 上限').value, '表单保留').toBe('9600')
     expect(saveButton().disabled, 'dirty 可重试').toBe(false)
   })
+})
+
+it('R21 预算以本次写入值为新基线；静默期间继续编辑不会被旧计时器清除', async () => {
+  vi.useFakeTimers()
+  presetSettings(settingsFixture())
+  mountSection()
+  await settle()
+  setInput('文献档 上限', '9600')
+  stubApi.settings.set.mockResolvedValue({
+    ok: true,
+    data: settingsFixture({ ...CUSTOM_BUDGETS, paper: { ...CUSTOM_BUDGETS.paper, cap: 9600 } })
+  })
+  act(() => saveButton().click())
+  await settle()
+  expect(stubApi.settings.set).toHaveBeenCalledTimes(1)
+  expect(saveButton().disabled).toBe(true)
+  expect(host?.textContent).not.toContain('已保存')
+  expect(toastSpy).not.toHaveBeenCalled()
+  setInput('文献档 上限', '9700')
+  act(() => { vi.advanceTimersByTime(2000) })
+  expect(saveButton().disabled).toBe(false)
+  setInput('文献档 上限', '9600')
+  expect(saveButton().disabled).toBe(true)
 })

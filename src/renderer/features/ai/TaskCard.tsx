@@ -59,8 +59,8 @@ export function TaskCard(props: { task: AiTask }): JSX.Element {
         <button
           type="button"
           aria-label="审计"
-          className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] leading-none"
-          style={{ borderColor: 'var(--border)', color: 'var(--text-dim)' }}
+          className="shrink-0 rounded border px-1.5 py-0.5 text-xs leading-tight"
+          style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
           onClick={() => {
             openAudit(task.id)
           }}
@@ -71,13 +71,13 @@ export function TaskCard(props: { task: AiTask }): JSX.Element {
       <div className="flex min-w-0 items-center gap-1.5">
         {task.status === 'running' && (
           // spinner（Button.tsx animate-spin 同款——禁新依赖）
-          <span aria-hidden className="inline-block animate-spin text-[10px]" style={{ color: 'var(--accent)' }}>
+          <span aria-hidden className="inline-block animate-spin text-xs" style={{ color: 'var(--accent)' }}>
             ⟳
           </span>
         )}
         <span
           data-testid="ai-task-status"
-          className="shrink-0 font-medium"
+          className="shrink-0"
           style={{
             color:
               task.status === 'failed' || task.status === 'timeout'
@@ -105,7 +105,7 @@ export function TaskCard(props: { task: AiTask }): JSX.Element {
           <button
             type="button"
             aria-label="取消任务"
-            className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] leading-none"
+            className="shrink-0 rounded border px-1.5 py-0.5 text-xs leading-tight"
             style={{ borderColor: 'var(--border)', color: 'var(--danger)' }}
             onClick={() => {
               cancelTask(task.id, task.scope, task.anchorId)

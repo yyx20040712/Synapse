@@ -16,7 +16,9 @@
  *   引导态隐藏面
  *
  * ── 接口层 ──
- * - export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element
+ * - export function LibraryPage(props: { guideHidden?: boolean; renderDirectory: RenderDirectory; workspace?: ReactNode }): JSX.Element
+ *   （[UI01] renderDirectory 必传——课题目录由组合根装配，ViewHost 恒注入
+ *   WorkspaceDirectory；本页与 FolderNav 均不自带独立栏）
  *
  * ── 架构层 ──
  * - 只 import 本域组件与 store、shared/ui、shared/hooks、api/client；禁止 import 其他 features
@@ -26,7 +28,7 @@
  * ── 生命周期层 ── / ── 文化层 ──
  * - 布局：FolderNav+列表+抽屉；测试见 tests/unit/renderer/folder-nav.test.tsx
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { PaperSummary } from '@shared/models/paper'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { useImportBusyStore } from '../../shared/import-busy.store'
@@ -34,6 +36,7 @@ import { RetryButton } from '../../shared/ui/RetryButton'
 import { requestActiveFolderRecheck } from '../../app/folder-navigation'
 import { FilterBar } from './FilterBar'
 import { FolderNav } from './FolderNav'
+import type { RenderDirectory } from './DirectoryPane'
 import { ImportDropZone } from './ImportDropZone'
 import { LibraryDragGhost } from './LibraryDragGhost'
 import { PaperDeleteDialog } from './PaperDeleteDialog'
@@ -54,7 +57,7 @@ import { usePaperDeleteFlow, type PaperDeletePrompt } from './usePaperDelete'
 import './library.css'
 import './library-explorer.css'
 
-export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
+export function LibraryPage(props: { guideHidden?: boolean; renderDirectory: RenderDirectory; workspace?: ReactNode }): JSX.Element {
   const papers = useLibraryStore((s) => s.papers)
   const query = useLibraryStore((s) => s.query)
   const topic = useLibraryStore((s) => s.topicSearch)
@@ -129,6 +132,7 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
         query={query}
         onMutated={() => void load()}
         guideHidden={props.guideHidden ?? false}
+        renderDirectory={props.renderDirectory}
       />
       <PaneSeparator
         label="左栏宽度"
@@ -144,6 +148,7 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
             落夹建节点；页面在已核 C 后挂载，folderId 恒非空） */}
         <ImportDropZone onImported={() => void load()} targetFolderId={ctxFolderId ?? ''} />
         <FilterBar
+          workspace={props.workspace}
           query={query}
           onChange={setQuery}
           onTagColorMap={setTagColorByName}

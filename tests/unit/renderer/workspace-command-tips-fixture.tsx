@@ -5,6 +5,9 @@
  * 本件顶层登记 api 桩，写反则被测模块拿到真 api。
  * 提供：三个现有入口的挂载（阅读器命令栏／脉络图工具栏／标签条）、图页 Ctrl+S 宿主、
  * 取元素与提示读数、指针停驻与按键的派发、每个用例前后的世界复位。
+ * [RW4/D8] 图页挂载按原会话发布真实图修改工作（savedOutsideHistory——
+ * folder-finalize-work-fixture 单源）：本件的 saveStatus:'dirty' 字样不构成工作；
+ * 初空原生禁用的负向观察点在 v08h-finalize-toolbar-empty.test.tsx。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -24,6 +27,7 @@ import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import { setQuitClosing } from '../../../src/renderer/app/quit-closing-gate'
 import { resetTopicFinalizeViewForTests } from '../../../src/renderer/app/topic-finalize/result-store'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import { TabBar } from '../../../src/renderer/features/reader/view/TabBar'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
@@ -34,6 +38,8 @@ import { useLineageHistoryShortcuts } from '../../../src/renderer/features/linea
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useLineagePaneControls } from '../../../src/renderer/features/lineage/use-lineage-pane-controls'
 import { installCommandFolder } from './folder-command-fixture'
+import { publishGraphWork } from './folder-finalize-work-fixture'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { bindReaderEntryFixture } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 
@@ -68,9 +74,10 @@ function freshHost(): void {
   root = createRoot(host)
 }
 
-/** 每个用例前的世界复位：清 spy 与定稿结果、清阅读器与总评 store、补标签激活的核准端口。 */
+/** 每个用例前的世界复位：清 spy 与定稿结果、清阅读器、总评与脉络会话、补标签激活的核准端口。 */
 export function resetTipsWorld(): void {
   vi.restoreAllMocks()
+  resetLineageSessionsForTests()
   resetTopicFinalizeViewForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.setState({ noteByPaper: {} })
@@ -101,19 +108,7 @@ export async function mountReader(): Promise<void> {
   })
   freshHost()
   await render(
-    <ReaderToolbar
-      page={0}
-      totalPages={1}
-      zoom={1}
-      color="yellow"
-      onNavigate={() => undefined}
-      onZoom={() => undefined}
-      onColor={() => undefined}
-      outlineOpen
-      onToggleOutline={() => undefined}
-      researchOpen
-      onToggleResearch={() => undefined}
-    />
+    <ReaderToolbar {...toolbarProps({ totalPages: 1, outlineOpen: true, researchOpen: true })} />
   )
 }
 
@@ -124,10 +119,12 @@ export async function mountLineage(extra?: JSX.Element): Promise<void> {
     queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208, tool: 'select',
+    focusSet: [], navCollapsed: false, navWidth: 208, tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
   })
+  // [RW4] 真实工作正控：图页可点/点击类用例的前提由图修改事实承载（dirty 字样不够）
+  publishGraphWork('__main__')
   freshHost()
   await render(<>{extra ?? null}<ToolbarHarness /></>)
 }
@@ -146,9 +143,11 @@ export async function mountTabs(): Promise<void> {
   await render(<TabBar />)
 }
 
-/** 图页 Ctrl+S 宿主：只挂快捷键，不挂工具栏；文件夹范围已公布（命令可达协调器）。 */
+/** 图页 Ctrl+S 宿主：只挂快捷键，不挂工具栏；文件夹范围已公布（命令可达协调器）。
+ *  [RW4] 同样按原会话发布真实图修改工作——Ctrl+S 触发定稿的正控前提。 */
 export async function mountShortcut(): Promise<void> {
   installCommandFolder('default', 'tips:1', '__main__')
+  publishGraphWork('__main__')
   freshHost()
   await render(<ShortcutHost />)
 }

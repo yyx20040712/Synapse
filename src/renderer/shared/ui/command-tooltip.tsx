@@ -36,7 +36,8 @@ type Trigger = 'hover' | 'focus'
 
 interface TipState {
   anchor: HTMLElement
-  lines: readonly string[]
+  /** 触发后按钮仍可能在原焦点切换名称，提示跟随本次渲染的绑定。 */
+  lines: { readonly current: readonly string[] }
   trigger: Trigger
 }
 
@@ -75,8 +76,8 @@ const subscribe = (listener: () => void): (() => void) => {
 
 const readActive = (): TipState | null => active
 
-function show(anchor: HTMLElement, lines: readonly string[], trigger: Trigger): void {
-  if (lines.length === 0) return
+function show(anchor: HTMLElement, lines: TipState['lines'], trigger: Trigger): void {
+  if (lines.current.length === 0) return
   active = { anchor, lines, trigger }
   emit()
 }
@@ -117,6 +118,7 @@ function samePlacement(a: Placement | null, b: Placement | null): boolean {
 function CommandTipLayer({ tip }: { tip: TipState }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
   const [placed, setPlaced] = useState<Placement | null>(null)
+  const lines = tip.lines.current
   // 首帧以 visibility:hidden 落在文档中，按实测尺寸钳制后在绘制前显形——不闪现在原点。
   useLayoutEffect(() => {
     const el = ref.current
@@ -135,7 +137,7 @@ function CommandTipLayer({ tip }: { tip: TipState }): JSX.Element {
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [tip])
+  }, [tip, lines])
   return createPortal(
     <div
       ref={ref}
@@ -143,7 +145,7 @@ function CommandTipLayer({ tip }: { tip: TipState }): JSX.Element {
       className="syn-cmd-tip"
       style={{ left: placed?.left, top: placed?.top, visibility: placed === null ? 'hidden' : undefined }}
     >
-      {tip.lines.map((line) => (
+      {lines.map((line) => (
         <span key={line} className="syn-cmd-tip-line">{line}</span>
       ))}
     </div>,
@@ -161,14 +163,14 @@ export function useCommandTip(): CommandTip {
     owned.add(el)
     const enter = (): void => {
       hovered.add(el)
-      show(el, lines.current, 'hover')
+      show(el, lines, 'hover')
     }
     const leave = (): void => {
       hovered.delete(el)
       hide(el, 'hover')
     }
     const focusin = (ev: FocusEvent): void => {
-      if (ev.target === el) show(el, lines.current, 'focus')
+      if (ev.target === el) show(el, lines, 'focus')
     }
     const focusout = (ev: FocusEvent): void => {
       if (ev.target === el) hide(el, 'focus')

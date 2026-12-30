@@ -25,7 +25,6 @@ import {
   useWorkspaceStore,
   selectCurrentName,
   isGuideState,
-  selectDisplayWsName,
   WS_GUIDE_LABEL
 } from '../../../src/renderer/features/workspaces/workspace.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
@@ -181,9 +180,10 @@ describe('workspace.store switchTo 全量 prepare 编排（B4-A R2 §2.5 #38）'
 // ── [F-WS-02] 默认课题引导态判定与升格（INV-87，always-active——文末追加）──
 // 三条件（D2 批后定稿）：id=default ∧ paperCount=0 ∧ name=默认名单源常量
 // （DEFAULT_WS_NAME——single source 从 main/fs 提炼 shared/constants）。
-// 任一打破即升格实名；跨格序列=改名在途（清单未变禁用保持）/导入路（计数
-// 经清单刷新）/切换路（currentId≠default）。
-describe('workspace.store 引导态判定 isGuideState 与显示名 selectDisplayWsName（F-WS-02）', () => {
+// 任一打破即离开引导态；跨格序列=改名在途（清单未变禁用保持）/导入路（计数
+// 经清单刷新）/切换路（currentId≠default）。课题名位恒显实名（selectCurrentName
+// ——[UI01] 工作区公共条不再按引导态换成「待选择」；该用词只出在目录引导说明）。
+describe('workspace.store 引导态判定 isGuideState 与课题名 selectCurrentName（F-WS-02）', () => {
   /** 引导态形状：default+0 篇+默认名 */
   const GUIDE_DEFAULT = {
     id: 'default',
@@ -202,19 +202,20 @@ describe('workspace.store 引导态判定 isGuideState 与显示名 selectDispla
     expect(isGuideState(st([], 'default')), '空清单非引导态（防御格）').toBe(false)
   })
 
-  it('显示名推导：引导态=待选择（WS_GUIDE_LABEL 单源）；升格后=实名；无当前课题=空串', () => {
-    expect(selectDisplayWsName({ items: [GUIDE_DEFAULT], currentId: 'default' }), '引导态显示位=待选择').toBe(
-      WS_GUIDE_LABEL
-    )
+  it('课题名推导：引导态与升格后同显实名（「待选择」只在目录引导说明）；无当前课题=空串', () => {
+    // [UI01] 公共条课题名位=selectCurrentName：引导态不换成待选择（旧 selectDisplayWsName 退役）
+    expect(isGuideState({ items: [GUIDE_DEFAULT], currentId: 'default' }), '前提：该清单形状仍是引导态').toBe(true)
+    expect(selectCurrentName({ items: [GUIDE_DEFAULT], currentId: 'default' }), '引导态课题名=实名').toBe('默认课题')
+    expect(WS_GUIDE_LABEL, '目录引导说明用词单源').toBe('待选择')
     expect(
-      selectDisplayWsName({ items: [{ ...GUIDE_DEFAULT, name: '我的课题' }], currentId: 'default' }),
+      selectCurrentName({ items: [{ ...GUIDE_DEFAULT, name: '我的课题' }], currentId: 'default' }),
       '升格后=实名'
     ).toBe('我的课题')
     expect(
-      selectDisplayWsName({ items: [{ ...GUIDE_DEFAULT, paperCount: 2 }], currentId: 'default' }),
+      selectCurrentName({ items: [{ ...GUIDE_DEFAULT, paperCount: 2 }], currentId: 'default' }),
       '计数升格（名未改）=实名（默认课题）'
     ).toBe('默认课题')
-    expect(selectDisplayWsName({ items: [GUIDE_DEFAULT], currentId: '' }), '无当前课题=空串').toBe('')
+    expect(selectCurrentName({ items: [GUIDE_DEFAULT], currentId: '' }), '无当前课题=空串').toBe('')
   })
 
   it('升格迁移序（跨格）：改名在途（清单未变）引导态保持，落定即升格；导入路/切换路同构收口', async () => {

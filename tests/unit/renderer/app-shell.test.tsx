@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [T3-P2] App 壳渲染锁——38px 顶栏（wordmark 签名+gsearch 居中+caption 三键）
- * +72px 窄轨（课题/下载+四视图）+课题弹层联动。
+ * +72px 窄轨（下载+四视图）+文献库内课题目录联动。
  * [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原「26px 状态条
  * 真文本」describe（课题名/篇数/脉络计数/已选/主题名两例）随状态条删除；壳层网格
  * 同步由三行翻两行（形态锁=theme.test.ts）。
@@ -19,6 +19,11 @@
  * dirty 取消格的 T6.2 进入门增量（§6：真实在途在已核 C 上被真门前门拦——
  * 等强承接旧「无凭证先拦」义务；门后手注态段以组合层单点 spy 放行
  * （f6-workspace-fixture——不 mock App/prepare/写）；自然洁净正例恢复真门）。
+ * [UI01] Rail 课题钮与独立课题管理页退役、不设兼容，课题管理入口=文献库内目录
+ * （WorkspaceDirectory）。入口退役只由「UI01 退役」一题锁定（rail 五钮精确数量+
+ * 无课题钮/旧页），其余各题不依赖入口缺席。课题名显示位=.workspace-path 首 span 与
+ * .ws-tree-name 全名（rail 短名前 4 字符/兜底「课题」随课题钮退役）；切换链的门、
+ * 确认、提示与 IPC 次序沿原断言，点选目标=目录课题行。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -97,6 +102,8 @@ beforeEach(() => {
   })
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
+  // [UI01] 目录夹清单正常回包（主图 3 篇=当前课题样本计数）：课题清单错误面=.ws-tree 直属行，夹目录错误行属 FolderNav 子层
+  stubApi.folders.list.mockResolvedValue({ ok: true, data: [{ id: '__main__', name: '主图', position: 0, paperCount: 3 }] })
   stubApi.settings.get.mockResolvedValue({
     ok: true,
     data: { contactEmail: 'a@b.c', theme: 'light', uiScale: 'small' }
@@ -142,22 +149,43 @@ function railButton(label: string): HTMLButtonElement | null {
   ) ?? null
 }
 
+/** [UI01] main 内目录课题行（li[data-workspace-id] 下 .ws-tree-topic）——切换链点选目标，承接原管理页卡片点选 */
+const topicRow = (id: string): HTMLButtonElement | null =>
+  document.querySelector(`main li[data-workspace-id="${id}"] .ws-tree-topic`)
+/** [UI01] 目录课题行实名（.ws-tree-name 实字）——承接原 rail 课题钮短名 label 的实名显示义务 */
+const treeName = (id: string): string | null => topicRow(id)?.querySelector('.ws-tree-name')?.textContent ?? null
+/** [UI01] 工作区公共条课题名位（.workspace-path 首 span）——承接原 rail 课题钮 label 的显示义务 */
+const pathName = (): string | null => document.querySelector('.workspace-path > span:first-child')?.textContent ?? null
+/** [UI01] 文献库内课题目录在场——承接原「留在管理页」义务 */
+const inDirectory = (): boolean => document.querySelector('main .ws-tree') !== null
+/** [UI01] 真实点击目录课题行 */
+const clickRow = (id: string) => act(async () => { topicRow(id)!.click() })
+
 describe('T3-P2 App 壳——38px 顶栏+72px 窄轨结构锁', () => {
-  it('rail 七项：课题/下载/文献库/阅读器/脉络/设置六 button aria-label 齐备，各带内联 SVG 图标', async () => {
+  it('rail 五项：下载/文献库/阅读器/脉络/设置 button aria-label 齐备，各带内联 SVG 图标', async () => {
     mount(<App />)
     await flush()
-    for (const label of ['课题', '下载', '文献库', '阅读器', '脉络', '设置']) {
+    for (const label of ['下载', '文献库', '阅读器', '脉络', '设置']) {
       const btn = railButton(label)
-      expect(btn, `rail 应含 aria-label「${label}」的 button（e2e getByRole name 断言面）`).not.toBeNull()
+      expect(btn !== null, `rail 应含 aria-label「${label}」的 button（e2e getByRole name 断言面）`).toBe(true)
       expect(
-        btn!.querySelector('svg[aria-hidden="true"]'),
+        btn!.querySelector('svg[aria-hidden="true"]') !== null,
         `rail 项「${label}」应含内联 SVG 图标（aria-hidden 不污染 accessible name）`
-      ).not.toBeNull()
+      ).toBe(true)
     }
     // F-LIBUI-01 ①：rail-gap 12px 楔子退役（下载↔文献库归 3px 等距）；
     // rail-foot（设置贴底）结构仍在场
-    expect(document.querySelector('nav.rail .rail-gap'), 'rail-gap 分隔段已退役').toBeNull()
-    expect(document.querySelector('nav.rail .rail-foot'), 'rail-foot（margin-top:auto 贴底段）在场').not.toBeNull()
+    expect(document.querySelector('nav.rail .rail-gap') === null, 'rail-gap 分隔段已退役').toBe(true)
+    expect(document.querySelector('nav.rail .rail-foot') !== null, 'rail-foot（margin-top:auto 贴底段）在场').toBe(true)
+  })
+
+  it('[UI01 退役] rail 恰五钮（下载/文献库/阅读器/脉络/设置）、无课题钮、无独立课题管理页', async () => {
+    mount(<App />)
+    await flush()
+    const labels = Array.from(document.querySelectorAll('nav.rail button'), (b) => b.getAttribute('aria-label'))
+    expect(labels, 'rail 精确五钮且顺序固定（课题钮退役）').toEqual(['下载', '文献库', '阅读器', '脉络', '设置'])
+    expect(document.querySelectorAll('nav.rail .rail-ws, main .ws-page, main .ws-card').length, '课题钮与独立课题管理页零残留').toBe(0)
+    expect(document.querySelector('main')?.textContent?.includes('课题管理') ?? true, '管理页标题「课题管理」零残留').toBe(false)
   })
 
   it('默认视图（文献库）带 active 类+aria-current=page；点击设置后随态迁移', async () => {
@@ -175,22 +203,25 @@ describe('T3-P2 App 壳——38px 顶栏+72px 窄轨结构锁', () => {
     expect(railButton('文献库')!.getAttribute('aria-current')).toBe(null)
   })
 
-  it('课题项结构：短名 label（name 前 4 字符；色点已退役 F-LIBUI-01）；未选中课题时兜底「课题」', async () => {
+  it('课题名显示位：.workspace-path 首 span 与目录 .ws-tree-name 均为当前课题全名（rail 短名/兜底「课题」随课题钮退役）；色点已退役 F-LIBUI-01', async () => {
     mount(<App />)
     await flush()
-    const btn = railButton('课题')!
-    expect(btn.querySelector('span.rail-ws-dot'), '课题项色点 span.rail-ws-dot 已退役（色标身份移入课题管理页=F-WS-02）').toBeNull()
-    expect(btn.querySelector('span.lb')!.textContent, '当前课题短名=name 前 4 字符').toBe('默认课题')
-    // 长名截断锚：切 currentId=w2 后短名=「智慧水务」
+    expect(document.querySelector('span.rail-ws-dot') === null, '课题项色点 span.rail-ws-dot 已退役（色标身份移入课题目录行）').toBe(true)
+    expect(pathName(), '路径课题位=当前课题全名').toBe('默认课题')
+    expect(treeName('w1'), '目录课题行=当前课题全名').toBe('默认课题')
+    // 长名不截断：切 currentId=w2 后两处同为全名
     const { useWorkspaceStore } = await import('../../../src/renderer/features/workspaces/workspace.store')
     act(() => {
       useWorkspaceStore.setState({ currentId: 'w2' })
     })
-    expect(railButton('课题')!.querySelector('span.lb')!.textContent, '长课题名截为前 4 字符（CSS ellipsis 兜底）').toBe('智慧水务')
+    expect(pathName(), '长课题名不截为前 4 字符').toBe('智慧水务水质模型课题')
+    expect(treeName('w2'), '目录课题行=长课题全名').toBe('智慧水务水质模型课题')
     act(() => {
       useWorkspaceStore.setState({ currentId: '' })
     })
-    expect(railButton('课题')!.querySelector('span.lb')!.textContent, '无当前课题兜底「课题」').toBe('课题')
+    // 无当前课题=清单未就绪：课题名显示位不出现，主区只有等待面（rail 兜底「课题」随课题钮退役）
+    expect(document.querySelector('main [role="status"]')?.textContent ?? '', '等待面在场').toContain('正在加载课题')
+    expect(document.querySelector('.workspace-path') === null, '未就绪不显示课题名位').toBe(true)
   })
 
   it('顶栏：wordmark 签名（Syn+a+pse）+gsearch（提示语全局搜索+Ctrl K 键帽）+caption 三键', async () => {
@@ -219,7 +250,7 @@ describe('T3-P2 App 壳——38px 顶栏+72px 窄轨结构锁', () => {
   it('rail 阅读器 lazy 装配：先挂占位，等待后空态引导真文本在场', async () => { mount(<App />); await flush(); act(() => { railButton('阅读器')!.click() }); expect(document.querySelector('main [data-reader-lazy="true"]'), 'ReaderPage 动态块在途时挂一帧占位').not.toBeNull(); await flush(); const main = document.querySelector('main.app-main')!; await vi.waitFor(() => { expect(main.querySelector('[data-reader-lazy="true"]'), '动态块就绪后撤下占位').toBeNull(); expect(main.textContent).toContain('阅读器'); expect(main.textContent).toContain('从文献库打开一篇文献（双击文献行）') }, { timeout: 20000, interval: 50 }) }, 30000)
 })
 
-describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹层退役承接）', () => {
+describe('F-WS-02 课题切换链——自文献库内目录发起（独立管理页退役承接；门/确认/IPC 断言零改）', () => {
   let reloadSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
@@ -228,57 +259,36 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
     Object.defineProperty(window, 'location', { configurable: true, value: { reload: reloadSpy } })
   })
 
-  it('点击课题项路由 workspaces 视图：main 内 .ws-page 在场+课题钮 active/aria-current；弹层零残留；点文献库切回', async () => {
+  it('文献库内课题目录：课题行两条（实名+篇数）、当前课题行带位置标记、弹层零残留', async () => {
+    // 目录随文献库视图挂卸由 workspace-switch-navigation（leaveNormally）与 workspaces-mount-reload（重挂）承载
     mount(<App />)
     await flush()
-    expect(document.querySelector('.ws-pop'), '课题弹层已退役（F-WS-02 方案切换=删除旧方案）').toBeNull()
-    expect(document.querySelector('main .ws-page'), '初始（文献库视图）无课题管理页').toBeNull()
-    act(() => {
-      railButton('课题')!.click()
-    })
-    const page = document.querySelector('main .ws-page')
-    expect(page, '点击课题钮=路由 workspaces 视图页（非弹层）').not.toBeNull()
-    const cards = page!.querySelectorAll('.ws-card')
-    expect(cards, '课题卡片列表渲染（两张卡）').toHaveLength(2)
-    expect(cards[1]!.textContent, '卡片=实名+篇数').toContain('智慧水务水质模型课题')
-    expect(cards[1]!.textContent).toContain('7 篇')
-    expect(railButton('课题')!.classList.contains('active'), '课题钮挂 active（视图路由钮）').toBe(true)
-    expect(railButton('课题')!.getAttribute('aria-current'), '课题钮 aria-current=page').toBe('page')
-    act(() => {
-      railButton('文献库')!.click()
-    })
-    expect(document.querySelector('main .ws-page'), '点文献库切回（视图切换机制内）').toBeNull()
+    expect(document.querySelector('.ws-pop') === null, '课题弹层已退役（F-WS-02 方案切换=删除旧方案）').toBe(true)
+    expect(document.querySelectorAll('main .ws-tree-topic').length, '课题行列表渲染（两条）').toBe(2)
+    expect(treeName('w2'), '课题行=实名').toBe('智慧水务水质模型课题')
+    expect(topicRow('w2')!.querySelector('.ws-tree-count')?.textContent, '课题行=篇数').toBe('7 篇')
+    expect(topicRow('w1')!.getAttribute('aria-current'), '当前课题行=当前位置标记').toBe('location')
   })
 
-  it('页内点选其他课题卡：switchTo 走 IPC（含 id）并触发 reload（ADR-0018 联动语义维持）', async () => {
+  it('目录点选其他课题行：switchTo 走 IPC（含 id）并触发 reload（ADR-0018 联动语义维持）', async () => {
     mount(<App />)
     await flush()
-    act(() => {
-      railButton('课题')!.click()
-    })
-    const cards = document.querySelectorAll('main .ws-card')
-    await act(async () => {
-      cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    await clickRow('w2')
     await flush()
     expect(stubApi.workspaces.switch).toHaveBeenCalledWith({ id: 'w2' })
-    expect(reloadSpy, '切换成功即 reload（侧栏短名 reload 后自新）').toHaveBeenCalledTimes(1)
+    expect(reloadSpy, '切换成功即 reload（目录课题行 reload 后自新）').toHaveBeenCalledTimes(1)
   })
 
-  it('页内点选当前课题卡：幂等零 IPC 零 reload（确认语义不空切）', async () => {
+  it('目录点选当前课题行：幂等零 IPC 零 reload（确认语义不空切）', async () => {
     mount(<App />)
     await flush()
-    act(() => {
-      railButton('课题')!.click()
-    })
     stubApi.workspaces.switch.mockClear()
-    const current = document.querySelector('main .ws-card.on')!
-    await act(async () => {
-      current.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    expect(topicRow('w1')!.getAttribute('aria-expanded'), '前提：当前课题展开').toBe('true')
+    await clickRow('w1')
     await flush()
     expect(stubApi.workspaces.switch, '幂等点选=零 IPC（pick 层分流）').not.toHaveBeenCalled()
     expect(reloadSpy).not.toHaveBeenCalled()
+    expect(topicRow('w1')!.getAttribute('aria-expanded'), '点击已受理=只收起当前课题，不切换').toBe('false')
   })
 
   it('dirty 切换链：真实在途被真门前门拦（confirm/prepare/switch/reload 全零、等待提示且留页）；门后手注态单点放行锁原确认全文、取消零 prepare/IPC/reload；恢复真门+严格洁净来源后自然放行', async () => {
@@ -294,16 +304,10 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
       useLineageStore.setState({ saveStatus: 'error', queue: [{ kind: 'remove-edge', id: 'e-pending' }] }) // 真实 Q1（__main__ 会话就此物化）
     })
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    toastStoreSpy.mockClear()
     mount(<App />)
     await flush()
-    act(() => {
-      railButton('课题')!.click()
-    })
-    const cards = document.querySelectorAll('main .ws-card')
-    await act(async () => {
-      cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    toastStoreSpy.mockClear()
+    await clickRow('w2')
     await flush()
     // ── 真门负格：真实在途在已核 C 上本地即判——confirm/prepare/switch/reload 全零，提示且留页 ──
     expect(noticeText(), '真门在已核 C 上判在途（settle 提示面——拦截非未核夹）').toContain('请等待正在处理的操作完成')
@@ -313,7 +317,7 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
     expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
     expect(toastStoreSpy, '门提示恰一次').toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
-    expect(document.querySelector('main .ws-page'), '拦后留本页（可换选）').not.toBeNull()
+    expect(inDirectory(), '拦后留目录（可换选）').toBe(true)
     // ── 门后手注态（同一在途队列）：单点放行仅隔离门决策——原确认全文、取消零 prepare/IPC/reload ──
     confirmSpy.mockRestore()
     await act(async () => {
@@ -333,25 +337,21 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
       useLineageStore.setState({ saveStatus: 'dirty', queue: [{ kind: 'remove-edge', id: 'e-pending' }] })
     })
     const confirmSpy2 = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    await act(async () => {
-      document.querySelectorAll('main .ws-card')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    await clickRow('w2')
     await flush()
     expect(f6Entry.blockVerdicts, '放行前真门对同一手注态已判拦').toEqual([true])
     expect(confirmSpy2).toHaveBeenCalledTimes(1)
     expect(String(confirmSpy2.mock.calls[0]?.[0])).toContain('先保存全部修改')
     expect(stubApi.workspaces.switch, '用户取消=零 IPC 零 reload（拦截即不切）').not.toHaveBeenCalled()
     expect(reloadSpy).not.toHaveBeenCalled()
-    expect(document.querySelector('main .ws-page'), 'dirty 取消后留在本页（可换选）').not.toBeNull()
+    expect(inDirectory(), 'dirty 取消后留在目录（可换选）').toBe(true)
     confirmSpy2.mockRestore()
     // ── 恢复真门+严格洁净来源（自然收口已净的正例保留实门）：清写（IO 归零）→直切成功（quitDirty=false 无确认） ──
     disarmF6Admit()
     await act(async () => {
       useLineageStore.setState({ saveStatus: 'clean', queue: [] })
     })
-    await act(async () => {
-      document.querySelectorAll('main .ws-card')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    await clickRow('w2')
     await flush()
     expect(f6Entry.blockVerdicts, '真门判定轨迹：手注态真判拦后放行，洁净来源自然放行').toEqual([true, false])
     expect(f6Entry.recheckVerdicts, '真门终检对洁净来源自然放行').toEqual([false])
@@ -362,35 +362,30 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
     })
   })
 
-  it('失败面：store error 非空时页内渲染错误行+重试，重试走 load（弹层退役后本页=error 契约唯一壳层兑现点）', async () => {
+  it('失败面：store error 非空时目录渲染错误行+重试，重试走 load（独立管理页退役后目录=已有清单时 error 契约的壳层兑现点）', async () => {
     const { useWorkspaceStore } = await import(
       '../../../src/renderer/features/workspaces/workspace.store'
     )
     mount(<App />)
     await flush()
     act(() => {
-      railButton('课题')!.click()
-    })
-    act(() => {
       useWorkspaceStore.setState({ error: '网络不可达' })
     })
-    const errRow = document.querySelector('main .ws-error')
-    expect(errRow, 'error 态页内错误行在场').not.toBeNull()
-    expect(errRow!.textContent).toContain('课题列表加载失败：网络不可达')
-    const retry = errRow!.querySelector<HTMLButtonElement>('button.ws-retry')
-    expect(retry, '重试按钮在场').not.toBeNull()
+    const errRow = document.querySelector('main .ws-tree > [role="alert"]')
+    expect(errRow?.textContent ?? '', 'error 态目录错误行在场、带原因').toContain('课题列表加载失败：网络不可达')
+    expect(document.querySelectorAll('main .ws-tree-topic').length, '已有清单不随错误卸载').toBe(2)
+    const retry = errRow?.querySelector<HTMLButtonElement>('button.ws-retry') ?? null
+    expect(retry !== null, '重试按钮在场').toBe(true)
     stubApi.workspaces.list.mockClear()
     await act(async () => {
-      retry!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      retry!.click()
     })
     await flush()
-    expect(stubApi.workspaces.list, '重试=重跑 list load').toHaveBeenCalled()
-    act(() => {
-      useWorkspaceStore.setState({ error: null })
-    })
+    expect(stubApi.workspaces.list, '重试=重跑 list load').toHaveBeenCalledTimes(1)
+    expect(document.querySelector('main .ws-tree > [role="alert"]') === null, '重试成功撤下错误行').toBe(true)
   })
 
-  it('码点安全短名（回炉 1 d1-W5）：emoji 课题名前 4 码点截断，无孤立代理对', async () => {
+  it('码点安全全名（回炉 1 d1-W5 承接）：emoji 课题名在两个显示位均为全名，不截断、无孤立代理对', async () => {
     const { useWorkspaceStore } = await import(
       '../../../src/renderer/features/workspaces/workspace.store'
     )
@@ -404,10 +399,10 @@ describe('F-WS-02 课题管理视图页——rail 路由+页内切换链（弹�
         currentId: 'w9'
       })
     })
-    const label = railButton('课题')!.querySelector('.lb')!.textContent ?? ''
-    // Array.from 码点切：前 4 码点=💧+水+质+孪（UTF-16 slice 会截出孤立代理 U+D83D）
-    expect(label).toBe('💧水质孪')
-    expect(label, '无孤立代理对（渲染替换符防线）').not.toContain('\uFFFD')
+    // 全名不截断：旧 rail 短名=前 4 码点「💧水质孪」（UTF-16 slice 会截出孤立代理 U+D83D）
+    expect(pathName(), '路径课题位=emoji 全名').toBe('💧水质孪生课题')
+    expect(treeName('w9'), '目录课题行=emoji 全名').toBe('💧水质孪生课题')
+    expect((treeName('w9') ?? '').includes('\uFFFD'), '无孤立代理对（渲染替换符防线）').toBe(false)
   })
 })
 

@@ -4,9 +4,8 @@
  *
  * ── 行为层 ──
  * - settings.json 读写 + 网络诊断（文件域+网络诊断域，无 repos 依赖）
- * - get：读 {userDataDir}/settings.json；不存在/损坏/不合 schema → 返回默认
- *   { contactEmail: DEFAULT_CONTACT_EMAIL, theme: 'light', uiScale: 'small' }
- *   （尽力写回文件）
+ * - get：读 {userDataDir}/settings.json；不存在、损坏或不合 schema 时，返回
+ *   DEFAULTS（联系邮箱、主题、界面缩放和 AI 预算）并尽力写回文件。合法档不回写。
  * - T3-P1/B1 读侧平滑迁移：JSON.parse 成功后、safeParse 前，raw.theme===
  *   'system'（A6 枚举退役）或 'dark'（B1 暗色主题删除）都改写为 'light'
  *   （存量 settings.json 兼容，contactEmail/uiScale/aiBudgets 零丢失，仅
@@ -44,10 +43,9 @@
  * ── 文化层 ──
  * - 裁决书：docs/design/2026-09-18_complexity-governance-ruling.md
  *   裁决 6/§3 梯队四/§4 L1
- * - 测试：tests/unit/ipc/settings.test.ts（受锁零改——6 用例经 ipc 薄分发
- *   透传锁住本件全部公开行为）+tests/unit/services/settings-theme-boot.test.ts
- *   （[T3-U1 回炉 R4 补档] readThemeSync 同步读面 5 用例——合法档/system
- *   迁移/缺文件/损坏/越枚举回退 light）
+ * - 测试：tests/unit/ipc/settings.test.ts（受锁零改，经 IPC 验证读写、迁移和网络诊断）；
+ *   tests/unit/services/settings-theme-boot.test.ts（[T3-U1 回炉 R4 补档] 启动主题、
+ *   旧档迁移与异常回退）；同目录 settings-readback.test.ts（SA6b 启动只读与 get 补写时机）。
  */
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -86,6 +84,13 @@ function migrateLegacyTheme(parsedJson: unknown): void {
   }
 }
 
+function parseSettingsText(raw: string): AppSettings | null {
+  const value: unknown = JSON.parse(raw)
+  migrateLegacyTheme(value)
+  const parsed = appSettingsSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
 /**
  * [T3-U1] 启动主题档同步读（FOUC 首帧兜底——bootstrap 在 createMainWindow
  * 前调，值经 loadURL/loadFile 附 ?theme= 参给 renderer 首帧脚本）。与
@@ -95,12 +100,8 @@ function migrateLegacyTheme(parsedJson: unknown): void {
 export function readThemeSync(userDataDir: string): AppSettings['theme'] {
   try {
     const raw = readFileSync(join(userDataDir, SETTINGS_FILE_NAME), 'utf-8')
-    const parsedJson: unknown = JSON.parse(raw)
-    migrateLegacyTheme(parsedJson)
-    const parsed = appSettingsSchema.safeParse(parsedJson)
-    if (parsed.success) {
-      return parsed.data.theme
-    }
+    const settings = parseSettingsText(raw)
+    if (settings !== null) return settings.theme
   } catch {
     // 不存在/损坏：走默认
   }
@@ -135,12 +136,8 @@ export function createSettingsService(deps: {
   async function readSettings(): Promise<AppSettings> {
     try {
       const raw = await readFile(settingsPath, 'utf-8')
-      const parsedJson: unknown = JSON.parse(raw)
-      migrateLegacyTheme(parsedJson)
-      const parsed = appSettingsSchema.safeParse(parsedJson)
-      if (parsed.success) {
-        return parsed.data
-      }
+      const settings = parseSettingsText(raw)
+      if (settings !== null) return settings
     } catch {
       // 不存在/损坏：走默认
     }

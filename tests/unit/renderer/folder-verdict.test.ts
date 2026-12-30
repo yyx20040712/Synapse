@@ -3,12 +3,10 @@ import { folderVerdict } from '../../../src/renderer/app/topic-finalize/folder-v
 
 const source = { workspaceId: 'w', generation: 'g', folderId: 'a', folderEpoch: 2 }
 const clean = { source, version: 9, hasHistory: false, hasRecoverableRemount: false, hasInFlight: false }
-const allowed = { blocked: false, sameFolder: false, pending: false, modified: false }
+const allowed = { blocked: false, pending: false, modified: false }
 
-it('来源未核清或命令冲突优先；同夹可交接原稿，不因存在工作而要求定稿', () => {
-  const same = { ...allowed, sameFolder: true, pending: true, modified: true }
-  expect(folderVerdict({ ...same, blocked: true })).toBe('blocked')
-  expect(folderVerdict(same)).toBe('same')
+it('离夹命令冲突优先，不进入工作确认', () => {
+  expect(folderVerdict({ blocked: true, pending: true, modified: true })).toBe('blocked')
 })
 
 it('未完操作先于工作确认；只有两端都查净才能进入', () => {

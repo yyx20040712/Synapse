@@ -19,7 +19,7 @@ guardedDescribe('SR-NOTE-01', 'NotesPanel —— 保存状态推导（deriveSave
     vi.unstubAllGlobals()
   })
 
-  it('四态优先级：保存中 > 保存失败 > 未保存 > 已保存', async () => {
+  it('四态优先级：保存中 > 保存失败 > 未保存 > 静默', async () => {
     const derive = await loadPanel()
     // 保存中：最高优先（周期在飞，其余态不可见）
     expect(derive(true, true, true)).toBe('保存中…')
@@ -30,7 +30,7 @@ guardedDescribe('SR-NOTE-01', 'NotesPanel —— 保存状态推导（deriveSave
     // 未保存：草稿含未落库编辑（pending 镜像），面板诚实显示
     expect(derive(false, false, true)).toBe('未保存')
     // 已保存：无在飞周期、无失败、无待落库编辑
-    expect(derive(false, false, false)).toBe('已保存')
+    expect(derive(false, false, false)).toBe('')
   })
 
   it('周期结束失败判定（detectSaveFailed）：终点帧按 savedAt 推进与否裁决，非终点帧不动', async () => {

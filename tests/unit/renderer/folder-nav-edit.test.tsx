@@ -46,7 +46,7 @@ afterEach(async () => {
   await unmountNav()
 })
 
-/** [批 α 2026-10-03] 双击进重命名（用户裁决翻转——与课题卡/WorkspacesPage 范式统一） */
+/** [批 α 2026-10-03] 双击进重命名（用户裁决翻转——与目录课题行使用同一手势） */
 function dblClick(el: HTMLElement | undefined): void {
   expect(el).toBeDefined()
   act(() => {

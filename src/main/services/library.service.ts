@@ -10,8 +10,9 @@
  *   lineage 关联装配（节点命中挂 {year, month, edgeCount}）
  * - 元数据编辑：papers.updateMeta（patch 空对象不落库、直接返回现状）；
  *   [F-FOLDER-01] patch.year/month → 同事务同步节点排序键（§3.4：在图文献
- *   跨组迁移 slot=目标组 max+1——normalizeMonthSlot 单源；未入脉络照实无节点
- *   面，patch.month 无落点忽略）；patch.impactFactor → papers.impact_factor
+ *   跨组迁移 slot=目标组 max+1——normalizeMonthSlot 单源；[UI02-6 月内占槽]
+ *   槽宽沿目标组现行值（resolveSlotWidth——手调组采纳其宽/自动组=自动）；未入
+ *   脉络照实无节点面，patch.month 无落点忽略）；patch.impactFactor → papers.impact_factor
  *   （PATCH_COLS）；S1 队列闸（INV-91）——lineagePending 拒绝；
  *   [F-STRUCTGATE-01 ②] 仅 (P∨N)∧提交成功 提交后依次双播 folders.changed→
  *   lineage.changed（P=论文可写列差集=library-meta-diff 单源、N=已有节点年月
@@ -48,7 +49,7 @@ import type { Repos } from '../db/repos'
 import type { ImportGate } from '../import-gate'
 import { DomainError } from './shared/domain-error'
 import type { HistoryDeletePort } from './history/history-delete-boundary'
-import { normalizeMonthSlot, nextSlotInGroup } from './lineage/lineage.write-guards'
+import { normalizeMonthSlot, nextSlotInGroup, resolveSlotWidth } from './lineage/lineage.write-guards'
 import { diffPaperMetaColumns } from './library-meta-diff'
 
 /**
@@ -201,11 +202,15 @@ export function createLibraryService(deps: LibraryServiceDeps): ApiHandlers['lib
             if (newYear !== node.year || newMonth !== node.month) {
               // 全行 upsert（整行语义——LG-03 惯例）+组变归一（slot 缺省走
               // normalizeMonthSlot：组变=目标图组 max+1 落组末/组不变=保留）
+              const graphNodes = lineage.listGraph().nodes
               const { month: nm, slot } = normalizeMonthSlot(
                 { ...node, id: node.id, year: newYear, month: newMonth, slot: undefined },
-                lineage.listGraph().nodes
+                graphNodes
               )
-              lineage.upsertNode({ ...node, year: newYear, month: nm, slot })
+              // [UI02-6 月内占槽] 年月组变=入组：槽宽沿目标组现行值（手调组采纳
+              // 其宽、自动组=自动——原手调宽不随行）；移出后源组余下成员不紧缩
+              const entry = { ...node, id: node.id, year: newYear, month: nm }
+              lineage.upsertNode({ ...node, year: newYear, month: nm, slot, slotWidth: resolveSlotWidth(entry, graphNodes) })
               nodeChanged = true
             }
           }
@@ -240,7 +245,9 @@ export function createLibraryService(deps: LibraryServiceDeps): ApiHandlers['lib
  * 2. 移入分支：节点存在→UPDATE folder_id=F2 且 slot=目标图组 max+1 归一
  *    （[回炉码 6/R2 勘正]不透写原 slot——跨图移入同组同 slot 值→归一保 INV-75
  *    唯一；旧注「不重排」句废止）；节点不存在→INSERT（year/month 取节点缺省
- *    null，slot=目标图组 max+1——normalizeMonthSlot 落组末）
+ *    null，slot=目标图组 max+1——normalizeMonthSlot 落组末）；[UI02-6 月内占槽]
+ *    两路槽宽均沿目标夹同年月组现行值（resolveSlotWidth——手调组采纳其宽、
+ *    自动组/空组=自动，原手调宽不随行；源组余下成员不紧缩）
  * 2b. 同值移动（folderId===toFolderId）幂等早退（R2——k1'-W2/d1'-W2：
  *    无早退则 slot 自计重排组末+updated_at 刷新=非幂等副作用，早退零库写零广播）
  * 3. 跨图边清理：节点换图后其与旧图邻居的边=跨图（INV-90 违例）——同事务删除
@@ -309,15 +316,18 @@ export function createPapersService(deps: LibraryServiceDeps): ApiHandlers['pape
             folderId: req.toFolderId
           }
           const { month, slot } = normalizeMonthSlot(seed, graphNodes)
-          lineage.upsertNode({ ...seed, month, slot })
+          // [UI02-6 月内占槽] 新建入组：槽宽沿目标图组现行值
+          lineage.upsertNode({ ...seed, month, slot, slotWidth: resolveSlotWidth(seed, graphNodes) })
           return
         }
         // 节点在场：整行 upsert 改图归属；slot=目标图组 (folderId,year,month)
-        // 现行 max+1（[回炉码 6/d1-W3] 不透写原 slot——跨图移入同组已有同 slot
+        // 现行 max+1（[回炉码 6/d1-W3] 不透传原 slot——跨图移入同组已有同 slot
         // 值→归一不重复，保 INV-75 同图内唯一；目标组空=落组末 1）
         const preNodes = lineage.listGraph().nodes
         const slot = nextSlotInGroup(preNodes, req.toFolderId, node.year, node.month)
-        lineage.upsertNode({ ...node, slot, folderId: req.toFolderId })
+        // [UI02-6 月内占槽] 换夹=入组：槽宽沿目标夹同年月组现行值
+        const moved = { ...node, slot, folderId: req.toFolderId }
+        lineage.upsertNode({ ...moved, slotWidth: resolveSlotWidth(moved, preNodes) })
         // 跨图边清理：该文献节点换图后，对端不同图的直接连线同删（§3.4 步 2）
         const graph = lineage.listGraph()
         const myFolder = req.toFolderId

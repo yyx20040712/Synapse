@@ -9,7 +9,7 @@
  * better-sqlite3 INSERT——lineage.spec T4 种子链改 launch 前直写库，
  * 替代退役的 08 传感器导入链）。
  */
-import { expect, type ElectronApplication, type Page } from '@playwright/test'
+import type { ElectronApplication } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -273,25 +273,4 @@ export function liveDbScript(
       }
     })
   })
-}
-
-/**
- * [B4 L2 回炉 W-C] 脉络页图下拉切图（[B4 L2 §2.5 #32/§8.1] flush-first 挂起切换——
- * 离场会话的未落定写由 setFolder 取消 timer→快照请求→flush-first 承接，不弹弃改框）。
- * 步序=点开下拉（`lineage-nav-graph`）→点目标图行（`data-folder-id`，图名=文件夹名单一真相源）
- * →等按钮图名变成目标图名（活动会话已投影）。
- *
- * 适用前提：脉络页已挂载且目标图在活夹清单内（清单由下拉打开时重拉——[回炉 W-C·E4]）；
- * 图下拉驻左侧导航窗格（不在时间线滚动容器内）——1024×768 窄视口下无需滚动锚定；
- * 三模式（browse/edit/focus）均可达；导入进行中（import busy）按钮禁用，此时不可用。
- *
- * @param folderId 目标图（文件夹 id；主图=`__main__`）
- * @param name    目标图名（行文本与按钮图名的断言锚）
- */
-export async function switchLineageGraph(win: Page, folderId: string, name: string): Promise<void> {
-  await win.getByTestId('lineage-nav-graph').click()
-  const menu = win.getByTestId('lineage-nav-graph-menu')
-  await expect(menu).toBeVisible({ timeout: 5_000 })
-  await menu.locator(`[data-folder-id="${folderId}"]`, { hasText: name }).click()
-  await expect(win.getByTestId('lineage-nav-graph')).toContainText(name, { timeout: 5_000 })
 }

@@ -10,7 +10,7 @@
  *
  * 已核准事件标识：发布端同步为事件对象打标（WeakSet），useViewBridges 经
  * isApprovedPaperEvent 只接已核准事件，不把任意 window 事件当新导航。
- * OpenPaperRequest 原形状不变；批准身份不入载荷。
+ * OpenPaperRequest 只带目标信息，批准身份不入载荷。
  *
  * 闩锁（挂载补一跳：事件派发时 ReaderPage 尚未挂载收不到广播）：
  * - lastRequest 只在核准提交段由 dispatchApprovedOpenPaper 写入；
@@ -20,13 +20,18 @@
  *   闩锁，迟到消费不得吞后来者。
  *
  * LG-04 载荷扩（主控裁决路径 A——锚递达=bus 载荷可选字段，非 reader.store 信号）：
- * 脉络侧板双击片段条目→requestOpenPaperAnchored（[F-UIRES-03 B2] 片段跳转语义
+ * 脉络侧板回查片段或编辑公式→requestOpenPaperAnchored（[F-UIRES-03 B2] 片段跳转语义
  * ——anchor 三元组携带，anchorPage=Annotation.page 0 基直传）；消费侧定路由=
  * open-paper-anchor.ts（接缝双向锚定：本行+该文件头注）。requestOpenPaper 保持
  * 单字段语义（既有调用方零改动；targetFolderId 为第二参可选项——主控为库/图
  * 入口传真实夹 ID）。[F-LOCATE-01] anchor 增可选 annotationId——片段跳转元素级
  * 停驻恢复。[W8/S4] 页内文本偏移提示 startOffset。
+ * 多段标注：anchor 可带 multiAnchor（与标注行同名同形，原样透传）。锚的引文部分
+ * 由 annotation-anchor-payload.quoteAnchorOf 构造；消费侧逐段原位核对见 anchor-locate。
  */
+import type { MultiAnchor } from '@shared/models/annotation'
+import type { AnnotationFormulaTarget, FormulaSelection } from './note-formula'
+
 export const OPEN_PAPER_EVENT = 'synapse:open-paper'
 
 /** 锚载荷（quote 三元组+0 基页码——与 anchor-locate 的 LocateAnchor 形状一致，消费侧零转换；
@@ -40,6 +45,8 @@ export interface OpenPaperAnchor {
   annotationId?: string
   /** [W8/S4] 页内文本偏移提示（verifyQuote 重定位起点——Q4 载荷原样透传 locateAnchor） */
   startOffset?: number
+  /** 同栏多段标注的各段：在场时消费侧逐段原位核对，不搜索拼接后的 quoteText */
+  multiAnchor?: MultiAnchor
 }
 
 /** 打开请求（闩锁/事件 detail 单一形状；anchor 缺省=仅开篇、null=篇级定位〔W8/S4：
@@ -48,6 +55,8 @@ export interface OpenPaperAnchor {
 export interface OpenPaperRequest {
   paperId: string
   anchor?: OpenPaperAnchor | null
+  /** [RW6.4] 仅在阅读器内按原文复核一次，不传给主进程或写入历史。 */
+  formulaTarget?: ({ kind: 'paper-note' } & FormulaSelection) | ({ kind: 'annotation' } & AnnotationFormulaTarget)
 }
 
 /**
@@ -74,7 +83,7 @@ export function requestOpenPaper(paperId: string, targetFolderId?: string): void
 }
 
 /**
- * 带锚打开（LG-04 侧板跳转链——片段双击语义；阅读器侧消费定位经 INV-20 单入口）。
+ * 带锚打开（LG-04 侧板跳转链——UI04 回查与 D9 公式编辑；阅读器侧消费定位经 INV-20 单入口）。
  * targetFolderId=调用方提供的真实夹 ID 提示（主控为库/图入口传实值）；经发布端口
  * 转统一进入判定，核准前零广播。
  */

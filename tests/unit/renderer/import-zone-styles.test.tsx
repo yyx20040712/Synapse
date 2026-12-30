@@ -61,7 +61,7 @@ afterEach(() => {
 })
 
 describe('第 8 条 导入条按钮款（F-UIRES-01 适调）——描边风格+字号/高度降一档', () => {
-  it('「导入 PDF」secondary 描边（同「导入文件夹」款）+sm 档（text-xs 字号/矮一档高度）', () => {
+  it('「导入 PDF」secondary 描边（同「导入文件夹」款）+sm 档（text-sm 字号/矮一档高度）', () => {
     mount(<ImportDropZone onImported={() => undefined} targetFolderId="__main__" />)
     const pdf = Array.from(document.querySelectorAll('button')).find(
       (b) => b.textContent === '导入 PDF'
@@ -71,10 +71,10 @@ describe('第 8 条 导入条按钮款（F-UIRES-01 适调）——描边风格+
     )
     expect(pdf, 'PDF 按钮在场（R4 文案）').not.toBeUndefined()
     expect(pdf!.className, 'PDF=secondary 描边款（原 primary 退役）').toContain('syn-btn-secondary')
-    expect(pdf!.className, '字号降一档=text-xs（sm 档）').toContain('text-xs')
+    expect(pdf!.className, '字号统一为按钮档=text-sm（sm 档）').toContain('text-sm')
     expect(pdf!.className, '高度降一档=py-0.5（sm 档）').toContain('py-0.5')
     expect(pdf!.className).not.toContain('syn-btn-primary')
-    expect(folder?.className, '同排「导入文件夹」同款 sm 档（风格统一）').toContain('text-xs')
+    expect(folder?.className, '同排「导入文件夹」同款 sm 档（风格统一）').toContain('text-sm')
     expect(folder?.className).toContain('py-0.5')
     expect(folder?.className).toContain('syn-btn-secondary')
   })

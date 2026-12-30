@@ -7,23 +7,25 @@
  * noteByPaper 对象本体不进 App 根，只由投影订阅（见 app-b2-host-isolation 探针）。
  * [F-FOLDERFLOW-01] ready-to-show 不等待课题清单。清单和活动夹都核实后才挂载
  * 业务正文、跨页事件与历史键。清单未到只留窗口壳与后台桥；失败时显示原因与重试。
- * 清单已有时可进课题管理回选；实际换库失败不重挂原管理页，也不假设旧库仍可用。
+ * UI01：清单已有时可在目录中查看课题；真实装配失败允许回选原库，不假设原库仍可用。
  * [B5 wave C 2026-11-25——用户裁决：App 底部状态条整删（设计稿外）] 原第三行 26px
  * 状态条及其数据宿主 AppStatusBarHost/StatusBar 整删；网格由三行翻两行；THEME_LABEL
  * 仍由设置页 ThemeChoices 消费（常量保留，本件不再传参）。
  * 已有输入时重核失败，隐藏原业务页而不卸载，避免丢弃未完成的编辑。
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { ConflictDialog } from '../features/lineage/ConflictDialog'
 import { ToastHost } from '../shared/ui/Toast'
 import { RetryButton } from '../shared/ui/RetryButton'
 import { useSaveAggregates } from './use-save-aggregates'
-import { structuralWriteBlocked } from './structural-write-gate'
+import { runStructuralWrite } from './structural-write-gate'
 import { useExportCorpusEvents } from '../features/settings/useExportCorpusEvents'
 import { useFigureExtractionBridge } from '../shared/figures/useFigureExtractionBridge'
 import { useSettingsStore } from '../features/settings/settings.store'
 import { UI_SCALE, type AppSettings } from '@shared/ipc/schemas'
 import { isGuideState, useWorkspaceStore } from '../features/workspaces/workspace.store'
+import { WorkspaceDirectory } from '../features/workspaces/WorkspaceDirectory'
+import { workspaceActions } from './workspace-actions'
 import { useLibraryStore } from '../features/library/library.store'
 import { AppHeader } from './AppHeader'
 import { FolderNavigationNotice } from './FolderNavigationNotice'
@@ -35,7 +37,8 @@ import { useWsGuideImportBridge } from './useWsGuideImportBridge'
 import {
   ensureActiveFolderVerified,
   requestActiveFolderRecheck,
-  retryActiveFolderVerify
+  retryActiveFolderVerify,
+  workspaceNavigationPending
 } from './folder-navigation'
 import { useGlobalHistoryShortcuts } from './topic-history/global-history-shortcuts'
 import { ViewHost } from './ViewHost'
@@ -45,7 +48,7 @@ function normalizeTheme(value: string | undefined): AppSettings['theme'] | undef
   return value === 'light' || value === 'sepia' ? value : undefined
 }
 
-/** [F-FOLDERFLOW-01] 与页面宿主分开。切换失败时停止业务导航，不重挂管理页或丢失输入。 */
+/** [F-FOLDERFLOW-01] 与页面宿主分开。切换失败时停止业务导航，普通重核失败不丢输入。 */
 function ViewBindings(props: { changeView(view: ViewId): void }): null {
   // 跨页事件桥订阅（拆件=useViewBridges——组件行数红线）：打开文献切阅读器/
   // 在脉络图中打开切脉络/去文献库切文献库（三桥明细见该 hook 头注）
@@ -63,25 +66,15 @@ export function App(): JSX.Element {
   // 灰点不卡退出）；lineagePending=INV-91 结构写互斥输入。hook 内部多订阅
   // 无条件调用（Rules of Hooks——P7-C 崩溃回归锁 app-quit-dirty.test.tsx）。
   const { quitDirty, readerUnfinalized, lineageUnfinalized, lineagePending } = useSaveAggregates()
-  // [F-UNDOHIST-02 W7b→F-STRUCTGATE-01] 快照导入前置门：OR 公式委托
-  // structural-write-gate（W7b 同族公式单点——B8 ∨ W6 verdict，语义逐字不变；
-  // 本票移动门共用同一门件）。依赖数组维持原值：聚合值变化沿原节奏换新
-  // callback 身份（点击次序零改）。被拦=零 importFromFile 零文件对话框、仅
-  // 一次「请先定稿保存，再导入快照」提示（SnapshotImportButton 文案与次序
-  // 零改），不自动定稿不重试。
-  const snapshotImportBlocked = useCallback(
-    () => structuralWriteBlocked(),
-    [quitDirty, readerUnfinalized, lineageUnfinalized]
-  )
+
   // AI-04：AI 语料导出事件桥（progress→store/extract-request→提取器/终局
   // toast）——App 根挂载一次，与 Settings/Reader 挂载态零耦合（R14）
   useExportCorpusEvents()
   // [F-VISFB-43] 图表提取桥在挂载、导入完成或中止前已有文献入库时检查待办，
   // 串行逐篇提取回存，不依赖文献库页面仍在显示。
   useFigureExtractionBridge()
-  // R1-WS2：课题清单驻留（列表型失败在 store 内写 error，不抛——挂载安全）；
-  // [F-WS-02] dirty 聚合值直注 WorkspacesPage（弹层/设置节退役——禁跨域
-  // store 互引，ADR-0018）
+  // [F-WS-02 / UI01] 首次加载由 App 发起，返回文献库重挂目录不重复取清单。
+  // 列表失败写入 store，已有清单的刷新不卸载输入。
   const wsLoad = useWorkspaceStore((s) => s.load)
   useEffect(() => {
     void wsLoad()
@@ -95,8 +88,9 @@ export function App(): JSX.Element {
   // 核夹从清单首次就绪时开始。普通清单刷新不重置业务页，首核重入由导航入口合并。
   const ctxState = useLibraryStore((s) => s.ctxState)
   const ctxError = useLibraryStore((s) => s.ctxError)
+  // 与 workspace-entry 同源边界：首核失败无旧身份，普通重核失败仍有原页输入，均只允许重试。
+  const recoveryId = useLibraryStore((s) => s.ctxState === 'error' ? s.ctx?.workspaceId ?? null : null)
   const ready = wsReady && ctxState === 'ready' && ctxError === null
-  const managing = wsReady && view === 'workspaces'
   const keepInput = ctxState === 'ready' && ctxError !== null && view !== 'settings'
   useEffect(() => {
     if (wsReady) void ensureActiveFolderVerified()
@@ -164,9 +158,7 @@ export function App(): JSX.Element {
           规则保留） */}
       <div className="app-content-zone">
       <div className="app-content-row">
-        {/* T3-P2：72px 窄轨（课题钮=workspaces 视图路由——F-WS-02 弹层退役）；
-            [B4-A R2 §10.1] 两 U 角标经 props 注入（Rail 不引域 store）；
-            清单已有但当前夹核实失败时，保留课题管理回选入口。 */}
+        {/* [B4-A R2 §10.1] 两个未定稿角标由组合根注入；失败时在主区重试或回选。 */}
         <Rail
           view={view}
           onView={onRailView}
@@ -175,39 +167,48 @@ export function App(): JSX.Element {
           businessLocked={!ready}
         />
         {ready && <ViewBindings changeView={changeView} />}
-        {(ready || managing || keepInput) && (
+        {(ready || keepInput) && (
           <ViewHost
-            hidden={!ready && !managing}
-            folderError={ctxError}
+            hidden={!ready}
             view={view}
             changeView={changeView}
             quitDirty={quitDirty}
             guideHidden={wsGuide}
             onSwitchPending={onSwitchPending}
-            snapshotImportBlocked={view === 'settings' ? snapshotImportBlocked : undefined}
+            // [F-UNDOHIST-02 W7b→F-STRUCTGATE-01、D8] 与文献移动共用入口。点击和核实返回时
+            // 都查现态，不从本次渲染的聚合值推断能否打开文件对话框。
+            guardSnapshotImport={view === 'settings' ? runStructuralWrite : undefined}
           />
         )}
-        {!ready && !managing && (
-          <main className="app-main min-w-0 flex-1 overflow-auto">
+        {!ready && (
+          <main className="app-main workspace-boot flex min-w-0 flex-1 overflow-auto">
+            {wsReady && ctxError !== null && (
+              <nav aria-label="课题目录" className="lib-fnav">
+                <WorkspaceDirectory {...workspaceActions(quitDirty, onSwitchPending)} recoveryId={recoveryId} />
+              </nav>
+            )}
             {!wsReady ? (
               wsBootError !== null ? (
                 // 首载失败面：内联错误+共享重试钮（重试仍走 store load；在途回
                 // 下方等待面=重试中回加载态）
-                <div className="ws-error p-4" role="alert">
-                  <span>无法打开课题：{wsBootError}</span>
+                <div className="workspace-boot-error" role="alert">
+                  <strong>无法打开课题</strong>
+                  <span>{wsBootError}</span>
                   <RetryButton className="ws-retry" onClick={() => void wsLoad()} />
                 </div>
               ) : (
-                // 清单未就绪等待面（可访问状态文本）：业务子装配不挂——Rail 六钮
+                // 清单未就绪等待面（可访问状态文本）：业务子装配不挂——Rail 五钮
                 // 原生 disabled（见 Rail），壳层/窗控/Ctrl+K/后台桥照常
                 <p className="p-4" role="status">正在加载课题…</p>
               )
             ) : ctxError !== null ? (
               // [T6.1-B] 首核失败面：显主端实字原因+重试（重试走同一编排——
               // resolve 再核，核成才挂业务页；不猜主图不给默认身份）
-              <div className="ws-error p-4" role="alert">
-                <span>无法核实当前文件夹：{ctxError}</span>
+              <div className="workspace-boot-error" role="alert">
+                <strong>暂时无法进入文献库</strong>
+                <span>{ctxError}</span>
                 <RetryButton className="ws-retry" onClick={() => {
+                  if (workspaceNavigationPending()) return
                   if (ctxState === 'ready') void requestActiveFolderRecheck()
                   else void retryActiveFolderVerify()
                 }} />

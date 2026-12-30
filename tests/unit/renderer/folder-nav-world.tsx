@@ -6,9 +6,11 @@
  * 与 active-folder-world（真 App 世界）分域不互替，主端模拟语义与其头注同口径。
  *
  * ── 真假夹具分界 ──
- * 真：FolderNav/FolderNavRows/FolderMenu/FolderDialogs、workspace/library/
- * folder-catalog store、真实行点击与右键、library.list 真实查询对象（folderScope
- * 精确形状）。假（局部桥+主端模拟，非全局放行）：workspaces.folderContext 是
+ * 真：FolderNav/FolderNavRows/FolderMenu/FolderDialogs、WorkspaceDirectory
+ * （[UI01] ViewHost 恒注入的课题目录，本世界同形接线——真实「新建文件夹」入口
+ * 与其忙态）、workspace/library/folder-catalog store、真实行点击与右键、
+ * library.list 真实查询对象（folderScope 精确形状）。
+ * 假（局部桥+主端模拟，非全局放行）：workspaces.folderContext 是
  * 单函数桥——resolve=返回当前实夹 C；select=按完整 expected CAS 比较四键全等→
  * 目标实存→真实跨夹才推进 folderEpoch→回新 C；expected 失配/目标不存在/带篇
  * 归属不符=拒绝零改。请求/上下文/查询类型 type-only 引自 src/shared（不手写
@@ -45,6 +47,7 @@ import { OPEN_PAPER_EVENT } from '../../../src/renderer/shared/open-paper-bus'
 import { OPEN_LINEAGE_EVENT } from '../../../src/renderer/shared/open-lineage-bus'
 import { OPEN_LIBRARY_EVENT } from '../../../src/renderer/shared/open-library-bus'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
+import { WorkspaceDirectory } from '../../../src/renderer/features/workspaces/WorkspaceDirectory'
 import { useLibraryStore, createLibraryStoreInitialState } from '../../../src/renderer/features/library/library.store'
 import { useFolderCatalog } from '../../../src/renderer/features/library/folder-catalog.store'
 import { useWorkspaceStore, createWorkspaceStoreInitialState } from '../../../src/renderer/features/workspaces/workspace.store'
@@ -65,6 +68,8 @@ export const GEN = 'gen-nav-1'
 export const MAIN = '__main__'
 export const F_JIA = 'f-1'
 export const F_YI = 'f-2'
+/** 甲课题清单项（当前课题——夹子树挂在它下面；桩回包与直接挂载的预置同源） */
+const TOPIC = { id: WS_ID, name: '甲课题', createdAt: '2026-12-01T00:00:00Z', paperCount: 2 }
 
 /** 目录顺序打乱：调研计划在前、主图（实夹）非首项；paperCount=行计数快照单源 */
 export const CATALOG: Folder[] = [
@@ -228,12 +233,7 @@ export function installWorld(): void {
     }
     return ok({ ...cur })
   })
-  api.workspaces.list.mockResolvedValue(
-    ok({
-      items: [{ id: WS_ID, name: '甲课题', createdAt: '2026-12-01T00:00:00Z', paperCount: 2 }],
-      currentId: WS_ID
-    })
-  )
+  api.workspaces.list.mockResolvedValue(ok({ items: [{ ...TOPIC }], currentId: WS_ID }))
   api.folders.list.mockImplementation(async () => ok(foldersNow.map((f) => ({ ...f }))))
   api.library.list.mockImplementation(async (query: unknown) => serveList(query))
   api.lineage.graph.mockResolvedValue(EMPTY_GRAPH_OK)
@@ -290,7 +290,8 @@ export function resetBusCounts(): void {
 export const busTotal = (): number => BUS_EVENTS.reduce((acc, n) => acc + (busCounts[n] ?? 0), 0)
 export const busCount = (name: string): number => busCounts[name] ?? 0
 
-// ── 宿主与挂载（NavHost=LibraryPage 同接线：query 订阅真实 store）──
+// ── 宿主与挂载（NavHost=LibraryPage 同接线：query 订阅真实 store；目录=ViewHost
+// 同形的真实 WorkspaceDirectory——切换回调缺省，本世界不测课题切换）──
 export let host: HTMLDivElement = document.createElement('div')
 let root: Root | null = null
 let mutatedCalls = 0
@@ -305,12 +306,19 @@ function NavHost(props: { guideHidden?: boolean }): JSX.Element {
         mutatedCalls += 1
       }}
       guideHidden={props.guideHidden}
+      renderDirectory={(folders) => (
+        <WorkspaceDirectory dirty={false} onCreateFolder={folders.onCreateFolder} folderBusy={folders.folderBusy} currentCount={folders.currentCount}>
+          {folders.children}
+        </WorkspaceDirectory>
+      )}
     />
   )
 }
 
 export async function mountElement(tree: JSX.Element): Promise<void> {
   mutatedCalls = 0
+  // [UI01] 直接挂载没有 App 的清单装载：先放入当前课题，真实目录才挂出夹子树
+  useWorkspaceStore.setState({ items: [{ ...TOPIC }], currentId: WS_ID, loading: false, error: null })
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

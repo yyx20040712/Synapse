@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+/** [UI01] 目录选择期间允许换页。离开只取消未交付的意图，已送出的选择仍按实夹结算。
+ * 连续进图、回库补读和旧图定稿保护见 active-folder-directory-graph.test.tsx。
+ */
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
@@ -12,7 +15,6 @@ import { createWorkspaceStoreInitialState, useWorkspaceStore } from '../../../sr
 import { createLibraryStoreInitialState, useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 import * as finalize from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
@@ -33,11 +35,6 @@ async function click(selector: string): Promise<void> {
   await act(async () => { button.click() })
 }
 
-async function pick(id: string): Promise<void> {
-  await click('[data-testid="lineage-nav-graph"]')
-  await click(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)
-}
-
 beforeEach(() => {
   installWorld()
   stubAppGlobals()
@@ -55,31 +52,6 @@ afterEach(async () => {
   resetLineageSessionsForTests()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-})
-
-it('切图期间不从原图按钮或 Ctrl+S 定稿，仍可继续选图；只激活最终图', async () => {
-  await mountApp()
-  await click('nav.rail [aria-label="脉络"]')
-  expect(host.querySelector('[data-testid="lineage-graph-title"]')?.textContent).toBe('总览')
-  const save = vi.spyOn(finalize, 'runTopicGlobalFinalize').mockResolvedValue({ outcome: 'busy' })
-  const activate = vi.spyOn(lineageRegistry, 'activate')
-  armSelectHold()
-  await pick(F_YI)
-  expect(currentCtx().folderId).toBe(F_YI)
-  expect(activate.mock.calls.length).toBe(0)
-  expect(graph.mock.calls.map(([r]) => r.folderId)).toEqual([MAIN])
-  await click('[data-testid="lineage-save-btn"]')
-  act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })) })
-  expect(save.mock.calls.length).toBe(0)
-  await pick(F_BING)
-  expect(selectCalls()).toHaveLength(1)
-  await releaseSelectHolds()
-  expect(selectCalls().map((r) => r.targetFolderId)).toEqual([F_YI, F_BING])
-  expect(activate.mock.calls.map(([id]) => id)).toEqual([F_BING])
-  expect(graph.mock.calls.map(([r]) => r.folderId)).toEqual([MAIN, F_BING])
-  expect(host.querySelector('[data-testid="lineage-graph-title"]')?.textContent).toBe('丙')
-  await click('[data-testid="lineage-save-btn"]')
-  expect(save.mock.calls.length).toBe(1)
 })
 
 it('右键进图尚未回执又点普通夹行：新选择不继承进图效果', async () => {
@@ -136,34 +108,16 @@ it('退出冻结又取消：已交付的选择按实核值落定，不重放第�
   expect(busTotal()).toBe(0)
 })
 
-it.each([false, true])('图页选乙未回时点侧栏回库：只读最终夹一次，回库后另选丙=%s', async (selectAgain) => {
-  await mountApp()
-  await click('nav.rail [aria-label="脉络"]')
-  armSelectHold()
-  await pick(F_YI)
-  expect(currentCtx().folderId).toBe(F_YI)
-  const before = listScopes().length
-  await click('nav.rail [aria-label="文献库"]')
-  expect(activeView()).toBe('文献库')
-  if (selectAgain) await clickFolderRow(F_BING)
-  expect(listScopes()).toHaveLength(before)
-  await releaseSelectHolds()
-  const folder = selectAgain ? F_BING : F_YI
-  expect(listScopes().slice(before)).toEqual([folder])
-  expect(selectedFolderIds()).toEqual([folder])
-  expect(host.querySelector('.lib-row .lib-r-title')?.textContent).toBe(selectAgain ? '滇池浮游植物季度演替' : '长江口沉积序列重构')
-  expect(busTotal()).toBe(0)
-})
-
-it('切到课题管理即丢弃未提交选择，返回文献库只读已受理的实夹', async () => {
+it('切到设置即丢弃未提交选择，返回文献库只读已受理的实夹', async () => {
   await bootToFolderCurrent(F_JIA)
   armSelectHold()
   await clickFolderRow(F_YI)
   await clickFolderRow(F_BING)
-  await click('nav.rail [aria-label="课题"]')
+  // 离页落点=真实的设置页（从库查看设置不换工作范围）
+  await click('nav.rail [aria-label="设置"]')
   const reads = listScopes().length
   await releaseSelectHolds()
-  expect(activeView()).toBe('课题')
+  expect(activeView()).toBe('设置')
   expect(selectCalls().map((r) => r.targetFolderId)).toEqual([F_JIA, F_YI])
   expect(listScopes()).toHaveLength(reads)
   await click('nav.rail [aria-label="文献库"]')
@@ -200,7 +154,6 @@ it('目录通知后核夹失败：保留悬浮笔记编辑框与输入，按钮�
   ] }))
   await mountApp()
   await click('nav.rail [aria-label="脉络"]')
-  await click('[data-testid="lineage-mode-edit"]')
   const note = host.querySelector('.tl-note[data-note-id="memo"]')
   if (!note) throw new Error('未显示主图笔记')
   act(() => { note.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })) })
@@ -229,8 +182,9 @@ it('目录通知后核夹失败：保留悬浮笔记编辑框与输入，按钮�
 it('没有在途选夹的纯视图切换不触发额外范围读取', async () => {
   await mountApp()
   expect(resolveCalls()).toHaveLength(1)
-  await click('nav.rail [aria-label="课题"]')
-  expect(host.querySelector('.ws-page h2')?.textContent).toBe('课题管理')
+  // 纯视图切换走设置页往返
+  await click('nav.rail [aria-label="设置"]')
+  expect(activeView()).toBe('设置')
   await click('nav.rail [aria-label="文献库"]')
   expect(resolveCalls()).toHaveLength(1)
   expect(api.library.list.mock.calls.length).toBe(2)

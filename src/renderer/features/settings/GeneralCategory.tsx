@@ -21,6 +21,7 @@
  *   ——挂载面经 SettingsPage 默认分类即本件）+settings-categories.test.tsx
  */
 import { Button } from '../../shared/ui/Button'
+import { SAVE_SETTINGS } from './settings-category'
 export function GeneralCategory(props: {
   email: string
   onEmailChange: (value: string) => void
@@ -37,7 +38,7 @@ export function GeneralCategory(props: {
           </span>
           <input
             aria-label="联系邮箱"
-            className="syn-input rounded border px-2 py-1 text-sm"
+            className="syn-input rounded border px-2 py-1 text-xs"
             style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}
             value={props.email}
             onChange={(e) => props.onEmailChange(e.target.value)}
@@ -56,7 +57,7 @@ export function GeneralCategory(props: {
       </section>
       <div className="settings-save">
         <Button variant="primary" size="sm" loading={props.saving} onClick={props.onSave}>
-          保存设置
+          {SAVE_SETTINGS}
         </Button>
       </div>
     </>

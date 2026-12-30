@@ -1,9 +1,11 @@
+import { expectTopicTotal } from './helpers/workspace-directory'
 import { test, expect } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bootstrapMigrations, launch, liveDbScript, seedPaperRow, switchLineageGraph } from './e2e-env'
-import { MAIN_GRAPH, expectFolderView, expectWsCardTotal, folderRow } from './workspaces-l2-fixture'
+import { bootstrapMigrations, launch, liveDbScript, seedPaperRow } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
+import { MAIN_GRAPH, expectFolderView, folderRow } from './workspaces-l2-fixture'
 import { armBroadcastRecorder, readBroadcastOrder } from './w7-lifecycle-env'
 
 /**
@@ -77,25 +79,21 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
   await win.getByTestId('folder-menu').getByRole('menuitem', { name: '在脉络图中打开' }).click()
   await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图', { timeout: 10_000 })
 
-  // S3 脉络页联动：nav 下拉选项 1:1 文件夹名+图名真文本跟随（图名单一真相源）
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '主图' }).click()
-  await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+  // S3：主图与改名图往返，工具栏图名跟随实夹。
+  await switchGraphViaDirectory(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
   // [F-DELCONF-01] 造资产：给「改名后的图」移入 1 篇文献（moveFolder 产品
   // 路径——[F-ALIGN-01] 主题节点 UI 添加退役：移动迁入自动建节点〔分支②〕
   // =节点唯一来源两路之「移动」路，INV-NEW-1）。T4b 弹窗路径需有资产
   // （静默判据下空图不弹窗）
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '改名后的图' }).click()
+  await switchGraphViaDirectory(win, renamedId, '改名后的图')
   // [B5 设计稿 §3.3/§3.5/§11.3「folders-crud：旧空态文字替换，CRUD 数据断言不动」——wave C 2026-11-25]
   // 切图完成锚=图名真文本跟随（folders 单源）+空子图画布在场零卡（原「该文件夹无脉络图」空态文案退役）
-  await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图', { timeout: 10_000 })
   await expect(win.locator('.tl-content')).toBeVisible()
   await expect(win.getByTestId('lineage-timeline')).not.toHaveAttribute('aria-busy', 'true')
   await expect(win.locator('.tl-card')).toHaveCount(0) // 前置：移入前零卡（下文 0→1 判别）
   // [T6.3] 活动图=「改名后的图」而种子实属主图：在目标图直调 moveFolder 是错源
   // 移动，主端按已安装范围核归属，拒 NOT_FOUND 且零副作用（库归属不动、目标图
-  // 仍零卡）。合法路径=经图选择器回文献所属图再移；活动图即时刷新改在目标图
+  // 仍零卡）。合法路径=经目录回文献所属图再移；活动图即时刷新改在目标图
   // 同画布观察 1→0。renamedId 已知直传；回执先压成标量再断言（成功='OK'，
   // 失败=错误码）
   const moveReceipt = (toFolderId: string): Promise<string> =>
@@ -124,14 +122,12 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
     expect(await moveReceipt(renamedId), '错源移动').toBe('NOT_FOUND')
     expect(await folderOf('e2e-crud-guide')).toBe(MAIN_GRAPH.id)
     await expect(win.locator('.tl-card')).toHaveCount(0)
-    // 经图选择器回主图（图名实字核实）→ 合法移入改名图：成功+实库归属+双播
-    await switchLineageGraph(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
-    await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+    // 经目录回主图（图名实字核实）→ 合法移入改名图：成功+实库归属+双播
+    await switchGraphViaDirectory(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
     await legalMove(renamedId)
     expect(await folderOf('e2e-crud-guide')).toBe(renamedId)
     // 切回已缓存的改名图：原卡片 0→1
-    await switchLineageGraph(win, renamedId, '改名后的图')
-    await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图', { timeout: 10_000 })
+    await switchGraphViaDirectory(win, renamedId, '改名后的图')
     // folders.changed→图重取链：节点卡在场（文献随迁自动入图）
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: '壳层种子文献' })).toBeVisible({
       timeout: 10_000
@@ -148,13 +144,11 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
     await expect(win.locator('.tl-content')).toBeVisible()
     await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图')
     // 回主图卡在场 → 再合法移到改名夹（双播+实库）→ 目标图恢复 1 卡
-    await switchLineageGraph(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
-    await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+    await switchGraphViaDirectory(win, MAIN_GRAPH.id, MAIN_GRAPH.name)
     await expect(seedCard).toBeVisible({ timeout: 10_000 })
     await legalMove(renamedId)
     expect(await folderOf('e2e-crud-guide')).toBe(renamedId)
-    await switchLineageGraph(win, renamedId, '改名后的图')
-    await expect(win.getByTestId('lineage-graph-title')).toHaveText('改名后的图', { timeout: 10_000 })
+    await switchGraphViaDirectory(win, renamedId, '改名后的图')
     await expect(seedCard).toBeVisible({ timeout: 10_000 })
     await expect(win.locator('.tl-card')).toHaveCount(1)
   } catch (err) {
@@ -198,17 +192,16 @@ test('folders-crud：新建/重名 toast/行内改名（S3 联动）/删除弹�
     timeout: 10_000
   })
   // [T6.1-B] 删当前夹回退=主图唯一选中（实 ID/真名/目录计数 0）+真空态实字；
-  // 整课题归零=管理页当前卡实名「0 篇」（原「全部文献」计数位退役——先库后
-  // 管理页）
+  // 同一目录内，先核各夹，再核整课题归零。
   await expectFolderView(win, MAIN_GRAPH.id, MAIN_GRAPH.name, [])
-  await expectWsCardTotal(win, '默认课题', '0 篇')
+  await expectTopicTotal(win, '默认课题', '0 篇')
 
   await app.close()
 })
 
 /**
  * [批 α 2026-10-03] 双击文件夹行=进入重命名（用户裁决翻转——F-UIRES-02 批 A
- * 「双击不进编辑」豁免作废；与课题卡/WorkspacesPage 范式统一）。正锚：双击
+ * 「双击不进编辑」豁免作废；与课题行使用同一手势）。正锚：双击
  * 真实文件夹行→行内重命名输入出现且预填现名（aria-label 锚——与右键/F2 同态）。
  */
 test('folders-crud：双击文件夹行进重命名（批 α 用户裁决翻转）', async () => {

@@ -9,15 +9,12 @@
  *   零 if-else 态逻辑）：dirty=彩色可点/saved=灰色 disabled/saving=spinner
  *   展示；显式传入 disabled 的命令门可让 saving 保持可点（B6：普通写在途不
  *   排斥界面级 finalize）。failed=红+短文本「重试」可点。
- * - 双编码（§0-2 禁仅颜色区分）：每态图形编码=icon/spinner 形状互异+文本
- *   编码=态语（dirty/saving/saved sr-only〔A4：删「已保存」类可见字样，
- *   textContent/accessible name 双面保活〕；failed 可见「重试」）。
+ * - [R21] 正常写入落定不提示成功。保留命令名、原生禁用态、在途图形和失败反馈。
  * - busy 透传：消费方在途手动链（保存/删除）互斥——busy=true 呈现 saving
  *   格（disabled+spinner）；与 state='saving' 同型归一。
  * - 无障碍：title/aria-label 恒同源单值（F-UIRES-02 批 B 同源条款；failed
- *   =RETRY_A11Y 可见文字「重试」开头形——WCAG 2.5.3 label-in-name）；钮面
- *   aria-live=polite（态语文本变化即 AT 播报状态迁移——四态迁移与态语一一
- *   对应）；type=button（Tab 聚焦/Enter/Space 触发=原生 button 语义；disabled
+ *   =RETRY_A11Y 可见文字「重试」开头形——WCAG 2.5.3 label-in-name）；钮面 aria-live=polite；
+ *   type=button（Tab 聚焦/Enter/Space 触发=原生 button 语义；disabled
  *   态浏览器原生不可聚焦不可激活）。鼠标按下不转移焦点，避免失焦普通写抢先
  *   禁用后续 click。
  * - [Task 8 / R20] 可见提示：传 tip 即在指针停驻或键盘聚焦时显示真实
@@ -38,7 +35,7 @@
  * - 组件级测试 tests/unit/renderer/save-state-button.test.tsx ②③（always-active：
  *   四态全格/disabled 不可操作/editor 集成 A1·A4·A5·busy/N-1 逃生径）。
  */
-import { ICON_CHECK, ICON_RETRY, ICON_SAVE } from '../icons'
+import { ICON_RETRY, ICON_SAVE } from '../icons'
 import { useCommandTip } from './command-tooltip'
 import { keepNativeButtonSpace } from './native-button-keys'
 import { deriveSaveButtonView, type SaveUiState } from '../save-status'
@@ -47,9 +44,8 @@ import { deriveSaveButtonView, type SaveUiState } from '../save-status'
 const NO_TIP: readonly string[] = []
 
 /** 图标名→JSX（模块级单例常量——icons.tsx 形态同源） */
-const ICONS: Record<'save' | 'check' | 'retry', JSX.Element> = {
+const ICONS: Record<'save' | 'retry', JSX.Element> = {
   save: ICON_SAVE,
-  check: ICON_CHECK,
   retry: ICON_RETRY
 }
 

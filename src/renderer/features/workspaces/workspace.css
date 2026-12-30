@@ -1,52 +1,8 @@
-/* ══ [F-WS-02] 课题管理页皮肤（WorkspacesPage 消费——.ws-page 族）。
-   前身两代=WorkspaceSwitcher 皮肤（顶栏切换器）→课题弹层 .ws-pop 族
-   （WsRailPopover），均随各自方案退役整体删除（方案切换=删除旧方案）；
-   本件保留为 ws 域皮肤驻留地（theme.test.ts P7D-01 计数锚的 wsCss
-   读取面）。色经 --* token（禁字面量）、字号经 --fs-* token、零
-   transition（时长 token 归 theme.css 单源）。══ */
-
-/* 页容器：main 内滚动流内的纵向布局（页面骨架仿 LibraryPage 形态） */
-.ws-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 720px;
-  padding: 18px 20px;
-}
-.ws-page h2 {
-  margin: 0;
-  font-size: var(--fs-body);
-  color: var(--ink);
-}
-.ws-page .ws-sub {
-  margin: 0;
-  font-size: var(--fs-caption);
-  line-height: 1.6;
-  color: var(--dim);
-}
-
-/* 引导态提示行（INV-87 三条件成立时渲染——D2：课题图标进管理页引导新建；
-   accent 软底+虚线边=可行动的引导信号非错误） */
-.ws-guide {
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px dashed var(--accent);
-  border-radius: 8px;
-  background: var(--accent-soft);
-  font-size: var(--fs-caption);
-  line-height: 1.6;
-  color: var(--accent);
-}
-
-/* 失败面（弹层语义随迁——store error 契约的壳层兑现点）：错误行+重试 */
-.ws-error {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 6px 2px 2px;
-  color: var(--dim);
-  font-size: var(--fs-body);
-}
+/* [F-WS-02 / UI01] 文献库课题目录与故障回选共用。色彩与字号取主题变量，
+   由 theme.test.ts 的 wsCss 检查。
+   [UI01 第 3 项] 配色与字体按需求「常规界面的配色与字体」调整：课题名与
+   操作文字用 --ink，当前课题行用 --accent-soft 底、箭头和图标用 --accent；
+   篇数与按键提示改用界面字体；按钮字重取常规值。行的内边距、折叠与滚动未动。 */
 .ws-retry {
   align-self: flex-start;
   padding: 4px 14px;
@@ -54,82 +10,10 @@
   border-radius: 6px;
   background: var(--panel-2);
   color: var(--ink);
-  font-size: var(--fs-caption);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
 }
 .ws-retry:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* 卡片列表：一课题一卡（.ws-row=卡+重命名钮同排）；当前项 .on=accent 软底 */
-.ws-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ws-row {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-}
-.ws-card {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: var(--fs-caption);
-  text-align: left;
-  cursor: pointer;
-}
-.ws-card:hover {
-  border-color: var(--accent);
-}
-.ws-card.on {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-/* 色标片（WS_DOT_PALETTE 索引轮转注入 inline 动态值——色彩身份单源） */
-.ws-card .chip {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  flex: none;
-}
-.ws-card .nm {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ws-card .ct {
-  flex: none;
-  font-family: var(--mono);
-  font-size: var(--fs-micro);
-  color: var(--faint);
-}
-.ws-rename {
-  flex: none;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel-2);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: var(--fs-caption);
-  cursor: pointer;
-}
-.ws-rename:hover {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -150,7 +34,7 @@
   background: var(--panel);
   color: var(--ink);
   font-family: inherit;
-  font-size: var(--fs-caption);
+  font-size: var(--fs-body);
 }
 .ws-rename-ok,
 .ws-create {
@@ -161,7 +45,8 @@
   background: var(--accent);
   color: var(--panel);
   font-family: inherit;
-  font-size: var(--fs-caption);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
   cursor: pointer;
 }
 .ws-rename-cancel {
@@ -172,6 +57,216 @@
   background: var(--panel-2);
   color: var(--ink);
   font-family: inherit;
-  font-size: var(--fs-caption);
+  font-size: var(--fs-button);
   cursor: pointer;
+}
+
+/* ══ [UI01] 课题目录皮肤（WorkspaceDirectory 消费——.ws-tree 族）。外层
+   nav.lib-fnav 与窄窗收展钮住 library 域；本族管标题行、课题行、子树、
+   行内编辑容器、提示行与菜单。标题行的内边距不在此声明：窄窗收起钮由
+   目录面板经 .lib-fnav-head 的右 padding 预留。══ */
+
+/* 目录根：纵向撑满 nav，列表在自己的容器内滚动，标题行与新建入口不随列表滚走 */
+.ws-tree {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 标题行：单行不换折；160px 是目录可调到的最窄宽，也是一行标题的最小宽 */
+.ws-tree-head {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 160px;
+}
+.ws-tree-title {
+  flex: none;
+  font-size: var(--fs-body);
+  letter-spacing: 0;
+  font-weight: var(--fw-regular);
+  color: var(--ink);
+  white-space: nowrap;
+}
+/* 分体「新建」：主钮（新建文件夹）与箭头钮共用一条中缝 */
+.ws-tree-new {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+}
+.ws-tree-new-main,
+.ws-tree-new-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 4px;
+  border: var(--btn-std-border);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ws-tree-new-main { border-radius: var(--btn-std-radius) 0 0 var(--btn-std-radius); }
+.ws-tree-new-more {
+  margin-left: -1px;
+  width: 24px;
+  padding: 0;
+  border-radius: 0 var(--btn-std-radius) var(--btn-std-radius) 0;
+}
+/* [UI01] 没有新建文件夹入口时只出「新建课题」。目录最窄 160 时标题行可用
+   120，标题、间距与新建按钮的总宽度不能挤占收起钮。 */
+.ws-tree-new-solo {
+  padding: 0 2px;
+  border-radius: var(--btn-std-radius);
+}
+.ws-tree-new-main:not(:disabled):hover,
+.ws-tree-new-more:not(:disabled):hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ws-tree-new-main:focus-visible,
+.ws-tree-new-more:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.ws-tree-new-main:disabled,
+.ws-tree-new-more:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ws-tree-new-more svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+/* 引导在目录内说明可用操作，使用普通文字，不与当前夹选中态共用底色。 */
+.ws-tree-guide { margin: 0 12px 12px; color: var(--dim); font-size: var(--fs-body); line-height: 1.6; }
+.ws-tree-guide strong { display: block; color: var(--ink); font-weight: var(--fw-regular); margin-bottom: 3px; }
+
+/* 故障与失败提示行（回选入口／清单刷新失败）：失败原因由 App 的故障面给出 */
+.ws-tree-note {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 14px 4px;
+  color: var(--dim);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+
+/* 行内编辑容器：新建课题行在标题行下，改名行占课题行的位置 */
+.ws-tree-edit { flex: none; min-width: 0; }
+.ws-tree > .ws-tree-edit { padding: 0 10px 6px; }
+.ws-tree-item > .ws-tree-edit { padding: 2px 0; }
+.ws-tree-edit .ws-new-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ws-tree-edit .ws-edit { gap: 4px; }
+.ws-tree-edit input { padding-inline: 6px; font-size: var(--fs-body); }
+.ws-tree-edit .ws-edit button { padding: 4px; }
+.ws-tree-edit .ws-create { padding-inline: 8px; font-size: var(--fs-button); }
+
+/* 课题列表：容器内滚动 */
+.ws-tree-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.ws-tree-topics {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 6px;
+}
+/* 课题与文件夹同字重。课题用箭头和图标表明展开范围。[UI01 第 3 项] 当前课题
+   行与选中夹行同用 --accent-soft 底和 --ink 文字，箭头与图标取 --accent；课题
+   图标带内联色标时以内联色为准（辨认用，不代表当前课题）。 */
+.ws-tree-topic {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px 6px 5px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  text-align: left;
+  cursor: pointer;
+}
+.ws-tree-topic:not(:disabled):hover { background: var(--line-soft); }
+.ws-tree-topic.on:not(:disabled) { background: var(--accent-soft); color: var(--ink); }
+.ws-tree-topic.on:not(:disabled) .ws-tree-arrow,
+.ws-tree-topic.on:not(:disabled) .ws-tree-icon { color: var(--accent); }
+.ws-tree-topic:focus-visible { outline: 1px solid var(--accent); }
+.ws-tree-topic:disabled { color: var(--faint); cursor: default; }
+.ws-tree-topic:disabled .ws-tree-arrow,
+.ws-tree-topic:disabled .ws-tree-icon { color: inherit; }
+.ws-tree-topic svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ws-tree-arrow,
+.ws-tree-icon { display: inline-flex; flex: none; color: var(--dim); }
+.ws-tree-arrow svg { width: 12px; height: 12px; }
+.ws-tree-icon svg { width: 14px; height: 14px; }
+.ws-tree-record { margin: 0; overflow-wrap: anywhere; }
+.ws-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-tree-count {
+  flex: none;
+  font-family: inherit;
+  font-size: var(--fs-body);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+/* 当前课题的文件夹子树：左侧竖线标出层级；收起时整段 hidden，行不卸载 */
+.ws-tree-folders {
+  margin: 0 0 4px 14px;
+  padding-left: 5px;
+  border-left: 1px solid var(--line);
+}
+
+/* 菜单面板：定位、层序与内边距由组件上的工具类给出，此处补配色与行内布局 */
+.ws-tree-menu {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.ws-tree-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.ws-tree-menu-row svg {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.ws-tree-menu-key {
+  font-family: inherit;
+  font-size: var(--fs-body);
+  color: var(--dim);
 }
