@@ -33,11 +33,22 @@ jobs:
           node-version: 24
       - run: npm ci
       - name: 生成本轮 NSIS 安装包（不签名、不发布）
+        id: package
         shell: pwsh
         run: |
           if (Test-Path 'dist/*-setup.exe') { throw '打包前存在旧安装包' }
           npm run dist
+      - name: 核实打包目录（不代替安装后检查）
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import { checkInstalledFiles } from './scripts/installer-files.mjs'
+          const result = checkInstalledFiles('dist/win-unpacked', { resources: true })
+          console.log(`win-unpacked: ${result.fonts} fonts, ${result.inline} inline`)
+          EOF
       - name: 安装、启动、核实安装资源和卸载
+        # 打包目录有误时仍保留真实安装结果，两项均须通过。
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         shell: pwsh
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
@@ -46,4 +57,31 @@ jobs:
             throw '需要唯一且版本一致的本轮安装包'
           }
           $installer = $packages[0].FullName
+          $start = Get-Date
+          $PSNativeCommandUseErrorActionPreference = $false
           npm run smoke:installer -- --installer "$installer" --check-resources
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            # 仅回报本轮安装器唯一崩溃事件的三个字段，不输出事件原文或其他进程的信息。
+            try {
+              $filter = @{ LogName='Application'; ProviderName='Application Error'; Id=1000; StartTime=$start }
+              $crashes = @(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop | ForEach-Object {
+                $fields = @{}
+                foreach ($item in ([xml]$_.ToXml()).Event.EventData.Data) {
+                  $fields[$item.GetAttribute('Name')] = $item.InnerText
+                }
+                $path = $fields.AppPath ?? $fields.FaultingApplicationPath
+                if ($fields.AppName -eq $packages[0].Name -and $path -eq $installer) { $fields }
+              })
+              if ($crashes.Count -ne 1) { throw 'No unique setup event' }
+              $crash = $crashes[0]
+              $offset = $crash.FaultingOffset ?? $crash.ExceptionOffset
+              if ($crash.ModuleName -notmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}\z' -or
+                  $crash.ExceptionCode -notmatch '\A(?:0x)?[0-9a-f]{8}\z' -or
+                  $offset -notmatch '\A(?:0x)?[0-9a-f]{1,16}\z') { throw 'Incomplete setup event' }
+              Write-Host "setup: module=$($crash.ModuleName) exception=$($crash.ExceptionCode) offset=$offset"
+            } catch {
+              Write-Host '没有可核实的本轮安装器异常记录'
+            }
+          }
+          exit $code
