@@ -250,6 +250,8 @@ test('reader 快照导入后文本框内撤销走冲突零写出口', async () =
  * 变动（未封口真实顶在场）→逆写实际拒绝、整栈版本不动（w7-snapshot-isolation
  * 两证据法同型——晚卷走真实快照服务端口，非 UI 可绕门）。 */
 test('reader 快照导入后框外键空顶零写＋晚卷未封口真实顶逆写拒绝版本不动', async () => {
+  // Windows 在业务目录切换前申请单实例锁。先独立制卷并关源库，晚卷仍须等真实顶建立后才配对、导入。
+  const late = await makeSnapshotFile('晚卷导入值', '2027-06-01T00:00:00.000Z')
   const { app, win, userData, attemptDir } = await seedImportedPaper()
   await installTopicGate(app)
   // 证据①：UI 封口后全局栈空——框外 Ctrl+Z 零 submit、零业务写、零错误呈现
@@ -276,7 +278,6 @@ test('reader 快照导入后框外键空顶零写＋晚卷未封口真实顶逆�
 
   // 迟到结构变动：既有 main 导入入口注入更晚 updated_at 晚卷（独立源库、受信
   // peer 配对——LWW 真应用，双播按篇重读）
-  const late = await makeSnapshotFile('晚卷导入值', '2027-06-01T00:00:00.000Z')
   await liveDbScript(
     userData,
     'run',
