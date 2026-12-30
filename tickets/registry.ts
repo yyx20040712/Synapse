@@ -503,6 +503,7 @@ export const TICKETS: readonly Ticket[] = [
   { id: 'F-QUITHAND-03', file: 'tests/e2e/lineage-note-focus-boundaries.spec.ts', area: 'infra', owner: 'strong', status: 'done', summary: '应用级退出取消用例两次观察到取消时首帧请求号为空。测试先等两项订阅就绪再调用 app.quit，取消当时仍须有非空同号的请求。延迟注册对照、原真窗正文和重试断言通过。见实施计划 G0.2 和 flake-ledger。' },
   { id: 'F-SESS-02', file: 'tests/e2e/corpus-export.spec.ts', area: 'infra', owner: 'strong', status: 'open', summary: '语料导出重载格再次非确定失败：第二次导出已启动，停在“提取全文 1/2”，两次目录应答均已消费，无最终清单。核第二篇请求、上一篇回执与提取器释放的实际顺序，区分用例观察与服务推进问题。原题复跑通过不销项；保留完成文字断言。见 INV-18、INV-65 和 flake-ledger 全链导出系。' },
   { id: 'F-DBOPEN-01', file: 'src/main/db/connection.ts', area: 'db', owner: 'strong', status: 'open', summary: '切换到损坏的课题库时，设置 pragma 失败曾使未交付的连接继续持有文件。openDatabase 现先关闭连接再抛出原错。真实坏库回归核实连接已关闭且 SQLITE_NOTADB 原样传出；Windows 坏库回选和目录清理复验通过，待整体验收。见 INV-35、tests/unit/db/connection.test.ts、tests/unit/main/active-folder-scope.test.ts。' },
+  { id: 'F-WINSETUP-01', file: 'scripts/installer-smoke.mjs', area: 'infra', owner: 'strong', status: 'open', summary: 'Windows NSIS 静默安装以 0xC0000005 退出，尚未定位故障模块。打包目录的入口、绑定、公式资源和许可检查通过，不能替代安装后检查。须在隔离环境核实安装失败原因，复验同版安装、启动、已装资源和卸载。升级和断网使用另验。见开发指南 §7、ADR-0038、SR-PKG-02。' },
 ] as const
 
 export const TICKET_MAP: ReadonlyMap<string, Ticket> = new Map(TICKETS.map((t) => [t.id, t]))
