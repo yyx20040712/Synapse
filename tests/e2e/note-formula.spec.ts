@@ -11,6 +11,7 @@ import {
   openByVenue, openJourney, openNoteEditor, plantClipboardSentinel, rectOf, seedPdf, setToolbarToggle
 } from './helpers/reader-fragment-journey'
 import { expectNoteSaved } from './helpers/save-feedback'
+import { formulaClipboardText } from './helpers/formula-clipboard'
 import {
   installTopicGate, releaseTopicGate, topicGateSnapshot, topicGateTrace, waitForTopicGateEvent
 } from './helpers/topic-submit-gate'
@@ -108,7 +109,7 @@ test('RW6.3 总评：粘贴、点第二个同式、三种复制、改分母撤�
     await panel.getByRole('button', { name: '复制公式' }).click()
     await expectClipboard(app, inline)
     await panel.getByRole('button', { name: '复制全文' }).click()
-    await expectClipboard(app, note)
+    await expectClipboard(app, formulaClipboardText(note))
     await expect(body).toBeFocused()
     expect((await topicGateSnapshot(app)).p.map(([, command]) => command)).toEqual(['paper-note-save'])
     await body.press('ArrowRight')
@@ -141,7 +142,7 @@ test('RW6.3 总评：粘贴、点第二个同式、三种复制、改分母撤�
       await plantClipboardSentinel(app)
       if (action === '选区') await body.press('ControlOrMeta+c')
       else await panel.getByRole('button', { name: action }).click()
-      await expectClipboard(app, expected)
+      await expectClipboard(app, action === '复制全文' ? formulaClipboardText(expected) : expected)
       await clickTab(win, TITLE_B)
       await expect(body).toHaveValue('')
       await body.press('ControlOrMeta+v')

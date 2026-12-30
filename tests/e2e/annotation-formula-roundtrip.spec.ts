@@ -15,6 +15,7 @@ import {
   plantClipboardSentinel, seedPdf, setToolbarToggle
 } from './helpers/reader-fragment-journey'
 import { expectAnnotationSaved } from './helpers/save-feedback'
+import { formulaClipboardText } from './helpers/formula-clipboard'
 import { saveComment } from './helpers/w8-history-fixture'
 import { installTopicGate, topicGateSnapshot, topicGateTrace } from './helpers/topic-submit-gate'
 
@@ -81,7 +82,7 @@ test('RW6.6 批注：三类复制真实粘回可撤销，改分母一次交稿�
         }
         await tools.getByRole('button', { name: action }).click()
       }
-      await expectClipboard(app, text)
+      await expectClipboard(app, action === '复制全文' ? formulaClipboardText(text) : text)
       await expect(body, '工具点击不移焦不交稿').toBeFocused()
       await body.press('ControlOrMeta+End')
       await body.press('ControlOrMeta+v')
