@@ -137,8 +137,8 @@ export const TICKETS: readonly Ticket[] = [
   { id: 'SR-HK-02', file: 'src/renderer/shared/hooks/useDebounce.ts', area: 'hooks', owner: 'weak', status: 'done', summary: '防抖 hook（全案=tickets/archive/SR-HK-02.md）' },
 
   // ── Phase 6 打包分发（strong，2026-08-22 开单）───────────────────
-  { id: 'SR-PKG-01', file: 'electron-builder.yml', area: 'infra', owner: 'strong', status: 'done', summary: 'electron-builder NSIS 打包配置与 dist 编排（绑定预置/electronDist 复用/镜像下载）（全案=tickets/archive/SR-PKG-01.md）' },
-  { id: 'SR-PKG-02', file: 'scripts/installer-smoke.mjs', area: 'infra', owner: 'strong', status: 'done', summary: '安装包冒烟：静默装→沙箱启动→存活断言→静默卸载（全案=tickets/archive/SR-PKG-02.md）' },
+  { id: 'SR-PKG-01', file: 'electron-builder.yml', area: 'infra', owner: 'strong', status: 'done', summary: 'electron-builder NSIS 打包配置与 dist 编排：预置绑定、复用 electronDist、镜像下载，只生成安装包不自动发布。见 scripts/dist.mjs、开发指南 §7。' },
+  { id: 'SR-PKG-02', file: 'scripts/installer-smoke.mjs', area: 'infra', owner: 'strong', status: 'done', summary: '静默安装、隔离启动、存活与卸载检查。同版可加 --check-resources 核已安装入口、原生绑定、公式字体和许可；资源不符仍卸载并判失败。不代替升级或断网使用验收。见开发指南 §7、ADR-0038、tests/unit/tools/installer-files.test.ts。' },
 
   // ── Phase 7 v2（strong，2026-08-23 B3 裁决后开单，b3 指针见各工单文件头）──
   // 领取纪律：按依赖序逐单领取逐单提交（KEY-01→KEY-02→ANNO-01/UIK-01），

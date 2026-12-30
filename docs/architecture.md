@@ -1023,7 +1023,8 @@ better-sqlite3 13（N-API 版）：同一份 `prebuilds/<platform>-x64.node` 绑
 （linux-x64/win32-x64 等随 npm 包直发）跨 Node/Electron ABI 通用，双运行时无需
 切换。Electron 42 起 npm 包无 postinstall：二进制首次 require 懒下载已前置到
 npm ci 阶段。完整环境事实（Node 24 锁定等）=AGENTS.md「环境事实」单源。
-打包：`npm run dist` NSIS（详见 DEVELOPMENT §7）。
+`npm run dist` 生成 Windows NSIS 安装包，不自动发布。安装后的资源检查和卸载要求见
+[开发指南 §7](DEVELOPMENT.md#7-打包与分发)。
 
 ### 4.4 安全边界（纵深，由外向内）
 

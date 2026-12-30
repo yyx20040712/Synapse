@@ -12,7 +12,7 @@
 | Linux 常规真窗：跨进程行为、真实页面、窗口 | `bash scripts/run-e2e-1024.sh npm run test:e2e` | 后台私有 1024×768 Xvfb 和 Openbox，独立 D-Bus 和私有 XDG/TMP，不占用户桌面。`test:e2e` 自带 build，只跑 `app`；跑后查 `test-results/round-summary-latest.json` 和 `test-results/first-failure-latest/`（下一有首败轮替换，见 §5「查首败与重试」） |
 | 专项：显式历史回归 | `node scripts/run-history-e2e.mjs --group w2`（w3…w8 单选同式）或 `--group all`（W2–W8 单一串行入口，Linux 内部逐 PW 调用自套 `run-e2e-1024` 包装）；`npm run test:e2e:all` 显式含 `probe` project | 默认构建不启动历史用例；`app` project 内历史用例默认跳过，跳过不按通过计；入口排他建包根 `.e2e-history-builds/`（已存在即使为空即停、退出码 3，失败/中断留置按名人工处置），每格证据在 `test-results/history-e2e/<runId>/<组档>/`（判据见 §5「历史 e2e 串行入口」） |
 | CI e2e 证据取回（Windows CI 门，无需本地命令） | 推送 `main` 或创建、更新 PR 时按 `.github/workflows/ci.yml` 运行；只推开发分支不触发。取回=GitHub Actions run 页下载 artifact `e2e-evidence-verify-<run_id>-<attempt>`（保留 7 天） | artifact=已核证据包：reader/full/历史各轮经即时取件＋末位完整性检查后才上传（构建前失败无 PW 轮则不传）；包内含逐轮小摘要与首败指针（INV-200），成功轮仍可能有首败（retryPass 面——首败档绝不改写为通过） |
-| 发布入口：Windows 安装包 | `npm run dist` → `npm run smoke:installer` | 只证安装、启动存活与卸载（§7）；全链路需在无开发环境的机器人工验收 |
+| Windows 安装包验证 | `npm run dist` → `npm run smoke:installer -- --installer <安装包路径> --check-resources` | 核对同版安装、进程存活、资源与卸载（§7），不发布；升级和断网使用另验 |
 
 开发模式（HMR）：`npm run dev`。
 
@@ -330,18 +330,25 @@ G0 是 Linux 真窗每轮使用的测试目录。签发时排他新建槽，不�
 
 ## 7. 打包与分发
 
-目标产物=Windows 安装包（NSIS）。本地开发与 verify 已在 Linux 全绿；
-electron-builder 安装包产物与 installer smoke 链未在 Linux 验证——回归 Windows 机或验证后再用。
+在独立的 Windows 测试环境运行 `npm run dist`。`scripts/dist.mjs` 设置 npmmirror 镜像
+（`SKIP_MIRROR=1` 跳过），构建三段产物，再用 `electron-builder` 生成
+`dist/Synapse-<version>-setup.exe`。复用 `node_modules/electron/dist`，不重编原生绑定，
+明确禁止自动发布。首次解压 winCodeSign-2.6.0 若因 darwin 符号链接权限失败，可在获准的机器上
+预置 `%LOCALAPPDATA%\electron-builder\Cache\winCodeSign\winCodeSign-2.6.0`。
 
-- `npm run dist` 产 `dist/Synapse-<version>-setup.exe`；scripts/dist.mjs 自动编排：
-  npmmirror 镜像 env（SKIP_MIRROR=1 跳过）→ 三段 build →
-  electron-builder NSIS（electronDist 复用本地 node_modules/electron/dist，npmRebuild 关闭）。
-- **新机器首跑**：winCodeSign-2.6.0 含 darwin symlink，无管理员权限解压失败——一次性预置
-  `%LOCALAPPDATA%\electron-builder\Cache\winCodeSign\winCodeSign-2.6.0`。
-- `npm run smoke:installer` 只验「装得上/起得来/卸得掉」（含卸载注册表 HKCU/HKLM 强断言）；
-  全链路（导入→阅读→标注→导出）需在无开发环境的机器人工验收。
-- 已知上游行为：静默卸载可留空安装目录壳（electron-builder#1298）——冒烟脚本已代清理，
-  且断言文件清零与注册表清空。
+`npm run smoke:installer -- --installer <安装包路径>` 静默安装到临时目录，以临时用户数据启动，
+核实进程存活至少 8 秒，再结束进程树并静默卸载。必须清空安装文件和 HKCU/HKLM 卸载记录；
+脚本只代删静默卸载后留下的空目录（electron-builder#1298）。只在隔离环境运行，不与日常安装共用系统账户。
+
+验证同一版本时加 `--check-resources`。卸载前核实已安装 ASAR 的三段入口和解包的 Windows x64
+原生绑定，核对压缩后公式模块的声明、样式引用的内联及独立字体、包外四份许可文件，排除意外打入的
+KaTeX 源包和命令行依赖。资源检查失败仍执行卸载并返回非零。旧版本不能用当前源码的资源替它验收。
+[受限安装验证](../.github/workflows/windows-installer-smoke.yml)在临时 Windows 执行器上独立运行，
+只检查本轮唯一且版本匹配的安装包，不注入签名密钥，不上传安装包。
+
+安装冒烟不证明原位升级、离线排版或人工操作通过。另在没有开发目录的环境按
+[ADR-0038](adr/0038-note-formula-rendering.md#接入与分发停点)核实断网字体与公式操作，
+用隔离的旧版本数据验证升级、重开和附件，再走导入、阅读、标注和导出。
 
 ## 8. 工程惯例速查（时序/接缝/不变量——防三类骨架盲区）
 

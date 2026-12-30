@@ -9,7 +9,7 @@
  *      附带 ELECTRON_MIRROR 作 electronDist 失效兜底；SKIP_MIRROR=1 跳过（本地缓存已全时）；
  *   ② npm run build（electron-vite 三段构建，产出 out/——[F-ELE-02] v13 N-API
  *      单绑定后无 ABI 切换环节）；
- *   ③ electron-builder --win nsis（读 electron-builder.yml）。
+ *   ③ electron-builder --win nsis --publish never（读 electron-builder.yml，只打包不发布）。
  * - spawn 子进程 stdio 继承，退出码透传。
  *
  * ── 接口层 ──
@@ -52,7 +52,7 @@ if (cli === undefined) {
 const steps = [
   // Windows 下 npm 是 npm.cmd，必须经 shell 调用（参数为固定字面量，无注入面）
   { name: 'build', cmd: 'npm', args: ['run', 'build'], shell: true },
-  { name: 'electron-builder', cmd: process.execPath, args: [cli, '--win', 'nsis'], shell: false }
+  { name: 'electron-builder', cmd: process.execPath, args: [cli, '--win', 'nsis', '--publish', 'never'], shell: false }
 ]
 
 for (const step of steps) {

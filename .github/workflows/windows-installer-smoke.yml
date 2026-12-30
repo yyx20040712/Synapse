@@ -1,0 +1,49 @@
+name: Windows 安装验证
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    # 只验证本仓库的文件夹工作流草稿，不在外部贡献、主干推送或标签上打包。
+    if: >-
+      github.repository == 'yyx20040712/Synapse' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.number == 10 &&
+      github.head_ref == 'feature/folder-workflow-foundation'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      SKIP_MIRROR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: 生成本轮 NSIS 安装包（不签名、不发布）
+        shell: pwsh
+        run: |
+          if (Test-Path 'dist/*-setup.exe') { throw '打包前存在旧安装包' }
+          npm run dist
+      - name: 安装、启动、核实安装资源和卸载
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $packages = @(Get-ChildItem -LiteralPath dist -File -Filter '*-setup.exe')
+          if ($packages.Count -ne 1 -or $packages[0].Name -cne "Synapse-$version-setup.exe") {
+            throw '需要唯一且版本一致的本轮安装包'
+          }
+          $installer = $packages[0].FullName
+          npm run smoke:installer -- --installer "$installer" --check-resources
