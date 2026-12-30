@@ -1,4 +1,4 @@
-"""[F-G0RECLAIM-01] 单轮移存与回收。没有命令行入口；启用前只由独占隔离夹具调用。"""
+"""[F-G0RECLAIM-01] 仅从本轮父层的私有管道和固定目录描述符接收移存请求，不接收路径参数。"""
 from collections import Counter
 import hashlib
 import json
@@ -54,7 +54,8 @@ def evidence(archive, plan, decision_hash):
         require(plan.get('pids') and document(fd, 'checks.json').get('pids') == plan['pids'], '缺本轮进程表')
     check = decision['check']
     require(check['bound'] and check['idle'] and check['persisted'] and check['interrupted'] is False, '本轮不具备移存条件')
-    action = 'reclaim' if check['passed'] and check['complete'] else 'quarantine'
+    # 业务失败仍保留非零原码和首败。只有审计不完整时才保留整套临时环境。
+    action = 'reclaim' if check['complete'] is True else 'quarantine'
     require(decision['action'] == 'retain' and decision['recommendation'] == action, '建议与本轮证据不符')
     return decision['storage']['tree'], action, manifest
 
@@ -160,7 +161,7 @@ def dispose_round(slots, archive, plan, decision_hash):
             verify_copies(archive, plan, manifest, decision_hash)
             parent, name = (archive, 'environment') if moved else (slots, plan['slot'])
             root = os.path.join(os.readlink(f'/proc/self/fd/{parent}'), name)
-            storage['verify_idle']({row[0] for row in rows.values()}, root, set(plan['pids']), set())
+            storage['check_idle'](rows, root, plan)
 
         rows = move_checked(slots, archive, plan, tree, before=verify, progress=progress)
         verify(rows)
@@ -183,3 +184,46 @@ def dispose_round(slots, archive, plan, decision_hash):
         except (OSError, ValueError) as error:
             progress['recordError'] = str(error)
     return progress
+
+
+def authorize(slots, archive, payload):
+    """本轮上下文只在父进程内存中有效。已落盘的调用号、计划或旧结果不能恢复授权。"""
+    import pwd
+    import re
+
+    base = f'/var/tmp/sg0-{os.getuid()}'
+    require(os.readlink(f'/proc/self/fd/{slots}') == base, '不是当前用户固定槽根')
+    plan = payload['plan']
+    call = plan['binding']['callId']
+    require(re.fullmatch('[0-9a-f-]{36}', call) and re.fullmatch('r(?:0[0-9]|1[0-5])', plan['slot']), '调用号或槽名非法')
+    project = os.getcwd()
+    root = Path(pwd.getpwuid(os.getuid()).pw_dir) / 'synapse-archive/scripts-audits/g0-rounds'
+    session = os.environ.get('ZCODE_SESSION_ID')
+    if session:
+        root = root / 'sessions' / hashlib.sha256(f'{project}\0{session}'.encode()).hexdigest()
+    require(os.readlink(f'/proc/self/fd/{archive}') == str(root / call), '非本轮私有档案')
+    with opened(archive, 'evidence', True) as fd:
+        request = document(fd, 'request.json')
+        issued = document(fd, 'issued.json')
+    require(request['project'] == project and request['projectId'] == identity(os.stat(project)), '非本轮项目')
+    require(request['keyHash'] == hashlib.sha256(payload['key'].encode()).hexdigest(), '父层凭据不符')
+    pid = os.getppid()
+    started = int(Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19])
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    require(request['controller'] == {'pid': pid, 'starttime': started, 'bootId': boot}, '非本次收尾进程')
+    require(issued['slot'] not in request['sideSlots'] and issued['slot'] == plan['slot'] and
+            issued['grant']['root'] == plan['dirs'][''] and plan['dirs']['']['path'] == f"{base}/{plan['slot']}", '非本次签发')
+
+
+if __name__ == '__main__':
+    import sys
+
+    if len(sys.argv) != 1 or not sys.flags.isolated or sys.platform != 'linux':
+        sys.exit(2)
+    try:
+        data = json.load(sys.stdin)
+        authorize(3, 4, data)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        print(json.dumps({'action': 'retain', 'error': f'拒绝处置：{error}'}))
+    else:
+        print(json.dumps(dispose_round(3, 4, data['plan'], data['decisionHash'])))

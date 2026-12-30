@@ -117,7 +117,7 @@ function expectedTree(dir, issued, attempts, files) {
   return { dirs, receipts, profiles: [...profiles.keys()], scratch: [...scratch.keys()], depth: G0_SCAN_DEPTH_MAX, items: G0_SCAN_ITEMS_MAX }
 }
 
-export function inspectRound({ request, locations, dir }, report, files) {
+export function inspectRound({ request, locations, dir, control }, report, files) {
   const issued = readDoc(join(dir, 'issued.json'))
   const { slot, grant, t2 } = issued
   requireMatch(issued.callId === request.callId && grant.owner.pid !== request.parent.pid && !request.sideSlots[slot], '非本次独立签发')
@@ -135,11 +135,14 @@ export function inspectRound({ request, locations, dir }, report, files) {
     const { callId, archiveId, evidenceId, sideSlots } = request
     const binding = { callId, archiveId, evidenceId, sideSlots, slotsId: { dev: slots.dev, ino: slots.ino },
       runId: grant.runId, ledgerId: t2.runId, manifest: digest(original(join(dir, 'manifest.json'))) }
+    const verified = { slot, ...plan, binding, locks: report.locks, pids, processGap, baseline: control?.baseline }
     const result = spawnSync('python3', ['-I', storage], {
-      input: JSON.stringify({ slot, ...plan, binding, locks: report.locks, pids, processGap }), stdio: ['pipe', 'pipe', 'pipe', fd], encoding: 'utf8'
+      input: JSON.stringify(verified), stdio: ['pipe', 'pipe', 'pipe', fd], encoding: 'utf8'
     })
     if (result.error) throw result.error
     requireMatch(result.status === 0, result.stderr.trim() || `目录检查未完成：${result.signal ?? result.status}`)
-    return JSON.parse(result.stdout)
+    // 只有回执、槽根与整槽清单均已核实时才向父层标记本轮槽名，停用结论另报。
+    const { tree, idle, reason } = JSON.parse(result.stdout)
+    return { slot, tree, idle, reason, plan: verified }
   })
 }

@@ -15,7 +15,7 @@ const notLinux = process.platform !== 'linux'
 type Result = { ok: boolean; reason?: string }
 type Request = {
   objects: [number, number][]; root: string; pids: number[]; pin?: string[]; open?: string[]
-  only?: number[] | null; proc?: string
+  only?: number[] | null; proc?: string; options?: { baseline: unknown }
 }
 type Entry = { uid?: number; links?: Record<string, string>; maps?: string }
 let root: string
@@ -208,6 +208,84 @@ describe.skipIf(notLinux)('G0 停用核验：真实 proc 与独立占用进程',
     expect(blocked.ok).toBe(false)
     expect(blocked.reason).toMatch(/\S/)
   }, 20000)
+})
+
+describe.skipIf(notLinux)('G0 跑前进程可见性：只统计访问缺口，不判断目录已停用', () => {
+  function visibility(proc: string) {
+    const result = spawnSync('python3', ['-I', fixture, 'visibility', proc], { encoding: 'utf8' })
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+  }
+
+  it('既有同用户进程仍计入，其他用户和僵尸不计；不输出进程身份或路径', () => {
+    const proc = fake((path) => {
+      entry(path, 4242, { maps: 'private-map-name' })
+      entry(path, 4243, { uid: own + 1 })
+      const dead = entry(path, 4244)
+      writeFileSync(join(dead, 'status'), `State:\tZ\nUid:\t${own}\t${own}\t${own}\t${own}\n`)
+    })
+    expect(visibility(proc)).toEqual({ examined: 1, unavailable: { status: 0, fd: 0, locations: 0, maps: 0, tables: 0 } })
+  })
+
+  it('同一进程多个缺口分别计数，属主无法确认或系统表受限也不漏报', () => {
+    const proc = fake((path) => {
+      const current = entry(path, 4242)
+      // 用错误对象类型模拟读失败，不依赖运行账号能否越过文件权限。
+      rmSync(join(current, 'fd'), { recursive: true })
+      writeFileSync(join(current, 'fd'), 'private-fd')
+      for (const target of [join(current, 'maps'), join(path, 'net/unix')]) {
+        rmSync(target)
+        mkdirSync(target)
+      }
+      rmSync(join(current, 'cwd'))
+      symlinkSync('cwd', join(current, 'cwd'))
+      writeFileSync(join(entry(path, 4243), 'status'), 'private-status')
+    })
+    expect(visibility(proc)).toEqual({ examined: 1, unavailable: { status: 1, fd: 1, locations: 1, maps: 1, tables: 1 } })
+  })
+})
+
+describe.skipIf(notLinux || own === 0)('G0 签发前已受限的外部进程', () => {
+  const statLine = (start: number) => `4242 (external) S ${'0 '.repeat(18)}${start} 0\n`
+  const group = (name: string) => `0::/user.slice/${name}\n`
+  function prepare(groupName = 'other.service') {
+    const proc = fake(p => {
+      mkdirSync(join(p, 'sys/kernel/random'), { recursive: true })
+      writeFileSync(join(p, 'sys/kernel/random/boot_id'), 'boot-one')
+      writeFileSync(join(p, 'self/cgroup'), group('test.scope'))
+      const dir = entry(p, 4242)
+      writeFileSync(join(dir, 'stat'), statLine(10))
+      writeFileSync(join(dir, 'cgroup'), group(groupName))
+      chmodSync(join(dir, 'maps'), 0)
+    })
+    const baseline = spawnSync('python3', ['-I', fixture, 'baseline', proc], { encoding: 'utf8' })
+    expect(baseline.status, baseline.stderr).toBe(0)
+    expect(baseline.stdout).not.toContain('other.service')
+    return { proc, dir: join(proc, '4242'), options: { baseline: JSON.parse(baseline.stdout) } }
+  }
+
+  it('仅原外部进程原类别不可读可继续；无基线时仍须拒绝', () => {
+    const { proc, options } = prepare()
+    expect(simulated(proc).ok).toBe(false)
+    expect(simulated(proc, { options })).toEqual({ ok: true })
+  })
+
+  it.each(['同组', '测试子组', '换代', '外部换组', '检查器换组', '重启', '新受限项', '新增进程', '身份丢失', '登记未退', '可见占用'])(
+    '%s 不能凭原记录放行', mode => {
+      const { proc, dir, options } = prepare(mode === '同组' ? 'test.scope' : mode === '测试子组' ? 'test.scope/sub' : undefined)
+      if (mode === '换代') writeFileSync(join(dir, 'stat'), statLine(11))
+      if (mode === '外部换组') writeFileSync(join(dir, 'cgroup'), group('new.service'))
+      if (mode === '检查器换组') writeFileSync(join(proc, 'self/cgroup'), group('moved.scope'))
+      if (mode === '重启') writeFileSync(join(proc, 'sys/kernel/random/boot_id'), 'boot-two')
+      if (mode === '新受限项') chmodSync(join(dir, 'fd'), 0)
+      if (mode === '新增进程') chmodSync(join(entry(proc, 4243), 'maps'), 0)
+      if (mode === '身份丢失') rmSync(join(dir, 'stat'))
+      if (mode === '可见占用') symlinkSync(data, join(dir, 'fd/5'))
+      const result = simulated(proc, { options, pids: [mode === '登记未退' ? 4242 : 777] })
+      expect(result.ok).toBe(false)
+      if (mode === '可见占用') expect(result.reason).toContain('仍持有')
+    }
+  )
 })
 
 describe.skipIf(notLinux)('G0 停用核验：模拟 proc 中的确定性条目', () => {

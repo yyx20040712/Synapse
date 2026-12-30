@@ -223,6 +223,36 @@ describe('G0 预算门（注入盘面读数）', () => {
     if (!r.ok) expect(r.reason).toBe('disk-low')
     expect(existsSync(base) ? readdirSync(base).filter((n) => /^r\d\d$/.test(n)).length : 0).toBe(0)
   })
+  itLinux('单槽可用到 1 GiB 前一块，16 槽仍共享 8 GiB；任一达到上限即拒绝', () => {
+    const base = fixtureBase('budget-boundary')
+    const issued = issueG0Owner({ baseDir: base, statfs: ext4 })
+    expect(issued.ok).toBe(true)
+    if (!issued.ok) return
+    const { grant } = issued.value
+    try {
+      const receipt = join(grant.root.path, 'grant.json')
+      const { budget } = JSON.parse(readFileSync(receipt, 'utf8'))
+      // 每槽只计一个文件，以 st_blocks 的 512 B 为最小步长，不实际填盘。
+      const sample = (own: number, peer = 0) => checkG0Admission(grant, {
+        statfs: ext4,
+        readdir: () => ['grant.json'],
+        lstat: (p) => {
+          if (!p.endsWith('/grant.json')) return lstatSync(p)
+          const file = lstatSync(receipt)
+          file.blocks = (p === receipt ? own : peer) / 512
+          return file
+        }
+      })
+      expect(sample(GI - 512)).toMatchObject({ ok: true, value: { slotBytes: GI - 512 } })
+      expect(sample(GI)).toMatchObject({ ok: false, reason: 'budget-exhausted' })
+      for (let i = 1; i < 16; i++) mkdirSync(join(base, `r${String(i).padStart(2, '0')}`), { mode: 0o700 })
+      expect(sample(512 * MI - 512, 512 * MI)).toMatchObject({ ok: true, value: { totalBytes: 8 * GI - 512 } })
+      expect(sample(512 * MI, 512 * MI)).toMatchObject({ ok: false, reason: 'budget-exhausted' })
+      expect(budget).toMatchObject({ perSlotReservedBytes: GI, totalReservedBytes: 8 * GI })
+    } finally {
+      issued.value.retain('单测收口')
+    }
+  })
   itLinux('16 槽合计预留与单槽门：注入读数下分别拒绝（预算源恒 pilot-unmeasured）', () => {
     const base = fixtureBase('admission')
     for (let i = 0; i < 15; i++) mkdirSync(join(base, `r${String(i).padStart(2, '0')}`), { mode: 0o700 })
@@ -235,7 +265,7 @@ describe('G0 预算门（注入盘面读数）', () => {
     const dirLike = (ino: number) => ({ isDirectory: () => true, isSymbolicLink: () => false, isFile: () => false, dev: grant.root.dev, ino, blocks: 8, mode: 0o700, uid: 0 })
     const fileLike = (blocks: number) => ({ isDirectory: () => false, isSymbolicLink: () => false, isFile: () => true, dev: grant.root.dev, ino: 1, blocks, mode: 0o600, uid: 0 })
     const slotRe = /\/r\d\d$/
-    const big = Math.floor((512 * MI) / 512) + 1
+    const big = Math.floor(GI / 512) + 1
     const vSlot = checkG0Admission(grant, {
       lstat: (p: string) => (p === base || slotRe.test(p) ? dirLike(100 + (Number(p.slice(-2)) || 0)) : fileLike(big)),
       readdir: (p: string) => (p === base ? slotList : p === ownSlot ? ['blob'] : [])

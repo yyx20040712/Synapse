@@ -7,9 +7,11 @@ import { buildRoundSummary } from '../../utils/e2e-round-summary'
 import { finishRound } from '../../utils/g0-finish.mjs'
 import { G0_ENV_RUN_ID } from '../../utils/g0-identity'
 import { newCaseDirectory } from '../../utils/g0-scratch'
+import { verifyFixtureSensitivity } from '../../e2e/helpers/lineage-disk-guard'
 import { file, json, seedRound, wrapper } from './g0-evidence-fixture'
 
 let root: string
+vi.mock('../../e2e/e2e-env', () => ({}))
 vi.mock('../../utils/g0-locations.mjs', () => ({
   roundLocations: () => ({ project: join(root, 'repo'), archive: join(root, 'archive'), slots: join(root, 'slots') })
 }))
@@ -43,6 +45,17 @@ describe.skipIf(process.platform !== 'linux')('G0 独立用例目录', () => {
     }
     return { ...f, path, attachments, finish }
   }
+
+  it('旧根监测哨兵不是应用 profile，实际探针目录随本题登记后整槽可核实', async () => {
+    const f = await prepare('lineage')
+    const facts = await verifyFixtureSensitivity({ testId: 'case', retry: 0, attachments: f.attachments })
+    expect(facts.snapshotDetectsRemove).toBe(true)
+    expect(f.attachments).toHaveLength(2)
+    const entry = JSON.parse(f.attachments[1]!.body!.toString())
+    expect(dirname(entry.dir.path)).toBe(f.grant.tmp.path)
+    expect(basename(entry.dir.path)).toMatch(/^synapse-t4b-sentinel-/)
+    expect(f.finish().check.bound).toBe(true)
+  })
 
   it.each([['corpus', 'synapse-aicorpus-out-'], ['lineage', 'synapse-ff02-g4-out-'], ['zcode', 'zcode-home-']] as const)(
     '%s：创建位置及原有前缀不变，只有实际登记的独立目录可归属', async (kind, prefix) => {

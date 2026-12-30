@@ -2,9 +2,13 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestInfo } from '@playwright/test'
-import { G0_ENV_RUN_ID, g0DirSig } from './g0-identity'
+// @ts-expect-error Node 24 原生装载启动器需要显式 .ts（TS5097）
+import { G0_ENV_RUN_ID, g0DirSig } from './g0-identity.ts'
 
-const prefixes = { corpus: 'synapse-aicorpus-out-', lineage: 'synapse-ff02-g4-out-', zcode: 'zcode-home-' }
+const prefixes = {
+  corpus: 'synapse-aicorpus-out-', lineage: 'synapse-ff02-g4-out-', zcode: 'zcode-home-', sentinel: 'synapse-t4b-sentinel-',
+  playwright: 'playwright-artifacts-'
+}
 
 /** [F-G0RECLAIM-01] 只记本例刚创建的独立目录，不按前缀认领，不与应用 profile 混用。 */
 export async function newCaseDirectory(kind: keyof typeof prefixes, info: Pick<TestInfo, 'testId' | 'retry' | 'attachments'>): Promise<string> {

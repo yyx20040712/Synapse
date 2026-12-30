@@ -7,7 +7,8 @@ import { readProcessIdentity } from './test-run-root.mjs'
 import { G0_SLOT_COUNT, g0PathsFor, g0SlotName } from './g0-identity.ts'
 import { G0_GRANT_BYTES_MAX, G0_RETAINED_BYTES_MAX } from './g0-budget.ts'
 import { roundLocations } from './g0-locations.mjs'
-import { dirIdentity, entries, newArchive, original, readDoc, receiptStamp, store } from './g0-archive.mjs'
+import { digest, dirIdentity, entries, newArchive, original, readDoc, receiptStamp, store } from './g0-archive.mjs'
+import { prepareAutomatic } from './g0-auto.mjs'
 
 const pending = new WeakMap()
 const callPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -24,7 +25,7 @@ export function snapshot(slots) {
 }
 
 // 普通轮由 Bash 持有私有管道，收尾进程是它的子进程；历史轮由 runner 自持。
-export function beginRound(command, { history = null, parentPid = process.pid } = {}) {
+export function beginRound(command, { history = null, parentPid = process.pid, automatic = false } = {}) {
   const locations = roundLocations()
   const { project, slots, archive } = locations
   const parent = readProcessIdentity(parentPid)
@@ -33,13 +34,18 @@ export function beginRound(command, { history = null, parentPid = process.pid } 
   const callId = randomUUID()
   const root = join(archive, callId)
   const dir = join(root, 'evidence')
+  const control = automatic ? prepareAutomatic() : null
   const sideSlots = snapshot(slots)
   const archiveId = newArchive(root)
   const evidenceId = newArchive(dir)
   const request = { callId, parent, project, projectId: dirIdentity(project), archiveId, evidenceId, sideSlots, command, history }
+  if (control) {
+    request.controller = readProcessIdentity(process.pid)
+    request.keyHash = digest(control.key)
+  }
   store(join(dir, 'request.json'), request)
   const context = Object.freeze({ callId })
-  pending.set(context, { dir, locations, request: structuredClone(request) })
+  pending.set(context, { dir, locations, control, request: structuredClone(request) })
   return context
 }
 

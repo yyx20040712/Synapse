@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { createInterface } from 'node:readline'
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import type { TestInfo } from '@playwright/test'
 import { join } from 'node:path'
@@ -30,6 +30,9 @@ vi.mock('../../utils/g0-locations.mjs', () => ({
 vi.mock('node:child_process', async (load) => {
   const native = await load<typeof ChildProcess>()
   return { ...native, spawnSync(cmd: string, args: string[], options: ChildProcess.SpawnSyncOptions) {
+    if (cmd === 'python3' && args[1]?.endsWith('/g0_idle.py') && args[2] === '--baseline') {
+      return { status: 0, stdout: '{}' }
+    }
     if (cmd === 'python3' && args[1]?.endsWith('/g0-storage.py')) {
       scanInput = String(options.input)
       pids = JSON.parse(scanInput).pids ?? []
@@ -40,15 +43,15 @@ vi.mock('node:child_process', async (load) => {
 })
 
 async function fixture(mode = 'pass', pid = app) {
-  const f = await seedRound(root, mode, process.ppid, [worker], pid)
+  const f = await seedRound(root, mode, process.ppid, mode === 'cap' ? [worker, worker + 1] : [worker], pid)
   const attachment = f.input.records[0]!.attachments[0]!
   const audit = JSON.parse(attachment.body!.toString('utf8'))
-  audit.cleanup = []
   const finish = (outer = 0) => {
     attachment.body = Buffer.from(JSON.stringify(audit))
     file(join(f.results, 'round-summary-input-latest.json'), encodeForSnapshot(f.input))
     file(join(f.results, 'round-summary-latest.json'), buildRoundSummary(f.input))
-    const report = finishRound(f.context, { wrapper: { ...wrapper, outer, code: outer } })
+    const inner = f.input.cliExitCode!
+    const report = finishRound(f.context, { wrapper: { ...wrapper, inner, outer, code: inner || outer } })
     expect(report.action).toBe('retain')
     expect(report.unsafeToContinue).toBe(false)
     expect(json(join(f.grant.root.path, 'retained.json')).runId).toBe(f.grant.runId)
@@ -98,6 +101,12 @@ async function lockedRound(fault = '') {
   }
 }
 
+function laterFailure(dir: string) {
+  const first = join(dir, 'first')
+  const hash = readdirSync(first).find(id => json(join(first, id, 'case.json')).testId === 'later')!
+  return join(first, hash)
+}
+
 function prepare(directory: string) {
   root = directory
   proc = join(root, 'proc')
@@ -118,6 +127,58 @@ describe.skipIf(process.platform !== 'linux')('G0 父层核验本轮进程与占
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('只标记本次已核实的槽，不把旁槽、建议或退出码当成清理授权', async () => {
+    mkdirSync(join(root, 'slots/r00'), { recursive: true, mode: 0o700 })
+    const f = await fixture()
+    const report = f.finish(7)
+    const identity = { callId: f.context.callId, slot: 'r01', action: 'retain', recommendation: 'reclaim' }
+    expect(report).toMatchObject(identity)
+    expect(json(join(f.dir, 'decision.json'))).toMatchObject(identity)
+    expect(json(join(f.dir, 'outcome.json')).wrapper.code).toBe(7)
+    expect(JSON.stringify(report).includes(f.owner.envPatch.SYNAPSE_G0_NONCE!)).toBe(false)
+    expect(() => f.finish()).toThrow(/父层/)
+  })
+
+  it('本轮归属已核实但登记进程未退出，报告仍能区分占槽与已停用', async () => {
+    const f = await fixture()
+    mkdirSync(join(proc, String(worker)))
+    const report = f.finish()
+    expect(report).toMatchObject({ callId: f.context.callId, slot: 'r00', check: { bound: true, idle: false }, action: 'retain' })
+    expect(report.storage.reason).toMatch(/登记进程/)
+  })
+
+  it.each(['错轮', '取消'])('%s：保留父层调用号，不从签发记录猜槽名', async (mode) => {
+    const f = await fixture()
+    if (mode === '错轮') {
+      const path = join(f.dir, 'issued.json')
+      file(path, { ...json(path), callId: 'other' })
+    }
+    const report = finishRound(f.context, { wrapper: { ...wrapper, cancelled: mode === '取消' } })
+    expect(report).toMatchObject({ callId: f.context.callId, slot: null, check: { bound: false }, action: 'retain' })
+    expect(json(join(f.dir, 'decision.json')).slot).toBeNull()
+  })
+
+  it('自动收尾不接受任意来源目录：隔离短根即使已封账且可移存也保留原物与原码', async () => {
+    const f = await seedRound(root, 'failure', process.ppid, [worker], app, true)
+    const result = finishRound(f.context, { wrapper: { ...wrapper, inner: 1, code: 1 } })
+    expect(result.check).toMatchObject({ passed: false, complete: true, idle: true })
+    expect(result.recommendation).toBe('reclaim')
+    expect(result.action).toBe('retain')
+    expect(result.errors.join(' ')).toMatch(/固定槽根/)
+    expect(json(join(f.dir, 'outcome.json')).wrapper.code).toBe(1)
+    expect(json(join(f.grant.root.path, 'retained.json')).runId).toBe(f.grant.runId)
+    expect(() => finishRound(f.context, { wrapper })).toThrow(/父层/)
+  })
+
+  it('中断时自动入口也不提交处置，原槽仍可核对', async () => {
+    const f = await seedRound(root, 'pass', process.ppid, [worker], app, true)
+    const result = finishRound(f.context, { wrapper: { ...wrapper, code: 143, inner: 143, cancelled: true } })
+    expect(result).toMatchObject({ action: 'retain', slot: null, check: { interrupted: true } })
+    expect(result.storage.reason).toContain('中断')
+    expect(json(join(f.dir, 'request.json')).controller?.pid).toBe(process.pid)
+    expect(json(join(f.grant.root.path, 'retained.json')).runId).toBe(f.grant.runId)
+  })
+
   it('受控用例从实际工作进程报 PID，不依赖逻辑启动号', async () => {
     vi.stubEnv('SYNAPSE_E2E_CALL_ID', 'fixture')
     beginCase('worker')
@@ -130,7 +191,7 @@ describe.skipIf(process.platform !== 'linux')('G0 父层核验本轮进程与占
 
   it.each([
     ['pass', 0, true, 'reclaim'], ['direct', 0, true, 'reclaim'],
-    ['unsealed', 0, false, 'quarantine'], ['pass', 2, true, 'quarantine']
+    ['unsealed', 0, false, 'quarantine'], ['pass', 2, true, 'reclaim']
   ] as const)('%s 外码 %i：有独立停用证明才给出建议，实际仍留置', async (mode, outer, complete, suggestion) => {
     const f = await fixture(mode)
     const result = f.finish(outer)
@@ -148,6 +209,51 @@ describe.skipIf(process.platform !== 'linux')('G0 父层核验本轮进程与占
     expect(new Set(pids)).toEqual(new Set([process.pid, worker, worker + 1, app]))
     expect(result.check.idle).toBe(false)
     expect(result.storage.reason).toContain(`登记进程 ${worker}`)
+  })
+
+  it('首败附件超限仍核两题的工作进程，第二题仍占用时不得移存', async () => {
+    const f = await fixture('cap')
+    mkdirSync(join(proc, String(worker + 1)))
+    const r = f.finish()
+    expect(new Set(pids)).toEqual(new Set([process.pid, worker, worker + 1, app]))
+    expect(r.storage.reason).toContain(`登记进程 ${worker + 1}`)
+    expect(r.check).toMatchObject({ complete: false, bound: true, idle: false })
+    expect(r.recommendation).toBe('retain')
+  })
+
+  it('首败附件超限后仍核已存小附件，同长错件不能按预算缺口放行', async () => {
+    const f = await fixture('cap')
+    const base = laterFailure(f.dir)
+    const small = json(join(base, 'case.json')).attachments[2]
+    writeFileSync(join(base, small.storedPath), 'drop')
+    const r = f.finish()
+    expect(r.gaps.join(' ')).toContain('首败附件内容不符')
+    expect(pids).toEqual([])
+    expect(r.recommendation).toBe('retain')
+  })
+
+  it.each([['余额错误', { remainingBytes: 15 }], ['本可容纳', { bytes: 16 }], ['仍有指针', { storedPath: 'attachments/x' }]] as const)(
+    '首败附件超限记录%s：不把相互矛盾的凭据认作预算缺口', async (_, change) => {
+      const f = await fixture('cap')
+      const base = laterFailure(f.dir)
+      const index = json(join(base, 'manifest.json'))
+      const entry = index.cases[1]
+      Object.assign(entry.attachments[0], change)
+      file(join(base, 'case.json'), entry)
+      file(join(base, 'manifest.json'), index)
+      const r = f.finish()
+      expect(r.gaps.join(' ')).toContain('首败附件预算不符')
+      expect(pids).toEqual([])
+      expect(r.recommendation).toBe('retain')
+    })
+
+  it('首败附件超限不能掩盖错误正文缺证', async () => {
+    const f = await fixture('cap')
+    f.input.records[1]!.error = null
+    const r = f.finish()
+    expect(r.gaps.join(' ')).toContain('首败原文')
+    expect(pids).toEqual([])
+    expect(r.recommendation).toBe('retain')
   })
 
   it('走正式只读入口时仍活着的签发者阻断停用，不以留置回执代替退出', async () => {
@@ -277,17 +383,46 @@ async function transaction(scenario: string) {
     const peer = join(root, 'slots/r01')
     mkdirSync(peer, { mode: 0o700, recursive: true })
     writeFileSync(join(peer, 'side'), '旁槽')
-    const f = scenario === '强退' ? await lockedRound() : await fixture(scenario === '未封账' ? 'unsealed' : 'pass')
+    const mode = scenario === '未封账' ? 'unsealed' : scenario === '业务首败' ? 'failure' : 'pass'
+    const capped = scenario === '首败附件超限'
+    const f = scenario === '强退' ? await lockedRound() : await fixture(capped ? 'cap' : mode)
     for (const name of ['a', 'b']) writeFileSync(join(f.grant.tmp.path, 'profile', name), Buffer.alloc(1024 * 1024, 7))
-    const failed = scenario === '失败' || scenario === '未封账'
-    const report = f.finish(scenario === '失败' ? 1 : 0)
-    expect(report.recommendation, report.storage.reason).toBe(failed ? 'quarantine' : 'reclaim')
+    const report = f.finish(scenario === '包装失败' ? 1 : 0)
+    if (scenario === '业务首败') expect(report.gaps).toEqual([])
+    expect(report.recommendation, report.storage.reason).toBe(scenario === '未封账' || capped ? 'quarantine' : 'reclaim')
     const decisionHash = createHash('sha256').update(readFileSync(join(f.dir, 'decision.json'))).digest('hex')
-    child.stdin.end(JSON.stringify({ callId: f.context.callId, plan: JSON.parse(scanInput), decisionHash }))
+    child.stdin.write(`${JSON.stringify({ callId: f.context.callId, plan: JSON.parse(scanInput), decisionHash })}\n`)
     const response = JSON.parse((await replies.next()).value)
     expect(response.side).toBe('旁槽')
     expect(response.receipts).toBe(true)
     expect(response.evidence).toBe(true)
+    if (capped) {
+      expect(report.check).toMatchObject({ passed: false, complete: false, persisted: true, bound: true, idle: true })
+      expect(json(join(f.dir, 'outcome.json')).wrapper.code).toBe(1)
+      const base = laterFailure(f.dir)
+      const entry = json(join(base, 'case.json'))
+      expect(entry.pageSnapshot).toBe('unknown')
+      expect(readFileSync(join(base, 'error.txt'), 'utf8')).toBe('第二题失败\n')
+      expect(readFileSync(join(base, entry.attachments[2].storedPath), 'utf8')).toBe('keep')
+      const gaps: string[] = json(join(f.dir, 'checks.json')).gaps
+      expect(gaps).toHaveLength(2)
+      expect(gaps.every(gap => gap.includes(entry.hash))).toBe(true)
+      expect(gaps[0]).toMatch(/error-context.*17.*16/)
+      expect(gaps[1]).toContain('t3-case-audit')
+    }
+    if (scenario === '包装失败') {
+      expect(report.check).toMatchObject({ passed: false, complete: true })
+      expect(json(join(f.dir, 'outcome.json')).wrapper).toMatchObject({ inner: 0, outer: 1, code: 1 })
+    }
+    if (scenario === '业务首败') {
+      expect(report.check).toMatchObject({ passed: false, complete: true, bound: true, idle: true, persisted: true })
+      expect(json(join(f.dir, 'outcome.json')).wrapper).toMatchObject({ inner: 1, code: 1 })
+      const first = join(f.dir, 'first')
+      const hashes = readdirSync(first)
+      expect(hashes.length).toBe(1)
+      expect(readFileSync(join(first, hashes[0]!, 'error.txt'), 'utf8')).toBe('原始错误\n')
+      expect(json(join(f.dir, 'ledger/round-end.json')).runId).toBe(f.runId)
+    }
     return response
   } finally {
     if (!child.stdin.writableEnded) child.stdin.end()
@@ -297,7 +432,7 @@ async function transaction(scenario: string) {
 }
 
 describe.skipIf(process.platform !== 'linux')('G0 本轮整槽处置（独占隔离根）', () => {
-  it.each(['成功', '强退'])('%s：释放原槽并按清单回收环境，凭据、登记原件和证据仍可读', async mode => {
+  it.each(['成功', '强退', '包装失败'])('%s：释放原槽并按清单回收环境，凭据、登记原件和证据仍可读', async mode => {
     const result = await transaction(mode)
     expect(result).toMatchObject({ source: false, target: true, tmp: false, xdg: false, reusable: true, intent: true, verified: true,
       progress: { action: 'reclaim', slotReleased: true, error: null } })
@@ -306,8 +441,24 @@ describe.skipIf(process.platform !== 'linux')('G0 本轮整槽处置（独占隔
     expect(result.recorded).toBe(true)
   })
 
-  it.each(['失败', '未封账'])('%s：完整隔离故障现场，释放槽名而不报磁盘回收', async mode => {
-    const result = await transaction(mode)
+  it('业务首败已完整封账：清理本轮临时内容并复用槽名，保留失败原码、原文和账本', async () => {
+    const result = await transaction('业务首败')
+    expect(result).toMatchObject({
+      source: false, target: true, reusable: true, files: 0, tmp: false, xdg: false,
+      intent: true, verified: true, recorded: true,
+      progress: { action: 'reclaim', slotReleased: true, error: null }
+    })
+    expect(result.progress.bytesUnlinked).toBeGreaterThanOrEqual(2 * 1024 * 1024)
+  })
+
+  it('首败附件超限：逐件留证后仅隔离，不删除失败现场', async () => {
+    const result = await transaction('首败附件超限')
+    expect(result).toMatchObject({ source: false, target: true, reusable: true, files: 2, tmp: true, xdg: true, recorded: true,
+      progress: { action: 'quarantine', slotReleased: true, removed: 0, bytesUnlinked: 0, error: null } })
+  })
+
+  it('未封账：完整隔离故障现场，释放槽名而不报磁盘回收', async () => {
+    const result = await transaction('未封账')
     expect(result).toMatchObject({ source: false, target: true, reusable: true, files: 2, tmp: true, xdg: true, recorded: true,
       progress: { action: 'quarantine', slotReleased: true, removed: 0, bytesUnlinked: 0, error: null } })
   })

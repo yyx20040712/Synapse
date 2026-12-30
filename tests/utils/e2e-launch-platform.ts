@@ -18,6 +18,8 @@
  *   界）。传入的是兑现瞬间缓存的一次性 proc（句柄失效模型）。
  */
 import type { LaunchAppLike, LaunchDeps, LaunchProcLike, LaunchWindowLike } from './e2e-launch.js'
+// @ts-expect-error Node 24 原生装载启动器需要显式 .ts（TS5097）
+import { newCaseDirectory } from './g0-scratch.ts'
 
 /** 启动挂起型失败的有界等待上界（30s——口径与出处见 e2e-launch 件头注） */
 export const LAUNCH_BOUND_MS = 30_000
@@ -46,8 +48,12 @@ export function asLaunchHang(e: unknown, what: string, boundMs: number): unknown
 /** 平台启动（裸）：不传 timeout——平台默认 180s 握手计时器在位（r3 阻断 2 回退；
  *  T2 30s 策略计时器仍是先到的控制方，平台后备只在其迟到终局时经清理路径衔接） */
 export async function platformLaunch(opts: { cwd?: string; args: string[]; env: Record<string, string> }): Promise<LaunchAppLike> {
-  const { _electron } = await import('@playwright/test')
-  return (await _electron.launch(opts)) as unknown as LaunchAppLike
+  const { _electron, test } = await import('@playwright/test')
+  // [F-G0RECLAIM-01] 默认临时目录可能在退出后留存。每次启动前登记新目录，不凭名称追认。
+  const options = process.platform === 'linux' && process.env.SYNAPSE_E2E_CALL_ID
+    ? { ...opts, artifactsDir: await newCaseDirectory('playwright', test.info()) }
+    : opts
+  return (await _electron.launch(options)) as unknown as LaunchAppLike
 }
 
 /** 平台首窗等待（裸）：{timeout:0} 显式禁用平台默认计时器——唯一 30s 控制方=策略计时器 */

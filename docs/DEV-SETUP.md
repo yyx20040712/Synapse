@@ -131,14 +131,15 @@ bash scripts/run-e2e-1024.sh npm run test:e2e
   的残余窗口（快照＋逐操作对账，不称彻底消除），见工具件头注。
 - **G0 轮所有权供给（F-TESTSYS-01 T3 前置，2026-12-03 交付）**：`tests/utils/g0-{identity,owner,budget}.ts`
   提供 Linux 测试 CLI 的显式签发/校验/失效/记名保留与准入预算：固定
-  `/var/tmp/sg0-<uid>/r00…r15` 共 16 槽（mkdir 排他结果占槽）、每槽准入预留
-  512 MiB／合计 8 GiB、低盘门专用 ext4 ≥12 GiB＋实际 /tmp ≥3 GiB（均为
-  pilot-unmeasured 首批建议值，非 Electron 实跑峰值）。消费侧三方对账
+  `/var/tmp/sg0-<uid>/r00…r15` 共 16 槽（排他创建目录占槽）。按 [INV-199](invariants.md)
+  核对单槽上限、共享总量和两盘余量。空槽不保证能分到完整的单槽额度。
+  消费侧三方对账
   （env↔回执↔实物↔owner 活 fd）每次关键使用重新验证；`retain` 写
   retained.json 使凭据失效。**准入预留不是内核 quota**——已启动进程可在两次
-  检查之间越界。G0 每轮结束后仍记名留置；主控核准单轮身份后，由仓外工具按
-  [开发指南的释放规则](DEVELOPMENT.md#受控真窗槽位的核验与释放)自动移存。无批量清空、
-  自动过期或孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
+  检查之间越界。签发者记名收口后，本机普通真窗包装与历史各格由父层按
+  [开发指南的释放规则](DEVELOPMENT.md#受控真窗槽位的核验与释放)自动核实并释放本轮槽位。
+  使用 Linux 系统 `python3 -I`、标准库及同盘排他换名，不安装额外软件包。
+  无批量清空、自动过期或孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
   `src/main/controlled-identity.ts` 单一实现（旧 `tests/utils/g0-identity.ts`
   仅显式 re-export，值身份 `===` 断言与独立 Node 24 宿主导入验收在档）；默认
   入口语义不变（`scripts/run-test-round.mjs` 照旧），受控接线只在 Linux e2e
@@ -149,7 +150,7 @@ bash scripts/run-e2e-1024.sh npm run test:e2e
   并 spawn 前二次核验；受控 main（Linux＋未打包＋显式凭据）在首次锁前绑定
   userData 并发布 armed/terminal 协议文件。Windows/打包/裸启不读 G0、不签发、
   不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。测试进程
-  本身不批准或处置留置，槽位释放也不改变该轮测试结果。
+  本身不处置目录。只有发起本轮的父层可清理，清理不改变本轮测试结果。
 - **历史 e2e 显式入口（F-TESTSYS-01 T4 ③-B，2026-12-05）**：`node
   scripts/run-history-e2e.mjs --group w5`（或 w2…w8 单选／`--group all`）是
   W2–W8 历史 e2e 的唯一入口，七个旧 `run-wN-isolation-e2e.mjs` 已撤。资源前提：
@@ -157,8 +158,8 @@ bash scripts/run-e2e-1024.sh npm run test:e2e
   预算同口径）；排他建包根 `<仓根>/.e2e-history-builds/` 已存在（即使为空）
   首次 build 前即停（退出码 3），入口无递归删除权、不认领上轮——下一次显式
   运行前由创建者核对本轮已结束、证据已留（`test-results/history-e2e/<runId>/`）
-  后按名释放。INV-199 口径不变：历史入口不接入任何跨轮回收，T1 专项入口与 G0
-  记名留置语义不动。运行判据与证据布局见 `docs/DEVELOPMENT.md` §5「历史 e2e
+  后按名释放。历史建包根不属于 G0 槽。每格等待本格收尾再启动下一格，
+  不接管上轮目录。运行判据与证据布局见 `docs/DEVELOPMENT.md` §5「历史 e2e
   串行入口」。
 - **锁边界探针（F-TESTSYS-01 T1-lock）**：Linux 后台运行 `node scripts/run-profile-lock-probe.mjs`。
   专项使用 `tests/diagnostics/playwright.profile-lock.config.ts`；常规 e2e 不收集该用例。

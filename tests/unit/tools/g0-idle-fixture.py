@@ -53,11 +53,15 @@ elif command == 'check':
         scope['PROC'] = request['proc']
     try:
         with patch.dict(idle['verify_idle'].__globals__, **scope):
-            idle['verify_idle']({tuple(pair) for pair in request['objects']}, request['root'], set(request['pids']), set(pinned))
+            idle['verify_idle']({tuple(pair) for pair in request['objects']}, request['root'], set(request['pids']), set(pinned), **request.get('options', {}))
     except ValueError as error:
         print(json.dumps({'ok': False, 'reason': str(error)}))
     else:
         print(json.dumps({'ok': True}))
+elif command in ('visibility', 'baseline'):
+    probe = idle['visibility' if command == 'visibility' else 'restricted_baseline']
+    with patch.dict(probe.__globals__, PROC=mode):
+        print(json.dumps(probe()))
 elif command == 'round':
     # 仅替换 proc 视图；沿用父层传下来的槽目录 fd 和本轮真实扫描、停用判据。
     storage = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[3] / 'scripts/g0-storage.py'))

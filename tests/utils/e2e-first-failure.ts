@@ -245,6 +245,12 @@ export function isEligibleAttachment(att: Pick<ObservedAttachment, 'name' | 'con
   return att.name === 'error-context' || att.contentType.startsWith('text/') || att.contentType === 'application/json'
 }
 
+/** 首败落盘和父层核对剩余额度共用同一顺序，保留同名附件各自的位置。 */
+export function orderedFirstAttachments(attachments: ObservedAttachment[]): ObservedAttachment[] {
+  const eligible = attachments.filter(isEligibleAttachment)
+  return [...eligible.filter((a) => a.name === 'error-context'), ...eligible.filter((a) => a.name !== 'error-context')]
+}
+
 /** errors.json 的原始可序列化字段（message/stack/value/location/snippet/cause；
  *  cause 限深 3 防环） */
 export function pickErrorFields(entry: ObservedErrorEntry, depth = 0): ObservedErrorEntry {
@@ -334,8 +340,7 @@ export function createFirstFailureSession(rootDir: string): FirstFailureSession 
         out.push({ name: att.name, contentType: att.contentType, sourceKind: null, bytes: att.body !== null && att.body !== undefined ? att.body.length : 0, storedPath: null, disposition: 'skipped-policy' })
       }
     }
-    const eligible = record.attachments.filter(isEligibleAttachment)
-    const ordered = [...eligible.filter((a) => a.name === 'error-context'), ...eligible.filter((a) => a.name !== 'error-context')]
+    const ordered = orderedFirstAttachments(record.attachments)
     let complete = true
     let caseBytes = 0
     let ctxSaved = 0

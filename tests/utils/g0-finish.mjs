@@ -4,11 +4,13 @@ import { audit } from './g0-audit.mjs'
 import { capture } from './g0-capture.mjs'
 import { claimRound } from './g0-evidence.mjs'
 import { inspectRound } from './g0-inspect.mjs'
+import { disposeVerified } from './g0-auto.mjs'
 
-/** [F-G0RECLAIM-01] 只给出处置建议；不能用测试结果替代归属和停用证明。 */
+/** [F-G0RECLAIM-01] 判定与执行分开；不能用测试结果替代归属和停用证明。 */
 export function decide(check) {
   if (check.interrupted !== false || check.persisted !== true || check.bound !== true || check.idle !== true) return 'retain'
-  return check.passed === true && check.complete === true ? 'reclaim' : 'quarantine'
+  // 业务失败留首败和原码。临时环境是否可回收只看是否完整收尾，不因失败单独保留。
+  return check.complete === true ? 'reclaim' : 'quarantine'
 }
 
 /** 原判读已结束。复制失败另记，不让处置结果成为测试退出码。 */
@@ -56,19 +58,25 @@ export function finishRound(context, outcome) {
   } catch (error) {
     report.errors.push(`证据清单：${error.message}`)
   }
+  let slot = null, plan
   let storage = { reason: check.interrupted ? '本轮已中断' : report.errors[0] }
   if (check.persisted && !check.interrupted) {
     try {
-      const { tree, idle, reason } = inspectRound(state, report, files)
+      const result = inspectRound(state, report, files)
+      slot = result.slot
+      plan = result.plan
       check.bound = true
-      check.idle = idle === true
-      storage = { tree, reason: check.idle ? '尚未启用自动处置' : reason }
+      check.idle = result.idle === true
+      storage = { tree: result.tree, reason: check.idle ? '已核实本轮归属和停用' : result.reason }
     } catch (error) {
       storage = { reason: error.message }
     }
   }
-  // 启用前只输出建议。无论是否具备移存条件，实际动作仍是留置（INV-199）。
-  const decision = { check, recommendation: decide(check), action: 'retain', storage, unsafeToContinue: report.unsafeToContinue }
+  // decision.json 是处置前的判定，不预写成功；移存后的实际结果由 result.json 记录（INV-199）。
+  const decision = {
+    callId: request.callId, slot, check, recommendation: decide(check), action: 'retain', storage,
+    unsafeToContinue: report.unsafeToContinue
+  }
   try {
     store(join(dir, 'decision.json'), decision)
   } catch (error) {
@@ -76,5 +84,17 @@ export function finishRound(context, outcome) {
     check.persisted = false
     decision.recommendation = decide(check)
   }
-  return { dir, ...decision, gaps: report.gaps, errors: report.errors }
+  let progress
+  if (state.control && plan && decision.recommendation !== 'retain') {
+    try {
+      progress = disposeVerified(state, plan)
+      if (progress.error) report.errors.push(`本轮清理：${progress.error}`)
+      if (progress.recordError) report.errors.push(`清理回执：${progress.recordError}`)
+    } catch (error) {
+      // 管道中断时换名可能已经发生，不能按原槽名重试或声称仍在原地。
+      progress = { action: 'unknown' }
+      report.errors.push(`清理结果未确认：${error.message}`)
+    }
+  }
+  return { dir, ...decision, action: progress?.action ?? 'retain', progress, gaps: report.gaps, errors: report.errors }
 }

@@ -108,6 +108,8 @@ def run(root, request):
 
 with TemporaryDirectory(dir='/tmp', prefix='g0tx-') as root:
     print(root, flush=True)
-    request = sys.stdin.read()
+    request = sys.stdin.readline()
     if request:
-        print(json.dumps(run(Path(root), json.loads(request))))
+        print(json.dumps(run(Path(root), json.loads(request))), flush=True)
+        # 父层核实处置后的首败原件与账本，再以 EOF 释放此临时根。
+        sys.stdin.read()

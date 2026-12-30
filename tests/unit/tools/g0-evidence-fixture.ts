@@ -19,13 +19,14 @@ const reg = (path: string) => {
   return sig.value
 }
 
-export async function seedRound(root: string, mode = 'pass', parentPid = process.pid, workers: number[] = [], pid = 41501) {
+export async function seedRound(root: string, mode = 'pass', parentPid = process.pid, workers: number[] = [], pid = 41501, automatic = false) {
   const { beginRound, linkIssued, preserveFirstFailure } = await import('../../utils/g0-evidence.mjs')
   const project = join(root, 'repo')
   const results = join(project, 'test-results')
   const slotBase = join(root, 'slots')
   const retrying = mode === 'retry' || mode === 'retry-no-copy'
-  const context = beginRound(command, { parentPid })
+  const cliExitCode = mode === 'failure' || mode === 'cap' ? 1 : 0
+  const context = beginRound(command, { parentPid, automatic })
   const dir = join(root, 'archive', context.callId, 'evidence')
   vi.stubEnv('SYNAPSE_E2E_CALL_ID', context.callId)
   const issue = issueG0Owner({ baseDir: slotBase, env: {}, statfs: () => ({ type: 0xef53, bsize: 4096, bavail: 8_000_000 }) })
@@ -61,30 +62,51 @@ export async function seedRound(root: string, mode = 'pass', parentPid = process
   const attempt = { ...channel, ...key, exit, sealed: true, nativeCalls: 0 }
   const session = createFirstFailureSession(results)
   const records: ObservedTestEnd[] = []
+  function observe(record: ObservedTestEnd) {
+    records.push(record)
+    const archived = session.maybeArchive(record)
+    if (mode !== 'retry-no-copy' && archived.archived && archived.caseHash) preserveFirstFailure(archived.caseHash)
+  }
   for (let retry = 0; retry <= Number(retrying); retry++) {
-    const fail = retrying && retry === 0
+    const retryFailure = retrying && retry === 0
+    const fail = retryFailure || cliExitCode === 1
     const audit = { schema: 't3-case-audit/1', caseId: 'case', retry, workerPid: workers[retry],
-      sealed: mode !== 'unsealed', violations: [], attempts: fail || mode === 'orphan' ? [] : [attempt] }
+      // 首败归档时即固定收尾记录，不能到对账前才往附件补字段。
+      sealed: mode !== 'unsealed', violations: [], attempts: retryFailure || mode === 'orphan' ? [] : [attempt], cleanup: [] }
     const record: ObservedTestEnd = {
       runId, platform: 'linux', group: 'playwright-cli', project: 'app', testId: 'case', title: '测试用例', titlePath: ['测试用例'],
       file: 'a.spec.ts', repeatEachIndex: 0, retry, expectedStatus: 'passed', status: fail ? 'failed' : 'passed',
       error: fail ? { message: '原始错误' } : null, errors: [], steps: [],
       attachments: [{ name: 't3-case-audit', contentType: 'application/json', body: Buffer.from(JSON.stringify(audit)) }]
     }
-    records.push(record)
-    if (fail) {
-      const archived = session.maybeArchive(record)
-      if (mode !== 'retry-no-copy' && archived.archived && archived.caseHash) preserveFirstFailure(archived.caseHash)
+    if (mode !== 'cap') {
+      observe(record)
+      continue
     }
+    // UX9：第一题只留 16 B。下一题的上下文和审计附件都放不下，末件仍能存下。
+    const remaining = 16
+    const fill = 262144 - record.attachments[0]!.body!.length - remaining
+    record.attachments.push({ name: 'detail', contentType: 'text/plain', body: Buffer.alloc(fill, 97) })
+    observe(record)
+    const path = join(results, 'error-context.md')
+    writeFileSync(path, '# Page snapshot\nX')
+    const next = { ...audit, caseId: 'later', workerPid: workers[1], attempts: [] }
+    observe({ ...record, testId: next.caseId, error: { message: '第二题失败' }, attachments: [
+      { name: 't3-case-audit', contentType: 'application/json', body: Buffer.from(JSON.stringify(next)) },
+      { name: 'error-context', contentType: 'text/markdown', path },
+      { name: 'small', contentType: 'text/plain', body: Buffer.from('keep') }
+    ] })
+    writeFileSync(path, '新') // 父层不能用已变化的路径补证。
   }
   const retained = owner.retain('fixture')
-  onExit?.(retained.ok, 0)
-  round.endRound('cli-exit', { exitCode: 0 })
+  onExit?.(retained.ok, cliExitCode)
+  round.endRound('cli-exit', { exitCode: cliExitCode })
   const input: RoundSummaryInput = {
-    runId, sawTestEnd: true, platform: 'linux', pwRunStamp: null, groups: ['playwright-cli'], cliStatus: 'passed',
-    cliExitCode: 0, roundEndExitCode: 0, records, collectedCaseKeys: ['app|case|0'], launchDir: round.dir,
+    runId, sawTestEnd: true, platform: 'linux', pwRunStamp: null, groups: ['playwright-cli'], cliStatus: cliExitCode ? 'failed' : 'passed',
+    cliExitCode, roundEndExitCode: cliExitCode, records, launchDir: round.dir,
+    collectedCaseKeys: mode === 'cap' ? ['app|case|0', 'app|later|0'] : ['app|case|0'],
     firstFailures: { expected: session.unexpectedCount(), archived: session.archivedCount(), attachmentBytes: session.attachmentBytes(),
-      capBytes: 262144, archivePath: retrying ? 'test-results/first-failure-latest/manifest.json' : null, archiveErrors: [] }
+      capBytes: 262144, archivePath: session.unexpectedCount() ? 'test-results/first-failure-latest/manifest.json' : null, archiveErrors: [] }
   }
   file(join(results, 'round-summary-input-latest.json'), encodeForSnapshot(input))
   file(join(results, 'round-summary-latest.json'), buildRoundSummary(input))

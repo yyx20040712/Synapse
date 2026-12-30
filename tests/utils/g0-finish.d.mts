@@ -13,7 +13,9 @@ export function decide(check: Check): 'retain' | 'quarantine' | 'reclaim'
 export function finishRound(context: RoundContext, outcome: { wrapper: DisplayResult } | {
   childStatus: number | null; signal: string | null; judge: 'not_run' | 'pass' | 'red'; result: { ok: boolean }
 }): {
-  dir: string; check: Check; action: 'retain'; recommendation: ReturnType<typeof decide>
+  dir: string; callId: string; slot: string | null
+  check: Check; action: ReturnType<typeof decide> | 'moved' | 'partial' | 'unknown'; recommendation: ReturnType<typeof decide>
+  progress?: { action: string; slotReleased?: boolean; error?: string | null; recordError?: string }
   gaps: string[]; errors: string[]; unsafeToContinue: boolean
   storage: { reason: string; tree?: { sha256: string; files: number } }
 }

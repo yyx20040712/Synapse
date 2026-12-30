@@ -1,7 +1,9 @@
 /** [F-G0RECLAIM-01] 只读本次独立副本，不重跑用例、历史格判读或活凭据验证。 */
 import { basename, join, resolve } from 'node:path'
 import { isDeepStrictEqual as equal } from 'node:util'
-import { caseHash, decodeFromSnapshot, extractErrorText, firstFailureArchiveKey } from './e2e-first-failure.ts'
+import {
+  ROUND_ATTACHMENT_CAP_BYTES, caseHash, decodeFromSnapshot, extractErrorText, firstFailureArchiveKey, orderedFirstAttachments
+} from './e2e-first-failure.ts'
 import { ATTEMPTS_FILE, LAUNCH_ATTEMPT_SCHEMA, LAUNCH_OUTCOME_SCHEMA, ROUND_END_FILE, ROUND_START_FILE } from './e2e-launch-log.mjs'
 import { buildRoundSummary, caseKeyOfParts } from './e2e-round-summary.ts'
 import { original, readDoc } from './g0-archive.mjs'
@@ -13,12 +15,48 @@ function check(value, message) {
   if (!value) throw new Error(message)
 }
 
-function checkFirst({ dir, request }, input) {
+// UX9：预算略过是原档缺口，不是复制失败。核完后续小件与进程也不能据此删除环境。
+function checkFirstAttachments(base, entry, record, used, report) {
+  const sources = orderedFirstAttachments(record.attachments)
+  const items = entry.attachments.filter(a => a.disposition !== 'skipped-policy')
+  const { hash } = entry
+  check(items.length === sources.length, `首败附件数量不符：${hash}`)
+  let saved = 0
+  let omitted = false
+  for (const [i, a] of items.entries()) {
+    const source = sources[i]
+    // path 只证明当时有来源，不从当前路径补读或假定其内容仍与首败相同。
+    const matches = source.body != null
+      ? a.sourceKind === 'body' && Buffer.isBuffer(source.body) && source.body.length === a.bytes
+      : a.sourceKind === 'path' && typeof source.path === 'string' && source.path !== ''
+    check(matches && source.name === a.name && source.contentType === a.contentType, `首败附件来源不符：${hash}`)
+    const remaining = ROUND_ATTACHMENT_CAP_BYTES - used - saved
+    if (a.disposition === 'omitted-round-cap') {
+      check(entry.complete === false && a.storedPath === null && a.remainingBytes === remaining &&
+        Number.isSafeInteger(a.bytes) && a.bytes > remaining, `首败附件预算不符：${hash}`)
+      report.gaps.push(`首败附件超限：${hash} ${a.name} ${a.bytes} B，剩余 ${remaining} B`)
+      omitted = true
+      continue
+    }
+    check(a.disposition === 'saved' && /^attachments\/[\w.-]+$/.test(a.storedPath), `首败附件指针异常：${hash}`)
+    const bytes = original(join(base, a.storedPath))
+    check(bytes.length === a.bytes && bytes.length <= remaining && (a.sourceKind !== 'body' || source.body.equals(bytes)),
+      `首败附件内容不符：${hash}`)
+    saved += bytes.length
+  }
+  check(entry.complete === !omitted && entry.attachmentBytes === saved, `首败附件汇总不符：${hash}`)
+  return saved
+}
+
+function checkFirst({ dir, request }, input, report) {
   const failures = firstCases(input.records)
   const ff = input.firstFailures
   const pointer = failures.length ? join(request.project, 'test-results/first-failure-latest/manifest.json') : null
   check(ff.expected === failures.length && ff.archived === failures.length && !ff.archiveErrors.length &&
     (pointer ? resolve(request.project, ff.archivePath) === pointer : ff.archivePath === null), '首败数量或指针不符')
+  if (!failures.length) return
+  check(ff.capBytes === ROUND_ATTACHMENT_CAP_BYTES, '首败附件整轮上限不符')
+  let used = 0
   for (const record of failures) {
     const key = firstFailureArchiveKey(record)
     const hash = caseHash(key)
@@ -26,17 +64,13 @@ function checkFirst({ dir, request }, input) {
     const manifest = readDoc(join(base, 'manifest.json'))
     const entry = readDoc(join(base, 'case.json'))
     check(manifest.runId === input.runId && manifest.cases.some((item) => equal(item, entry)) &&
-      entry.fullKey === key && entry.hash === hash && entry.complete === true, `首败身份或附件不完整：${hash}`)
-    const { text } = extractErrorText(record)
+      entry.runId === input.runId && entry.fullKey === key && entry.hash === hash, `首败身份不符：${hash}`)
+    const { text, state } = extractErrorText(record)
+    check(state !== 'missing-error-evidence' && entry.errorTextState === state, `首败原文缺证：${hash}`)
     if (text !== null) check(original(join(base, 'error.txt')).toString() === `${text}\n`, `首败原文不符：${hash}`)
-    for (const a of entry.attachments) {
-      if (a.disposition === 'skipped-policy') continue
-      check(a.disposition === 'saved' && /^attachments\/[\w.-]+$/.test(a.storedPath), `首败附件指针异常：${hash}`)
-      const bytes = original(join(base, a.storedPath))
-      const source = record.attachments.find((v) => v.name === a.name && v.contentType === a.contentType && v.body?.equals(bytes))
-      check(bytes.length === a.bytes && (a.sourceKind !== 'body' || source), `首败附件内容不符：${hash}`)
-    }
+    used += checkFirstAttachments(base, entry, record, used, report)
   }
+  check(ff.attachmentBytes === used, '首败附件整轮字节数不符')
 }
 
 function readLedger(dir, runId) {
@@ -209,6 +243,6 @@ export function audit(state, report, outcome) {
   }
   const rebuilt = buildRoundSummary({ ...input, cliExitCode, roundEndExitCode: end.exitCode, launchDir: ledger })
   check(summary.evidence.complete && summary.roundEndExitCodeMatches === true && equal(rebuilt, summary), '摘要与原始账本不符或证据不完整')
-  checkFirst(state, input)
+  checkFirst(state, input, report)
   checkAttempts(state, input, grant, report, readLedger(dir, runId))
 }

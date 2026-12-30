@@ -180,6 +180,11 @@ def move_checked(slots, archive, plan, expected, *, before=None, progress=None):
     return moved
 
 
+def check_idle(rows, root_path, plan):
+    # 归属核实、移存前和移存后均使用签发前同一次采样；无基线仍逐项严格核验。
+    verify_idle({row[0] for row in rows.values()}, root_path, set(plan['pids']), set(), plan.get('baseline'))
+
+
 def inspect_round(slots, plan):
     rows = scan(slots, plan['slot'], plan)
     tree = summary(rows)
@@ -187,7 +192,7 @@ def inspect_round(slots, plan):
         return {'tree': tree, 'idle': False, 'reason': plan['processGap']}
     # 扫描已关闭槽内句柄。只剩槽外的父目录 fd，无需排除本进程的任何描述符。
     try:
-        verify_idle({row[0] for row in rows.values()}, plan['dirs']['']['path'], set(plan['pids']), set())
+        check_idle(rows, plan['dirs']['']['path'], plan)
     except ValueError as error:
         return {'tree': tree, 'idle': False, 'reason': str(error)}
     return {'tree': tree, 'idle': True}

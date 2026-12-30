@@ -1,4 +1,5 @@
 """G0.4：只读核验本轮槽位已停用。只接受已核对象身份，不输出 proc 中的任何路径。"""
+import hashlib
 import os
 import stat
 
@@ -7,6 +8,10 @@ PROC = '/proc'
 
 class Unproven(ValueError):
     """停用未获证明；消息只含类别、pid、描述符号和错误类别。"""
+
+
+class Restricted(Unproven):
+    """仅表示系统拒绝访问，不代表已经查到占用。"""
 
 
 def require(ok, reason):
@@ -46,7 +51,7 @@ def text(pid, what):
         with open(f'{PROC}/{pid}/{what}', encoding='utf-8', errors='replace') as source:
             return source.read()
     except PermissionError:
-        raise Unproven(f'进程 {pid} 的{what}不可读') from None
+        raise Restricted(f'进程 {pid} 的{what}不可读') from None
 
 
 def same_user(pid):
@@ -65,26 +70,34 @@ def descriptors(pid, objects, pinned, held):
     try:
         names = os.listdir(f'{PROC}/{pid}/fd')
     except PermissionError:
-        raise Unproven(f'进程 {pid} 的fd不可读') from None
+        raise Restricted(f'进程 {pid} 的fd不可读') from None
+    denied = False
     for name in names:
         try:
             found = os.stat(f'{PROC}/{pid}/fd/{name}')
         except FileNotFoundError:
             continue  # 该描述符已关闭
         except PermissionError:
-            raise Unproven(f'进程 {pid} 的描述符不可读') from None
+            denied = True
+            continue  # 仍须核对其他可见句柄
         if stat.S_ISSOCK(found.st_mode):
             held.add(found.st_ino)
         require(int(name) in pinned or (found.st_dev, found.st_ino) not in objects, f'进程 {pid} 的描述符 {name} 仍持有已核对象')
+    if denied:
+        raise Restricted(f'进程 {pid} 的描述符不可读')
 
 
 def locations(pid, objects):
+    denied = []
     for what, label in (('cwd', '工作目录'), ('root', '根'), ('exe', '可执行文件')):
         try:
             found = os.stat(f'{PROC}/{pid}/{what}')
         except PermissionError:
-            raise Unproven(f'进程 {pid} 的{what}不可读') from None
+            denied.append(what)
+            continue
         require((found.st_dev, found.st_ino) not in objects, f'进程 {pid} 的{label}仍是已核对象')
+    if denied:
+        raise Restricted(f'进程 {pid} 的{",".join(denied)}不可读')
 
 
 def mappings(pid, keys, root_path):
@@ -122,7 +135,52 @@ def mounts(root_path):
         require(other[2] != row[2] or not inside(unescape(other[3]), within), '槽内目录仍被挂载')
 
 
-def survey(objects, root_path, pids, pinned):
+def process_group(pid):
+    row = text(pid, 'cgroup').strip()
+    require(row.startswith('0::/') and '\n' not in row and len(row) > 4, '不能确认独立执行组')
+    return row[3:]
+
+
+def external_identity(pid):
+    """仅匹配签发前后同一外部进程和同一检查组。记录不含 cgroup 原文。"""
+    try:
+        group = process_group('self')
+        other = process_group(pid)
+        if inside(other, group) or inside(group, other):
+            return None
+        start = int(text(pid, 'stat').rsplit(') ', 1)[1].split()[19])
+        boot = text('sys/kernel/random', 'boot_id').strip()
+        if start <= 0 or not boot:
+            return None
+        return hashlib.sha256(f'{boot}\0{pid}\0{start}\0{group}\0{other}'.encode()).hexdigest()
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def restricted_baseline():
+    """由本轮父层在签槽前采集；只保留当时已经受限的外部身份和类别。"""
+    result = {}
+    for pid in processes():
+        try:
+            if not same_user(pid):
+                continue
+            denied = []
+            for key, probe, args in (('fd', descriptors, (pid, set(), set(), set())),
+                                     ('locations', locations, (pid, set())), ('maps', text, (pid, 'maps'))):
+                try:
+                    probe(*args)
+                except Restricted:
+                    denied.append(key)
+            if denied:
+                identity = external_identity(pid)
+                if identity:
+                    result[identity] = denied
+        except (OSError, ValueError, IndexError):
+            continue  # 采集失败不生成例外，轮后仍严格检查
+    return result
+
+
+def survey(objects, root_path, pids, pinned, baseline):
     require(pids, '未给出登记进程')
     require(os.path.realpath(root_path) == root_path, '槽根不是规范路径')
     root = os.stat(root_path)
@@ -137,10 +195,17 @@ def survey(objects, root_path, pids, pinned):
     held: set[int] = set()
     for pid in processes():
         try:
-            if same_user(pid):
-                descriptors(pid, objects, pinned if pid == os.getpid() else set(), held)
-                locations(pid, objects)
-                mappings(pid, keys, root_path)
+            if not same_user(pid):
+                continue
+            own = pinned if pid == os.getpid() else set()
+            for key, probe, args in (('fd', descriptors, (pid, objects, own, held)),
+                                     ('locations', locations, (pid, objects)), ('maps', mappings, (pid, keys, root_path))):
+                try:
+                    probe(*args)
+                except Restricted:
+                    identity = external_identity(pid) if baseline else None
+                    if not identity or key not in baseline.get(identity, []):
+                        raise
         except FileNotFoundError:
             continue  # 检查期间进程已退出
         except OSError as error:
@@ -149,12 +214,61 @@ def survey(objects, root_path, pids, pinned):
     mounts(root_path)
 
 
-def verify_idle(objects: set[tuple[int, int]], root_path: str, pids: set[int], pinned: set[int]) -> None:
+def visibility():
+    """跑前只查能否访问，不接收槽路径或进程名单，不用这个结果判定停用。"""
+    missing = dict(status=0, fd=0, locations=0, maps=0, tables=0)
+    examined = 0
+
+    def readable(name):
+        with open(f'{PROC}/{name}', 'rb') as source:
+            source.read(1)
+
+    for pid in processes():
+        try:
+            if not same_user(pid):
+                continue
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # 列表采样后进程已退出
+        except (OSError, ValueError, IndexError):
+            missing['status'] += 1
+            continue
+        examined += 1
+        # 与正式检查共用描述符和位置的访问方式。各项独立计数，不转发含 PID 的诊断。
+        for key, probe, args in (
+            ('fd', descriptors, (pid, set(), set(), set())),
+            ('locations', locations, (pid, set())),
+            ('maps', readable, (f'{pid}/maps',)),
+        ):
+            try:
+                probe(*args)
+            except (OSError, ValueError):
+                missing[key] += 1
+    for name in ('net/unix', 'self/mountinfo'):
+        try:
+            readable(name)
+        except OSError:
+            missing['tables'] += 1
+    return {'examined': examined, 'unavailable': missing}
+
+
+def verify_idle(objects: set[tuple[int, int]], root_path: str, pids: set[int], pinned: set[int], baseline=None) -> None:
     """objects 为已核目录全体 (st_dev, st_ino)，含根；pinned 只排除本次检查进程自己的描述符。
     结论只反映检查时刻，调用方在移动前后各核一次。"""
     try:
-        survey(objects, root_path, pids, pinned)
+        survey(objects, root_path, pids, pinned, baseline)
     except Unproven:
         raise
     except (OSError, ValueError, IndexError, KeyError) as error:
         raise Unproven(f'proc 或槽根无法核对（{type(error).__name__}）') from None
+
+
+if __name__ == '__main__':
+    import json
+    import sys
+
+    if sys.argv[1:] not in (['--visibility'], ['--baseline']) or not sys.flags.isolated or sys.platform != 'linux':
+        sys.exit(2)
+    try:
+        print(json.dumps(visibility() if sys.argv[1] == '--visibility' else restricted_baseline()))
+    except Unproven:
+        sys.exit(1)
