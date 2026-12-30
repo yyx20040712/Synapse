@@ -1,8 +1,9 @@
-import { rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { DB_PRAGMAS, openDatabase, readPragma } from '../../../src/main/db/connection'
+import Database from 'better-sqlite3'
+import { describe, expect, it, vi } from 'vitest'
+import { DB_PRAGMAS, openDatabase, readPragma, type SqliteDb } from '../../../src/main/db/connection'
 
 describe('db/connection —— SQLite 连接与 pragma', () => {
   it('打开内存库不抛错', () => {
@@ -22,6 +23,31 @@ describe('db/connection —— SQLite 连接与 pragma', () => {
     db.close()
     for (const suffix of ['', '-wal', '-shm']) {
       rmSync(dbPath + suffix, { force: true })
+    }
+  })
+
+  it('坏库初始化失败时先关闭连接，再抛出原始 SQLITE_NOTADB 错误', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'synapse-bad-db-'))
+    const dbPath = join(dir, 'synapse.db')
+    // F-DBOPEN-01：只观察真实 pragma 的接收者，Linux 上能删除文件不代表连接已关闭。
+    const pragma = vi.spyOn(Database.prototype, 'pragma')
+    let db: SqliteDb | undefined
+    try {
+      writeFileSync(dbPath, 'not-a-database')
+      let failure: unknown
+      try {
+        db = openDatabase(dbPath)
+      } catch (error) {
+        failure = error
+        db = pragma.mock.contexts[0] as SqliteDb | undefined
+      }
+      expect(failure).toMatchObject({ code: 'SQLITE_NOTADB' })
+      expect(failure).toBe(pragma.mock.results.at(-1)?.value)
+      expect(db?.open).toBe(false)
+    } finally {
+      pragma.mockRestore()
+      if (db?.open) db.close()
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
