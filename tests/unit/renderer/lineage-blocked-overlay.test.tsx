@@ -53,9 +53,9 @@ function setRect(id: string, x: number, y: number, w: number, h: number): void {
   })
 }
 
-function renderAt(routeEpoch: number, editEnabled = false): void {
+function renderAt(routeEpoch: number): void {
   act(() => {
-    root?.render(<EdgeOverlay nodes={nodes} edges={edges} shiftedIds={shiftedIds} groups={groups} routeEpoch={routeEpoch} editEnabled={editEnabled} />)
+    root?.render(<EdgeOverlay nodes={nodes} edges={edges} shiftedIds={shiftedIds} groups={groups} routeEpoch={routeEpoch} />)
   })
 }
 
@@ -69,7 +69,8 @@ function pathCount(selector: string): number {
   return host?.querySelectorAll(selector).length ?? -1
 }
 
-function mount(editEnabled = false): void {
+// [UI02] 调线入口不随模式启停：原 editEnabled 入参随三模式退役，选中/菜单恒可达。
+function mount(): void {
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => {
     rafs.push(cb)
     return rafs.length
@@ -82,7 +83,7 @@ function mount(editEnabled = false): void {
   })
   document.body.appendChild(host)
   root = createRoot(host)
-  renderAt(0, editEnabled)
+  renderAt(0)
   // [F-LANEGRID-01 B2b] 月框伴生（快照 frames 源——车道 x 域；无框即空表全
   // blocked，净空恢复对照面失效）
   const frameEl = document.createElement('div')
@@ -151,7 +152,7 @@ describe('R2-C1 EdgeOverlay blocked 安全网', () => {
 
   it('已选自动边与菜单转 blocked：手柄/警示/虚影撤销但边数据保留，恢复净空后手柄回归', () => {
     useLineageStore.setState({ nodes, edges, queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
-    mount(true)
+    mount()
     setRect('A', 112, 100, 128, 72)
     setRect('WALL', 700, 244, 20, 72)
     setRect('B', 112, 388, 128, 72)
@@ -166,7 +167,7 @@ describe('R2-C1 EdgeOverlay blocked 安全网', () => {
     expect(document.querySelector('[data-testid="edge-menu"]')).not.toBeNull()
 
     setRect('WALL', 100, 60, 600, 320)
-    renderAt(1, true)
+    renderAt(1)
     flush()
     expect(host?.querySelector('[data-testid="edge-handles"]')).toBeNull()
     expect(document.querySelector('[data-testid="edge-menu"]')).toBeNull()
@@ -175,7 +176,7 @@ describe('R2-C1 EdgeOverlay blocked 安全网', () => {
     expect(useLineageStore.getState().edges.find((e) => e.id === 'e1')).toEqual(edges[0])
 
     setRect('WALL', 700, 244, 20, 72)
-    renderAt(2, true)
+    renderAt(2)
     flush()
     expect(host?.querySelector('[data-testid="edge-handles"]')).not.toBeNull()
     expect(host?.querySelectorAll('[data-testid="edge-handle-end"]')).toHaveLength(2)

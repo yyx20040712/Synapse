@@ -6,7 +6,7 @@
  * 覆盖（消费接线面——61 号 store 级锁面〔lineage-floating-notes.test.ts：
  * undo/save/reload 族〕零重复）：右键空白开单项菜单（真实文本+遮罩/Esc
  * 关闭）/创建坐标换算（clientToOwnPt——s_eff=z×uiScale 矩阵面）/创建钳制
- * （负侧归零+右/下界=内容 own 域−笔记占位）/交互门（browse 只读+画线
+ * （负侧归零+右/下界=内容 own 域−笔记占位）/交互门（在途写只读+画线
  * armed 让位）/拖动柄位移提交与零位移守卫（44 号先例 live!==start 才提交）
  * /编辑 blur 提交+内容未变不提交/空笔记失焦回收（remove 入队——undo 可
  * 恢复）/笔记右键删除菜单/z 序置顶/flushing 域创建 no-op 不进编辑态。
@@ -99,7 +99,7 @@ const blurTa = (ta: HTMLElement): void => {
 beforeEach(async () => {
   await setupEdgeScope()
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
   document.documentElement.style.removeProperty('--ui-scale')
 })
 
@@ -221,10 +221,10 @@ describe('F-VISFB-62 悬浮笔记 UI —— 创建面（右键空白+锚定菜�
 })
 
 describe('F-VISFB-62 悬浮笔记 UI —— 交互门', () => {
-  it('browse 模式只读：真实文本渲染+无 textarea/grip+pointer-events none+右键空白无菜单', async () => {
-    useLineageViewStore.setState({ mode: 'browse' })
+  it('保存期间只读：真实文本渲染+无 textarea/grip+pointer-events none+右键空白无菜单', async () => {
     mountNotes()
     await seedAndShow('fn-1', '只读内容')
+    act(() => { useLineageStore.setState({ flushing: true, saveStatus: 'saving', inflight: { kind: 'write' } }) })
     const note = document.querySelector('.tl-note') as HTMLElement
     expect(note.querySelector('.tl-note-text')?.textContent).toBe('只读内容')
     expect(note.querySelector('textarea')).toBeNull()
@@ -236,16 +236,16 @@ describe('F-VISFB-62 悬浮笔记 UI —— 交互门', () => {
     expect(menuEl()).toBeNull()
   })
 
-  it('画线 armed 让位：tool≠select 笔记 pointer-events none+右键空白无菜单', async () => {
-    useLineageViewStore.setState({ mode: 'edit', tool: 'draw-solid' })
+  it('UI02 选线型后笔记可操作，右键空白可创建', async () => {
+    useLineageViewStore.setState({ tool: 'draw-solid' })
     mountNotes()
     await seedAndShow('fn-1', '内容甲')
     const armed = document.querySelector('.tl-note') as HTMLElement | null
-    expect(armed!.style.pointerEvents).toBe('none')
+    expect(armed!.style.pointerEvents).not.toBe('none')
     act(() => {
       openBlankMenu(240, 220)
     })
-    expect(menuEl()).toBeNull()
+    expect(menuEl()?.textContent).toContain('新建悬浮笔记')
   })
 })
 

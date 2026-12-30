@@ -3,6 +3,8 @@
 // helpers/lineage-b5-fixtures。#44/#45/#46 迁移面：E09/E12 按 §4.1 配方迁移——见各格内注；
 // E07 不再由 #44/#45 的真实重放队列承载，改走残稿旅程＋固定触发器真实中止
 // [Task 4 Q1：世界开关=helpers/lineage-residue-world，步骤与判别=helpers/lineage-residue-retry]）
+// [UI02 脉络图直接操作] 三模式钮撤下：E09 的 1024 横滚改用长名真实图名保证轨道溢出，
+// E12 的共壳改核一排直接工具在场且禁用，E14 的聚焦标记经专用钮添加。题名机器键不变。
 import { test, expect } from '@playwright/test'
 import { launch, liveDbScript } from './e2e-env'
 import { mkdtemp } from 'node:fs/promises'
@@ -11,7 +13,10 @@ import { join } from 'node:path'
 import { installNoteWriteGate } from './helpers/lineage-note-write-gate'
 import { countEditorFocusins, installNoteDomTrace, readNoteDomTrace } from './helpers/lineage-note-dom-trace'
 import { dismissToasts } from './helpers/lineage-conflict-toasts'
-import { B5_NARROW, B5_WIDE, b5DismissToasts, b5Open, b5Seed, cardState, nodeG, type IpcMainStub } from './helpers/lineage-b5-fixtures'
+import {
+  B5_LONG_GRAPH, B5_NARROW, B5_WIDE, b5DismissToasts, b5Open, b5OpenFolder, b5Seed, b5SeedLongGraph, cardState,
+  focusViaToggle, nodeG, type IpcMainStub
+} from './helpers/lineage-b5-fixtures'
 import { TEXT_B } from './helpers/lineage-residue-journey'
 import { SAVE_BTN } from './helpers/lineage-residue-observe'
 import { runResidueWorld } from './helpers/lineage-residue-world'
@@ -63,10 +68,12 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
 
   test('B5-E09 工具栏横滚（1024×768）：控件单行同心、轨道不增高；scrollWidth>clientWidth；滚到最右真实点击右详情开关；告警前后轨道高度不变', async ({}, testInfo) => {
     const userData = await mkdtemp(join(tmpdir(), 'synapse-b5-e09-'))
-    await b5Seed(userData)
+    // [UI02] 三模式钮撤下后「主图」两字在 1024 档不再使轨道溢出：同一链图改放长名文件夹
+    // （图名=文件夹名单源，b5OpenFolder 核对真实图名）。溢出是产品真实前提，门槛不变。
+    await b5SeedLongGraph(userData)
     const app = await launch(userData)
     const win = await app.firstWindow()
-    await b5Open(win, B5_NARROW, '脉络根文献')
+    await b5OpenFolder(win, B5_NARROW, B5_LONG_GRAPH, '脉络根文献')
     const rowGeo = (): Promise<{ centers: number[]; height: number; top: number; scrollW: number; clientW: number }> =>
       win.evaluate(() => {
         const t = document.querySelector('.lg-toolbar')
@@ -116,8 +123,7 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
     // 告警前后控件轨道 top/height 不变（告警=滚动容器的兄弟节点）。
     await installNoteWriteGate(app, { mode: 'fail-first', message: '模拟写库失败（e2e 桩）' })
     await installNoteDomTrace(win)
-    await win.getByTestId('lineage-mode-edit').click()
-    await win.getByTestId('lineage-tool-select').click()
+    // [UI02] 冷启动直接进图（默认选择）——空白右键即可建笔记，不再先点编辑与选择
     const content9 = win.locator('.tl-content')
     const cb9 = await content9.boundingBox()
     if (cb9 === null) throw new Error('内容层不可见')
@@ -230,32 +236,34 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
     await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
     await win.setViewportSize(B5_NARROW)
     await win.getByRole('button', { name: '脉络', exact: true }).click()
-    // loading 共壳：画布占位 aria-busy=true＋sr-only 文案；同一工具栏在场；三模式钮可达；数据控件禁用
+    // loading 共壳：画布占位 aria-busy=true＋sr-only 文案；同一工具栏在场；数据控件禁用
     const loadingHost = win.getByTestId('lineage-timeline') // loading 共壳的画布占位宿主
     await expect(loadingHost).toHaveAttribute('aria-busy', 'true', { timeout: 10_000 })
     await expect(loadingHost).toHaveText('正在加载脉络图')
     await expect(win.locator('.tl-content')).toHaveCount(0)
     await expect(win.getByTestId('lineage-toolbar')).toBeVisible()
-    for (const id of ['lineage-mode-browse', 'lineage-mode-focus', 'lineage-mode-edit']) {
-      await expect(win.getByTestId(id)).toBeEnabled()
-      await expect(win.getByTestId(id)).toBeInViewport()
-    }
-    // [#46 §4.1] 全局定稿钮独立（loading 不由主钮闸禁——文案恒=定稿当前文件夹且可点）；
-    // 其余原禁用数据控件逐个锁
-    await expect(win.getByTestId('lineage-save-btn'), '全局钮 loading 态独立可点').toBeEnabled()
-    expect(await win.getByTestId('lineage-save-btn').textContent()).toContain('定稿当前文件夹')
+    // [UI02] 三模式钮退役：共壳改核一排直接工具在场——图非 ready 时线型、色板展开钮与专用聚焦钮禁用
     for (const id of [
       'lineage-undo',
       'lineage-redo',
       'lineage-tool-select',
       'lineage-tool-solid',
+      'lineage-tool-solid-expand',
+      'lineage-tool-dashed',
+      'lineage-tool-dashed-expand',
       'lineage-zoom-out',
       'zoom-badge',
       'lineage-zoom-in',
+      'lineage-focus-toggle',
       'lineage-focus-clear'
     ]) {
       await expect(win.getByTestId(id), `${id}：loading 态禁用`).toBeDisabled()
     }
+    // [#46 §4.1 / R20] 加载不卸载定稿钮。本夹没有修改，不能把读图本身算作工作。
+    await expect(win.getByTestId('workspace-bar')).toContainText('无需定稿')
+    await expect(win.getByTestId('lineage-save-btn')).toBeVisible()
+    await expect(win.getByTestId('lineage-save-btn')).toBeDisabled()
+    expect(await win.getByTestId('lineage-save-btn').textContent()).toContain('定稿当前文件夹')
     await expect(win.getByTestId('lineage-nav-collapse')).toBeInViewport()
     await win.screenshot({ path: testInfo.outputPath('b5-e12-loading-1024x768.png') })
     // graph 以真实「db locked」失败：同一工具栏仍在；role=alert 含该原因；与写失败告警分离
@@ -286,8 +294,8 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
       const win = await app.firstWindow()
       await b5Open(win, vp, '脉络甲文献')
       const TITLES = ['脉络根文献', '脉络甲文献', '脉络乙文献']
-      await win.getByTestId('lineage-mode-focus').click()
-      await nodeG(win, '脉络甲文献').click()
+      // [UI02] 聚焦标记经专用钮添加（原「聚焦模式点卡」退役）；不降亮——非聚焦卡与连线保持基态
+      await focusViaToggle(win, nodeG(win, '脉络甲文献'))
       await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
       await win.mouse.move(1, 1) // 指针离卡（无 hover 的基态读数）
       // 非空聚焦
@@ -302,18 +310,18 @@ test.describe('B5 设计稿 §12——工具栏稳定外壳/告警分流 e2e', (
       expect(accent, '聚焦卡 accent 描边').toBe('solid 2px 1px')
       await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
       await win.screenshot({ path: testInfo.outputPath(`b5-focus-nonempty-${vp.tag}.png`) })
-      // 空聚焦（清空后停留 focus——视觉与非空集下的未聚焦卡同为基态）
+      // 空聚焦（清空后——视觉与非空集下的未聚焦卡同为基态）
       const clearBtn = win.getByTestId('lineage-focus-clear')
       await clearBtn.scrollIntoViewIfNeeded()
       await clearBtn.click()
       await expect(win.getByTestId('lineage-focus-count')).toHaveCount(0)
+      await expect(clearBtn).toBeDisabled()
       await win.mouse.move(1, 1)
       const empty = await cardState(win)
       expect(empty.titles).toEqual(TITLES)
       expect(empty.ops).toEqual(['1', '1', '1'])
       expect(empty.dimNodes).toBe(0)
       expect(empty.focused).toBe(0)
-      await expect(win.getByTestId('lineage-mode-focus')).toHaveAttribute('aria-pressed', 'true')
       await win.screenshot({ path: testInfo.outputPath(`b5-focus-empty-${vp.tag}.png`) })
       await app.close()
     })

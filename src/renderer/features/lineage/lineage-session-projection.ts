@@ -42,7 +42,7 @@
  *   focusSetOf=挂起会话读 entry 副本、活动会话读 view.store；clearFocusOf=只清该图（ghost
  *   降级消费面）；suspend=离场会话挂起（活动集合按离场图自身 nodes 剪后落 entry 副本）；
  *   activeFocusSet=活动会话集合读点；resetWorkspaceView=课题切换 reset 的 view 复位（独立
- *   动作 resetForWorkspace：归 browse、清集合与工具态——不复用 resetForMount）＋整幅投影。
+ *   动作 resetForWorkspace：清集合与工具态——不复用 resetForMount）＋整幅投影。
  * - implantProjection：活动投影写闸（registry.patchActive）的落地——useLineageStore.setState
  *   同样路由到 registry；同键就地植入／异键换新身份的裁决体=lineage-session-rekey。
  *
@@ -117,7 +117,7 @@ export interface SessionProjection {
   focusSetOf(folderId: string): string[]
   /** 只清该图的聚焦集（ghost 降级消费面）；活动会话清 view.store */
   clearFocusOf(folderId: string): void
-  /** [B5 §5.2] 课题切换 reset 的 view 复位：view.store 归 browse、清集合与工具态（resetForWorkspace——不复用 resetForMount），再经统一投影口 */
+  /** [B5 §5.2] 课题切换 reset 的 view 复位：view.store 清集合与工具态（resetForWorkspace——不复用 resetForMount），再经统一投影口 */
   resetWorkspaceView(entry: SessionEntry): void
 }
 

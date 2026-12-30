@@ -11,6 +11,7 @@
  * 仅 comment 各取红后还原绿——变异红证测试有判别力，还原绿证现状无缺口。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { replaceStoredAnchor } from '../../utils/annotation-parts'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
 import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
 import type { FolderContext } from '../../../src/shared/history/folder-context'
@@ -146,7 +147,7 @@ describe('W9② 批注更新实读合约', () => {
   it('矩阵① 冻结陈旧锚不覆盖：正向补写只改 comment，库行锚保持实读值且两端结算均实读行', async () => {
     const row = insertAnnotation('A')
     // freeze 后锚被合法写入改变（真库现值=X1，冻结载荷仍持 X0）
-    repos.annotations.update(reanchor(row))
+    replaceStoredAnchor(db, reanchor(row))
     const current = rowOf(row.id)
     // 冻结载荷由 submitCommentSave 从 X0 旧行构造：before/after 均携带陈旧锚
     //（页面/引文/偏移/矩形全部过期），仅 comment=冻结目标值
@@ -179,7 +180,7 @@ describe('W9② 批注更新实读合约', () => {
     const beforeBypass = rowOf(row.id)
     const unitId = coordinator.getSnapshot(generation).past[0]!.unitId
     // 仅旁路改锚（comment 保持 B、updatedAt 不动）→ 撤销必须按整行指纹拒绝
-    repos.annotations.update({ ...beforeBypass, quoteText: '旁路锚引文', page: 7, rects: [{ page: 7, x: 0.9, y: 0.9, w: 0.05, h: 0.01 }] })
+    replaceStoredAnchor(db, { ...beforeBypass, quoteText: '旁路锚引文', page: 7, rects: [{ page: 7, x: 0.9, y: 0.9, w: 0.05, h: 0.01 }] })
     const bypassed = rowOf(row.id)
     const undo = await submitReverse('undo', unitId, 1)
     expect(undo.status).toBe('rejected')
@@ -189,7 +190,7 @@ describe('W9② 批注更新实读合约', () => {
     expect(coordinator.getSnapshot(generation).past).toHaveLength(1)
     expect(coordinator.getSnapshot(generation).future).toHaveLength(0)
     // 旁路锚复原（updatedAt 保持旁路值）→ 同一撤销放行：拒因=锚变化而非正文
-    repos.annotations.update({
+    replaceStoredAnchor(db, {
       ...bypassed, quoteText: beforeBypass.quoteText, page: beforeBypass.page,
       rects: beforeBypass.rects
     })

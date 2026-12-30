@@ -14,8 +14,8 @@
  *   ④加边重复端点对拒绝
  *   toast（②U8 起多父守卫文本）；⑤节点单击→侧板「AI 评估与建议」分节
  *   分色呈现（[F-UIRES-03 B2] 三节新序：全文笔记→片段笔记→AI 评估与建议；
- *   AI 条目双击链退役负锚）；⑥片段条目双击→阅读器打开+目标页可见
- *   （B2 后全应用唯一保留双击链）；⑦写失败→保存失败指示条→真聚合脏态→
+ *   AI 条目双击链退役负锚）；⑥片段条目 Ctrl＋左键→阅读器打开+目标页可见
+ *   （UI04 片段回查）；⑦写失败→保存失败指示条→真聚合脏态→
  *   退出拦截弹窗（聚合面）——[#29-r1] 失败来源＝本例隔离库的固定 SQL 触发器
  *   中止真实调序事务（main 侧 handler 原样透传，不伪造回执）；renderer 在
  *   contextIsolation 下不可 mock contextBridge，观测与注入只能在 main 侧
@@ -38,7 +38,7 @@
  *   toast（②U8 迁移面）+⑦真实调序回滚→保存失败指示条→真聚合脏态→close
  *   拦截两态（[#29-r1] 旅程与取证见 helpers/lineage-t3-journey）；
  *   T4=⑤侧板「AI 评估与建议」分节分色（B2 三节新序+AI 双击退役
- *   负锚）+⑥片段条目双击跳阅读器目标页可见。
+ *   负锚）+⑥片段条目 Ctrl＋左键跳阅读器目标页可见。
  * - **种子链（[F-BAKRET-01] 改述+[F-ALIGN-01]）**：papers 经 e2e-env.seedPaperRow
  *   （甲=真实 PDF 供⑥跳转与⑤产物重锚；根/乙=幽灵行+year 元数据）；
  *   T1=launch 前 seedLineageGraph 直写节点+右键连线走产品路径（UI 添加节点
@@ -62,7 +62,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 // [W12-E3 §4.1 #29-41 迁移] J/S 观测面（写链核账+显式定稿锚——旧 disabled/旧 patch
 // 桩前提退役；真实拒绝/未落定队列承载失败与脏态语义）
-import { finalizeTopicS } from './helpers/lineage-finalize-s'
+import { expectEmptyGraph, finalizeTopicS } from './helpers/lineage-finalize-s'
 import { enterCardGraph } from './helpers/lineage-library-entry'
 // [#29-r1] T3 调序回滚旅程：真实事务回滚＋原图读故障注入＋退出两态取证
 import { runT3RerouteRollbackJourney, T3_GATE_PLAN, T3_LEGACY_CHANNELS } from './helpers/lineage-t3-journey'
@@ -93,10 +93,13 @@ import {
   seedAnnotation,
   seedLineageGraph,
   seedPaperRow,
-  switchLineageGraph,
   type LineageSeedEdge,
   type LineageSeedNode
 } from './e2e-env'
+import { expectGraphSwitchBlocked, reopenSourceGraph, switchGraphViaDirectory } from './helpers/directory-graph'
+// [UI02 脉络图直接操作] 三模式退役：各例冷启动直接进图（默认选择），不再先点「编辑」；
+// 聚焦标记只经专用钮添加／取消（focusViaToggle／unfocusViaToggle——与 B5 共用夹具）
+import { focusViaToggle, unfocusViaToggle } from './helpers/lineage-b5-fixtures'
 
 /** 守卫=仅依赖组（主控裁定 5：自身条件收敛，见文件头实现注） */
 const DEPS = ['SR2-LG-01', 'SR2-LG-02', 'SR2-LG-03', 'SR2-LG-04'] as const
@@ -299,8 +302,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // 拖拽（右键链路退役）；查重单点驻 store（duplicate=即时 toast 不入队——
     // S4 连画后同对再画拒绝语义等价迁移；service CONFLICT flush 链入口消失，
     // 该行为面由 lineage-store-write 单测〔drawEdge CONFLICT stub 驱动〕承载
-    // ——比对档 unit2-e2e-compare.md 在案）
-    await win.getByTestId('lineage-mode-edit').click()
+    // ——比对档 unit2-e2e-compare.md 在案）。[UI02] 冷启动直接进图（默认选择）——选实线即可起笔
     await win.getByTestId('lineage-tool-solid').click()
     const root = nodeG(win, '脉络根文献')
     const cardB = nodeG(win, '脉络乙文献')
@@ -362,14 +364,14 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
    * T4=验收面⑤⑥（[F-UIRES-03 B2] 改写；[RR1-B] 页级维 fixture 化）：种子直写
    * （seedAiNote/seedAnnotation launch 前落库——08 传感器链退役后 AI 评估显示面
    * 唯一=脉络侧板）→节点单击→侧板三节新序+「AI 评估与建议」分节分色→AI 条目
-   * 双击退役负锚（不跳）→片段条目双击→阅读器打开+目标页文本层可见（甲=多页
+   * 双击退役负锚（不跳）→片段条目 Ctrl＋左键→阅读器打开+目标页文本层可见（甲=多页
    * fixture〔createMultiPagePdf(3)——每页单行 P<n> 文本〕+annotation page=1。
    * 判别面=总线跳转链（视图切换）+文档加载+多页文本层渲染（P2 行在场=文档
    * 装载证明）+页级停驻判别（sr-only 页码指示「当前第 2 页」——[F-LOCATE-01]
    * 修复后回补：setPage 早到页码不再被 totalPages=0 窗口吞 0，页码/滚动两侧
    * 分工见 INV-118）；seedLineagePapers 固定单页形态束缚故 T4 自种甲文献）。
    */
-  test('T4 侧板三节新序+AI 评估分色→AI 双击退役负锚→片段双击跳阅读器目标页', async () => {
+  test('T4 侧板三节新序+AI 评估分色→AI 双击退役负锚→片段 Ctrl＋左键跳阅读器目标页', async () => {
     // F-02 批 2：跳页兼容（exact 层经目标页盒文本层验证）——逐测守卫（describe
     // 级 DEPS 之外单列，T1~T3 不被 F-02 绑架）
     const pendingF02 = ['SR2-F-02'].filter((d) => !isTicketDone(d))
@@ -401,7 +403,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await seedLineageGraph(userData, chainSeed())
     // [F-UIRES-03 B2] 种子直写（launch 前）：AI 评估两行（Q1 一审=真实 PDF 引文
     // 锚；divergence 裁决=篇级）+片段一行（page=1 即 0 基第 2 页——[RR1-B] 页级
-    // 导航断言面：侧板条目显示「p.2 · 高亮」，双击后目标=第 2 页非开篇页）
+    // 导航断言面：侧板条目显示「p.2 · 高亮」，Ctrl＋左键后目标=第 2 页非开篇页）
     await seedAiNote(userData, {
       id: 'e2e-lg-ai-q1',
       paperId: 'e2e-lg-a',
@@ -481,7 +483,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // 条目真实文本（渲染出真实文本红线）
     await expect(win.getByText('脉络侧板 AI 一读笔记（e2e 真实文本锚）')).toBeVisible()
     await expect(win.getByText('脉络侧板裁决分节条目（e2e）')).toBeVisible()
-    // [B2] AI 条目纯展示（dblClick 不跳——全应用唯一保留双击链=片段条目）。
+    // [B2] AI 条目纯展示（dblClick 不跳——按 UI04 仅片段条目可回查）。
     // 阅读器未开的判定面=reader-aside 专属 testid（PDF 引文文本不可作负锚——
     // 侧板条目 quote=同一引文，脉络视图内恒在场）
     await q1Entry.dblclick()
@@ -490,7 +492,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(nodeG(win, '脉络甲文献')).toBeVisible() // 仍在脉络视图
 
     // ⑥片段条目（片段笔记节——真实引文+1 基页码显示：page=1 0 基→「p.2」）
-    //   双击→总线→App 切阅读器→PDF 加载→目标页文本层渲染（P2 行在场）。
+    //   Ctrl＋左键→总线→App 切阅读器→PDF 加载→目标页文本层渲染（P2 行在场）。
     //   [F-LOCATE-01 已修复·页级停驻判别回补] 判别面=总线跳转链（视图切换）+
     //   文档加载+多页文本层渲染（P2 行在场=文档装载证明）+sr-only 页码指示
     //   （TabState.page 单源镜像——缺陷在案时的探针指纹即「当前第 1 页」终态，
@@ -501,7 +503,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(fragEntry).toBeVisible({ timeout: 10_000 })
     await expect(fragEntry).toContainText('p.2 · 高亮')
     await expect(fragEntry).toContainText(PDF_KNOWN_TEXT)
-    await fragEntry.locator('button').dblclick()
+    await fragEntry.locator('button').click({ modifiers: ['Control'] })
     await expect(win.getByText(`P2 ${PDF_KNOWN_TEXT}`).first()).toBeVisible({ timeout: 20_000 })
     // [F-LOCATE-01] 页级停驻判别（annotation page=1 0 基→1 基显示 2）：p.sr-only
     // 页码指示全仓唯一（ReaderPageView），文本「共 N 页，当前第 X 页，标注 Y 条」
@@ -811,13 +813,13 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
   })
 
   /**
-   * T9=[T3-P8] 拖拽调序全流：edit 态驱动（[F-LGRAPH-01①] 三模式闸——拖卡=
-   * edit 专属，browse 默认态被闸拒）pointerdown 5px 阈值激活→占位槽「置 入」
+   * T9=[T3-P8] 拖拽调序全流：[UI02] 冷启动直接进图——拖卡不再经模式闸（原「拖卡=edit
+   * 专属，browse 默认态被闸拒」随三模式退役）pointerdown 5px 阈值激活→占位槽「置 入」
    * 在场→月内移位→松手 settle→DOM 序=新序（store 回填重排）→reload 持久
    * （INV-75 slot 全序）→跨月拒绝 toast+落当前槽。几何断言经 win.mouse
    * 原生指针链。
    */
-  test('T9 拖拽调序全流：拖→置入槽→松手→DOM 序=新序+reload 持久+[②U6] 跨月物理域回弹无 toast+edit 态驱动', async () => {
+  test('T9 拖拽调序全流：拖→置入槽→松手→DOM 序=新序+reload 持久+[②U6] 跨月物理域回弹无 toast，进图即可拖动', async () => {
     test.slow()
     const userData = await mkdtemp(join(tmpdir(), 'synapse-lg05-t9-'))
     await firstHop(userData)
@@ -839,8 +841,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    // [F-LGRAPH-01①] 拖卡=edit 专属（三模式闸）——进编辑模式再拖
-    await win.getByTestId('lineage-mode-edit').click()
+    // [UI02] 冷启动直接进图：默认选择下即可拖卡（原「进编辑模式再拖」退役）
 
     // data-node-id=节点行 UUID（非 paperId）——断言载体=卡内标题映射序
     const frameTitles = async (i: number): Promise<string[]> =>
@@ -854,7 +855,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       if (b === null) throw new Error(`卡不可见：${title}`)
       return b
     }
-    // edit 态驱动：甲→根左半（指针 x=根中心−30px）→插位=根前
+    // 直接进图驱动：甲→根左半（指针 x=根中心−30px）→插位=根前
     const rootBox = await cardBox('脉络根文献')
     const aBox = await cardBox('脉络甲文献')
     await win.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2)
@@ -901,7 +902,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect
       .poll(async () => await nodeG(win, '脉络乙文献').evaluate((el) => el.getAttribute('style') === null || el.getAttribute('style') === ''), { timeout: 10_000 })
       .toBe(true)
-    // [②U1] 会话语义：调序入暂存→点工具组保存钮批量落库（edit 态在场）
+    // [②U1] 会话语义：调序入暂存→点工具组保存钮批量落库
     await win.getByTestId('lineage-save-btn').click()
     await expect(win.getByTestId('lineage-save-error')).toHaveCount(0, { timeout: 10_000 })
 
@@ -915,8 +916,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // bottom0+40——激活帧 rAF 快照源框稳态底缘）→ .month-frame.stretch 在场
     // +微动（+50）不回框 class 稳定（冻结基准消振荡——实时 rect 已被 stretch
     // padding/腾行推高不反噬判定）→松手组末落位（extend 路径写=框内末位同值，
-    // 纯视觉链）。reload 后回 browse——再进 edit（拖卡=edit 专属闸）
-    await win.getByTestId('lineage-mode-edit').click()
+    // 纯视觉链）。[UI02] reload 后同图直接进图（默认选择）——原「回 browse 再进 edit」退役
     const frameBox = await win.locator('.month-frame').first().boundingBox()
     if (frameBox === null) throw new Error('月框不可见：2020-05')
     const aBox3 = await cardBox('脉络甲文献')
@@ -994,19 +994,20 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByTestId('lineage-side-panel')).not.toContainText('编辑模式：调序 / 画线 / 调线')
     await expect(win.getByTestId('lineage-side-panel')).toContainText('全文笔记')
     // [F-UIRES-03 C3·v1.7] 双击子句退役删（改月子句第一段已删——
-    // INV-107）；卡双击跳转链退役→负锚（dblclick 不跳）+两钮新入口承载
+    // INV-107）。[UI02 需求 §5 操作起点表] 卡身双击=打开原文：原「卡双击跳转链
+    // 退役负锚」只对 browse 缺省态成立，随三模式退役改为正面核对（阅读器在场＋文本层装载）
     await expect(win.getByTestId('panel-star')).toHaveAttribute('title', '星标') // [F-DBCAMP-01 DB-4 / F-STAR-01 A4] 点亮（未标记文案）
     await cardA.dblclick()
-    await win.waitForTimeout(500) // 负向观察窗（错实现下跳转链 ~100ms 内切视图）
-    await expect(win.getByTestId('reader-aside')).toHaveCount(0)
-    await expect(cardA).toBeVisible() // 仍在脉络视图（双击退役负锚）
-    // [F-UIRES-03 B5①] 两钮自卡面迁详情面板头部操作行——选中卡后经面板钮跳转
+    await expect(win.getByTestId('reader-aside')).toBeVisible({ timeout: 20_000 })
+    await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 15_000 })
+    // [F-UIRES-03 B5①] 两钮自卡面迁详情面板头部操作行——选中卡后经面板钮跳转（入口保留）
+    await win.getByRole('button', { name: '脉络', exact: true }).click()
+    await expect(cardA).toBeVisible({ timeout: 10_000 })
     await cardA.click()
     await win.getByTestId('lineage-side-panel').getByTestId('card-goto-reader').click()
     await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 15_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(cardA).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     const aBox = await cardA.boundingBox()
     const rootBox = await root.boundingBox()
     if (aBox === null || rootBox === null) throw new Error('卡不可见')
@@ -1042,7 +1043,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
+    // [UI02] 冷启动直接进图（默认选择）——选实线即可从锚点起笔，不再先进编辑模式
     await win.getByTestId('lineage-tool-solid').click()
     // [F-UIRES-03 C1] 点图标=进画线态不开板（原 A12「点图标=armed+列表展开」
     // 语义退役——色板改挂独立展开钮；RR3 几何去敏感化前置步随之零需求）
@@ -1144,7 +1145,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
+    // [UI02] 冷启动直接进图（默认选择）——选实线即可从锚点起笔，不再先进编辑模式
     await win.getByTestId('lineage-tool-solid').click()
     // [F-UIRES-03 C1] 点图标=进画线态不开板（A12 列表随图标展开语义退役）
     const root = nodeG(win, '脉络根文献')
@@ -1255,9 +1256,8 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByText('新建连线')).toHaveCount(0)
     await expect(win.getByText('保存中…')).toHaveCount(0)
     await expect(win.getByText('综述')).toHaveCount(0)
-    await win.getByTestId('lineage-mode-focus').click()
-    await root.click()
-    await expect(root).toHaveClass(/focused/)
+    // [UI02] 聚焦标记经专用钮：卡身单击只选中看详情（不改标记），再按「聚焦此卡」添加
+    await focusViaToggle(win, root)
     // [B5 设计稿 §4.1/§11.3「T13 改全亮+accent」——wave C 2026-11-25 断言翻转] 无 dim：非空聚焦集下
     // 所有卡与边一律全亮（原「甲邻接常亮／乙非邻接卡 dim／.tl-edges.dimmed-focus」退役——
     // bright∪一度邻接判定集随无 dim 删除）；仅 focusSet 本集卡 accent 描边（2px solid accent）。
@@ -1271,15 +1271,21 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.locator('.tl-card.focused')).toHaveCount(1) // 本集=根（甲邻接、乙非邻接均不入集）
     await expect(root).toHaveCSS('outline-style', 'solid')
     await expect(root).toHaveCSS('outline-width', '2px')
-    await expect(cardA).toHaveCSS('outline-style', 'none')
-    await expect(cardB).toHaveCSS('outline-style', 'none')
+    // 非聚焦卡无聚焦的 accent 实线描边（[UI02] 悬停虚线框常驻、未悬停透明——不再是 outline:none）
+    for (const card of [cardA, cardB]) {
+      await expect(card).toHaveCSS('outline-style', 'dashed')
+      await expect(card).toHaveCSS('outline-width', '1px')
+      await expect(card).toHaveCSS('outline-color', 'rgba(0, 0, 0, 0)')
+    }
     await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
+    // 卡身不切换聚焦：再点已聚焦卡仍只选中；取消标记走专用钮
     await root.click()
-    await expect(root).not.toHaveClass(/focused/)
+    await expect(root).toHaveClass(/focused/)
+    await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1')
+    await unfocusViaToggle(win, root)
     await expect(cardB).not.toHaveClass(/dim/) // 空聚焦集=无 dim（沿承）
     await expect(win.getByTestId('lineage-focus-count')).toHaveCount(0)
     for (const card of [root, cardA, cardB]) await expect(card).toHaveCSS('opacity', '1') // 空/非空聚焦集同为全亮
-    await win.getByTestId('lineage-mode-browse').click()
     // [F-UIRES-03 T0] zoom 段=zoomProbe 冒烟（绿路径——设计稿 §8.1.2）：原
     // Ctrl+wheel/-120 逐句（设置 1.1 档+badge+transform 断言+badge 复位）语义
     // 等价迁移入 helper（设置/等稳/断言/复位四段单源——断言文本逐字保真，
@@ -1299,7 +1305,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // MISSING_ASSERT 红），豁免权在主控。合规解=本段原文保留（弱断言
     // :1266 随段驻留为历史子集），样板①以独立新用例承载计数+几何强断言
     // 升级面（纯 NEW delta）——语义升级经新例补强而非原例改写。
-    await win.getByTestId('lineage-mode-edit').click()
     // [F-VISFB-67 轮 3 N4] 横向共视锚（T13）：地板态窄视口三卡 [3] 单行——
     // drag 前锚两端（inline nearest=已可见零操作）
     await root.evaluate((el) => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
@@ -1358,9 +1363,8 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    // edit 态驱动+拖起（指针停于甲左半——插位=根原位前=序不变零写）+
+    // 直接进图拖起（指针停于甲左半——插位=根原位前=序不变零写）+
     // 实态槽「置 入」在场（T13 同型段——本例独立复刻驱动链至强断言态）
-    await win.getByTestId('lineage-mode-edit').click()
     const root = nodeG(win, '脉络根文献')
     const cardA = nodeG(win, '脉络甲文献')
     // [F-VISFB-67 轮 3 N4] 横向共视锚（样板①）：1280 档四卡 [3,1]——drag
@@ -1479,7 +1483,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     const root = nodeG(win, '脉络根文献')
     const cardA = nodeG(win, '脉络甲文献')
     const cardB = nodeG(win, '脉络乙文献')
@@ -1518,8 +1521,8 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
    * [F-UIRES-03 C3·v1.7→B5① v1.15 第五轮②] 详情面板两钮（卡双击退役的显式
    * 入口；B5① 两钮自卡面迁 LineageSidePanel 头部操作行——常驻非 hover）：
    * ①卡面退役负锚=卡内零钮；②操作行=选中卡后常显（无 hover 前置）+两钮同行
-   * 排列（y 差≤1+左库右读序）+落面板 bbox 内+edit 态仍常显（面板级操作不随
-   * 画布模式避让——卡面期「编辑态收钮」机制随迁移消亡）；③「去文献库」=
+   * 排列（y 差≤1+左库右读序）+落面板 bbox 内+所选线型下仍常显（面板级操作不随画布
+   * 工具态避让——[UI02] 原「edit 态仍常显」随三模式退役）；③「去文献库」=
    * library 视图+所在文件夹过滤+该文选中态（aria-current）；④「去阅读器」=
    * reader 视图（reader-aside 特征）+PDF 文本层装载（KNOWN_TEXT 可见）。
    */
@@ -1546,9 +1549,9 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     // FolderNav 行点击=既有产品路径）再进脉络（挂载缺省图=folderScope 同步）
     await enterCardGraph(win, '水处理')
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    // [#32 §4.1] 异值 G：S 签发凭证（④选主图夹=folderScope 异值、返主图=异值切图——
-    // 两步的前置义务；同夹去库=同值豁免不触）
-    await finalizeTopicS(win)
+    // [#32 §4.1 / R14] ④选主图夹、返主图均为异值；只读时两步均不靠空定稿签发凭证。
+    // 保留同夹去库和两次换夹的真实入口，不提前改变工作范围。
+    await expectEmptyGraph(win)
     const root = nodeG(win, '脉络根文献')
     // ①卡面退役负锚：卡内零钮（两钮已迁详情面板——B5①；无 hover 前置亦零）
     await expect(root.getByTestId('card-goto-library')).toHaveCount(0)
@@ -1571,11 +1574,15 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     expect(lb.x, '左库右读序（去文献库在左）').toBeLessThan(pb.x)
     expect(lb.x, '操作行落面板 bbox 内（左界）').toBeGreaterThanOrEqual(pbx.x)
     expect(pb.x + pb.width, '操作行落面板 bbox 内（右界）').toBeLessThanOrEqual(pbx.x + pbx.width)
-    // edit 态仍常显（面板级操作不随画布模式避让——卡面期收钮机制随迁移消亡）
-    await win.getByTestId('lineage-mode-edit').click()
+    // 所选线型不改面板操作行（面板级操作与画布工具态互不替代）：[UI02] 原按 edit/browse
+    // 两模式各核一次常显，改为选实线后仍常显、再回选择
+    await win.getByTestId('lineage-tool-solid').click()
+    await expect(win.getByTestId('lineage-tool-solid')).toHaveAttribute('aria-pressed', 'true')
     await expect(libBtn).toBeVisible()
     await expect(readBtn).toBeVisible()
-    await win.getByTestId('lineage-mode-browse').click()
+    await win.getByTestId('lineage-tool-select').click()
+    await expect(win.getByTestId('lineage-tool-select')).toHaveAttribute('aria-pressed', 'true')
+    await expect(libBtn).toBeVisible()
     // ③去文献库：library 视图+夹过滤（根行在场/甲行不在——甲未归夹）+选中态
     await libBtn.click()
     await expect(win.locator('.lib-row', { hasText: '脉络根文献' })).toBeVisible({ timeout: 10_000 })
@@ -1627,7 +1634,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     const root = nodeG(win, '脉络根文献')
     const cardA = nodeG(win, '脉络甲文献')
     for (const z of [0.8, 1.0, 1.5]) {
@@ -1756,7 +1762,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
 
     const frame = win.locator('.month-frame[data-frame-key="2020|5"]')
     const titles = ['脉络根文献', '脉络甲文献', '脉络乙文献', '砖砌文献甲（e2e）']
@@ -1893,7 +1898,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
 
     const frame = win.locator('.month-frame[data-frame-key="2020|5"]')
     const w = await contentWidthOf(frame)
@@ -2074,7 +2078,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
 
     const frame = win.locator('.month-frame[data-frame-key="2020|5"]')
     const titles = ['脉络根文献', '脉络甲文献', '脉络乙文献', '砖砌文献乙（e2e）']
@@ -2206,7 +2209,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.setViewportSize({ width: 1280, height: 860 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-solid').click()
     const root = nodeG(win, '脉络根文献')
     const hintSvg = win.getByTestId('draw-anchor-hint')
@@ -2241,11 +2243,11 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
    * 逐一核 |渲染锚心−卡边 ¼/½/¾ 位|≤1px（DoD 直引测量式：rect.left+
    * rect.width/2 vs 期望槽位——gBCR 取盒）；armed 通道 dot 直径 5px
    * （--r:2.5px 小型化——裁决 C/R4 视觉初值，computed 断言）；显隐两支=
-   * armed 全卡 12 dot 可见+select 态 hover 卡仅 ½ 位（slot1）可见/离开隐藏
-   * （CSS 通道承载面）；hover 通道 dot 直径 8px 沿承（computed 断言）。
+   * [UI02] 接近卡边才显示该卡的 12 点；选卡工具、卡身中央不显点（原「浏览不显点」随三模式退役）。
+   * 仍核验实际可见的 12 点几何、尺寸和 pointer-events。
    * zoom 矩阵 {0.8,1.0,1.5}。armed 待机无写链——close 免保存。
    */
-  test('C2a 静态锚点层：armed 12 锚锚心=卡边 ¼/½/¾ 位（三档 zoom×每卡 12 锚）+hover ½ 位显隐', async () => {
+  test('C2a 静态锚点层：近边显示 12 锚，锚心=卡边 ¼/½/¾ 位（三档 zoom×每卡 12 锚）+非命中区隐藏', async () => {
     test.slow()
     const userData = await mkdtemp(join(tmpdir(), 'synapse-lg05-c2a-'))
     await firstHop(userData)
@@ -2264,7 +2266,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     const root = nodeG(win, '脉络根文献')
     await expect(root).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-solid').click()
     for (const z of [0.8, 1.0, 1.5]) {
       await zoomProbe(win, z, async () => {
@@ -2281,6 +2282,7 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
         expect(sizes).toHaveLength(12)
         for (const s of sizes) expect(s, `zoom=${z} armed dot 直径`).toBe('5px×5px')
         for (const card of [root, nodeG(win, '脉络甲文献')]) {
+          await card.hover({ position: { x: 2, y: 36 * z } })
           const rb = await card.boundingBox()
           if (rb === null) throw new Error(`卡不可见（zoom=${z}）`)
           const fr = [0.25, 0.5, 0.75]
@@ -2311,35 +2313,30 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
         }
       })
     }
-    // 显隐②分支：select 态 hover 卡=仅 ½ 位（slot1）锚点可见（edit 态 hover
-    // 通道——.editing 域；其余 slot dot display:none——批 1c 收窄语义沿承）
+    // 取消线型后只选卡，未启用的锚点不再指示。
     await win.getByTestId('lineage-tool-select').click()
     const rbSel = await root.boundingBox()
     if (rbSel === null) throw new Error('select 态卡不可见')
     await win.mouse.move(rbSel.x + rbSel.width / 2, rbSel.y + rbSel.height / 2)
     const hoverTopMid = root.locator('.card-anchor-dot[data-anchor-side="top"][data-anchor-slot="1"]')
-    await expect(hoverTopMid).toBeVisible()
+    await expect(hoverTopMid).toBeHidden()
     await expect(root.locator('.card-anchor-dot[data-anchor-side="top"][data-anchor-slot="0"]')).toBeHidden()
     await expect(root.locator('.card-anchor-dot[data-anchor-side="top"][data-anchor-slot="2"]')).toBeHidden()
-    // [批 1c⑤f 改值] hover 通道 dot 尺寸 computed 断言（--r 基值 4px→直径 8px 沿承）
-    const hoverSz = await hoverTopMid.evaluate((el) => {
-      const cs = getComputedStyle(el)
-      return `${cs.width}×${cs.height}`
-    })
-    expect(hoverSz, 'hover 通道 slot1 dot 直径 8px 沿承').toBe('8px×8px')
+    await expect(root.locator('.card-anchor-dot:visible')).toHaveCount(0)
     // 移出卡（工具条空白）=隐藏（display:none 通道）
     await win.mouse.move(640, 20)
     await expect(hoverTopMid).toBeHidden()
-    // [F-UIRES-03 B5①搭车 v1.15 第五轮①] browse 负锚：退编辑模式 hover 卡→
-    // 锚点隐藏（hover 显锚支收窄仅 edit 态——browse 无画线工具，显锚=视觉噪声）。
+    // [F-UIRES-03 B5①搭车 v1.15 第五轮①] 收窄负锚：[UI02] 原「退 browse 模式后 hover 卡
+    // 锚点隐藏」改为未选线型时**近卡边** hover——锚层仍隐藏、无吸附提示（显锚只随线型）。
     // computed 断言载体=容器 .card-anchors（display 规则承载面——display:none
     // 子树内子元素 computed display 返回自身值 block 非 none，子元素断言不可用）
-    await win.getByTestId('lineage-mode-browse').click()
-    const rbBrowse = await root.boundingBox()
-    if (rbBrowse === null) throw new Error('browse 态卡不可见')
-    await win.mouse.move(rbBrowse.x + rbBrowse.width / 2, rbBrowse.y + rbBrowse.height / 2)
-    const dispBrowse = await root.locator('.card-anchors').evaluate((el) => getComputedStyle(el).display)
-    expect(dispBrowse, 'browse 态 hover 卡锚层 display:none（收窄负锚）').toBe('none')
+    const rbIdle = await root.boundingBox()
+    if (rbIdle === null) throw new Error('未选线型卡不可见')
+    await win.mouse.move(rbIdle.x + rbIdle.width - 2, rbIdle.y + rbIdle.height / 2)
+    await win.waitForTimeout(60) // hint 节流窗让位（T12b 同型——非断言 sleep）
+    await expect(win.getByTestId('draw-anchor-hint')).toHaveCount(0)
+    const dispIdle = await root.locator('.card-anchors').evaluate((el) => getComputedStyle(el).display)
+    expect(dispIdle, '未选线型近卡边 hover 锚层 display:none（收窄负锚）').toBe('none')
     await expect(hoverTopMid).toBeHidden()
     await app.close()
   })
@@ -2374,7 +2371,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     const root = nodeG(win, '脉络根文献')
     const cardA = nodeG(win, '脉络甲文献')
     await expect(root).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-solid').click()
     const hintSvg = win.getByTestId('draw-anchor-hint')
     // ③ 入域：hover 近源卡右中锚→高亮在场（snapped 类）
@@ -2451,7 +2447,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
     await installTopicGate(app) // [§3.1 J] 写观测门
-    await win.getByTestId('lineage-mode-edit').click()
     // ① 物化 manual via：选线→段中点双击加点（T12 同型）
     await win.getByTestId('lineage-tool-select').click()
     const hit = win.locator('.tl-edge-hit').first()
@@ -2535,10 +2530,10 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
   })
 
   /**
-   * [F-VISFB-66 §B.2] E-ESC-01：armed idle 态 Esc=**单层直达**退出工具（点两
-   * 卡锚层删除后层序=paletteFor→tool 两层）；一次 Esc 画线钮失去 on 态。
+   * [F-VISFB-66 §B.2、UI02] E-ESC-01：无在手操作时保留线型；主动取消
+   * 线型后近卡边不再有提示。
    */
-  test('F-VISFB-66 E-ESC-01：armed idle Esc 单层直达退出画线工具', async () => {
+  test('F-VISFB-66 E-ESC-01：空闲 Esc 保留线型，主动取消后才隐藏锚点', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'synapse-lg05-esc66-'))
     await firstHop(userData)
     await seedLineagePapers(userData)
@@ -2554,17 +2549,17 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     const solidBtn = win.getByTestId('lineage-tool-solid')
     await solidBtn.click()
     await expect(solidBtn).toHaveClass(/on/)
-    // 单次 Esc=单层直达（旧锚层删除后无中间层）
     await win.keyboard.press('Escape')
+    await expect(solidBtn).toHaveClass(/on/)
+    const source = nodeG(win, '脉络根文献')
+    await source.hover({ position: { x: 2, y: 36 } })
+    await expect(win.getByTestId('draw-anchor-hint')).toHaveCount(1)
+    await win.getByTestId('lineage-tool-select').click()
     await expect(solidBtn).not.toHaveClass(/on/)
-    // 退出后画线面关闭负锚：近锚 hover 无 hint（select 态）
-    const rb = await nodeG(win, '脉络根文献').boundingBox()
-    if (rb === null) throw new Error('源卡不可见')
-    await win.mouse.move(rb.x + rb.width - 2, rb.y + rb.height / 2)
+    await source.hover({ position: { x: 2, y: 36 } })
     await expect(win.getByTestId('draw-anchor-hint')).toHaveCount(0)
     await app.close()
   })
@@ -2591,7 +2586,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     await installTopicGate(app) // [§3.1 J] 写观测门
     await win.getByTestId('lineage-tool-solid').click()
     const root = nodeG(win, '脉络根文献')
@@ -2640,7 +2634,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
-    await win.getByTestId('lineage-mode-edit').click()
     // 建一条源右中→目标右中的合法 band 边供 yDiff 断言；目标左中进线会穿年份头。
     await win.getByTestId('lineage-tool-solid').click()
     const root = nodeG(win, '脉络根文献')
@@ -2859,7 +2852,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(nodeG(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     // 展开钮 toggle：开板（aria-expanded=true）
     const expand = win.getByTestId('lineage-tool-solid-expand')
     await expand.click()
@@ -2902,8 +2894,6 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     const cardA = nodeG(win, '脉络甲文献')
     await expect(cardA).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
-    await win.getByTestId('lineage-tool-select').click()
     // 基线：原节点 id+相关边（根→甲）锚记串；undo 后须逐字符恒等（原 id 恢复）
     const nodeAId = await cardA.getAttribute('data-node-id')
     const rootId = await nodeG(win, '脉络根文献').getAttribute('data-node-id')
@@ -2958,11 +2948,12 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
   })
 
   /**
-   * [B4 L1 / 设计稿 §10.3 主控终裁 5] 三模式快捷键：Ctrl+Z/Y 在 edit/browse/focus
-   * 都生效（真实卡片文本翻转）；Ctrl+S=显式保存定稿（保存钮回禁用）。A/B 切图
+   * [B4 L1 / 设计稿 §10.3 主控终裁 5] 快捷键与画布工具态无关：[UI02] 原三模式矩阵
+   * （Ctrl+Z/Y 在 edit/browse/focus 都生效）改为真实线型态与聚焦态下同样生效（真实卡片
+   * 文本翻转）；Ctrl+S=显式保存定稿（保存钮回禁用）。A/B 切图
    * 返回部分属 L2（本 spec 不做）。
    */
-  test('B4-L1 三模式快捷键：browse/focus 下 Ctrl+Z/Ctrl+Y 生效（真实卡片文本）+Ctrl+S 定稿', async () => {
+  test('B4-L1 图页快捷键：选线型、有聚焦时 Ctrl+Z/Ctrl+Y 生效（真实卡片文本）+Ctrl+S 定稿', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'synapse-lg05-b4l1-keys-'))
     await firstHop(userData)
     await seedLineagePapers(userData)
@@ -2974,18 +2965,21 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     const cardA = nodeG(win, '脉络甲文献')
     await expect(cardA).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
-    await win.getByTestId('lineage-tool-select').click()
     await cardA.click({ button: 'right' })
     await expect(win.getByTestId('lineage-node-menu')).toBeVisible()
     await win.getByTestId('lineage-node-menu').getByRole('menuitem', { name: '删除节点' }).click()
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0, { timeout: 5_000 })
-    // browse 模式 Ctrl+Z=undo（原「非 edit 模式不接」退役）
-    await win.getByTestId('lineage-mode-browse').click()
+    // [UI02] 快捷键与画布工具态互不替代：原三模式矩阵（browse／focus 下生效）改真实工具态——
+    // 实线选中态、虚线选中态、聚焦非空各承接一段方向键；各段后线型与聚焦标记原样保留
+    const solidBtn = win.getByTestId('lineage-tool-solid')
+    const dashedBtn = win.getByTestId('lineage-tool-dashed')
+    // 实线选中态 Ctrl+Z=undo（卡回来）
+    await solidBtn.click()
     await win.keyboard.press('Control+z')
     await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 5_000 })
-    await win.getByTestId('lineage-mode-focus').click()
-    // focus 模式 Ctrl+Y=redo（卡再消失）+Ctrl+Z=undo（卡回来）
+    await expect(solidBtn).toHaveAttribute('aria-pressed', 'true')
+    // 虚线选中态 Ctrl+Y=redo（卡再消失）+Shift+Z=redo 栈已空 no-op（真无效输入）
+    await dashedBtn.click()
     await win.keyboard.press('Control+y')
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0, { timeout: 5_000 })
     await win.keyboard.press('Control+Shift+Z') // redo 栈已空=no-op（真无效输入）
@@ -2997,15 +2991,19 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0)
     const undoRedoAfterNoop = (await topicGateTrace(app)).filter((e) => (e.op === 'undo' || e.op === 'redo') && e.where === 'receive').length
     expect(undoRedoAfterNoop, '空重做零方向命令（Δ=0——前序合法 undo/redo 不计）').toBe(undoRedoBefore)
+    // 聚焦非空态（选根→专用钮「聚焦此卡」）下 Ctrl+Z=undo（卡回来）、Ctrl+Y=redo（卡再消失）
+    await focusViaToggle(win, nodeG(win, '脉络根文献'))
     await win.keyboard.press('Control+z')
     await expect(nodeG(win, '脉络甲文献')).toBeVisible({ timeout: 5_000 })
     await win.keyboard.press('Control+y') // 卡再消失：undo=[删节点]、redo 空
     await expect(nodeG(win, '脉络甲文献')).toHaveCount(0, { timeout: 5_000 })
+    await expect(win.getByTestId('lineage-focus-count')).toHaveText('聚焦 1') // 方向键不改聚焦标记
+    await expect(dashedBtn).toHaveAttribute('aria-pressed', 'true') // 方向键不改所选线型
     // undo+redo=方向命令各一笔（remove-node 单元不重发——课题链方向协议）
     await expect
       .poll(async () => (await topicGateTrace(app)).filter((e) => (e.op === 'undo' || e.op === 'redo') && e.where === 'receive').length, { timeout: 10_000 })
       .toBe(4) // Ctrl+Z/Y 往返两次＋Shift+Z 零计（Δ=0 面已前证）
-    // Ctrl+S（focus 模式）=显式定稿 S：S 后两向均禁用（清双侧——旧「undo 栈跨
+    // Ctrl+S（虚线选中、聚焦非空）=显式定稿 S：S 后两向均禁用（清双侧——旧「undo 栈跨
     // 显式保存存活」前提随 S 语义退役）；当前文件夹已定稿结果行=完成锚
     await win.keyboard.press('Control+s')
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
@@ -3014,13 +3012,8 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
     await app.close()
   })
 
-  /**
-   * [B4 L2 / 设计稿 §12.3、§2.5 #32/#33、§2.3 focusSet] A 编辑→切 B→编辑→返回 A，分别 undo：
-   * 卡片文本与 focusSet 正确。每 folder 一个会话——A（主图）与 B（文件夹图）各有独立的撤销栈
-   * 与 focusSet：切图不清不串；返回有内存的图直接投影（零 graph IPC——不重取、不覆盖未落定值）。
-   * 断言一律真实卡片文本与聚焦类名，不看几何。
-   */
-  test('B4-L2 A/B 切图：A 编辑→切 B→编辑→返回 A 分别 undo——撤销栈与 focusSet 各归各图（真实卡片文本）', async () => {
+  /** [B4 L2 / UI01] 主图编辑后须主动定稿才能进入乙图；乙图被拒后仍保留本图的聚焦和撤销。 */
+  test('B4-L2 主图删卡撤重后定稿进乙图；返回主图被拒，重进乙图仍聚焦原卡且可撤销本图删除', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'synapse-lg05-b4l2-ab-'))
     await firstHop(userData)
     const L2 = {
@@ -3063,65 +3056,46 @@ test.describe('脉络图 e2e 全链（导入/渲染/编辑保存/侧板跳转）
       await win.getByTestId('lineage-node-menu').getByRole('menuitem', { name: '删除节点' }).click()
       await expect(card).toHaveCount(0, { timeout: 5_000 })
     }
-    /** 进编辑模式（工具组与撤销钮驻编辑模式——进页/切图后模式态可能已复位） */
-    const toEdit = async (): Promise<void> => {
-      if ((await win.getByTestId('lineage-undo').count()) === 0) await win.getByTestId('lineage-mode-edit').click()
+    /** [UI02] 冷启动直接进图：撤销钮常驻工具栏（原「进页/切图后先进编辑模式」随三模式退役）——只核在场 */
+    const historyReady = async (): Promise<void> => {
       await expect(undoBtn).toBeVisible()
-    }
-    /** 聚焦模式内：点卡=聚焦标记（toggle） */
-    const focusCard = async (card: Locator): Promise<void> => {
-      await card.click()
-      await expect(card).toHaveClass(/focused/)
     }
     await expect(root).toBeVisible({ timeout: 10_000 })
     await expect(jia).toBeVisible()
     // A（主图）编辑：删甲——A 的撤销栈一项（未封口撤重：undo/redo 本图可达）
-    await toEdit()
+    await historyReady()
     await deleteCard(jia)
     await expect(undoBtn).toBeEnabled()
     await undoBtn.click()
     await expect(jia).toBeVisible({ timeout: 5_000 })
     await redoBtn.click()
     await expect(jia).toHaveCount(0, { timeout: 5_000 })
-    // [#41 §4.1] G 先拦：A 有实际未落定写时异值切图被拒（W6b 文案+零 setFolder）
-    await win.getByTestId('lineage-nav-graph').click()
-    const menuB0 = win.getByTestId('lineage-nav-graph-menu')
-    await expect(menuB0).toBeVisible({ timeout: 5_000 })
-    await menuB0.locator('[data-folder-id="f-l2-b"]', { hasText: '图乙' }).click()
-    await expect(win.getByText('请先定稿当前文件夹，再切换')).toBeVisible()
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
+    await expectGraphSwitchBlocked(win, '__main__', 'f-l2-b')
+    await reopenSourceGraph(win, '主图')
+    await expect(root).toBeVisible()
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: L2.jia.title })).toHaveCount(0) // A 态未动
     // 后封口再切：S（A 撤重往返后封口——两侧清）
     await finalizeTopicS(win)
-    // 切 B（编辑）：B 图里没有 A 的卡；B 编辑：删丙——B 的撤销栈一项（跨图不带旧顶：
+    // 切 B：B 图里没有 A 的卡；B 删丙——B 的撤销栈一项（跨图不带旧顶：
     // B 的 undo 只作用于 B 的写）
-    await switchLineageGraph(win, 'f-l2-b', '图乙')
+    await switchGraphViaDirectory(win, 'f-l2-b', '图乙')
     await expect(yi).toBeVisible({ timeout: 10_000 })
     await expect(bing).toBeVisible()
     await expect(jia).toHaveCount(0)
-    await toEdit()
+    await historyReady()
     await deleteCard(bing)
     await expect(undoBtn).toBeEnabled()
-    // B 设聚焦（乙）。focusSet 按图挂起（§2.3）：以下切图全程保持在聚焦模式内——切图显示目标图
-    // 自身的聚焦集，不清其他图
-    await win.getByTestId('lineage-mode-focus').click()
+    // B 设聚焦（乙，经专用钮）；再进本图时核实原集合（按图挂起恢复）。
     await expect(focusCount).toHaveCount(0)
-    await focusCard(yi)
+    await focusViaToggle(win, yi)
     await expect(focusCount).toHaveText('聚焦 1')
-    // [凭证×会话物化边界（01a §7.2/01b U04 实证面）] 图乙本次才物化（不在 S 捕获
-    // 向量）——回 A 真实被拦：A 侧驻留/聚焦集分离义务由 W8 双向隔离承载（台账申报）
-    await win.getByTestId('lineage-nav-graph').click()
-    const menuA2 = win.getByTestId('lineage-nav-graph-menu')
-    await expect(menuA2).toBeVisible({ timeout: 5_000 })
-    await menuA2.locator('[data-folder-id="__main__"]', { hasText: '主图' }).click()
-    await expect(win.getByText('请先定稿当前文件夹，再切换')).toBeVisible()
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText('图乙') // 驻留图乙
-    // B 侧 focusSet 各驻：乙聚焦未被切图意图打断
+    await expectGraphSwitchBlocked(win, 'f-l2-b', '__main__')
+    await reopenSourceGraph(win, '图乙')
     await expect(yi).toHaveClass(/focused/)
     await expect(focusCount).toHaveText('聚焦 1')
     await expect(root).toHaveCount(0) // A 的卡不在 B
     // B 撤销：丙恢复——只动 B 的栈（跨图不带旧顶：A 已封口清侧，B 独立可撤）
-    await toEdit()
+    await historyReady()
     await expect(undoBtn).toBeEnabled()
     await undoBtn.click()
     await expect(bing).toBeVisible({ timeout: 10_000 })

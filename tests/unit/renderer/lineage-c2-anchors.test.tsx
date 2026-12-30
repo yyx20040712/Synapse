@@ -2,15 +2,15 @@
 /**
  * [F-UIRES-03 C2] P1 静态锚点层+P2 吸附高亮层锁定（设计稿 v1.13 §2 C2；
  * 任务书 P1/P2/P4）：P1=每卡 12 静态锚（4 side×3 slot ¼/½/¾——[F-ANCHFIX-01
- * 批 1c] armed 全显小型化+占用高亮，直径 var(--r) 单源：armed 5px/hover 8px；
- * DOM 常驻+显隐 CSS 通道：.drawing 全卡 12 dot∪edit 态 hover 卡仅 slot1（B5①
- * 收窄沿承——显隐可见性断言归 e2e，本件锁结构面+CSS 收窄单源文本断言）；
+ * 批 1c] 占用高亮和 5px 尺寸不变。
+ * [UI02] DOM 常驻，编辑入口仅靠近锚点的卡显示 12 点；其他卡与浏览、聚焦时隐藏。
  * P2=吸附高亮演化（dot 直径 12 屏幕 px=画布 r=6/z 随 zoom
  * 补偿+高亮环+.snapped 类；idle 待机经 hint 通道/dragging 经 snap 维——
  * 单渲染点=DrawAnchorHint，DrawPreview 吸附圆点收敛删除）；
  * P4=dragging 高亮锚心=预览线端点同源（内容坐标）。always-active 裸
  * describe（K3）。
  */
+import { approachAnchor } from './lineage-approach-anchor'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
@@ -83,6 +83,7 @@ const req = (sel: string): Element => {
 }
 
 const pointer = (el: Element, type: string, x: number, y: number): void => {
+  if (type === 'pointerdown') approachAnchor(el, x, y)
   act(() => {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }))
   })
@@ -106,7 +107,7 @@ beforeEach(() => {
     queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select', currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] }, paletteFor: null,
     zoom: 1
   })
@@ -169,11 +170,9 @@ describe('F-UIRES-03 C2 P1 静态锚点层（12 锚全显——DOM 常驻+CSS �
     expect(q('.tl-card[data-node-id="A"] .card-anchors .card-anchor-dot')).not.toBeNull()
   })
 
-  it('[B5①搭车] hover 显锚支收窄仅 edit 态：hover 规则须 .timeline.editing 域（CSS 单选择器单源——browse/focus hover 不显，v1.15 第五轮①用户裁决）', () => {
-    // 正锚：收窄后 hover 规则=edit 态域作用（.timeline.editing 前缀）
-    expect(toolsCss).toMatch(/\.timeline\.editing \.tl-card:hover \.card-anchors\s*\{[^}]*display:\s*block/)
-    // 负锚：裸 hover 规则（无 .editing 前缀）零残留——回退选择器即红
-    expect(toolsCss).not.toMatch(/(?<!\.editing )\.tl-card:hover \.card-anchors/)
+  it('[UI02] 近锚显点限于当前卡，普通 hover 和选线型本身不再使全卡显锚', () => {
+    expect(toolsCss).toMatch(/\.timeline \.tl-card\.near-anchor \.card-anchors\s*\{[^}]*display:\s*block/)
+    expect(toolsCss).not.toMatch(/\.tl-card:hover \.card-anchors|\.tl-content\.drawing \.card-anchors/)
   })
 })
 

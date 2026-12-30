@@ -1,25 +1,24 @@
 // @vitest-environment jsdom
 /**
  * [F-LGRAPH-01①U4] LineageNavPane —— 左侧可收起导航窗格（Word 导航窗格式，
- * mockup §3.2；自顶栏并集切换器退役行 1 承接图/文件夹切换）。
+ * mockup §3.2；只保留图内年月定位）。
  *
  * - 宽 208 缺省/右缘手柄拖动调宽 160–320（hover accent+ew-resize）。
  * - [B5 设计稿 §3.4/§11.4「lineage-nav-pane：断言翻转内部重复按钮；prefs/调宽原样保留」——wave C
  *   2026-11-25] 收起/展开开关迁驻工具栏（LineagePaneToggles，经页面组合层 use-lineage-pane-controls
  *   驱动）；窗格头部与收起态 40px 窄条退役——收起态窗格 display:none 零占位。per-folder 读取效应与
- *   调宽写点原样保留（窗格常挂载只隐藏，图/文件夹清单等数据面不随收起销毁）。本件以组合层同构
+ *   调宽写点原样保留（窗格常挂载只隐藏）。本件以组合层同构
  *   harness 驱动开关（原窗格内收起钮/窄条展开钮断言翻转）。
  * - P-17 宽度+收起随图记忆=nav-pane-prefs（localStorage 单键 JSON map）。
- * - 内容自上而下：①NavGraphPicker 图/文件夹下拉 ②NavTimelineIndex 时间线索引。
+ * - NavTimelineIndex 显示年月索引，选夹只在文献库目录。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { makeApiStub } from '../../utils/api-client-mock'
 import type { LineageNode } from '../../../src/shared/models/lineage'
 
 const stubApi = makeApiStub({
-  folders: { list: vi.fn() },
   lineage: {
     graph: vi.fn(),
     upsertNode: vi.fn(),
@@ -28,10 +27,6 @@ const stubApi = makeApiStub({
     removeEdge: vi.fn(),
     upsertLineTypes: vi.fn()
   }
-})
-stubApiEvents({
-  // NavGraphPicker 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
-  onFoldersChanged: vi.fn(() => () => undefined)
 })
 
 import { LineageNavPane } from '../../../src/renderer/features/lineage/LineageNavPane'
@@ -116,13 +111,6 @@ const pUp = (x: number, y: number): void => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  stubApi.folders.list.mockResolvedValue({
-    ok: true,
-    data: [
-      { id: '__main__', name: '主图', position: 0, paperCount: 0 },
-      { id: 'f-x', name: '测试图乙', position: 1, paperCount: 0 }
-    ]
-  })
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
   localStorage.clear()
   useLineageStore.setState({
@@ -137,7 +125,6 @@ beforeEach(() => {
     folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'browse',
     focusSet: [],
     navCollapsed: false,
     navWidth: 208,
@@ -157,14 +144,14 @@ afterEach(() => {
 })
 
 describe('F-LGRAPH-01①U4 LineageNavPane —— 容器（宽度/收起/P-17 记忆）', () => {
-  it('[B5 §3.4 断言翻转] 缺省形态：宽 208（内联 width）+图/文件夹下拉+时间线索引在场；窗格头部与窗格内收起钮退役（开关在工具栏）', () => {
+  it('[B5 §3.4 断言翻转] 缺省形态：宽 208（内联 width）+时间线索引在场，选夹只在目录；窗格头部与窗格内收起钮退役（开关在工具栏）', () => {
     mount()
     expect(req('[data-testid="lineage-nav-pane"]')).not.toBeNull()
     expect(paneStyle().width).toBe('208px') // P-17 缺省 208
     expect(q('[data-testid="lineage-nav-pane"] .nav-head'), '窗格头部退役').toBeNull()
     expect(q('[data-testid="lineage-nav-pane"] [data-testid="lineage-nav-collapse"]'), '窗格内收起钮退役').toBeNull()
     expect(host?.querySelector('[data-testid="lineage-nav-collapse"]'), '开关在工具栏（窗格外）在场').not.toBeNull()
-    expect(q('[data-testid="lineage-nav-graph"]')).not.toBeNull()
+    expect(q('[data-testid="lineage-nav-graph"]') === null).toBe(true)
     expect(q('[data-testid="lineage-nav-index"]')).not.toBeNull()
   })
 

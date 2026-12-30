@@ -9,7 +9,7 @@
  *   全部由真 service 发射；「真实分叉」＝历史项落库后由 repo 直接改该实体。
  * - 每例一套新库（setupStaleExitFixture 注册 beforeEach/afterEach：清全部脉络会话、重置桩、关旧库、建新库、
  *   接真链、卸载工具组）。
- * - 工具组＝保存错误行与出口的宿主（仅 edit 模式渲染）。
+ * - 工具栏＝保存错误行与出口的宿主（[UI02] 无页面模式——图页单排工具栏三态常驻，出口不随线型或聚焦态改变）。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -108,15 +108,10 @@ export function setupStaleExitFixture(): void {
     closeRig()
     current = makeRig()
     wireRealChain(current)
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
+    useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
   })
   afterEach(() => {
-    act(() => {
-      root?.unmount()
-    })
-    root = null
-    hostEl?.remove()
-    hostEl = null
+    unmountToolbar()
     resetLineageSessionsForTests()
     closeRig()
   })
@@ -211,7 +206,7 @@ export const settle = async (turns = 14): Promise<void> => {
   for (let i = 0; i < turns; i++) await Promise.resolve()
 }
 
-// ── 工具栏（告警与出口的宿主——[B5 设计稿 §3.2/§6.2/§6.3 wave C] 稳定外壳：告警=横滚容器的兄弟节点，三模式可达）──
+// ── 工具栏（告警与出口的宿主——[B5 设计稿 §3.2/§6.2/§6.3 wave C] 稳定外壳：告警=横滚容器的兄弟节点，各线型与聚焦态同一 DOM）──
 let root: Root | null = null
 let hostEl: HTMLDivElement | null = null
 export const DROP_BTN = '[data-testid="lineage-stale-drop"]'
@@ -233,15 +228,23 @@ const PANES: LineagePaneControls = {
   }
 }
 
-/** 挂载工具栏（[B5 §6.3 R4] 缺省 edit；传 mode 可在 browse/focus 下验证出口可达——工具栏三模式同一 DOM） */
-export function mountToolbar(mode: 'edit' | 'browse' | 'focus' = 'edit'): void {
-  useLineageViewStore.setState({ mode })
+/** 挂载工具栏（[UI02] 无页面模式——视图态由各例直接写 view.store；重挂对照用 unmountToolbar 后再挂） */
+export function mountToolbar(): void {
   hostEl = document.createElement('div')
   document.body.appendChild(hostEl)
   root = createRoot(hostEl)
   act(() => {
     root?.render(<LineageToolbar graphName="主图" panes={PANES} />)
   })
+}
+/** 卸载工具栏（页面重挂对照；每例收尾同用） */
+export function unmountToolbar(): void {
+  act(() => {
+    root?.unmount()
+  })
+  root = null
+  hostEl?.remove()
+  hostEl = null
 }
 /** 工具组子树内查（确认框经 portal 挂 document.body——不在子树内，用 dialog()） */
 export const q = (sel: string): Element | null => hostEl?.querySelector(sel) ?? null

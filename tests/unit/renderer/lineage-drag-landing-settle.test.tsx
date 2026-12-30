@@ -156,7 +156,7 @@ beforeEach(async () => {
     needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN,
     sessionGeneration: lineageRegistry.ensure(MAIN).data.sessionGeneration
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
+  useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
 })
 
 afterEach(() => {

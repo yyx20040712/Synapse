@@ -1,8 +1,7 @@
 // b3: B5 wave C
 /**
  * [B5 设计稿 §2.4/§3.2/§6.1/§6.2/§6.3/§10.3——wave C 2026-11-25] LineageWriteErrorAlert —— 写失败单告警
- * （按失败源分流），挂稳定 Page 外壳：LineageToolbar 内=横滚容器的兄弟节点，edit/browse/focus 三模式可达
- * （R4——取代 B4「只在 edit 可见」的旧限制）。
+ * （按失败源分流），挂稳定 Page 外壳：LineageToolbar 内=横滚容器的兄弟节点，各线型下均可达（R4）。
  *
  * ── 行为层 ──
  * - 一条告警、按源分流：投影单源=lineage-write-failure writeErrorAlert（§2.4 表）——本件零第二错误态、

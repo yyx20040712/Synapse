@@ -24,6 +24,7 @@
  * - 非受控平台没有受控身份，「新进程」的证明只剩「上一进程的真实退出已断言在先」这一条。
  * - 本文件不含重复启动格（第二实例在装配前就被单实例锁拒绝，不进启动链，归 A）与硬终止格（归 C）。
  */
+import { createWorkspaceAndSwitch, expectTopicTotal, topicRow, workspaceName } from './helpers/workspace-directory'
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
@@ -51,14 +52,7 @@ import {
   type TwinState,
   type WatchSummary
 } from './helpers/lineage-disk-fixture'
-import {
-  MAIN_GRAPH,
-  createNote,
-  createWorkspaceAndSwitch,
-  expectFolderView,
-  expectWsCardTotal,
-  railWsName
-} from './workspaces-l2-fixture'
+import { MAIN_GRAPH, createNote, expectFolderView } from './workspaces-l2-fixture'
 
 /** 两例标题里的过滤名：互不为子串，-g 可精确只选一例 */
 const EMPTY_ROOT = 'T4B-empty-root'
@@ -272,7 +266,7 @@ async function runLaunch(
 ): Promise<LaunchFacts> {
   const session = await openProfile(guard.profile)
   try {
-    await expect(session.win.locator('.rail-ws .lb'), `${stage}：应用挂载`).toBeVisible({ timeout: 20_000 })
+    await expect(session.win.locator('.rail').getByText('文献库', { exact: true }), `${stage}：应用挂载`).toBeVisible({ timeout: 20_000 })
     const { guard: current, watch } = await guardEvidence(guard)
     const { surface, channelCount } = await surfaceEvidence(session)
     evid(stage, { ...current, total: watch.total, business: watch.business, protectedEvents: watch.protectedEvents, channelCount, surface })
@@ -302,10 +296,8 @@ function expectNewProcess(previous: LaunchFacts, session: ProfileSession, stage:
 }
 
 /**
- * [T6.1-B] 库页先验再进管理页：加载结束、真空态（种子题名零残留+空态实字）或
- * 种子题名在场、主图行唯一选中（实 ID/真名/目录计数）——然后才进管理页核整课题
- * 「N 篇」（当前卡实名+.ct；原「全部文献」虚拟行计数退役，不以行数代替）。核完
- * 视图停在管理页，下一动作（脉络/课题卡）经 rail 原入口继续。
+ * [T6.1-B] 加载结束后核真空态或种子题名、主图行唯一选中（实 ID/真名/目录计数）。
+ * 最后核整课题实名和篇数，不离开首屏，不用普通列表行数代替。
  */
 async function expectLibrary(
   win: Page,
@@ -327,22 +319,22 @@ async function expectLibrary(
     MAIN_GRAPH.name,
     paperShown ? [BUSINESS_PAPER.title] : []
   )
-  await expectWsCardTotal(win, wsName, `${total} 篇`, stage)
+  await expectTopicTotal(win, wsName, `${total} 篇`, stage)
 }
 
 /** 首启空库=引导态：课题名位显示「待选择」，库页已渲染且为零篇，课题入口可用 */
 async function expectBootState(win: Page): Promise<void> {
-  await expect(railWsName(win), '空库首启的引导态课题名').toHaveText(BOOT_PENDING_NAME)
+  await expect(win.locator('.ws-tree-guide strong'), '空库首启的引导态课题名').toHaveText(BOOT_PENDING_NAME)
   await expect(win.locator('main'), '库页内容区已渲染').not.toBeEmpty()
   // [T6.1-B] 先验空库（引导态导航行隐藏面=INV-87，夹行/选中不在本阶段观测面）
   await expect(win.getByText('正在加载文献列表…'), '首启库页：加载结束').toBeHidden({ timeout: 10_000 })
   await expect(win.getByText(BUSINESS_PAPER.title), '首启真空：种子文献不在').toHaveCount(0)
   await expect(win.getByText('暂无文献', { exact: true }), '首启真空空态实字').toBeVisible()
-  await expect(win.getByRole('button', { name: '课题', exact: true })).toBeEnabled()
-  // 整课题「0 篇」=管理页当前卡实名+.ct（「全部文献」虚拟行计数退役）；空引导
-  // 核完不要求原路点禁用的文献库钮返回（引导态条款——课题入口即引导出路）
-  await expectWsCardTotal(win, DEFAULT_WORKSPACE, '0 篇', '首启管理页')
-  await expect(win.locator('.ws-page .ws-guide'), '引导提示行在场').toBeVisible()
+  await expect(win.getByRole('button', { name: '新建课题', exact: true })).toBeEnabled()
+  const original = topicRow(win, DEFAULT_WORKSPACE)
+  await expect(original).toBeVisible()
+  await expect(original.locator('.ws-tree-count')).toHaveText('0 篇')
+  await expect(win.locator('.ws-tree-guide'), '引导提示行在场').toBeVisible()
 }
 
 /** 进脉络页：图卡、卡标题、卡上标签都是真实文字，内容区可用；旧副本正文不出现在图上 */
@@ -377,12 +369,11 @@ async function editAndSwitchJourney(
   clean: (stage: string, session?: ProfileSession | null) => Promise<void>
 ): Promise<void> {
   const win = session.win
-  await expect(railWsName(win)).toHaveText(DEFAULT_WORKSPACE, { timeout: 20_000 })
+  await expect(workspaceName(win)).toHaveText(DEFAULT_WORKSPACE, { timeout: 20_000 })
   await expectLibrary(win, DEFAULT_WORKSPACE, '1', true, `${tag}：默认课题库页`)
   await openGraphWithCard(win, `${tag}：原图`, legacyTexts)
   await clean(`${tag}:graph-open`, session)
 
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
   await createNote(win, NOTE_TEXT)
   await finalizeTopicS(win)
@@ -396,18 +387,16 @@ async function editAndSwitchJourney(
     void dialog.dismiss()
   })
   await createWorkspaceAndSwitch(win, OTHER_WORKSPACE)
-  await expect(railWsName(win)).toHaveText(OTHER_WORKSPACE.slice(0, 4), { timeout: 20_000 })
+  await expect(workspaceName(win)).toHaveText(OTHER_WORKSPACE, { timeout: 20_000 })
   expect(confirms, `${tag}：干净课题切换零确认框`).toEqual([])
   await expectLibrary(win, OTHER_WORKSPACE, '0', false, `${tag}：另一库`)
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expectEmptyCanvas(win, `${tag}：另一库脉络`)
   await clean(`${tag}:other-workspace`, session)
 
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  const page = win.locator('.ws-page')
-  await expect(page).toBeVisible({ timeout: 10_000 })
-  await page.locator('.ws-card', { hasText: DEFAULT_WORKSPACE }).click()
-  await expect(railWsName(win)).toHaveText(DEFAULT_WORKSPACE, { timeout: 20_000 })
+  await win.getByRole('button', { name: '文献库', exact: true }).click()
+  await topicRow(win, DEFAULT_WORKSPACE).click()
+  await expect(workspaceName(win)).toHaveText(DEFAULT_WORKSPACE, { timeout: 20_000 })
   await expectLibrary(win, DEFAULT_WORKSPACE, '1', true, `${tag}：切回默认课题`)
   await openGraphWithCard(win, `${tag}：切回后原图`, legacyTexts)
   await expect(win.locator('.tl-note-text'), `${tag}：切回后原图笔记回读`).toHaveText(NOTE_TEXT)
@@ -416,7 +405,7 @@ async function editAndSwitchJourney(
 
 async function runStartupJourney(kind: 'empty' | 'mixed'): Promise<void> {
   const tag = `T4B-${kind}-root`
-  const sensitivity = await verifyFixtureSensitivity()
+  const sensitivity = await verifyFixtureSensitivity(test.info())
   evid(`${tag}:sensitivity`, sensitivity)
   expect(
     sensitivity.snapshotDetectsContentChange && sensitivity.snapshotDetectsReplace && sensitivity.snapshotDetectsRemove,
@@ -451,7 +440,7 @@ async function runStartupJourney(kind: 'empty' | 'mixed'): Promise<void> {
 
     await runLaunch(guard, `${tag}:third`, async (session) => {
       expectNewProcess(second, session, `${tag}:third`)
-      await expect(railWsName(session.win)).toHaveText(DEFAULT_WORKSPACE, { timeout: 20_000 })
+      await expect(workspaceName(session.win)).toHaveText(DEFAULT_WORKSPACE, { timeout: 20_000 })
       await expectLibrary(session.win, DEFAULT_WORKSPACE, '1', true, `${tag}：再开库页`)
       await openGraphWithCard(session.win, `${tag}：再开原图`, legacyTexts)
       await expect(session.win.locator('.tl-note-text'), `${tag}：重启后原图笔记回读`).toHaveText(NOTE_TEXT)

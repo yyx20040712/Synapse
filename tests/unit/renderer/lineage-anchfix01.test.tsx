@@ -5,6 +5,7 @@
  * 松手零跳动；设计书 v1.2 终裁记录+§3.4 3b 行）：
  * - 选锚统一：≥3 布局（竖向/横向近邻/斜向）断言 dragging 态预览线端点=
  *   snap=命中锚本身（预览终点=所按锚；起点恒按下锚 from.pt） */
+import { approachAnchor } from './lineage-approach-anchor'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -82,6 +83,7 @@ const req = (sel: string): Element => {
 
 /** 内容坐标 pointer 事件（jsdom 无 PointerEvent 构造器——MouseEvent 携 pointer 型名） */
 const pointer = (el: Element, type: 'pointerdown' | 'pointermove' | 'pointerup', x: number, y: number): void => {
+  if (type === 'pointerdown') approachAnchor(el, x, y)
   act(() => {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }))
   })
@@ -126,7 +128,7 @@ beforeEach(async () => {
   seedFrameNode('B', 'paper-B', '节点B', 0)
   show()
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null

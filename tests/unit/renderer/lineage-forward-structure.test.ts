@@ -36,7 +36,7 @@ const cases = [
   {
     command: 'slot-reroute',
     act: () => useLineageStore.getState().reorderMonthSlots(
-      { folderId: FOLDER, generation: useLineageStore.getState().sessionGeneration, dragId: 'drag-rollback' },
+      { folderId: FOLDER, generation: useLineageStore.getState().sessionGeneration, dragId: 'drag-rollback', landing: { width: 528, slot: 0 } },
       ['n-c', 'n-a', 'n-b'], 'n-c'
     ),
     dbUnchanged: () => dbNode('n-c')?.slot === 2

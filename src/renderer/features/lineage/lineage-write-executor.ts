@@ -26,7 +26,6 @@
  * type-only import（零环）。
  */
 import { api, unwrap, ApiClientError } from '../../api/client'
-import { showToast } from '../../shared/ui/toast-store'
 import { lineageOrder } from '@shared/models/lineage'
 import type { LineageNode } from '@shared/models/lineage'
 import type { WriteAction } from '@shared/models/lineage-edit'
@@ -89,13 +88,11 @@ export function createWriteExecutor(deps: WriteExecutorDeps): { applyAction(acti
       return null
     }
     if (action.kind === 'upsert-edge') {
+      // [R21] 新建和编辑只回填权威行。旧动作上的 silentSave 不再决定是否提示。
       const saved = await unwrap(api.lineage.upsertEdge(upsertEdgeRequest(action.input)))
       set((s) => ({ edges: s.edges.some((e) => e.id === saved.id) ? s.edges.map((e) => (e.id === saved.id ? saved : e)) : [...s.edges, saved] }))
       echo({ kind: 'edge', id: saved.id, server: saved })
       // 新建边成功 toast=唯一可见反馈；label 后编辑（id 显式提供）不 toast 防噪；
-      // [回炉 R9] 画线动作面（silentSave）抑制——「已画线，保存后生效」暂存
-      // 提示已承载，双 toast 合一
-      if (action.isNew === true && action.silentSave !== true) showToast('连线已保存', 'success')
       return null
     }
     if (action.kind === 'upsert-line-type-names') {

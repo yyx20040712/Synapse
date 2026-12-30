@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { dismissToasts } from './helpers/lineage-conflict-toasts'
 import {
   NARROW, WIDE, createStaleJourney, expectAccountedTrace, expectHistoryAlertPresented,
-  rejectCurrentTopTwice, repairAndComplete, switchMode
+  rejectCurrentTopTwice, repairAndComplete
 } from './helpers/lineage-stale-exit-fixture'
 import { TEXT_B } from './helpers/lineage-residue-journey'
 import { mark } from './helpers/lineage-residue-observe'
@@ -43,31 +43,41 @@ test.describe('D3 课题历史拒绝与保存队列边界', () => {
     }
   })
 
-  for (const [mode, button] of [
-    ['browse', 'lineage-mode-browse'],
-    ['focus', 'lineage-mode-focus']
+  // [UI02 脉络图直接操作] 三模式退役：原「browse／focus 模式下撤重同样被拒且可修复」矩阵
+  // 改真实线型态——进图后各选一种线型再走同一旅程（方向命令与画布工具态互不替代）；
+  // 修复完成后所选线型原样保留、色板未开。每格仍含 undo 与 redo 两条旅程。
+  for (const [tool, label] of [
+    ['solid', '实线'],
+    ['dashed', '虚线']
   ] as const) {
-    test(`B5-E06 ${mode} 模式：撤销与重做各重复拒绝且双向全序不动；修复后原顶到旧项依次成功（1024×768）`, async ({}, testInfo) => {
+    const other = tool === 'solid' ? 'dashed' : 'solid'
+    test(`B5-E06 ${label}：撤销与重做各重复拒绝且双向全序不动；修复后原顶到旧项依次成功（1024×768）`, async ({}, testInfo) => {
       const undo = await createStaleJourney('undo', NARROW)
       try {
-        await switchMode(undo.win, button)
+        await undo.win.getByTestId(`lineage-tool-${tool}`).click()
+        await expect(undo.win.getByTestId(`lineage-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true')
         await rejectCurrentTopTwice(undo)
         await expectHistoryAlertPresented(undo)
-        await undo.win.screenshot({ path: testInfo.outputPath(`d3-b5-e06-undo-${mode}-1024x768.png`) })
+        await undo.win.screenshot({ path: testInfo.outputPath(`d3-b5-e06-undo-${tool}-1024x768.png`) })
         await repairAndComplete(undo)
-        await expect(undo.win.getByTestId(button)).toHaveAttribute('aria-pressed', 'true')
+        await expect(undo.win.getByTestId(`lineage-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true')
+        await expect(undo.win.getByTestId(`lineage-tool-${other}`)).toHaveAttribute('aria-pressed', 'false')
+        await expect(undo.win.getByTestId('lineage-linetype-list')).toHaveCount(0)
       } finally {
         await undo.app.close()
       }
 
       const redo = await createStaleJourney('redo', NARROW)
       try {
-        await switchMode(redo.win, button)
+        await redo.win.getByTestId(`lineage-tool-${tool}`).click()
+        await expect(redo.win.getByTestId(`lineage-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true')
         await rejectCurrentTopTwice(redo)
         await expectHistoryAlertPresented(redo)
-        await redo.win.screenshot({ path: testInfo.outputPath(`d3-b5-e06-redo-${mode}-1024x768.png`) })
+        await redo.win.screenshot({ path: testInfo.outputPath(`d3-b5-e06-redo-${tool}-1024x768.png`) })
         await repairAndComplete(redo)
-        await expect(redo.win.getByTestId(button)).toHaveAttribute('aria-pressed', 'true')
+        await expect(redo.win.getByTestId(`lineage-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true')
+        await expect(redo.win.getByTestId(`lineage-tool-${other}`)).toHaveAttribute('aria-pressed', 'false')
+        await expect(redo.win.getByTestId('lineage-linetype-list')).toHaveCount(0)
       } finally {
         await redo.app.close()
       }

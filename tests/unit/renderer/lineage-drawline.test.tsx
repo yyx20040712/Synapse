@@ -8,6 +8,7 @@
  * （armed 保留）；重复端点对=toast 拒绝（§2.4+mockup §3.3）。always-active
  * 裸 describe（K3）。
  */
+import { approachAnchor } from './lineage-approach-anchor'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -58,6 +59,7 @@ const req = (sel: string): Element => {
 
 /** 内容坐标 pointer 事件（jsdom 无布局——client=内容坐标同域：content rect 基准 0） */
 const pointer = (el: Element, type: 'pointerdown' | 'pointermove' | 'pointerup', x: number, y: number): void => {
+  if (type === 'pointerdown') approachAnchor(el, x, y)
   // jsdom 无 PointerEvent 构造器——MouseEvent 携 pointer 型名（card-drag 测试同型）
   act(() => {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }))
@@ -81,7 +83,7 @@ beforeEach(async () => {
   show()
   useLineageStore.setState({ lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'] })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
@@ -196,7 +198,7 @@ describe('F-LGRAPH-01②U3 画线子态机（§2.4——armed/近锚/down/up）'
     expect(useLineageStore.getState().edges).toHaveLength(0)
   })
 
-  it('draw 态卡 pointerdown 不激活拖拽（画线优先——调序闸）', async () => {
+  it('UI02 卡边可见锚点起拖只画线，不带动卡身', async () => {
     mountTimeline()
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid')
@@ -204,7 +206,8 @@ describe('F-LGRAPH-01②U3 画线子态机（§2.4——armed/近锚/down/up）'
     const cardA = req('.tl-card[data-node-id="A"]')
     pointer(cardA, 'pointerdown', 228, 136)
     pointer(cardA, 'pointermove', 240, 200)
-    expect(q('.drag-slot')).toBeNull() // 拖拽槽未激活（画线态禁拖）
+    expect(q('.drag-slot')).toBeNull() // 锚点不带动卡身
+    expect(q('[data-testid="draw-preview"]') !== null).toBe(true)
     pointer(q('.tl-content')!, 'pointerup', 240, 200)
   })
 })
@@ -265,7 +268,7 @@ describe('F-LGRAPH-01②U3 画线中断收尾（回炉 R1/R13/R15——document 
     expect(useLineageStore.getState().edges).toHaveLength(0)
   })
 
-  it('R1② 切模式下降沿中止：mid-drag setMode→预览清+document up 落目标锚不建边', async () => {
+  it('R1② 切换线型中止在手手势：mid-drag 实线转虚线→预览清+document up 落目标锚不建边', async () => {
     mountTimeline()
     act(() => {
       useLineageViewStore.getState().toggleLineTool('solid')
@@ -273,7 +276,7 @@ describe('F-LGRAPH-01②U3 画线中断收尾（回炉 R1/R13/R15——document 
     const content = req('.tl-content')
     pointer(content, 'pointerdown', 228, 136)
     act(() => {
-      useLineageViewStore.getState().setMode('browse') // 切模式=中止
+      useLineageViewStore.getState().toggleLineTool('dashed')
     })
     expect(q('[data-testid="draw-preview"]')).toBeNull()
     docPointer('pointerup', 100, 336)
@@ -361,7 +364,7 @@ describe('F-LGRAPH-01②U3 画线收尾 click 抑制（[RR4] suppress 旗同手�
     })
   }
 
-  it('RR4 收尾（空白取消）后：先点空白（旗就地消费）→退出画线后卡点击不被吞（[C1] 画线域点卡=锚链非选中）', async () => {
+  it('RR4 收尾（空白取消）后：空白消费尾随 click，保留或取消线型都不吞下一次点卡', async () => {
     const onNodeClick = vi.fn()
     mountTimeline(onNodeClick)
     act(() => {
@@ -371,13 +374,13 @@ describe('F-LGRAPH-01②U3 画线收尾 click 抑制（[RR4] suppress 旗同手�
     pointer(content, 'pointerdown', 228, 136)
     docPointer('pointerup', 800, 700) // 空白取消收尾（旗置位——原实现仅在卡点击点消费）
     docClick(content) // 后续 click 落非卡面（空白）=旗残留场景（RR4 缺陷本体）
-    docClick(req('.tl-card[data-node-id="A"]')) // 画线域卡点击=锚链消费（[C1] 禁开详情——非选中面）
-    expect(onNodeClick).not.toHaveBeenCalled()
+    docClick(req('.tl-card[data-node-id="A"]')) // 独立单击打开详情
+    expect(onNodeClick).toHaveBeenCalledTimes(1)
     act(() => {
-      useLineageViewStore.getState().resetTool() // 退画线（Esc 分层②同效）
+      useLineageViewStore.getState().resetTool() // 小手钮取消线型
     })
     docClick(req('.tl-card[data-node-id="A"]')) // 下一次卡点击（新手势）
-    expect(onNodeClick).toHaveBeenCalledTimes(1) // 不被吞（原实现：残留旗吞此点击）
+    expect(onNodeClick).toHaveBeenCalledTimes(2) // 不被吞（原实现：残留旗吞此点击）
   })
 
   it('RR4 画布内首 click 抑制语义沿承：收尾（建边）后紧邻卡点击仍被吞（防误选卡）', async () => {
@@ -391,8 +394,9 @@ describe('F-LGRAPH-01②U3 画线收尾 click 抑制（[RR4] suppress 旗同手�
     docPointer('pointerup', 100, 336) // B 左中锚建边（收尾旗置位）
     docClick(req('.tl-card[data-node-id="B"]')) // 紧邻卡 click（画布内）
     expect(onNodeClick).not.toHaveBeenCalled() // 抑制沿承（防建边误选卡）
-    docClick(req('.tl-card[data-node-id="B"]')) // 第二次卡点击=旗已释——[F-VISFB-66 B1a] draw 域点卡=吞咽（不开详情零锚链）
-    expect(onNodeClick).not.toHaveBeenCalled()
+    docClick(req('.tl-card[data-node-id="B"]')) // 第二次卡点击独立，仍可选中
+    expect(onNodeClick).toHaveBeenCalledTimes(1)
+    expect(onNodeClick).toHaveBeenCalledWith('B')
   })
 })
 

@@ -1,8 +1,9 @@
 /**
  * [F-LINEUI-01] 横向 drag-autoscroll+工具条/徽记横向钉住 e2e（设计书 v2.1 §4.2）：
  * - LU-01 卡拖横滚（①行为面）：1024 视口+最小非空图两卡（地板 577+:has 守卫
- *   ——非空图必有横滚域）；edit 模式；拖拽源按 data-node-id 精确取卡（禁
- *   querySelector 首卡）；scrollIntoView 锚定（F-CIFLK-01）；单向时间线：
+ *   ——非空图必有横滚域）；[UI02] 冷启动直接进图（默认选择，无模式闸）；拖拽源按
+ *   data-node-id 精确取卡（禁 querySelector 首卡）；scrollIntoView 锚定
+ *   （F-CIFLK-01）；单向时间线：
  *   拖至右带深带（clientX=containerRight−10）→poll scrollLeft>50→驻留至 max
  *   +400ms 稳定→拖至左带（containerLeft+10）→poll 回 0。拖影代数断言=实测
  *   偏移不变式：激活步（+10px 过阈）后、**首次横滚前**安装页内 rAF 采样器
@@ -14,6 +15,8 @@
  *   容器内）：1024×768 下 .lg-toolbar-scroll scrollWidth>clientWidth；滚动容器 scrollLeft=40
  *   **前置回读断言 ===40**→壳层 bbox.x 不变（±1）而轨道内控件 bbox.x 前移 40（±1——
  *   真实横滚，非 sticky 钉住）；滚到最右后右详情开关全落壳层可视区。
+ *   [UI02] 三模式钮撤下后「主图」两字不再使 1024 档轨道溢出：同一对卡改放长名文件夹
+ *   （B5_LONG_GRAPH，图名=文件夹名单源），溢出仍是产品真实前提，门槛不变。
  * - LU-03 工具栏不随画布滚动位移＋百分比复位+实际 transform（②）：[B5 §3.1/§4.2——同上翻转]
  *   画布横滚 40/竖滚 300（各回读断言）→zoom-badge（工具栏百分比复位钮）bbox 前后差 ≤1
  *   （工具栏在画布外——无 transform 补偿，单发读即可）；置 zoom 110%（V67-03 wheelZoom 路径）
@@ -26,9 +29,11 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { B5_LONG_GRAPH, B5_NARROW, b5OpenFolder } from './helpers/lineage-b5-fixtures'
 
-/** 最小非空图两卡（同月双卡——LU-01 拖拽源/邻卡，LU-02/03 共用种子） */
-async function seedPair(userData: string): Promise<void> {
+/** 最小非空图两卡（同月双卡——LU-01 拖拽源/邻卡，LU-02/03 共用种子）；
+ *  folder 给出时两卡归该夹（LU-02 的长名图） */
+async function seedPair(userData: string, folder?: { id: string; name: string }): Promise<void> {
   const ids = ['lu1-a', 'lu1-b']
   const titles = ['横滚甲', '横滚乙']
   for (let i = 0; i < ids.length; i++) {
@@ -36,9 +41,10 @@ async function seedPair(userData: string): Promise<void> {
     await seedPaperRow(userData, `${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.pdf`, sha, titles[i]!, ids[i])
   }
   await seedLineageGraph(userData, {
+    folders: folder === undefined ? [] : [folder],
     nodes: [
-      { paperId: 'lu1-a', title: '横滚甲', year: 2020, month: 5, slot: 1 },
-      { paperId: 'lu1-b', title: '横滚乙', year: 2020, month: 5, slot: 2 }
+      { paperId: 'lu1-a', title: '横滚甲', year: 2020, month: 5, slot: 1, folderId: folder?.id },
+      { paperId: 'lu1-b', title: '横滚乙', year: 2020, month: 5, slot: 2, folderId: folder?.id }
     ],
     edges: []
   })
@@ -86,7 +92,6 @@ test.describe('F-LINEUI-01 横向 drag-autoscroll+横向钉住', () => {
     const app = await launch(userData)
     const win = await app.firstWindow()
     await openLineage1024(win, '横滚甲')
-    await win.getByTestId('lineage-mode-edit').click()
     // 拖拽源按 data-node-id 精确取卡（禁 querySelector 首卡——测到静止卡=假绿）：
     // 种子节点 id=randomUUID 不可预知——唯一标题解析源卡→读其 data-node-id 贯穿
     const nodeId = await win
@@ -189,12 +194,12 @@ test.describe('F-LINEUI-01 横向 drag-autoscroll+横向钉住', () => {
   test('LU-02 工具栏自身横滚：1024×768 scrollWidth>clientWidth+scrollLeft=步长（回读 ===步长）→壳层不动、轨道内控件前移同步+滚到最右右详情开关可视', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'lu01-2-'))
     await bootstrapMigrations(userData)
-    await seedPair(userData)
+    // [UI02] 长名真实图名保证 1024 档轨道溢出（b5OpenFolder 核对图名）——不改数值门槛
+    await seedPair(userData, B5_LONG_GRAPH)
     const app = await launch(userData)
     const win = await app.firstWindow()
-    await openLineage1024(win, '横滚甲')
     // [B5 §3.2/§12 E09 视口] 1024×768（CI runner 档）
-    await win.setViewportSize({ width: 1024, height: 768 })
+    await b5OpenFolder(win, B5_NARROW, B5_LONG_GRAPH, '横滚甲')
     const shell = win.locator('.lg-toolbar-shell')
     const scroll = win.locator('.lg-toolbar-scroll')
     const track = win.locator('.lg-toolbar')
@@ -202,8 +207,8 @@ test.describe('F-LINEUI-01 横向 drag-autoscroll+横向钉住', () => {
     // 横滚域在场：轨道内容宽>滚动容器可视宽（原生横向滚动承载——不做第二排/溢出菜单）
     const metrics = await scroll.evaluate((el) => ({ scrollW: el.scrollWidth, clientW: el.clientWidth }))
     expect(metrics.scrollW, `1024×768 工具栏横滚（scrollWidth ${metrics.scrollW}>clientWidth ${metrics.clientW}）`).toBeGreaterThan(metrics.clientW)
-    // 滚动步长：沿用旧断言的 40，并夹到工具栏实际可滚范围内（Linux 实测 browse 态轨道 989−容器 952=37——
-    // 原生滚动条占 15px；Windows runner 字宽/滚动条厚度不同，范围随之变化）；下限 20=横滚量必须可观
+    // 滚动步长：沿用旧断言的 40，并夹到工具栏实际可滚范围内（可滚范围随长名图名、平台字宽
+    // 与滚动条厚度变化）；下限 20=横滚量必须可观
     const range = metrics.scrollW - metrics.clientW
     const STEP = Math.min(40, range)
     expect(range, `工具栏可滚范围 ${range}px（≥20——不足即种子/视口面错）`).toBeGreaterThanOrEqual(20)

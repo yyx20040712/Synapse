@@ -24,7 +24,7 @@
  *   textarea 是同一 DOM 节点、未被移除、全程聚焦，续写不丢，真实正文落库；N6＝R3 负对照——
  *   其他写（创建写自身）触发的 saving 窗编辑器照旧让位卸载、落定后回挂。
  * 种子=e2e-env.seedLineageGraph（单节点锚）+seedPaperRow 幽灵行；
- * mode=lineage-mode-edit+tool=lineage-tool-select（lineage.spec.ts:207 先例）。
+ * 进图后使用默认选择工具。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
@@ -81,12 +81,11 @@ async function freshDir(): Promise<string> {
   return userData
 }
 
-/** 进脉络编辑态（edit 模式+select 工具——笔记交互门） */
+/** 进脉络图并取消线型选择 */
 async function enterEditSelect(win: Page): Promise<void> {
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: PAPER.title })).toBeVisible({
     timeout: 10_000
   })
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
 }
 
@@ -241,7 +240,6 @@ test.describe('悬浮笔记冒烟 e2e（F-VISFB-63——创建/拖动/删除全�
     await expect(win.locator('.tl-note-text')).toHaveText('切换收口草稿')
     const originalId = (await win.locator('.tl-note').getAttribute('data-note-id')) ?? ''
     expect(originalId, '原笔记 ID 非空').not.toBe('')
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-select').click()
     const s1 = await finalizePf1S(app, win)
     await expectPf1SubmitSequence(app, ['floating-note-add', 'floating-note-edit', 'finalize-folder'])

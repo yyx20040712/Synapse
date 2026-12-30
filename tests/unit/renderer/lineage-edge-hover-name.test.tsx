@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 /**
- * [F-VISFB-23 N2] browse 态线名（B3-23）——首红测试组（TDD）。
+ * [F-VISFB-23 N2] 线名（B3-23）——首红测试组（TDD）。
  *
- * 票面：browse 态启用边扫描（rAF 节流=每帧至多一次扫描）；hover 命中边→
+ * 票面：启用边扫描（rAF 节流=每帧至多一次扫描）；hover 命中边→
  * tooltip 显示真实 label（edge.label 数据源——禁假数据）；移出消失（含快速
- * 移出画布）；非 browse 态零扫描零监听开销；tooltip 定位随指针（client 域
- * ——portal 出 .tl-content，fixed 视口基准=EdgeMenuHost R14 先例）。INV-97
- * 义务=命中层/tooltip 零指针截获（CSS 契约锚）。
+ * 移出画布）；tooltip 定位随指针（client 域——portal 出 .tl-content，fixed
+ * 视口基准=EdgeMenuHost R14 先例）。INV-97 义务=命中层/tooltip 零指针截获
+ * （CSS 契约锚）。
  * [回炉轮1 B-1] 命中数学=真点到线段投影距离（原包围盒独立 clamp 斜段误命中
  * ——门一 k1 审回）；[主控授权接缝同修] [RR5] focus 扫描同步真投影+负锚；
  * [W-2] EdgeTooltip label 入 deps 复钳。
+ * [UI02 第 8 项] 三模式入口退役：browse 线名扫描与 focus hover 扫描合并为单一
+ * 扫描，恒在场。原「非 browse 零扫描」「悬停中切模式即清」两例随入口退役逐项
+ * 改锚——前者→销毁清理，后者→选线型后有名线仍显示+悬停中线消失即清（效应
+ * 清理）；原 focus 例的同步挂类改为真实单帧后断言。不变项：真投影、节流、
+ * 离线清理、空 label 零展示、缩放换算、tooltip 复钳与 CSS 契约。
  * 装配面与 lineage-edge-edit-r2 同构（jsdom 零布局——gBCR spy 定值几何；
  * rAF 桩+手动 flush）。always-active 裸 describe（K3）。
  */
@@ -113,7 +118,7 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
   useLineageStore.setState({ edges: [], nodes: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
 })
 
@@ -152,8 +157,49 @@ const docMove = (x: number, y: number): void => {
   act(() => { document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })) })
 }
 
-describe('N2 browse 态线名（F-VISFB-23——rAF 节流扫描+真实 label tooltip）', () => {
-  it('browse hover 命中边→tooltip 显示真实 label 文本+随指针 client 域定位', () => {
+describe('UI02 直接操作：命中线身时同时保留高亮、真实线名和手柄入口', () => {
+  it('按下开始拖卡时撤掉已有线名，按下前排队的悬停帧也不能把它重新打开', () => {
+    layout('方法依据')
+    const mid = edgeMid()
+    docMove(mid.x, mid.y)
+    flushRafs()
+    expect(tooltip()?.textContent).toBe('方法依据')
+    docMove(mid.x + 1, mid.y)
+    const card = host!.querySelector('.tl-card[data-node-id="A"]')!
+    const at = { bubbles: true, button: 0, clientX: 60, clientY: 60 }
+    act(() => { card.dispatchEvent(new MouseEvent('pointerdown', at)) })
+    expect(tooltip() === null).toBe(true)
+    flushRafs()
+    expect(tooltip() === null).toBe(true)
+    act(() => { document.dispatchEvent(new MouseEvent('pointerup', at)) })
+    docMove(mid.x, mid.y)
+    flushRafs()
+    expect(tooltip()?.textContent).toBe('方法依据')
+  })
+
+  it('没有聚焦卡也能看线名；选线型后仍可悬停、选择已有线；离开清理', () => {
+    useLineageViewStore.setState(useLineageViewStore.getInitialState())
+    layout('方法依据')
+    const mid = edgeMid()
+    const hovered = (): boolean => host!.querySelector('path.tl-edge.hovered') !== null
+    const handles = (): boolean => host!.querySelector('[data-testid="edge-handles"]') !== null
+    docMove(mid.x, mid.y)
+    flushRafs()
+    expect([tooltip()?.textContent, hovered(), handles()]).toEqual(['方法依据', true, false])
+    act(() => useLineageViewStore.getState().toggleLineTool('solid'))
+    docMove(mid.x + 2, mid.y)
+    flushRafs()
+    expect([tooltip()?.textContent, hovered()]).toEqual(['方法依据', true])
+    act(() => { hitOf('e1').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect([handles(), hovered(), useLineageViewStore.getState().tool]).toEqual([true, false, 'draw-solid'])
+    docMove(700, 500)
+    flushRafs()
+    expect([tooltip() === null, handles()]).toEqual([true, true])
+  })
+})
+
+describe('N2 线名（F-VISFB-23——rAF 节流扫描+真实 label tooltip）', () => {
+  it('hover 命中边→tooltip 显示真实 label 文本+随指针 client 域定位', () => {
     layout('逻辑线：A 支撑 B')
     const mid = edgeMid()
     docMove(mid.x, mid.y)
@@ -204,31 +250,36 @@ describe('N2 browse 态线名（F-VISFB-23——rAF 节流扫描+真实 label to
     expect(tip!.style.left).toBe(`${mid.x + 8 + 14}px`)
   })
 
-  it('非 browse 零扫描：edit(select)/edit(draw-solid armed) 移过边+冲帧→零 tooltip', () => {
+  // [UI02] 原「非 browse 零扫描：edit(select)/edit(draw-solid armed)→零 tooltip」随三模式
+  // 入口退役：扫描不再按模式启停。原义务中仍成立的部分=清理——离线清理见上两例，
+  // 销毁清理在此；零监听的可观察面=卸载后指针移动不再挂扫描帧。
+  it('销毁清理：悬停中卸载图→tooltip 即时消失；卸载后指针移动不再挂扫描帧（监听随卸载移除）', () => {
     layout()
     const mid = edgeMid()
     docMove(mid.x, mid.y)
     flushRafs()
-    // 正支先证（browse 面在场——实现前本行先红，负锚非空转）
-    expect(tooltip()).not.toBeNull()
-    act(() => { useLineageViewStore.setState({ mode: 'edit', tool: 'select' }) })
+    expect(tooltip()).not.toBeNull() // 正支先证（悬停面在场——清理断言非空转）
+    act(() => { root?.unmount() })
+    root = null
+    expect(tooltip()).toBeNull() // portal 节点随宿主销毁
+    rafs.length = 0
     docMove(mid.x, mid.y)
-    flushRafs()
-    expect(tooltip()).toBeNull()
-    act(() => { useLineageViewStore.setState({ mode: 'edit', tool: 'draw-solid' }) })
-    docMove(mid.x, mid.y)
-    flushRafs()
-    expect(tooltip()).toBeNull()
+    expect(rafs.length).toBe(0)
   })
 
-  it('悬停中切模式（browse→edit）→tooltip 即时消失（效应清理）', () => {
+  // [UI02] 原「悬停中切模式→tooltip 即时消失」随三模式入口退役：选线型不结束悬停
+  // （有名线随选线型仍显示）；效应清理的即时消失改由真实触发面观察——悬停中线消失。
+  it('悬停中选线型 tooltip 不消失（有名线随选线型仍显示）；悬停中线消失→tooltip 即时消失（效应清理，不等指针移动）', () => {
     layout()
     const mid = edgeMid()
     docMove(mid.x, mid.y)
     flushRafs()
-    expect(tooltip()).not.toBeNull()
-    act(() => { useLineageViewStore.setState({ mode: 'edit' }) })
-    expect(tooltip()).toBeNull()
+    expect(tooltip()?.textContent).toBe('逻辑线：A 支撑 B')
+    act(() => { useLineageViewStore.getState().toggleLineTool('dashed') })
+    expect([useLineageViewStore.getState().tool, tooltip()?.textContent]).toEqual(['draw-dashed', '逻辑线：A 支撑 B'])
+    act(() => { root?.render(<LineageTimeline nodes={[node('A'), node('B')]} edges={[]} />) })
+    flushRafs()
+    expect([tooltip() === null, host!.querySelector('.tl-edge-hit[data-edge-id="e1"]') === null]).toEqual([true, true])
   })
 
   it('缩放坐标换算：zoom=2 指针 client 域=2×内容域仍命中+tooltip 保持 client 域定位', () => {
@@ -317,7 +368,7 @@ function diagFixture(): { onMid: { x: number; y: number }; farCorner: { x: numbe
 }
 
 describe('回炉轮1 B-1/W-2（F-VISFB-23——真段投影判别+tooltip 复钳）', () => {
-  it('B-1⒜ browse 斜段负例：指针在段包围盒内但距线段本体 ≥扫描半径 → 零 tooltip（真投影判别）', () => {
+  it('B-1⒜ 斜段负例：指针在段包围盒内但距线段本体 ≥扫描半径 → 零 tooltip（真投影判别）', () => {
     layout('斜段线', [{ x: 300, y: 200 }])
     const { farCorner } = diagFixture()
     docMove(farCorner.x, farCorner.y)
@@ -325,7 +376,7 @@ describe('回炉轮1 B-1/W-2（F-VISFB-23——真段投影判别+tooltip 复钳
     expect(tooltip()).toBeNull()
   })
 
-  it('B-1⒞ browse 斜段悬停迁移：段上命中→移到同包围盒内远离线段处 → tooltip 消失', () => {
+  it('B-1⒞ 斜段悬停迁移：段上命中→移到同包围盒内远离线段处 → tooltip 消失', () => {
     layout('斜段线', [{ x: 300, y: 200 }])
     const { onMid, farCorner } = diagFixture()
     docMove(onMid.x, onMid.y)
@@ -336,14 +387,16 @@ describe('回炉轮1 B-1/W-2（F-VISFB-23——真段投影判别+tooltip 复钳
     expect(tooltip()).toBeNull()
   })
 
-  it('B-1 接缝同修 [RR5] focus 态同判别：斜段上 .hovered 挂/同 bbox 远角不挂（hoverScan 真投影）', () => {
+  it('B-1 接缝同修 [RR5] 悬停同判别：斜段上 .hovered 挂/同 bbox 远角不挂（单一扫描真投影）', () => {
     layout('斜段线', [{ x: 300, y: 200 }])
-    act(() => { useLineageViewStore.setState({ mode: 'focus', focusSet: ['A'] }) })
+    act(() => { useLineageViewStore.setState({ focusSet: ['A'] }) })
     const vis = () => host!.querySelector('path.tl-edge[data-edge-id="e1"]') as SVGPathElement
     const { onMid, farCorner } = diagFixture()
     docMove(onMid.x, onMid.y)
+    flushRafs() // [UI02] 合并扫描经单帧 rAF 落地——真实单帧后断言
     expect(vis().classList.contains('hovered')).toBe(true)
     docMove(farCorner.x, farCorner.y)
+    flushRafs()
     expect(vis().classList.contains('hovered')).toBe(false)
   })
 

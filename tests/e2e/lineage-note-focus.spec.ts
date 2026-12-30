@@ -138,15 +138,15 @@ test.describe('创建写结算与焦点', () => {
         .poll(async () => (await readHeldNoteRequests(app)).length, { timeout: 10_000 })
         .toBeGreaterThan(0) // idle flush 已派发且被扣
       await expectSavingUnload(win, id as string) // 卸载窗（textarea 让位）
-      // 主动移焦：点真实「编辑」模式钮（已选 edit——不切模式），确证焦点改变
-      const editBtn = win.getByTestId('lineage-mode-edit')
-      await editBtn.scrollIntoViewIfNeeded()
-      await editBtn.click()
-      const btnFocused = await win.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'lineage-mode-edit')
+      // 主动移焦：点真实百分比复位钮（100% 时视图不变），确证焦点改变
+      const zoomBtn = win.getByTestId('zoom-badge')
+      await zoomBtn.scrollIntoViewIfNeeded()
+      await zoomBtn.click()
+      const btnFocused = await win.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'zoom-badge')
       expect(btnFocused).toBe(true) // 主动移焦已发生（非脚本伪造——C1 外移证明）
       await releaseNoteWrite(app) // 放回执：C1 已撤许可——笔记重挂但不持焦
       await expect(win.locator(`.tl-note[data-note-id="${id as string}"] textarea`)).toHaveCount(1)
-      const stillBtn = await win.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'lineage-mode-edit')
+      const stillBtn = await win.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'zoom-badge')
       expect(stillBtn).toBe(true) // 焦点仍在原控件（结算不夺焦——C1 判别在 blur 前置）
       const trace = await readNoteDomTrace(win)
       expect(countEditorFocusins(trace, id ?? '')).toBe(0) // 笔记零新 focusin（许可随外移取消）

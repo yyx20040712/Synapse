@@ -61,7 +61,6 @@ stubApiEvents({
 
 import { LineageBoard } from '../../../src/renderer/features/lineage/LineageBoard'
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { App } from '../../../src/renderer/app/App'
@@ -263,7 +262,6 @@ describe('LineageBoard —— 保存态指示（[②U2] 工具组保存钮行内
       .mockResolvedValueOnce({ ok: false, error: { code: 'DB_ERROR', message: '写入失败' } })
       .mockResolvedValueOnce({ ok: true, data: node('A', OVL) })
     seedLineage([node('A', OVL)])
-    useLineageViewStore.getState().setMode('edit') // [②U2/A11] 历史：工具组曾仅 edit 可见；[B5 §2.3] 三模式常驻后模式不再是告警出现的前提
     mount(<LineagePage />) // [B5 §6.2/§3.2] 告警宿主=稳定 Page 外壳（写 Board 不再承载告警）
     await writeViaNodePatch('A')
     const bar = q('[data-testid="lineage-save-error"]')

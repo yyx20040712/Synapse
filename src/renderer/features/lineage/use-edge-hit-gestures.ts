@@ -157,14 +157,14 @@ export function useEdgeHitGestures(store?: EdgeLookup): EdgeHitGestureApi {
 
 /** [F-EDGEDBL-01] svg 局部事件层唯一双击分派（EdgeHitLayer onDoubleClick 消费
  *  ——第二拍换靶落首拍物化顶点柄时 path 处理器不在冒泡路径=历史漏消费面）；
- *  按原生实际 target 归类来源→凭据三格裁决，非 ignore 即消费 preventDefault */
+ *  按原生实际 target 归类来源→凭据三格裁决，非 ignore 即消费 preventDefault。
+ *  [UI02] 调线入口不随模式启停：原按编辑模式拒绝分派的入参退役，是否写入
+ *  只由来源裁决与提交门判定 */
 export function onSurfaceDbl(
   ev: { target: EventTarget | null; clientX: number; clientY: number; preventDefault(): void },
-  editEnabled: boolean,
   edit: { state: EdgeEditState; onEdgeSurfaceDbl(source: EdgeDblSource, pt: Pt): EdgeDblVerdict },
   hostRef: React.RefObject<SVGSVGElement | null>
 ): void {
-  if (editEnabled !== true) return
   const t = ev.target
   const content = hostRef.current?.parentElement
   if (!(t instanceof Element) || !(content instanceof HTMLElement)) return

@@ -1,7 +1,5 @@
 import { expect } from 'vitest'
-import { act } from 'react'
-import { waitForFolderSelection } from '../../../src/renderer/app/folder-navigation'
-import * as ModeBarModule from '../../../src/renderer/features/lineage/LineageModeBar'
+import * as FocusControlsModule from '../../../src/renderer/features/lineage/LineageFocusControls'
 import { useLineageViewStore, type LineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { isCurrentFinalized, runTopicGlobalFinalize } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
@@ -22,14 +20,15 @@ async function establishCredential(): Promise<void> {
   expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
 }
 
-/** 目标 API 的最小类型说明（B5 视图复位和清空聚焦按钮的断言入口） */
+/** 目标 API 的最小类型说明（B5 视图复位和聚焦控件的断言入口） */
 type ViewStoreTarget = LineageViewStore & {
-  /** §2.2 #26、§5.2：课题切换复位——清全部集合并归 browse（不复用 resetForMount） */
+  /** §2.2 #26、§5.2：课题切换成功后复位——清全部集合并复位工具（不复用 resetForMount） */
   resetForWorkspace(): void
 }
-type ModeBarModuleTarget = typeof ModeBarModule & {
-  /** §3.1：LineageModeBar 同文件导出清空聚焦子件（父工具栏在规定槽位渲染） */
+type FocusControlsTarget = typeof FocusControlsModule & {
+  /** [UI02 第 8 项] 聚焦计数与清空聚焦由 LineageFocusControls 导出（三模式栏 LineageModeBar 随三模式退役删除） */
   LineageFocusClearButton?: () => JSX.Element
+  LineageFocusCount?: () => JSX.Element | null
 }
 
 const MAIN = '__main__'
@@ -46,12 +45,16 @@ const settle = async (turns = 10): Promise<void> => {
 
 const view = () => useLineageViewStore.getState() as ViewStoreTarget
 
-/** 清空聚焦子件（§3.1：LineageModeBar 同文件导出）——导出在场是断言面，缺失即红 */
-const focusClearButton = (): (() => JSX.Element) => {
-  const Clear = (ModeBarModule as ModeBarModuleTarget).LineageFocusClearButton
-  expect(Clear, 'LineageModeBar 应导出清空聚焦子件 LineageFocusClearButton（§3.1）').toBeTypeOf('function')
-  return Clear as unknown as () => JSX.Element
+/** 聚焦子件（LineageFocusControls 导出）——导出在场是断言面，缺失即红 */
+const focusControl = (name: 'LineageFocusClearButton' | 'LineageFocusCount'): (() => JSX.Element) => {
+  const Component = (FocusControlsModule as FocusControlsTarget)[name]
+  expect(Component, `LineageFocusControls 应导出 ${name}`).toBeTypeOf('function')
+  return Component as unknown as () => JSX.Element
 }
+/** 清空聚焦子件（父工具栏在规定槽位渲染） */
+const focusClearButton = (): (() => JSX.Element) => focusControl('LineageFocusClearButton')
+/** 聚焦计数子件（「聚焦 N」随当前图集合实时更新） */
+const focusCountView = (): (() => JSX.Element) => focusControl('LineageFocusCount')
 /** 清空聚焦钮（设计稿未指定 testid——按可访问名「清空聚焦」定位：文本或 aria-label 任一命中） */
 const CLEAR_NAME = '清空聚焦'
 const findClear = (host: HTMLDivElement | null): HTMLButtonElement | null =>
@@ -59,14 +62,4 @@ const findClear = (host: HTMLDivElement | null): HTMLButtonElement | null =>
     (b) => b.textContent?.trim() === CLEAR_NAME || b.getAttribute('aria-label') === CLEAR_NAME
   ) ?? null
 
-export { B, MAIN, establishCredential, findClear, focusClearButton, graphOf, node, settle, view }
-
-/** 反例也等整次导航落定；不能因为原来就在来源图而提前断言没有切走。 */
-export async function pickHostFolder(host: HTMLElement, id: string): Promise<void> {
-  act(() => { host.querySelector<HTMLButtonElement>('[data-testid="lineage-nav-graph"]')!.click() })
-  await act(async () => {
-    host.querySelector<HTMLButtonElement>(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)!.click()
-    await waitForFolderSelection()
-    await settle()
-  })
-}
+export { B, MAIN, establishCredential, findClear, focusClearButton, focusCountView, graphOf, node, settle, view }

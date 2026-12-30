@@ -87,7 +87,7 @@ function expectStep(before: ReturnType<typeof snap>, direction: 'undo' | 'redo')
 
 /** 图域十二类正向各一（每步等本号 committed 后再下一步；真实 store 手势+显式保存落库） */
 async function forwardTwelve(): Promise<{ noteId: string; drawnId: string }> {
-  expect(st().reorderMonthSlots({ folderId: FOLDER_A, generation: st().sessionGeneration, dragId: 'd-all' }, ['n-c', 'n-a', 'n-b', 'n-e'], 'n-c'), 'slot-reroute 有效换序').toBe(true)
+  expect(st().reorderMonthSlots({ folderId: FOLDER_A, generation: st().sessionGeneration, dragId: 'd-all', landing: { width: 528, slot: 0 } }, ['n-c', 'n-a', 'n-b', 'n-e'], 'n-c'), 'slot-reroute 有效换序').toBe(true)
   await save()
   const drawn = st().drawEdge('n-a', 'n-b', DRAW)
   expect(drawn).toMatchObject({ ok: true })

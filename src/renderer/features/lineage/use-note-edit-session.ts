@@ -11,8 +11,8 @@
  * - 创建确认后编辑态：在途/失败只读；同链 clean 且 F/forwardWrite 已清时，创建记录
  *   在结算同步段局部 flushSync 开框并跳过普通 focus/caret effect，再由原 consume
  *   一次性 focus({preventScroll:true})；甲→乙交接同走原写链等待，失败或用户移焦不打开乙。
- * - submitDraft＝正文提交（不含会话关闭）：他径已删→静默不写；空→回收（removeFloatingNote
- *   ——undo 可恢复，61 已锁 undo 族）；未变→零写单元；否则 updateFloatingNote。结果分
+ * - submitDraft＝正文提交（不含会话关闭）：他径已删、既有正文未变（包括空文）均零写。
+ *   仅新建未定稿的空白或主动清空原文时回收（removeFloatingNote，61 已锁 undo 族），否则更新。结果分
  *   accepted（允许关闭）与 applied（真实产生编辑单元）；真写被闸拒时 accepted=false。
  * - closeEdit＝会话收口单点（R2④ id 守卫读 edit 现值〔S7②〕）：守卫→submitDraft→
  *   accepted 才清会话态；未接纳保会话与 D。守卫＝[F-VISFB-64·轮2] closing gate（冻结期提交会话整体拒绝——保会话+pending；
@@ -61,7 +61,7 @@
  * ── 接口层 ── export function useNoteEditSession(contentRef): NoteEditSession
  *
  * ── 架构层 ── 零 store 新面（useLineageStore.getState() 单口）；本件只管编辑会话态与提交，
- * 交互门（模式/工具/IO 在途）由组件判定。对草稿注册族（lineage-note-draft）只有一处写入
+ * 交互门（IO 在途及未决命令）由组件判定。对草稿注册族（lineage-note-draft）只有一处写入
  * ——合成期收口帧的快照对齐（setNoteDraftSnapshot）；该件不静态 import 本件，无环。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
@@ -77,7 +77,9 @@ import { setNoteDraftSnapshot } from './lineage-note-draft'
 import { runWithNoteWriteSource } from './lineage-note-draft-identity'
 import { clampToContent, NOTE_H, NOTE_W } from './lineage-note-geom'
 import { useNoteCreateFocus, type NoteCreateFocusCtl } from './use-note-create-focus'
-import { noteNewInteractionBlocked, useNoteWriteHandoff } from './use-note-write-handoff'
+import { noteNewInteractionBlocked, useNoteWriteHandoff, type NoteEditTarget } from './use-note-write-handoff'
+import type { Span } from '../../shared/note-formula'
+import { toTextareaSpan } from '../../shared/note-formula-edit'
 
 export interface NoteEditSession {
   /** 渲染序=z 序 */
@@ -95,7 +97,7 @@ export interface NoteEditSession {
   /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话）。
    *  [F-NOTECLICK-01] 返回=确实从展示态开了本笔记（已是本笔记编辑态则 false）——
    *  供首按手势只在真实开编辑时接纳待消费按下（use-note-open-press） */
-  beginEdit(n: FloatingNote): boolean
+  beginEdit(n: FloatingNote, inner?: Span): boolean
   /** 会话收口单点（true=已关闭或无需写；false=未接纳，调用方必须保 D） */
   closeEdit(id: string, value: string): boolean
   /** 打断收口共用（无活动会话=true；显式未接纳=false） */
@@ -141,26 +143,26 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   // 可能仍读到旧的 editingId，不能在 render 中将它写回交接、失焦与 idle 共用的身份。
   const edit = useRef<NoteEditIdentity | null>(null)
   const inputDraft = (text: string): void => {
-    if (edit.current) edit.current.stamp = Symbol()
+    if (edit.current) edit.current.inputRevision++
     setDraft(text)
   }
 
   // [F-NOTEFOCUS-01] 创建写复焦许可 hook（唯一 focusIntent 驻地；layerRef 供消费点
   // 的当前重挂节点查询）+ 编辑 id 变更统一失效边界（createNoteAt 认领同 id=无变更）
   const createFocus = useNoteCreateFocus(layerRef)
-  const focusOnOpen = useRef(true)
-  const openConfirmed = useCallback((id: string, text: string): void => {
-    edit.current = noteEditIdentity(id, false)
-    focusOnOpen.current = true
-    createFocus.onEditingIdChanged(id)
-    setEditingId(id)
+  const focusOnOpen = useRef<'end' | Span | null>(null)
+  const openConfirmed = useCallback(({ noteId, text, inner }: NoteEditTarget): void => {
+    edit.current = noteEditIdentity(noteId)
+    focusOnOpen.current = inner ? toTextareaSpan(text, inner) : 'end'
+    createFocus.onEditingIdChanged(noteId)
+    setEditingId(noteId)
     setDraft(text)
   }, [createFocus])
   /** 创建结算同步段专用开框器：只局部同步 editingId/draft，普通 focus/caret effect 由
-   *  focusOnOpen=false 跳过；随后 createFocus.consume 对本记录的真实节点一次性复焦。 */
+   *  focusOnOpen=null 跳过；随后 createFocus.consume 对本记录的真实节点一次性复焦。 */
   const openCreated = useCallback((id: string): void => {
     edit.current = noteEditIdentity(id, true)
-    focusOnOpen.current = false
+    focusOnOpen.current = null
     createFocus.onEditingIdChanged(id)
     flushSync(() => {
       setEditingId(id)
@@ -169,9 +171,9 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   }, [createFocus])
   const handoff = useNoteWriteHandoff(openConfirmed)
   const setEditingIdBounded = useCallback((id: string | null): void => {
-    edit.current = id === null ? null : noteEditIdentity(id, false)
+    edit.current = id === null ? null : noteEditIdentity(id)
     handoff.cancel()
-    focusOnOpen.current = true
+    focusOnOpen.current = id === null ? null : 'end'
     createFocus.onEditingIdChanged(id)
     setEditingId(id)
   }, [createFocus, handoff.cancel])
@@ -182,12 +184,15 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     const ta = layerRef.current?.querySelector<HTMLTextAreaElement>(
       `.tl-note[data-note-id="${editingId}"] textarea`
     )
-    if (!focusOnOpen.current) return // 创建结算由 consume 决定是否复焦；仅开框不抢焦
-    ta?.focus()
-    // [F-NOTECLICK-01] 首按 caret=内容末尾：单击重开的首按壳体 mousedown 默认动作被消费
+    const focus = focusOnOpen.current
+    focusOnOpen.current = null
+    if (!ta || !focus) return // 创建结算由 consume 决定是否复焦；仅开框不抢焦
+    ta.focus()
+    // [F-NOTECLICK-01] 普通首按 caret=内容末尾：单击重开的首按壳体 mousedown 默认动作被消费
     // （preventDefault），原生 caret 放置不再发生，focus() 缺省 caret=0 会让直接键入打到
-    // 开头——主动放末尾承接「续写」语义（创建路径内容为空，位置无差别）
-    ta?.setSelectionRange(ta.value.length, ta.value.length)
+    // 开头——主动放末尾承接「续写」语义。只有本次点选公式才改用已核实的内串范围。
+    if (focus === 'end') ta.setSelectionRange(ta.value.length, ta.value.length)
+    else ta.setSelectionRange(focus.start, focus.end)
   }, [editingId])
 
   const raise = (id: string): void => {
@@ -216,14 +221,14 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
 
   /** 开新会话（R2② 本笔记编辑态内 pointerdown 不重置 draft；R2③ 先收口旧会话）；
    *  [F-NOTECLICK-01] 返回=确实从展示态开了本笔记（见接口注释） */
-  const beginEdit = (n: FloatingNote): boolean => {
-    if (edit.current?.noteId === n.id) return false
+  const beginEdit = (n: FloatingNote, inner?: Span): boolean => {
+    if (edit.current?.noteId === n.id || quitWriteBlocked()) return false
     const before = useLineageStore.getState()
     if (before.flushing || noteNewInteractionBlocked(before)) return false
     if (!commitActiveEdit()) return false
     // [G1] 甲→乙不是同步换稿：甲若产生写，等待本链真实成功；失败或等待中
     // 用户已移焦/另起意图均不打开乙。无写时 request 同步打开，原首按语义不变。
-    return handoff.request(n.id, n.content)
+    return handoff.request({ noteId: n.id, text: n.content, inner })
   }
 
   // [回炉 W-B2·D-3] 自身 idle 提交后的 saving 窗：已开编辑会话不让位（任务书 (b)）；窗结束即复位
@@ -265,7 +270,8 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     if (noteNewInteractionBlocked(store)) return { accepted: false, applied: false }
     const n = store.floatingNotes.find((f) => f.id === id)
     if (n === undefined) return { accepted: true, applied: false }
-    if (value !== '' && value === n.content) return { accepted: true, applied: false }
+    const discardBlank = value === '' && edit.current?.discardBlank
+    if (value === n.content && !discardBlank) return { accepted: true, applied: false }
     const revision = store.editRevision
     // [W9⑥] 编辑会话提交=用户编辑来源语境（closeEdit/idle 提交共用；隔离接纳段
     // 同步乐观投影——editRevision 随接纳前进，不以回执回填修订而谎报未接纳丢稿）
@@ -283,11 +289,10 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
     setDraft('')
   }
   /** 会话收口单点（R2④ id 守卫读 edit 现值〔S7②〕：迟到旧闭包 blur
-   *  不清新会话；空→回收；未变→零写；他径已删→静默出编辑态）。
+   *  不清新会话；同值和空白回收均由 submitDraft 判定，不按失焦与否分流）。
    *  [F-VISFB-64·轮2] closing gate：冻结期提交会话整体拒绝（保会话+pending）；②.5 收口经同步豁免域放行。 */
-  const closeEdit = (id: string, value: string, blur = true): boolean => {
+  const closeEdit = (id: string, value: string): boolean => {
     if (edit.current?.noteId !== id) return false
-    if (blur) edit.current.created = false
     // [回炉 W-B4·R1 / 复审 review4 阻断修复] blur 时合成必已结束或即将结束：先复位合成状态，且早于全部
     // 早退（closing 门拒与 flushing 早退）——被拒而不收口的 blur 同样终止合成，复位放任一早退
     // 之后都会让标记滞留（门冻结期 idle 提交一直被拒，解冻后真稿永不提交）。位于 id 守卫之后：迟到旧闭包
@@ -314,17 +319,11 @@ export function useNoteEditSession(contentRef: RefObject<HTMLDivElement | null>)
   const commitActiveEdit = (): boolean => {
     const active = edit.current
     if (!active) return true
-    return closeEdit(active.noteId, draftRef.current, false)
+    return closeEdit(active.noteId, draftRef.current)
   }
   useLayoutEffect(() => registerNoteEditor({
     edit: () => edit.current,
-    draft: () => draftRef.current,
-    finish(keepEmpty) {
-      if (composingRef.current || !submitAllowed() || noteNewInteractionBlocked(useLineageStore.getState())) return false
-      if (!keepEmpty) return commitActiveEdit()
-      endEdit()
-      return true
-    }
+    finish: () => !composingRef.current && commitActiveEdit()
   }))
   // [R2③] 打断收口 ref（native 监听闭包跨渲染取最新会话收口函数）
   const commitRef = useRef<() => boolean>(() => true)

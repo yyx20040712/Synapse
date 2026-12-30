@@ -90,12 +90,11 @@ async function seed(userData: string): Promise<void> {
 
 const cardNode = (win: Page, title: string) => win.locator('.tl-card[data-node-id]').filter({ hasText: title })
 
-/** 进入脉络页编辑态（不选线） */
+/** 进入脉络页（不选线型） */
 async function openLineage(win: Page): Promise<void> {
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(cardNode(win, '脉络根文献')).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
 }
 

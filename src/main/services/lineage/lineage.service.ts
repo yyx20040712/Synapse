@@ -30,6 +30,7 @@
  * lineage-u8-linetype.test.ts、lineage-assemble.test.ts（主图键契约）。
  */
 import {
+  isLineageSlotWidth,
   lineTypeNamesSchema,
   type LineTypeNames,
   type LineageEdge,
@@ -43,19 +44,23 @@ import { DomainError } from '../shared/domain-error'
 import type { FolderWriteAccess } from '../folder-write-access'
 import { edgeGuardIssue, type GuardedEdgeInput } from './lineage-history-guards'
 import { readLineageGraph, type LineageGraphPayload, type LineageGraphReadDeps } from './lineage-graph-read.service'
-import { normalizeMonthSlot } from './lineage.write-guards'
+import { normalizeMonthSlot, resolveSlotWidth } from './lineage.write-guards'
 
 export type { LineageGraphPayload, LineagePaperMetrics } from './lineage-graph-read.service'
 
 /** [F-ALIGN-01] patch-node 编辑 patch 白名单（=IPC lineagePatchNodeReqSchema 去 id 面；
- *  folderId/paperId/created/updated 不可 patch） */
+ *  folderId/paperId/created/updated 不可 patch）。
+ *  [UI02-6 月内占槽] +slotWidth：仅主进程内调用面（首拖整组由 W9⑦ 拖放执行体
+ *  逐卡 patchNode(id,{slot,slotWidth})）——普通 IPC 请求 schema 不扩该键。 */
 export type LineageNodePatch = Partial<
-  Pick<LineageNodeUpsert, 'title' | 'year' | 'month' | 'slot' | 'x' | 'y'>
+  Pick<LineageNodeUpsert, 'title' | 'year' | 'month' | 'slot' | 'slotWidth' | 'x' | 'y'>
 >
 
 export interface LineageService {
   /** 既有节点编辑 patch（合并语义）：幽灵 id CONFLICT 拒（中文 reason）；
-   *  {...existing, ...patch} 合并→month/slot 归一→repo.upsertNode 落笔 */
+   *  {...existing, ...patch} 合并→month/slot 归一→repo.upsertNode 落笔。
+   *  [UI02-6] slotWidth 值域外 INVALID_REQUEST 零写；同组保留/null 回自动/值改宽，
+   *  年月组变沿目标组现行槽宽（resolveSlotWidth） */
   patchNode(id: string, patch: LineageNodePatch): LineageNode
   removeNode(id: string): number
   upsertEdge(input: LineageEdgeUpsert): LineageEdge
@@ -91,12 +96,22 @@ export function createLineageService(deps: LineageServiceDeps): LineageService {
         // update 形态幽灵 id 拒沿承（INV-84 拒绝型——write-queue 按 CONFLICT 丢弃动作）
         throw new LineageDomainError('CONFLICT', `节点不存在（幽灵 id）：${id}`)
       }
+      // [UI02-6] 槽宽值域（与 zod 面同谓词 isLineageSlotWidth——本入口不经 IPC
+      // schema，service 面直调同守）；先于落笔=值域外零写。混宽不在本写面判：
+      // 首拖整组逐卡落笔，组内瞬时混宽是过程态，终态由拖放执行体的外层事务
+      // 与 history-unit 最终图守卫把关
+      if (patch.slotWidth !== undefined && patch.slotWidth !== null && !isLineageSlotWidth(patch.slotWidth)) {
+        throw new LineageDomainError('INVALID_REQUEST', '槽宽须为两行容量对应的最小内容宽（228+100k）')
+      }
       // 合并语义：未携带字段保留；身份/图归属/时间戳不在 patch 白名单
       deps.access?.node(id)
       const merged: LineageNodeUpsert = { ...existing, ...patch }
       // T3-P5 month/slot 归一（D-I-1）沿承：全图读一次算组内 max
       const { month, slot } = normalizeMonthSlot(merged, nodes)
-      return deps.repo.upsertNode({ ...merged, month, slot })
+      // [UI02-6] 槽宽归一：merged 上 patch 显式 undefined 键≡缺省——同组回落现值
+      // （手调不丢）；null=回自动；值=改宽；年月组变=沿目标组现行槽宽
+      const slotWidth = resolveSlotWidth(merged, nodes)
+      return deps.repo.upsertNode({ ...merged, month, slot, slotWidth })
     },
 
     removeNode(id: string): number {

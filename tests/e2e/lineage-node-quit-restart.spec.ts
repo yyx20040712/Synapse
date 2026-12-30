@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { seedLineageGraph, seedPaperRow } from './e2e-env'
+import { expectEmptyGraph, renameGraphColor } from './helpers/lineage-finalize-s'
 import { clickNoteTextOnce } from './helpers/lineage-note-journey'
 import { expectedCleanExit, type ProfileSession } from './helpers/lineage-disk-fixture'
 import { expectPf1Committed, finalizePf1S, installPf1Gate, pf1Mark } from './helpers/lineage-pf1-reload'
@@ -189,6 +190,9 @@ test.describe('T4N 原删节点义务（D#167；无磁盘恢复副本）', () =>
       await expectEmptyHistory(again)
 
       // ⑥ 显式定稿成功后复核库并正常关窗
+      await expectEmptyGraph(again.win)
+      expect(tapsOf(log.read(m), 'submit'), '静默重挂后图页快捷键不发空定稿').toEqual([])
+      await renameGraphColor(again.win)
       await finalizePf1S(again.app, again.win)
       await expectNodeGone(guard.profile, again.win, goneId)
       expect(await readNoteRow(guard.profile, noteId), '定稿不改已提交行').toEqual(saved)

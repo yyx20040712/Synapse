@@ -15,17 +15,17 @@
  *
  * 用例组：
  * - C1 主图分支：改存→同 id 回到唯一主图，不切图即见，显式重选仍见，原夹无新增，库主图同文一行；
- * - C2 放弃分支：该 id 在库与界面两处零行，主图无幽灵行，选择器不列死夹；
+ * - C2 放弃分支：该 id 在库与界面两处零行，主图无幽灵行，目录不列死夹；
  * - 判别变异（纯函数，不起应用）：错 reason、错 code、remove、异夹等迹线逐项被三个判别拒绝。
  *
  * C3（同死夹两笔记只一询）的真窗旧断言已撤：无预置副本的路径中没有可验证的同夹双笔同时待写来源
  * （Task 4 实施计划 §5.3），该义务由 tests/unit/renderer/lineage-ghost-pair.test.tsx 承担——
  * 「C3 无无槽双笔真窗证据，仅组件＋普通队列＋SQLite 联验」。
  *
- * [02a 实测合同·r13/r14] 询问解决后被打断的保存不自动续走，也无非伪成功行（队列重定向／丢弃后保留
- * 可重试）——「二次显式保存才定稿」合约保留：首轮不封口（零 finalize-folder、历史栈与版本不变、结果行
- * 为未定稿实字），二次显式 S 才落库＋封口（当前文件夹已定稿）。
- * S=显式定稿（主保存钮可信点击——旧 disabled 锚退役）；G=异值切图前置义务（S 先签发凭证）。
+ * [02a 实测合同·r13/r14、RW4] 询问解决后不自动续走。首轮不封口（零 finalize-folder、历史栈与版本
+ * 不变、结果行显示未定稿），改存有工作时可再显式定稿。放弃后空主图不承接旧夹失败，先验证空命令
+ * 被拒，再人为编辑独立色行名；两种情形都要二次显式 S 才封口（当前文件夹已定稿）。
+ * S=点击图页的定稿按钮。二次定稿后回到文献库，从目录重进主图，核对改存或放弃的结果。
  */
 import { expect, test } from '@playwright/test'
 import { IDLE_FLUSH_MS } from '../../src/shared/constants'
@@ -42,7 +42,7 @@ import {
 import { runResidueWorld } from './helpers/lineage-residue-world'
 import {
   CHANGED_RESULT, CONFLICT_RESULT, GONE, TARGET_FOLDER_ID, awaitGhostDialog, chooseDiscard, chooseRemap,
-  dialogScalars, expectDiscardedEverywhere, expectMainCleanAndPickerRefreshed, expectRemappedToMain,
+  dialogScalars, expectDiscardedEverywhere, expectMainCleanAfterReentry, expectRemappedToMain,
   expectReselectMainStillShown, expectRoundNotSealed, folderCounts, ghostMessage, judgeDiscarded, judgeGhostRejected,
   judgeRemapped, afterFolderDelete, deleteOnReturn, sealAgain, unwatchDialog, watchDialog
 } from './helpers/lineage-residue-ghost'
@@ -106,7 +106,7 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
       const decide = await chooseRemap(j)
       await expectRoundNotSealed(j, clickMark, deleted, CHANGED_RESULT)
       await expectRemappedToMain(j, decide, r.newId, FOLDER.id)
-      await sealAgain(j, FOLDER.id, deleted)
+      await sealAgain(j, FOLDER.id, deleted, 'remap')
       await expectReselectMainStillShown(j, r.newId, FOLDER.id)
       expect((await dialogScalars(j, 'c1-dialog-end')).opens).toBe(1)
       await unwatchDialog(j)
@@ -114,7 +114,7 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
     }, FOLDER)
   })
 
-  test('C2 放弃分支：非主夹显式保存撞真实删夹，只问一次→放弃后两处零行、主图无幽灵行；首轮不定稿，二次显式保存定稿', async ({}, info) => {
+  test('C2 放弃分支：非主夹显式保存撞真实删夹，只问一次→放弃后两处零行、主图无幽灵行；首轮不定稿，新修改后二次显式定稿', async ({}, info) => {
     await runResidueWorld('c2-discard', info, async (j) => {
       await watchDialog(j)
       const r = await remounted(j, deleteOnReturn)
@@ -125,8 +125,8 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
       const decide = await chooseDiscard(j)
       await expectRoundNotSealed(j, clickMark, deleted, CONFLICT_RESULT)
       await expectDiscardedEverywhere(j, decide, FOLDER.id)
-      await sealAgain(j, FOLDER.id, deleted)
-      await expectMainCleanAndPickerRefreshed(j, FOLDER.id)
+      await sealAgain(j, FOLDER.id, deleted, 'discard')
+      await expectMainCleanAfterReentry(j, FOLDER.id)
       expect((await dialogScalars(j, 'c2-dialog-end')).opens).toBe(1)
       await unwatchDialog(j)
       j.evidence('verified-c2-discard', { noteId: r.newId })
@@ -141,6 +141,7 @@ test.describe('GHOST_FOLDER 降级询问 e2e（F-VISFB-65 单元二）', () => {
       // 不删夹：放行真实处理器后本笔正常落原夹，首轮显式保存即提交成功（不弹降级询问）。
       const { outcome, error } = await releaseAndAwaitOutcome(j, r.back)
       expect([outcome.includes('当前文件夹已定稿'), error]).toEqual([true, ''])
+      await expect(j.win.getByTestId('lineage-save-btn')).toBeDisabled()
       const dlg = await dialogScalars(j, 'c-alive-dialog-end')
       expect([dlg.opens, dlg.visible, dlg.text, await j.win.getByTestId('conflict-dialog').count()]).toEqual([0, false, '', 0])
       expect(await j.win.getByTestId('lineage-save-error').count()).toBe(0)

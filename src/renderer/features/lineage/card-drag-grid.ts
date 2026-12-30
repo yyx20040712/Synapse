@@ -3,15 +3,10 @@
  * docs/design/2026-10-07_f-slotgrid01-design.md v1.4 §5.5/§8-U3；INV-111
  * 消费面实现——简报预裁决 D1：capacity.ts 禁改，插入语义归本件）。
  *
- * 消费方=card-drag-session.ts（松手/拖中插入位）+drag-slot-candidates.tsx
- * （候选槽阵列）——同源两函数保证「阵列显示=松手落点」（D8）。零 DOM 零
- * React（纯函数，jsdom 直测面=tests/unit/renderer/lineage-drag-grid.test.ts）。
- *
- * 语义（D3 保守含源语义）：拖拽中源卡占位保留——插入位算术按**含源布局**
- * （total=srcIds.length，rowCounts 含源卡）计算，判定面不随占位槽腾位漂移
- * （推挤滞回结构性消除：含源网格拖拽全程恒稳）；松手 settle 后按终布局
- * 重算（routeEpoch 三源 bump 既有链）。坐标 px/py=月框 padding-box 坐标
- * （border 内缘起算——D2；DOM 换算在 card-drag-session 会话侧）。
+ * [UI02] 月内实格命中由 drag-session-geometry 消费，候选集合由 month-frame-grid
+ * 按预览占位生成，drag-slot-candidates 按格定位。含源布局在本次移动中保持原来的
+ * 齐次格距与行数基准，不随让位反馈漂移。px/py 相对月框 padding-box 原点（INV-144）。
+ * 计算不依赖 DOM，测试见 lineage-drag-grid、lineage-ui02-hits。
  */
 import {
   CARD_W,
@@ -21,6 +16,7 @@ import {
   PITCH_Y,
   capacityOfRow,
   hitTest,
+  indexOf,
   partitionRows,
   phaseOfRow,
   positionOf
@@ -55,14 +51,7 @@ export function insertIndexFromGrid(
   return Math.max(0, Math.min(idx, total - 1))
 }
 
-/**
- * 候选槽 cell k 坐标（F-DRAGVIS-01：候选槽位阵列=算术网格，含 φ_r 奇偶
- * 相位，随容量公式实时重排——D8）。candidateSlotAt 只提供 cell 坐标；有限
- * 空槽集由 candidateCells 计算（B3 commit C），落点与候选显示同源但非逐格
- * 插入预告；与松手落点同源=松手落 cell insertIdx（settle 往返恒等——
- * cellByWalk 独立 oracle 对账单测锁）。坐标=月框 padding-box px
- * （drag-slot-candidates absolute 定位域同基准）。
- */
+/** 候选槽左上角与实际格坐标同源，含奇行相位，单位为月框 padding-box 内的像素。 */
 export function candidateSlotAt(k: number, w: number): { x: number; y: number } {
   const { row, col } = positionOf(k, w)
   return {
@@ -71,25 +60,31 @@ export function candidateSlotAt(k: number, w: number): { x: number; y: number } 
   }
 }
 
-/**
- * 有限空槽 mask（B3 §6.1-4 单源——G 空槽 occupancy；B3 commit C 新增）：
- * rows=partitionRows(total,w)（预览行集合——total=srcIds.length 含源，占位
- * 槽参与分行）；候选=末行中 index≥total 的 cell（=capacityOfRow(末行)−末行
- * 实有数——末行物理追加位，行集合之外的行零候选）。被占格（cells
- * 0..total−1，除当前 insertIdx 为实态槽）零候选；unmeasured（w≤0/非有限）
- * →[]（有限网格降级——jsdom/空图同态，不画无限未来行）。
- * occupancy/目标位置/松手落点同源：候选坐标=candidateSlotAt（同一数学单源
- * ——positionOf）；落点算术=insertIndexFromGrid（钳制恒落 [0,total−1]）——
- * 候选槽是「该行有空位」的提示面，非逐格插入位预告（指向哪格都不改落位
- * 算术）。零 DOM 零 React（纯函数，直测面=tests/unit/renderer/
- * lineage-drag-grid.test.ts B3 §6 describe）。
- */
-export function candidateCells(total: number, w: number): number[] {
+/** [UI02] 含源行数不随预览变。空格直接命中；实卡仍按中心前后插入，
+ *  在连续占用区间内向源格让位。扩展行延续奇偶相位，不经过末卡钳制。 */
+export function gridDropSlot(
+  x: number, y: number, width: number, slots: readonly number[], source: number, extend: boolean
+): number {
+  const last = slots[slots.length - 1]!
+  if (!(width > 0) || !Number.isFinite(width)) {
+    return extend ? last : insertIndexFromGrid(x, y, width, last + 1, source)
+  }
+  const lastRow = positionOf(last, width).row
+  const row = extend ? lastRow + 1 : Math.min(lastRow, Math.max(0, Math.floor((y - FRAME_PAD_TOP) / PITCH_Y)))
+  const col = Math.round((x - FRAME_PAD_LEFT - phaseOfRow(row) - CARD_W / 2) / PITCH_X)
+  const cell = indexOf(row, Math.max(0, Math.min(col, capacityOfRow(row, width) - 1)), width)
+  if (!slots.includes(cell)) return cell
+  return insertIndexFromGrid(x, y, width, last + 1, source)
+}
+
+/** [INV-185] total 为原末格+1。拖动中的实际占位（含目标格）决定哪些格仍可选。 */
+export function candidateCells(total: number, w: number, occupied?: readonly number[], extend = false): number[] {
   if (!(total > 0) || !Number.isFinite(w) || w <= 0) return []
-  const rows = partitionRows(total, w)
-  const lastRow = rows.length - 1
-  const spare = capacityOfRow(lastRow, w) - rows[lastRow]!.length
+  const end = indexOf(positionOf(total - 1, w).row + (extend ? 2 : 1), 0, w)
+  const taken = new Set(occupied)
   const cells: number[] = []
-  for (let k = 0; k < spare; k++) cells.push(total + k)
+  for (let i = occupied === undefined ? total : 0; i < end; i++) {
+    if (!taken.has(i)) cells.push(i)
+  }
   return cells
 }

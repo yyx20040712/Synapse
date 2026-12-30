@@ -15,7 +15,7 @@ import {
 } from './lineage-remap-test-fixture'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getConflictState, resolveGhostFolderDecision } from '../../../src/renderer/features/lineage/conflictResolution'
-import { noteDraftPending, noteDraftSnapshot, registerNoteDraftFlush, setNoteDraftPending, setNoteDraftSnapshot, unregisterNoteDraftFlush } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { noteDraftPending, noteDraftSnapshot, registerNoteDraftFlush, setNoteDraftSnapshot, unregisterNoteDraftFlush } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { defaultLineTypeNames, type FloatingNote, type LineageNode } from '@shared/models/lineage'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import type { LineageGraphRes } from '../../../src/shared/ipc/schemas'
@@ -276,12 +276,11 @@ describe('④ 草稿先提交：被矫正会话移除时在途草稿不丢', () 
     await settle()
     state().addFloatingNote(0, 0, '甲')
     const noteId = state().floatingNotes[0]!.id
-    // 编辑器仍在场、正文未收口：注册收口句柄（既有 commit 入口——closeEdit→updateFloatingNote）并置草稿信号
+    // 编辑器仍在场、正文未收口：注册收口句柄（既有 commit 入口——closeEdit→updateFloatingNote）并置草稿快照
     const draftText = '甲（未收口草稿）'
     registerNoteDraftFlush(() => {
       useLineageStore.getState().updateFloatingNote(noteId, { content: draftText })
     })
-    setNoteDraftPending(true)
     setNoteDraftSnapshot({ noteId, text: draftText })
     const { flush } = await enterGhostConflict()
     resolveGhostFolderDecision('remap-main-graph')

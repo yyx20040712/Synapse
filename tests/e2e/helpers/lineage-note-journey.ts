@@ -31,16 +31,15 @@ async function seedAll(userData: string): Promise<void> {
   })
 }
 
-/** 进脉络视图（锚卡可见）并进 edit 模式+select 工具（笔记交互门） */
+/** 等待脉络图锚卡可见，选择工具复位到未选线型 */
 export async function enterLineageEdit(win: Page): Promise<void> {
   await expect(
     win.locator('.tl-card[data-node-id]').filter({ hasText: JOURNEY_PAPER.title })
   ).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
 }
 
-/** 独立数据目录+建库迁移+种子+启动+进脉络 edit/select（每用例隔离） */
+/** 独立数据目录+建库迁移+种子+启动+进脉络图并取消线型选择（每用例隔离） */
 export async function startNoteJourney(): Promise<NoteJourney> {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-nr01-'))
   await bootstrapMigrations(userData)
@@ -75,7 +74,7 @@ export async function saveAndWait(win: Page): Promise<void> {
   await finalizeTopicS(win)
 }
 
-/** reload 后回脉络 edit/select；返回在场笔记 id（展示态原文由调用面断言） */
+/** reload 后回脉络图并取消线型选择；返回在场笔记 id（展示态原文由调用面断言） */
 export async function reloadAndReenter(win: Page): Promise<string> {
   await win.reload()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })

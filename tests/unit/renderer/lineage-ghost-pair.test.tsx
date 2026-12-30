@@ -225,7 +225,7 @@ beforeEach(() => {
   resetTopicFinalizeBoundaryForTests()
   setReaderHistoryWorkspaceId(WORKSPACE)
   world = makeWorld()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
   lineagePageMounted()
   const notesHost = document.createElement('div')
   const contentEl = document.createElement('div')

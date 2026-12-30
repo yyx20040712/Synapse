@@ -4,7 +4,7 @@
  * 匹配时一次性通知，不缓存待切回目标；消失的节点、同图重建、错图晚回执不选
  * 替代节点/不滚/不切图（INV-88 归属约束）。selectHistoryNode=R13 双置位：
  * focusSet 幂等 add（addHistoryFocus）＋selectedNodeId 沿注册 sink 更新（显示
- * 卡片/详情；不强制切模式、不开收起的侧板）。ensureVisible 是独立可禁用的另
+ * 卡片/详情；不展开已收起的侧板）。ensureVisible 是独立可禁用的另
  * 一函数：由已挂 LineageTimeline 注册的本宿主经布局后 rAF 一次，在异步布局点
  * 再次核图/代际与节点存在，卸载（宿主注销）取消；卡从本宿主查
  * （.tl-card[data-node-id]，CSS.escape id，不全局搜），滚动只写 .timeline 越界
@@ -94,8 +94,8 @@ export function notifyLineageHistorySettled(
   // 消失的节点不选不滚（读活动会话现节点集；rAF 点再核一次——异步布局窗内的
   // 消失同样跳过）
   if (!lineageRegistry.entry(lineageRegistry.activeFolder())?.data.nodes.some((n) => n.id === target.nodeId)) return
-  // R13 双置位：focusSet 幂等 add＋selectedNodeId 更新（各模式数据均读、置位无
-  // 显示副作用——不切模式/不开侧板；无 sink（页面未注册）时只置 focusSet）
+  // R13 双置位：focusSet 幂等 add＋selectedNodeId 更新（置位无
+  // 显示副作用——不开侧板；无 sink（页面未注册）时只置 focusSet）
   useLineageViewStore.getState().addHistoryFocus(target.nodeId)
   selectSink?.(target.nodeId)
   if (ensureVisibleDisabled) return

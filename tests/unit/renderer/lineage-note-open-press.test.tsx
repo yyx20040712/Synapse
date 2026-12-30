@@ -142,7 +142,7 @@ describe('既有笔记的正文首按', () => {
       root = createRoot(host)
       await act(async () => {
         root.render(<LineageFloatingNotes contentRef={contentRef} />)
-        useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+        useLineageViewStore.setState({ tool: 'select' })
       })
     })
 

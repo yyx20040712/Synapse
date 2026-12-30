@@ -40,10 +40,10 @@ import { createLineageService } from '../lineage/lineage.service'
 import {
   EDGE_CONFLICT,
   edgeEntityKeys,
-  executeLineageEdgeReverse,
-  settlementUnit
+  executeLineageEdgeReverse
 } from './lineage-topic-edge'
 import { ownsGraphNodes, scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
+import { settlementUnit } from './lineage-topic-settlement'
 
 export function executeLineageStyleCommand(deps: LineageEdgeExecutorDeps, input: TopicHistoryDomainInput, selected: TopicHistoryUnit): TopicHistoryDomainResult {
   if (input.direction !== 'forward') {

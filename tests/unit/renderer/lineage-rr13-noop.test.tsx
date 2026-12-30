@@ -88,7 +88,7 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
   teardownEdgeScope()
 })
 
@@ -110,9 +110,6 @@ function layout(edgeVia: Array<{ x: number; y: number }>): void {
   root = createRoot(host)
   act(() => {
     root?.render(<LineageTimeline nodes={useLineageStore.getState().nodes} edges={useLineageStore.getState().edges} />)
-  })
-  act(() => {
-    useLineageViewStore.setState({ mode: 'edit' })
   })
   const frame = host.querySelector('.month-frame') as HTMLElement
   stubRect(frame, 0, 0, 800, 200)

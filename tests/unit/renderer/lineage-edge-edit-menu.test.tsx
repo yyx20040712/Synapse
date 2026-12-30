@@ -62,9 +62,6 @@ function mount(nodes: LineageNode[], edges: LineageEdge[]): void {
   act(() => {
     root?.render(<LineageTimeline nodes={nodes} edges={edges} />)
   })
-  act(() => {
-    useLineageViewStore.setState({ mode: 'edit' })
-  })
 }
 
 /** 卡/锚几何定值（jsdom 零布局——gBCR spy） */
@@ -96,7 +93,7 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
   teardownEdgeScope()
 })
 

@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [T3-P8] useCardDrag 拖拽状态机测试（锁定合约，always-active）。
- * 态空间（宪法前置）：drag∈{idle,pending(<5px),dragging,settle}×mode∈{view,edit}
- * ——[F-LGRAPH-01①U5] 拖卡=edit 专属（三模式闸——browse/focus pointerdown
- * 即拒，闸面=lineage-mode-canvas.test）/picker≠idle 禁拖（拾取优先）/popover
+ * 态空间（宪法前置）：drag∈{idle,pending(<5px),dragging,settle}（[UI02] 由按下位置分派）/picker≠idle 禁拖（拾取优先）/popover
  * 开禁拖/拖拽无 Esc 取消（松手恒落当前槽）/settle 期再 pointerdown
  * =忽略/阈值未过=单击选中既有链。跨格序列与几何槽位（同行左半/跨行上半/
  * 框外淡化）+纯函数 frameKeyOf 直测。
@@ -76,9 +74,6 @@ function mount(nodes: LineageNode[]): void {
       />
     )
   })
-  // [F-LGRAPH-01①U5] 拖卡=edit 专属（browse/focus pointerdown 即拒）——本组
-  // 既有拖拽用例按新语义统一 edit 态驱动（拖拽行为本体零变）
-  enterEdit()
 }
 
 const pDown = (el: Element, x: number, y: number): void => {
@@ -120,21 +115,14 @@ beforeEach(() => {
   toastStoreSpy.mockClear()
   reorder.mockClear()
   onNodeClick.mockClear()
-  // [F-LGRAPH-01①U3] 模式态单源复位（P-1 缺省 browse——composer 受控注入面）
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  // [F-LGRAPH-01①U3] 复位聚焦与导航
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
   // [B3 §9 新增行] rAF 捕获队列（b3 守卫同族）：pMove 后即时断言先 flushRaf——
   // 帧批化后事件时点只记点，flush=驱动一帧（现行同步路径=无害冲洗，两态共用）
   rafs = []
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => { rafs.push(cb); return rafs.length })
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
 })
-
-/** 进编辑模式（三模式栏写路径等价——「编辑脉络」toggle 已随 U3 退役） */
-const enterEdit = (): void => {
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
-}
 
 afterEach(() => {
   act(() => {
@@ -166,7 +154,7 @@ describe('[T3-P8] 纯函数直测（frameKeyOf）', () => {
   })
 })
 
-describe('[T3-P8] 拖拽状态机（[F-LGRAPH-01①U5] 拖卡=edit 专属——三模式闸后既有用例 edit 态驱动）', () => {
+describe('[T3-P8] 拖拽状态机（UI02 卡身起拖）', () => {
   it('阈值未过=单击选中既有链：pointerdown+3px 移动+up→无占位槽无重排；click 照常选中', () => {
     mount([node('A'), node('B')])
     pDown(cardOf('A'), 150, 200)
@@ -178,7 +166,7 @@ describe('[T3-P8] 拖拽状态机（[F-LGRAPH-01①U5] 拖卡=edit 专属——�
     expect(onNodeClick).toHaveBeenCalledWith('A', expect.anything())
   })
 
-  it('过 5px 阈值激活：占位槽「置 入」在场+拖卡 .dragging+连线层 dimmed（edit 专属闸）', () => {
+  it('过 5px 阈值激活：占位槽「置 入」在场+拖卡 .dragging+连线层 dimmed', () => {
     mount([node('A'), node('B')])
     pDown(cardOf('A'), 150, 200)
     pMove(158, 204)

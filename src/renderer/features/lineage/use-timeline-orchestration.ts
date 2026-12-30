@@ -13,7 +13,7 @@
  * - 调用方（LineageTimeline）仍自持：view.store 工具态/线色/缩放系数订阅、settings uiScale 档订阅
  *   （check-quality 跨域白名单按文件路径登记 LineageTimeline——订阅面不随本件迁移）、画线子态机
  *   useDrawLine、滚动容器两个 ref。
- * - 本件入参全部由调用方注入（零自取 mode/tool——避免与调用方各读一份状态）。
+ * - 本件入参全部由调用方注入（零自取 tool——避免与调用方各读一份状态）。
  *
  * ── 接口层 ── export interface TimelineOrchestrationArgs；
  *   export function useTimelineOrchestration(args): { uiScaleNum; frameW; routeEpoch; pan; zoom; drag }
@@ -30,7 +30,6 @@ import { useTimelineNavSync } from './timeline-nav-sync'
 import { useTimelinePan } from './timeline-pan'
 import { useTimelineZoom } from './timeline-zoom-hook'
 import { useLineageStore } from './lineage.store'
-import type { LineageViewMode } from './lineage-view.store'
 import type { TimelineCallbacks } from './timeline-interactions'
 import type { TimelineYearGroup } from './lineage-timeline'
 
@@ -40,8 +39,7 @@ export interface TimelineOrchestrationArgs {
   groups: TimelineYearGroup[]
   /** 界面缩放档（调用方订阅 settings 单源后注入） */
   uiScaleTier: UiScale
-  viewMode: LineageViewMode
-  /** 画线 armed（draw-* 工具态）——拖拽闸（拾取优先） */
+  /** [UI02] 本次按下已由画线会话接收 */
   drawing: boolean
   /** 滚动容器 ref 两面：content=.tl-content（W 量测）/timeline=根（导航+平移） */
   contentRef: RefObject<HTMLDivElement | null>
@@ -57,7 +55,7 @@ export function useTimelineOrchestration(args: TimelineOrchestrationArgs): {
   zoom: ReturnType<typeof useTimelineZoom>
   drag: ReturnType<typeof useCardDrag>
 } {
-  const { contentRef, timelineRef, viewMode } = args
+  const { contentRef, timelineRef } = args
   // [F-VISFB-31] uiScale 数值面=高亮补偿与 EdgeOverlay 重算键消费（档→数值映射单源=UI_SCALE）
   const uiScaleNum = UI_SCALE[args.uiScaleTier]
   // [B3 §3.5.4] layoutEpoch=布局终局量测键（layoutFinishOnce 恰一次 bump——
@@ -80,8 +78,7 @@ export function useTimelineOrchestration(args: TimelineOrchestrationArgs): {
     nodes: args.nodes,
     folderId: dragFolderId,
     generation: dragGeneration,
-    isEditing: viewMode === 'edit',
-    isPicking: args.drawing, // [②U3] 画线 armed=拖拽闸（拾取优先沿承——重命名申报）
+    isPicking: args.drawing, // [UI02] 仅拖线过程中互斥，非线型选择
     popOpen: false,
     contentRef,
     onReorderMonthSlots: args.onReorderMonthSlots,
@@ -97,12 +94,11 @@ export function useTimelineOrchestration(args: TimelineOrchestrationArgs): {
   // [F-LGRAPH-01①U4] 导航窗格联动：索引点击定位+当前月上报（重算键=渲染组
   // +uiScale——档变重排后当前月重对齐）
   useTimelineNavSync(timelineRef, layoutKey)
-  // [F-LGRAPH-01①U5] 平移小手：browse/focus 拖空白=滚动跟随（edit 不平移）
+  // [F-LGRAPH-01①U5] [UI02] 拖空白平移，不接管线身、手柄和笔记
   const pan = useTimelinePan({
-    enabled: viewMode === 'browse' || viewMode === 'focus',
     scrollerRef: timelineRef
   })
-  // [②U7] 缩放：ctrl+滚轮（P-4 三模式均生效——滚动容器非被动监听）+内容层
+  // [②U7] 缩放：ctrl+滚轮（P-4——滚动容器非被动监听）+内容层
   // transform+sizer（scale 不改布局盒——sizer 按 z 放大自然尺寸供滚动域）；
   // 机制本体=timeline-zoom-hook.ts 拆件（百分比复位钮=工具栏 LineageZoomControls——
   // [B5 §4.2] 原右下角角标复位退役）；

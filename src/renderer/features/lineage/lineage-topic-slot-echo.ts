@@ -2,7 +2,7 @@
  * [W9⑦] 拖放重排的类型化回显判读件（正向提交与 W8 双向逆向共用单源；结构门
  * 复用 lineage-topic-node-echo 的三道门单源 topicEchoAdmitted——不复制 per-graph
  * owner）。判读单源=结算单元 forward（slot-reroute-result——main 恒携带本方向
- * 实际端态：nodes=有效 slot delta 成员服务器行、edges=已清 via 边服务器行）：
+ * 实际端态：nodes=有效 slot delta 成员服务器行、edges=折点已变的边服务器行）：
  * 回显**一次应用全部 touched**（服务器行整行替换、nodes 按 lineageOrder 重排
  * ——INV-75 store 数组序=渲染序单源），同图定位实际拖卡由 locate 件按载荷
  * nodeId 判读（非本族单元=null——边族等由各自判读件消费）。
@@ -28,7 +28,12 @@ export function slotRerouteEchoOf(unit: TopicHistoryUnit | undefined): SlotRerou
 /** touched 合并（在场整行替换/缺席追加/其余原样——行集=main 回读的 touched） */
 function mergeTouched<T extends { id: string }>(existing: T[], incoming: T[]): T[] {
   const byId = new Map(incoming.map((x) => [x.id, x]))
-  const kept = existing.map((x) => byId.get(x.id) ?? x)
+  const kept = existing.map((x) => {
+    const row = byId.get(x.id)
+    if (row === undefined) return x
+    // 星标来自文献投影，不在图节点的服务器行里。首次固化整月也不能覆盖当前星标。
+    return 'isStarred' in x ? { ...row, isStarred: x.isStarred } : row
+  })
   for (const row of incoming) if (!existing.some((x) => x.id === row.id)) kept.push(row)
   return kept
 }

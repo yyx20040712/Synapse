@@ -77,7 +77,7 @@ describe('就地换代的存活会话上的进行中拖拽', () => {
     expect(registry.entry(MAIN)).toBe(main) // 存活会话=同一 entry
     expect(main.data.sessionGeneration).toBeGreaterThan(generationAtDragStart) // 前提：就地换代已发生
     registry.dragEnd(MAIN, generationAtDragStart, 'drag-live') // 包装 finish 第一步（携激活时捕获的代际）
-    const landed = state().reorderMonthSlots({ folderId: MAIN, generation: generationAtDragStart, dragId: 'drag-live' }, ['B', 'A'], 'B')
+    const landed = state().reorderMonthSlots({ folderId: MAIN, generation: generationAtDragStart, dragId: 'drag-live', landing: { width: 528, slot: 0 } }, ['B', 'A'], 'B')
     expect(landed, '就地换代不改变会话身份连续性——落位须被接纳').toBe(true)
     expect(main.data.undoStack).toHaveLength(0) // 零旧栈（落位=课题链 W1 单元，非 B8 项）
     expect(main.data.nodes.map((n) => n.id)).toEqual(['B', 'A']) // 接纳段乐观重排即时
@@ -99,7 +99,7 @@ describe('就地换代的存活会话上的进行中拖拽', () => {
     const generation = main.data.sessionGeneration
     registry.dragStart(MAIN, generation, 'drag-after')
     registry.dragEnd(MAIN, generation, 'drag-after')
-    expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-after' }, ['B', 'A'], 'B')).toBe(true)
+    expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-after', landing: { width: 528, slot: 0 } }, ['B', 'A'], 'B')).toBe(true)
     await registry.lane(MAIN).save()
     await settle()
     expect(forwardSubmits()).toHaveLength(1)
@@ -116,11 +116,11 @@ describe('就地换代的存活会话上的进行中拖拽', () => {
     registry.dragStart(MAIN, generation, 'drag-live')
     registry.update(MAIN, { sessionGeneration: generation + 1 }) // 就地换代
     registry.dragEnd(MAIN, generation, 'drag-live') // 记录={dragId:'drag-live', generation}
-    const impostor = state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-other' }, ['B', 'A'], 'B')
+    const impostor = state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-other', landing: { width: 528, slot: 0 } }, ['B', 'A'], 'B')
     expect(impostor, '代际相符但 dragId 不符——不得借用重锚记录').toBe(false)
     expect(main.data.undoStack).toHaveLength(0)
     expect(forwardSubmits()).toHaveLength(0) // 零派发
-    const landed = state().reorderMonthSlots({ folderId: MAIN, generation: generation + 1, dragId: 'drag-live' }, ['B', 'A'], 'B')
+    const landed = state().reorderMonthSlots({ folderId: MAIN, generation: generation + 1, dragId: 'drag-live', landing: { width: 528, slot: 0 } }, ['B', 'A'], 'B')
     expect(landed, 'dragId 相符但代际不是记录的捕获代际——按代际相等放行（常规路径）').toBe(true)
     await registry.lane(MAIN).save()
     await settle()
@@ -141,7 +141,7 @@ describe('就地换代的存活会话上的进行中拖拽', () => {
     expect(entry === main, '失活重建=新 entry（非同 entry 原位换代）').toBe(false)
     expect(entry.data.sessionGeneration, '同名新代').toBeGreaterThan(generation)
     registry.dragEnd(MAIN, generation, 'drag-replaced') // 携旧代际寻址——新 entry 无此拖拽：不产生重锚记录
-    expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-replaced' }, ['B', 'A'], 'B')).toBe(false)
+    expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-replaced', landing: { width: 528, slot: 0 } }, ['B', 'A'], 'B')).toBe(false)
     expect(registry.entry(MAIN)!.data.undoStack).toHaveLength(0) // 未写新会话
     expect(forwardSubmits()).toHaveLength(0)
     expect(toastStoreSpy).toHaveBeenCalledWith('拖拽调整的目标图已不在当前会话，本次落位未写入', 'error')
@@ -154,7 +154,7 @@ describe('就地换代的存活会话上的进行中拖拽', () => {
     registry.dragStart(MAIN, generation, 'drag-partial')
     registry.dragEnd(MAIN, generation, 'drag-partial')
     // 单卡 order≠成员集（2 成员）——冻结形状不成立=store 终止零写
-    expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-partial' }, ['B'], 'B')).toBe(true)
+    expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'drag-partial', landing: { width: 528, slot: 0 } }, ['B'], 'B')).toBe(true)
     expect(main.data.undoStack).toHaveLength(0)
     expect(main.data.queue).toHaveLength(0)
     expect(forwardSubmits()).toHaveLength(0) // 零 slot-reroute

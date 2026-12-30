@@ -137,7 +137,7 @@ beforeEach(async () => {
   useNotesStore.getState().resetEditStateForTests()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
 })
 
 afterEach(async () => {

@@ -12,14 +12,16 @@
  * 4. C1 改存：决定后恰一笔同 id 的 upsert 改指主图并落库，其后主图权威读成功（见该行）；原夹零重读。
  *    C2 放弃：决定后零笔笔记写到达，原夹恰一次权威读成功（零笔记、零卡）。
  * 5. 两格首轮都不定稿：零条 finalize-folder 到达、历史栈与版本不变、结果行为未定稿实字、主钮不再 busy；
- *    保存告警只落证据（CONFLICT 分支不写 lastWriteError）。二次显式 S 才 committed（版本加一、两侧清空）。
+ *    保存告警只落证据（CONFLICT 分支不写 lastWriteError）。改存或放弃后另有新工作时，二次显式 S 才 committed（版本加一、两侧清空）。
  * 判别函数为纯函数（变异格在 tests/e2e/lineage-conflict.spec 的纯函数用例）；页面侧只读监听只数对话框开启次数与首见实字。
  * 主图会话在点击后另有自己的收口读（与扣住并行），本件不约束它与本笔的先后，只落证据。
  */
 import { basename } from 'node:path'
 import { expect } from '@playwright/test'
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
-import { liveDbScript, switchLineageGraph } from '../e2e-env'
+import { liveDbScript } from '../e2e-env'
+import { expectEmptyGraph, renameGraphColor } from './lineage-finalize-s'
+import { openDirectoryGraph } from './directory-graph'
 import { JOURNEY_PAPER } from './lineage-note-journey'
 import {
   CH, SAVE_BTN, type ResidueWorld, type TraceRow, type Verdict,
@@ -201,7 +203,7 @@ export async function expectRoundNotSealed(j: ResidueWorld, clickMark: number, b
   const line = win.getByTestId('lineage-finalize-result')
   const alert = win.getByTestId('lineage-save-error')
   await expect(line).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId(SAVE_BTN)).toBeEnabled()
+  await expect(win.getByTestId(SAVE_BTN)).not.toHaveAttribute('aria-busy', 'true')
   await expect(win.getByTestId(SAVE_BTN).locator('[aria-label="定稿中"]')).toHaveCount(0)
   const result = await line.innerText()
   const error = (await alert.count()) === 1 ? await alert.innerText() : ''
@@ -216,7 +218,6 @@ export async function expectRoundNotSealed(j: ResidueWorld, clickMark: number, b
 /** C1 改存后的库与页面：同 id 回到唯一主图、无需切图即见、原夹三处计数为零、库主图同文一行。 */
 export async function expectRemappedToMain(j: ResidueWorld, decide: number, newId: string, deadFolderId: string): Promise<void> {
   const { win } = j
-  await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
   await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
   const text = win.locator(`.tl-note[data-note-id="${newId}"] .tl-note-text`)
   await text.scrollIntoViewIfNeeded({ timeout: 4_000 })
@@ -232,21 +233,30 @@ export async function expectRemappedToMain(j: ResidueWorld, decide: number, newI
   await j.shot?.('c1-remapped-to-main')
 }
 
-/** C1 收尾的旧断言：显式重选主图仍见同 id 实字；选择器不列死夹。 */
+/** [UI01 / C1、C2] 回库后等待这次打开目录的清单，不能用回图时的旧清单证明原夹已移除。 */
+async function reenterMain(j: ResidueWorld, deadFolderId: string): Promise<void> {
+  const { win } = j
+  const opened = await mark(j, 'return-to-directory')
+  await win.getByRole('button', { name: '文献库', exact: true }).click()
+  await expect.poll(async () => pick(after(await trace(j), opened), 'folders/list', 'result')
+    .some((r) => r.ok === true), { timeout: 10_000 }).toBe(true)
+  await mark(j, 'directory-refreshed')
+  const selected = win.locator('.lib-fn-row[aria-current="true"]')
+  await expect(selected).toHaveAttribute('data-folder-id', MAIN_GRAPH_ID)
+  await expect(selected).toContainText('主图')
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${deadFolderId}"]`)).toHaveCount(0)
+  await expect(win.locator(`.lib-fn-row[data-folder-id="${MAIN_GRAPH_ID}"]`)).toHaveCount(1)
+  await openDirectoryGraph(win, MAIN_GRAPH_ID)
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+  await expect(win.locator('.tl-content')).toBeVisible()
+}
+
+/** C1：从目录重新进入主图仍见同 id 实字。 */
 export async function expectReselectMainStillShown(j: ResidueWorld, newId: string, deadFolderId: string): Promise<void> {
   const { win } = j
-  await switchLineageGraph(win, MAIN_GRAPH_ID, '主图')
+  await reenterMain(j, deadFolderId)
   await expect(win.locator(`.tl-note[data-note-id="${newId}"] .tl-note-text`)).toHaveText(TEXT_B)
   await expect(win.locator('.tl-note')).toHaveCount(1)
-  const opened = await mark(j, 'c1-open-picker')
-  await win.getByTestId('lineage-nav-graph').click()
-  const menu = win.getByTestId('lineage-nav-graph-menu')
-  await expect(menu).toBeVisible({ timeout: 5_000 })
-  await expect.poll(async () => pick(after(await trace(j), opened), 'folders/list', 'result').length, { timeout: 10_000 }).toBeGreaterThan(0)
-  await mark(j, 'c1-picker-refreshed')
-  await expect(menu.locator(`[data-folder-id="${deadFolderId}"]`)).toHaveCount(0)
-  await win.getByTestId('lineage-nav-graph').click()
-  await expect(menu).toHaveCount(0)
   expect(await noteScalars(j, 'c1-final-db')).toEqual([[newId, MAIN_GRAPH_ID, TEXT_B]])
 }
 
@@ -269,21 +279,10 @@ export async function expectDiscardedEverywhere(j: ResidueWorld, decide: number,
   await j.shot?.('c2-discarded')
 }
 
-/** C2 收尾的旧断言：显式切主图无幽灵行；真实选择器打开即重拉活夹清单（等 folders/list 落定），死夹不列。 */
-export async function expectMainCleanAndPickerRefreshed(j: ResidueWorld, deadFolderId: string): Promise<void> {
-  const { win } = j
-  await switchLineageGraph(win, MAIN_GRAPH_ID, '主图')
-  await expect(win.locator('.tl-note')).toHaveCount(0)
-  const opened = await mark(j, 'c2-open-picker')
-  await win.getByTestId('lineage-nav-graph').click()
-  const menu = win.getByTestId('lineage-nav-graph-menu')
-  await expect(menu).toBeVisible({ timeout: 5_000 })
-  await expect.poll(async () => pick(after(await trace(j), opened), 'folders/list', 'result').length, { timeout: 10_000 }).toBeGreaterThan(0)
-  await mark(j, 'c2-picker-refreshed')
-  await expect(menu.locator(`[data-folder-id="${deadFolderId}"]`)).toHaveCount(0)
-  await expect(menu.locator(`[data-folder-id="${MAIN_GRAPH_ID}"]`)).toHaveCount(1)
-  await win.getByTestId('lineage-nav-graph').click()
-  await expect(menu).toHaveCount(0)
+/** C2：从目录重新进入主图，放弃的笔记没有复现。 */
+export async function expectMainCleanAfterReentry(j: ResidueWorld, deadFolderId: string): Promise<void> {
+  await reenterMain(j, deadFolderId)
+  await expect(j.win.locator('.tl-note')).toHaveCount(0)
   expect(await noteScalars(j, 'c2-final-db')).toEqual([])
 }
 
@@ -291,17 +290,27 @@ export async function expectMainCleanAndPickerRefreshed(j: ResidueWorld, deadFol
  * 二次显式 S：可信点击后结果行为已定稿、封口请求四段齐全且 committed、版本较点击前加一、两侧清空、
  * 告警不在、Q/F 与草稿全清。结构双播允许触发重读，不得改变已经按依赖淘汰后的历史。
  */
-export async function sealAgain(j: ResidueWorld, deadFolderId: string, deleted: HistoryScalars): Promise<void> {
+export async function sealAgain(j: ResidueWorld, deadFolderId: string, deleted: HistoryScalars, choice: 'remap' | 'discard'): Promise<void> {
   const { win } = j
   await deliverDeleteEvents(j)
   await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
+  expect(await historyOf(j, 'after-delete-events')).toEqual(deleted)
+  if (choice === 'discard') {
+    // 受控删夹里的放弃没有改写主图。空夹不承接旧失败；新工作仍可再次定稿。
+    const empty = await mark(j, 'empty-main-after-discard')
+    await expectEmptyGraph(win)
+    expect(pick(after(await trace(j), empty), CH.SUB, 'ask')).toEqual([])
+    await renameGraphColor(win)
+  }
   const pre = await historyOf(j, 'pre-seal-history')
-  expect(pre).toEqual(deleted)
+  await expect(win.getByTestId(SAVE_BTN)).toBeEnabled()
   const since = await mark(j, 'seal-again-click')
   await clickMainSave(j)
   const line = win.getByTestId('lineage-finalize-result')
   await expect(line).toContainText(SEALED, { timeout: 15_000 })
-  await expect(win.getByTestId(SAVE_BTN)).toBeEnabled()
+  await expect(win.getByTestId(SAVE_BTN)).toBeDisabled()
+  await expect(win.getByTestId(SAVE_BTN)).not.toHaveAttribute('aria-busy', 'true')
+  await expect(win.getByTestId(SAVE_BTN).locator('.spinner')).toHaveCount(0)
   await expect(win.getByTestId('lineage-save-error')).toHaveCount(0)
   await expect.poll(async () => {
     const p = ackedPending(await trace(j))

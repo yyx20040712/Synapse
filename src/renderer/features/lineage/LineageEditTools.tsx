@@ -7,20 +7,15 @@
  * [B5 wave A 纯拆件] 自 LineageToolbar 拆出（代码与锚注释同迁，行为零变）。
  * [B5 设计稿 §2.3/§3.1——wave C 2026-11-25] 本件驻页面顶部单排工具栏 LineageToolbar 的规定槽位
  * （保存/撤销重做之后、缩放之前）；片段返回——不包节点，直接子序=选择│实线+展开│虚线+展开。
- * 三模式常驻：browse/focus 只禁用不消失（「仅 edit 挂载、非 edit 整组隐藏」退役）；testid 全保持。
+ * [UI02] 线型只决定下一笔样式，控件与其他工具同排常驻。
  *
  * - 线型组 [F-UIRES-03 C1]：每 kind（solid/dashed）=图标钮（描边=该 kind 当前色
  *   per-kind——INV-108）+右独立「展开」chevron 钮；列表=LineTypeMenu 拆件（6 色行+
  *   行内改名=一编辑单元——saveLineTypeNames）。
  * - 工具组锁定面：同会话 saving（任一在途写）=选择/线型交互钮禁用（INV-94 编辑锁）；
- *   [B5 §2.3] 非 edit 模式（browse/focus）同钮一律禁用——锁=图非 ready ∨ flushing ∨ mode≠edit
- *   （[closeout B1 2026-11-26 隔离一审回炉] 补 graphReady 门：edit × loading/error 五控件同禁
- *   ——§2.3「loading/error 追加门=可见且禁用」全模式成立；色板行/行内改名经 LineTypeMenu 的
- *   lock 同门，防经已展开列表把写送入非 ready 图的队列）；保存/撤销/重做
- *   钮按各命令可用性（留宿主 LineageToolbar）。
- * - 工具组直连双 store（view 工具态+lineage 会话/色行名——LineageModeBar 直连 view.store 同型）；
- *   本件零 props——[B5 §3.1] 宿主 LineageToolbar 三模式恒挂载本件（原「是否挂载由宿主按 mode 决定」
- *   退役：模式由本件自读 view.store 判锁）。
+ *   [B5 §2.3、closeout B1] loading/error 五控件可见且禁用。色板行、行内改名经
+ *   LineTypeMenu 的 lock 同门，避免通过已经打开的列表写入未就绪的图。
+ * - 工具态取 view.store；保存状态和色行名取 lineage.store。定稿和历史各自判定可用性。
  *
  * ── 接口层 ── export function LineageEditTools(): JSX.Element
  *
@@ -31,6 +26,7 @@ import { useLineageStore } from './lineage.store'
 import { useLineageViewStore } from './lineage-view.store'
 import { LINE_TYPE_COLORS } from '@shared/models/lineage'
 import { ICON_HAND } from '../../shared/icons'
+import { useCommandTip } from '../../shared/ui/command-tooltip'
 import { ExpandButton, LineTypeMenu } from './LineTypeMenu'
 
 /** 线型图标（13×9 线样——实/虚两态；描边载体=SVG **表现属性** stroke={color}
@@ -53,20 +49,44 @@ function LineToolIcon({ kind, color }: { kind: 'solid' | 'dashed'; color: string
   )
 }
 
+function LineStyleButton({ kind, color, active, disabled }: {
+  kind: 'solid' | 'dashed'
+  color: string
+  active: boolean
+  disabled: boolean
+}): JSX.Element {
+  const tip = useCommandTip()
+  const label = kind === 'solid' ? '实线' : '虚线'
+  return (
+    <>
+      <button
+        type="button"
+        ref={tip.bind([`${label}：从卡边锚点拖到另一张卡的锚点`]).ref}
+        className={active ? 'lg-btn ghost on' : 'lg-btn ghost'}
+        data-testid={`lineage-tool-${kind}`}
+        disabled={disabled}
+        aria-label={label}
+        aria-pressed={active}
+        onClick={() => useLineageViewStore.getState().toggleLineTool(kind)}
+      >
+        <LineToolIcon kind={kind} color={color} />
+      </button>
+      {tip.node}
+    </>
+  )
+}
+
 export function LineageEditTools(): JSX.Element {
   const lineTypeNames = useLineageStore((s) => s.lineTypeNames)
   const flushing = useLineageStore((s) => s.flushing)
   const status = useLineageStore((s) => s.status)
-  const viewMode = useLineageViewStore((s) => s.mode)
   const tool = useLineageViewStore((s) => s.tool)
   const currentLineColor = useLineageViewStore((s) => s.currentLineColor)
   const paletteFor = useLineageViewStore((s) => s.paletteFor)
 
   const store = useLineageStore.getState
   const view = useLineageViewStore.getState
-  // 工具组锁定面：同会话 saving=选择/线型交互钮禁用（§2.2）；[B5 §2.3] 非 edit 模式同钮一律禁用
-  // （三模式常驻、只禁用不消失）；[closeout B1] 图非 ready（loading/error）追加门——edit 亦禁
-  const lock = status !== 'ready' || flushing || viewMode !== 'edit'
+  const lock = status !== 'ready' || flushing
   const listOpen = paletteFor !== null
   const dashed = paletteFor === 'dashed'
   // [回炉 R6] 列表单例（渲染进当前展开钮的锚槽内——[F-UIRES-03 C1] paletteFor
@@ -97,7 +117,8 @@ export function LineageEditTools(): JSX.Element {
         className={tool === 'select' ? 'lg-btn ghost on syn-icon-btn' : 'lg-btn ghost syn-icon-btn'}
         data-testid="lineage-tool-select"
         disabled={lock}
-        title="小手选择（点选卡/线）"
+        aria-pressed={tool === 'select'}
+        title="取消线型选择"
         onClick={() => view().resetTool()}
       >
         {ICON_HAND}
@@ -107,30 +128,12 @@ export function LineageEditTools(): JSX.Element {
           per-kind）+右独立「展开」chevron 钮——列表挂 paletteFor 指向 kind 的锚槽
           （[回炉 R6] 槽位方案沿承；delta-W5 错位态根除） */}
       <span className="lg-tool-anchor" data-testid="lineage-tool-anchor-solid">
-        <button
-          type="button"
-          className={tool === 'draw-solid' ? 'lg-btn ghost on' : 'lg-btn ghost'}
-          data-testid="lineage-tool-solid"
-          disabled={lock}
-          title="画实线（从卡边锚点拖至目标卡）"
-          onClick={() => view().toggleLineTool('solid')}
-        >
-          <LineToolIcon kind="solid" color={currentLineColor.solid} />
-        </button>
+        <LineStyleButton kind="solid" active={tool === 'draw-solid'} color={currentLineColor.solid} disabled={lock} />
         <ExpandButton kind="solid" open={paletteFor === 'solid'} lock={lock} onToggle={view().togglePalette} />
         {listOpen && paletteFor === 'solid' && linetypeMenu}
       </span>
       <span className="lg-tool-anchor" data-testid="lineage-tool-anchor-dashed">
-        <button
-          type="button"
-          className={tool === 'draw-dashed' ? 'lg-btn ghost on' : 'lg-btn ghost'}
-          data-testid="lineage-tool-dashed"
-          disabled={lock}
-          title="画虚线（从卡边锚点拖至目标卡）"
-          onClick={() => view().toggleLineTool('dashed')}
-        >
-          <LineToolIcon kind="dashed" color={currentLineColor.dashed} />
-        </button>
+        <LineStyleButton kind="dashed" active={tool === 'draw-dashed'} color={currentLineColor.dashed} disabled={lock} />
         <ExpandButton kind="dashed" open={paletteFor === 'dashed'} lock={lock} onToggle={view().togglePalette} />
         {listOpen && paletteFor === 'dashed' && linetypeMenu}
       </span>

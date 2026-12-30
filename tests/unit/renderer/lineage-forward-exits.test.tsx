@@ -153,7 +153,7 @@ beforeEach(async () => {
   setNoteDraftSnapshot(null)
   setQuitClosing(false)
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
 })
 
 afterEach(async () => {

@@ -14,7 +14,7 @@
  * 显式臂不点保存以外的控件、不发提交句柄、不灌 renderer 状态；写入证据取完后才显式聚焦再移焦。
  * 多图世界（旅程落在非主夹）：visitMainGraphFirst 是先访主图的独立真路径——从未选夹的库页正常进主图，
  * 等真实图读成功并核标题实字、零卡与就绪界面，零编辑回文献库；之后才从库页选夹走原旅程。
- * 先访的主图必须为空：非空图算作可定稿内容，回库后的选夹会被定稿门拦下（topic-work-empty 的内容判据）。
+ * 空主图用于核对改存或放弃后的笔记行。只浏览不产生修改，已有卡片也不阻止切夹（R14）。
  */
 import { createHash } from 'node:crypto'
 import { mkdtemp } from 'node:fs/promises'
@@ -157,7 +157,7 @@ export async function visitMainGraphFirst(j: ResidueWorld): Promise<void> {
   j.evidence('main-visited-empty-no-edit', { reads: visited.length })
 }
 
-/** 从库页进图并进编辑态；非主夹先点文件夹导航行。核可见选中、图名，以及本图真实权威读成功且卡面为旅程锚文献。 */
+/** 从库页进图；非主夹先点文件夹导航行。核可见选中、图名，以及本图真实权威读成功且卡面为旅程锚文献。 */
 export async function openResidueWorld(j: ResidueWorld, folder?: ResidueFolder): Promise<void> {
   const { win } = j
   await libraryReady(j)
@@ -173,7 +173,6 @@ export async function openResidueWorld(j: ResidueWorld, folder?: ResidueFolder):
   const cursor = await mark(j, 'enter-graph', { folderId: j.folderId })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await enterLineageEdit(win)
-  await expect(win.getByTestId('lineage-nav-graph')).toContainText(j.graphName)
   await expect(win.getByTestId('lineage-graph-title')).toHaveText(j.graphName)
   const reads = async (): Promise<TraceRow[]> => graphReadsOf(after(await trace(j), cursor), j.folderId)
   await expect.poll(async () => (await reads()).length, { timeout: 10_000 }).toBeGreaterThan(0)
@@ -329,8 +328,8 @@ export async function returnToGraph(j: ResidueWorld): Promise<number> {
   await control(j, { do: 'arm', gate: { kind: 'before-upsert', folderId: j.folderId } })
   const back = await mark(j, 'return-same-graph', { folderId: j.folderId })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await expect(win.getByTestId('lineage-nav-graph')).toContainText(j.graphName)
-  await expect(win.getByTestId('lineage-mode-edit')).toHaveAttribute('aria-pressed', 'true')
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText(j.graphName)
+  await expect(win.getByTestId('lineage-tool-select')).toHaveAttribute('aria-pressed', 'true')
   return back
 }
 
@@ -405,7 +404,8 @@ export async function releaseAndAwaitOutcome(j: ResidueWorld, back: number): Pro
   const line = win.getByTestId('lineage-finalize-result')
   const alert = win.getByTestId('lineage-save-error')
   await expect(line.or(alert).first()).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId(SAVE_BTN)).toBeEnabled()
+  await expect(win.getByTestId(SAVE_BTN)).not.toHaveAttribute('aria-busy', 'true')
+  await expect(win.getByTestId(SAVE_BTN).locator('.spinner')).toHaveCount(0)
   const outcome = (await line.count()) === 1 ? await line.innerText() : ''
   const error = (await alert.count()) === 1 ? await alert.innerText() : ''
   j.evidence('finalize-outcome', { outcome, error, writeReturnedSeq: done.seq })

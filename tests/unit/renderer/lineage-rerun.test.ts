@@ -296,7 +296,7 @@ describe('F-LANEGRID-01 B3：routeAll carried 直通与错峰预载（§6.3 集�
     const e1 = { edgeId: 'e1', sourceId: 'S', targetId: 'G', fromAnchor: an('bottom', 1) }
     const full = routeAll([e0, e1], F7, noop)
     // 全图手推（B2a 错峰例）：e0 首段=走廊序列 {100..148} 第 0 道 y=100；
-    // e1 让道取第 1 道 y=108（同锚 i=1 指派+中段竖道 150→158 让道）
+    // e1 取第 1 道 y=108（同锚 i=1 指派），中段另按 UX8 留道，走 v198
     expect(full[0]!.pts[1]!.y).toBe(100)
     expect(full[1]!.pts[1]!.y).toBe(108)
     const partial = routeAll([e1], F7, noop, [full[0]!])

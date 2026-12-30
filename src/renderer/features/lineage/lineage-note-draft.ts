@@ -9,16 +9,19 @@
  *
  * ── 行为面（态×事件全表=票面 T1-T10；测试=lineage-note-draft-flush.test.tsx
  *    +回炉拆件 lineage-note-draft-flush-r1.test.tsx）──
- * - pending 信号：编辑中且提交安全文本≠note.content 即真（提交安全文本=[回炉 W-B4·R1]
- *   输入法合成期取组词前值——片段不进快照；其余时候=draft；save 回填/
- *   他径改值均重算——note content 经 useLineageStore selector 订阅）；等值 set=no-op 零 emit；
- *   消费面=App quitDirty 聚合第三项（关窗拦截呈现）。
- * - 草稿状态单源（[回炉 W-B2·R-W3] §8.1）：内容快照是数据
- *   单源，pending 布尔是其派生投影（草稿状态非空即真；派生布尔翻转才推送订阅面）。原为
- *   两个独立变量——桥接层同点位双写，但快照写入路径只写快照：仅快照在场时
- *   noteDraftPending()=false（quit ④/课题切换/切图判「无草稿」）。setNoteDraftPending
- *   保留为兼容入口（置真仍受 closing gate 拒绝；无
- *   快照时记「仅在场标记」——生产桥接层不再调用它，只有测试夹具可达）。
+ * - 草稿状态=内容快照单变量（[回炉 W-B2·R-W3] §8.1 数据单源）：null=无未收口草稿；
+ *   [F-VISFB-65] 内容快照 {noteId,text}=未收口草稿正文。pending 布尔（noteDraftPending）
+ *   是它的派生投影（快照在场即真；派生布尔翻转才推送订阅面——消费面=App quitDirty
+ *   聚合第三项，关窗拦截呈现）。
+ * - 快照随编辑置位的写点=桥接信号效应（useNoteDraftBridge）：编辑中且提交安全文本≠
+ *   note.content 即置（提交安全文本=[回炉 W-B4·R1] 输入法合成期取组词前值——片段不进
+ *   快照；其余时候=draft；save 回填/他径改值均重算——note content 经 useLineageStore
+ *   selector 订阅）；等值置位=no-op 零 emit。写链交接与合成期收口对齐也经
+ *   setNoteDraftSnapshot/syncNoteDraftSnapshot 写入。
+ * - 单源由来：原为 pending 布尔与内容快照两个独立变量——桥接层同点位双写，但快照
+ *   写入路径只写快照：仅快照在场时 noteDraftPending()=false（quit ④/课题切换/切图判
+ *   「无草稿」）。独立的布尔写入入口连同其无内容的在场标记一并退役：恢复路径、
+ *   测试夹具与桥接层同样只写快照。
  * - idle 提交句柄（[回炉 W-B2·D-3] §2.5 #5「提交单元」）：编辑组件挂载期注册「提交正文
  *   但不关编辑器」入口，fireLineageNoteIdleCommit 由 lane 的 idle 到期消费（flushing 窗
  *   或无句柄=false，不清草稿状态——正文回填后由信号效应归零）。草稿变更沿经
@@ -34,11 +37,8 @@
  * - 页内内存残稿再挂：编辑会话空窗而内存快照仍在时，本件第 2 效应按原行在场/缺席决定重开
  *   编辑器或按新 ID 建笔记草稿（不读磁盘，无磁盘载入计划）。
  * - flush 句柄：LineageFloatingNotes 挂载期注册（commitRef 现值包装——迟到
- *   闭包取最新收口函数）；四收口消费 fireLineageNoteCommit：quit 握手 ②.5
- *   （入队后 ③ save 正道落库）/视图路由离场 lineage（fire-first 不阻路由）/
- *   切图打断（nav-graph-picker folder onClick 顶部——确认分支取消=草稿已
- *   入队保留、确认弃=含草稿全弃）/folders.changed 双分支（导入完成重取与
- *   S4 回退的前置收口——dirty/pending 跳过卸载型重载）。
+ *   闭包取最新收口函数）。[F-VISFB-63] 退出、离开图页和 setFolder 切换投影时
+ *   先向原会话交稿。清单刷新不代为提交或放弃，未决稿仍由原会话保留（#42/#40）。
  * - flushing 守卫：useLineageStore.getState().flushing=true 即 return 不
  *   commit（saving 窗 beginUnit 拒绝域〔lineage-session-ops INV-94〕——强
  *   commit 会被静默吞且组件清态谎报收口）；pending 保真由 quit-flush ④
@@ -77,13 +77,11 @@ import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-his
 import type { NoteDraftSnapshot } from '@shared/models/lineage-edit'
 
 /**
- * 草稿状态（[回炉 W-B2·R-W3] 数据单源）：null=无未收口草稿；open=[F-VISFB-65] 未收口草稿
- * 内容快照（{noteId,text}——崩溃窗承载；§5 草稿四态）；signal=仅在场标记（无内容——只由兼容
- * 入口 setNoteDraftPending(true) 在无快照时产生，生产面不可达）。
- * noteDraftPending()/noteDraftSnapshot() 都是它的派生投影。
+ * 草稿状态（[回炉 W-B2·R-W3] 数据单源）：null=无未收口草稿；否则=[F-VISFB-65] 未收口
+ * 草稿内容快照（{noteId,text}——崩溃窗承载；§5 草稿四态）。没有不带内容的在场状态。
+ * noteDraftPending() 是它的派生投影，noteDraftSnapshot() 直读现值。
  */
-type DraftState = { kind: 'open'; snap: NoteDraftSnapshot } | { kind: 'signal' } | null
-let draft: DraftState = null
+let draft: NoteDraftSnapshot | null = null
 
 /** [G1] 单一失败关联，不是按 noteId 排队的第二保存系统。内容仍由 D 投影；
  * 较新的活动 D 在场时只保留旧失败依据，绝不回写覆盖较新正文。 */
@@ -121,27 +119,14 @@ const subscribe = (cb: () => void): (() => void) => {
 const getSnapshot = (): boolean => draft !== null
 
 /** 草稿状态写入单点（等值由调用方判定）：派生布尔（状态非空）翻转才推送订阅面 */
-function setDraftState(next: DraftState): void {
+function setDraftState(next: NoteDraftSnapshot | null): void {
   const wasPending = draft !== null
   draft = next
   if (next === null) closeOutDeclined = false // 草稿已归零（已提交/已落库/已被消费）——标记复位
   if (wasPending !== (next !== null)) emit()
 }
 
-/** 兼容入口（[回炉 W-B2·R-W3] 生产桥接层不再调用——见头注「草稿状态单源」）。
- *  置位（等值 no-op 零 emit——T2 后续键零推送）。
- *  [F-VISFB-64] closing gate：置真（用户输入信号）冻结期拒绝；清假豁免
- *  （安全向+quit 收口 ②.5 清理由 runQuitInternal 豁免域承载） */
-export function setNoteDraftPending(v: boolean): void {
-  if (v && quitWriteBlocked()) return
-  if (v) {
-    if (draft === null) setDraftState({ kind: 'signal' })
-    return
-  }
-  if (draft !== null) setDraftState(null)
-}
-
-/** 现值读（quit-flush ④ 查态面消费）——草稿状态的派生投影：状态非空即真 */
+/** 现值读（quit-flush ④ 查态面消费）——草稿状态的派生投影：快照在场即真 */
 export function noteDraftPending(): boolean {
   return draft !== null
 }
@@ -201,9 +186,9 @@ export function setNoteDraftSnapshot(snap: NoteDraftSnapshot | null): void {
 
 /** 组件桥与写链交接的内部投影清理：只写活动 D，不释放失败关联。 */
 export function syncNoteDraftSnapshot(snap: NoteDraftSnapshot | null): void {
-  const current = draft?.kind === 'open' ? draft.snap : null
+  const current = draft
   if (current !== null && snap !== null && current.noteId === snap.noteId && current.text === snap.text) return // 等值置位零触发
-  setDraftState(snap === null ? null : { kind: 'open', snap })
+  setDraftState(snap)
   // [W9⑥] 运行时草稿身份随快照同生共死（真实编辑落快照即捕获来源/图代/结构代
   // ——残稿交接据此按原意图结算；身份不写入快照载荷；
   // 跨代相同 id/text 不共用身份）。store 未装配（部分夹具直写快照）=身份缺席，
@@ -217,21 +202,20 @@ export function syncNoteDraftSnapshot(snap: NoteDraftSnapshot | null): void {
   } else {
     captureNoteDraftIdentity(null)
   }
-  if (current === null && snap === null) return // 快照值未变（无草稿→无草稿；或仅清掉兼容入口的在场标记）：不走变更沿
-  if (snap !== null) draftChangeSink?.() // [回炉 W-B2·D-3] 草稿内容变更沿：活动会话重排 idle timer
+  if (snap !== null) draftChangeSink?.() // [回炉 W-B2·D-3] 草稿内容变更沿：活动会话重排 idle timer（清空不走变更沿）
 }
 
-/** 内容快照现值（调度器 snapshot 组装消费）——草稿状态的派生投影（仅在场标记无内容=null） */
+/** 内容快照现值（调度器 snapshot 组装消费）——草稿状态本体：null=无未收口草稿 */
 export function noteDraftSnapshot(): NoteDraftSnapshot | null {
-  return draft?.kind === 'open' ? draft.snap : null
+  return draft
 }
 
 const sameSnapshot = (a: NoteDraftSnapshot, b: NoteDraftSnapshot): boolean => a.noteId === b.noteId && a.text === b.text
 
 /** 按捕获身份回驻普通残稿；已有较新 D 时不动。 */
 export function restoreCapturedNoteDraft(snap: NoteDraftSnapshot, identity: NoteDraftIdentity): void {
-  if (snap.noteId !== identity.noteId || draft?.kind === 'open') return
-  setDraftState({ kind: 'open', snap: { ...snap } })
+  if (snap.noteId !== identity.noteId || draft !== null) return
+  setDraftState({ ...snap })
   captureNoteDraftIdentity({ ...identity })
 }
 
@@ -240,7 +224,7 @@ export function restoreCapturedNoteDraft(snap: NoteDraftSnapshot, identity: Note
 export function retainFailedNoteDraft(snap: NoteDraftSnapshot, identity: NoteDraftIdentity): void {
   if (snap.noteId !== identity.noteId) return
   failedDraft = { snap: { ...snap }, identity: { ...identity } }
-  if (draft?.kind === 'open') return
+  if (draft !== null) return
   restoreCapturedNoteDraft(snap, identity)
   closeOutDeclined = true
 }

@@ -1,8 +1,8 @@
 // b3: P7-H
 /**
  * LineageSideAiNotes —— 侧板 AI 评估与建议分节（LG-04 交付件→[F-UIRES-03 B2]
- * 「四删三立」更名：原 AI 节名退役+**双击链退役**（条目纯展示——B2 后
- * 全应用唯一保留双击链=片段条目；B2 后置占位章随本真节替代消亡）；文件名/
+ * 「四删三立」更名：原 AI 节名退役+**双击链退役**（条目纯展示，不接
+ * UI04 的片段回查或 D9 的公式编辑；B2 后置占位章随本真节替代消亡）；文件名/
  * 组件名/testid 不变；ai_notes 留库直读——INV-101 域不变+INV-105 显示面唯一
  * （阅读器左栏 AI 区+页内 AI 高亮层整删——本节=AI 评估语料渲染显示面唯一）。
  *
@@ -68,9 +68,12 @@ export function LineageSideAiNotes(props: { paperId: string }): JSX.Element {
 
   return (
     <section data-testid="lineage-side-ai-notes" className="flex flex-col gap-1">
+      {/* [UI01] 分节标题=局部标题（正文档、常规字重、墨色）——写法见 LineageSidePanel 引用节；
+          问题组头是次一级标题（正文档墨色），评估正文是笔记正文（正文档）。
+          QUESTION_COLOR 左缘条与色块不动（AI-08 分色单源） */}
       <h4
-        className="m-0 pl-1.5 font-medium"
-        style={{ color: 'var(--text-dim)', borderLeft: '3px solid var(--accent)' }}
+        className="m-0 pl-1.5 text-xs"
+        style={{ color: 'var(--ink)', borderLeft: '3px solid var(--accent)' }}
       >
         AI 评估与建议
       </h4>
@@ -96,8 +99,8 @@ export function LineageSideAiNotes(props: { paperId: string }): JSX.Element {
             (question) => (
               <div key={question} data-question={question}>
                 <h5
-                  className="m-0 pl-1 font-medium"
-                  style={{ borderLeft: `3px solid ${QUESTION_COLOR[question]}`, color: 'var(--text-dim)' }}
+                  className="m-0 pl-1"
+                  style={{ borderLeft: `3px solid ${QUESTION_COLOR[question]}`, color: 'var(--ink)' }}
                 >
                   {question === 'divergence'
                     ? QUESTION_LABEL[question]
@@ -115,7 +118,7 @@ export function LineageSideAiNotes(props: { paperId: string }): JSX.Element {
                     >
                       <span className="flex items-center gap-1">
                         <span aria-hidden className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: QUESTION_COLOR[n.question] }} />
-                        <span style={{ color: 'var(--text-dim)' }}>
+                        <span className="text-xs" style={{ color: 'var(--text-dim)' }}>
                           {ROLE_LABEL[n.role]}
                           {n.anchorPage !== null ? ` · p.${n.anchorPage}` : ''}
                         </span>
@@ -123,7 +126,7 @@ export function LineageSideAiNotes(props: { paperId: string }): JSX.Element {
                       {n.quoteText !== '' && (
                         <span className="mt-0.5 block truncate" style={{ color: 'var(--text-dim)' }}>{n.quoteText}</span>
                       )}
-                      <span className="mt-0.5 block whitespace-pre-wrap" style={{ color: 'var(--text)' }}>{n.contentMd}</span>
+                      <span className="mt-0.5 block whitespace-pre-wrap text-xs" style={{ color: 'var(--text)' }}>{n.contentMd}</span>
                     </div>
                   ))}
               </div>

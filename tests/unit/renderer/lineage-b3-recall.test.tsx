@@ -82,9 +82,6 @@ function mount(nodes: LineageNode[]): void {
   act(() => {
     root?.render(<LineageTimeline nodes={nodes} edges={[]} onReorderMonthSlots={reorder} />)
   })
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
 }
 
 const pDown = (el: Element, x: number, y: number): void => {
@@ -131,7 +128,7 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
   reorder.mockClear()
   routeBump.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, zoom: 1, tool: 'select' })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, zoom: 1, tool: 'select' })
 })
 afterEach(() => {
   act(() => {

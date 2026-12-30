@@ -3,7 +3,7 @@
  * 既有链位与 per-graph owner：执行归属在 lineage-topic-forward，本件不另造
  * 一套；链序=lineage-topic-edge-intent 同构）。
  * - 接纳段（owner 检查已过即接纳确定，同步段内）：乐观图投影——冻结新序的
- *   有效 slot delta＋应清 via 边（editRevision 随接纳段前进，提交回执不再加一
+ *   有效格位差异和受影响的折点（editRevision 随接纳段前进，提交回执不再加一
  *   同一修订〔w9-impl-plan §3.1〕）；冻结值只取自 intent 载荷（dragEnd 后闭包
  *   不回读活动会话补值）。
  * - 意图键=手势身份 dragId（非 nodeId——同一手势重复 finish 不是第二项：在途
@@ -25,20 +25,18 @@ export function slotRerouteIntentKey(intent: FrozenTopicSlotRerouteIntent, s: { 
   return JSON.stringify([currentReaderHistoryWorkspaceId(), s.folderId, s.sessionGeneration, 'slot-reroute', intent.payload.dragId])
 }
 
-/** 接纳段乐观投影（冻结新序有效 slot delta＋应清 via 边；零有效 delta=零写） */
+/** 接纳段一次应用冻结格号，不能从新序推导位置（UI02 同序异位）。 */
 export function applyOptimisticReroute(deps: LineageTopicIsolationDeps, intent: FrozenTopicSlotRerouteIntent): void {
-  const payload = intent.payload
-  const afterSlot = new Map(payload.order.map((id, i) => [id, i] as const))
-  const clearVia = new Set(payload.expectedViaEdges.map((e) => e.id))
+  const slotWidth = intent.payload.landing.width
   deps.write((st) => {
     const nodes = st.nodes.map((n: LineageNode) => {
-      const slot = afterSlot.get(n.id)
-      return slot === undefined || (n.slot ?? null) === slot ? n : { ...n, slot }
+      const slot = intent.slots.get(n.id)
+      return slot === undefined || (n.slot === slot && n.slotWidth === slotWidth) ? n : { ...n, slot, slotWidth }
     })
-    const edges = clearVia.size === 0
-      ? st.edges
-      : st.edges.map((e) => (clearVia.has(e.id) && e.via !== undefined && e.via.length > 0 ? { ...e, via: undefined } : e))
-    const changed = nodes.some((n, i) => n !== st.nodes[i]) || edges.some((e, i) => e !== st.edges[i])
-    return changed ? { nodes: lineageOrder(nodes), edges, unfinalized: true, editRevision: st.editRevision + 1 } : {}
+    const edges = intent.routes.size === 0 ? st.edges : st.edges.map((e) => {
+      const via = intent.routes.get(e.id)
+      return via === undefined ? e : { ...e, via: via ?? undefined }
+    })
+    return { nodes: lineageOrder(nodes), edges, unfinalized: true, editRevision: st.editRevision + 1 }
   })
 }

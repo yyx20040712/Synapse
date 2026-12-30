@@ -14,7 +14,9 @@
  *    恢复节点的 folderId 还须等于其文献当前归属图（INV-88——papers.folder_id，
  *    文献被移到别的文件夹后其节点不得在原图恢复）；
  *    再在内存模拟最终 touched 图并过纯图守卫（lineage-history-guards）：folder/
- *    paper 存在、一文献一节点、悬空/重复/成环/跨图/via/锚；
+ *    paper 存在、一文献一节点、悬空/重复/成环/跨图/via/锚；[UI02-6 月内占槽]
+ *    逆写触及的目标手调月组一致（混宽/槽位缺失/重格——自动月组不判，节点
+ *    delta 的 slotWidth 随 lineageNodeSchema 入载荷、经 putNodeExact 精确写）；
  * 5. undo 按反序、redo 按顺序调用 lineage-history.repo 固定 prepared 语句
  *    （删除相关边先于节点；恢复节点先于相关边）；
  * 6. 目标态在场而行缺席=恢复插入：updated_at 由恢复点守卫计算（恢复事务

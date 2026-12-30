@@ -53,9 +53,6 @@ function mount(nodes: LineageNode[]): void {
   act(() => {
     root?.render(<LineageTimeline nodes={nodes} edges={[]} onReorderMonthSlots={reorder} />)
   })
-  act(() => {
-    useLineageViewStore.setState({ mode: 'edit' })
-  })
 }
 
 /** W 注入（lineage-drag-session-grid 同法：frame inline width→挂载帧同步首
@@ -108,7 +105,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   reorder.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select' })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select' })
 })
 
 const flushRaf = (): void => {

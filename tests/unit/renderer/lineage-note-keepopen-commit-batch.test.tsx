@@ -150,7 +150,7 @@ beforeEach(async () => {
   seedNote(NOTE, '旧稿', 100, 100)
   api.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true as const, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', focusSet: [], paletteFor: null })
+  useLineageViewStore.setState({ tool: 'select', focusSet: [], paletteFor: null })
 })
 
 afterEach(() => {

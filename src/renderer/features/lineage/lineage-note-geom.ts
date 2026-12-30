@@ -8,11 +8,11 @@
  *   于笔记顶缘上方，贴顶 y=0 会被内容域上缘裁剪不可命中〕；单源=本常量
  *   经组件 grip inline top/height 直注，皮肤不落高度字面量〔theme-lineage-
  *   notes .tl-note-grip 注双向锚定——S3 声明统一：CSS 变量法已弃〕）；
- * - notesInteractive：交互门单读（edit 模式+select 工具且非在途写
- *   〔R4：saving 窗口让位防静默 no-op 丢稿〕——view.store+lineage.store
- *   单源，判定时点取值，native 监听/订阅两径共用；[B4 L1 INV-149/W2] saving
- *   判据=活动会话 IO 在途（lineageIoInFlight——inflight 在场=F≠0），不再读
- *   saveStatus 兼容壳）；
+ * - notesInteractive：交互门单读（非在途写〔R4：saving 窗口让位防静默
+ *   no-op 丢稿〕——lineage.store 单源，判定时点取值，native 监听/订阅
+ *   两径共用；[B4 L1 INV-149/W2] saving 判据=活动会话 IO 在途（lineageIoInFlight
+ *   ——inflight 在场=F≠0），不再读 saveStatus 兼容壳；[UI02] 线型只选样式，原
+ *   「+select 工具」判据退役——已选实线/虚线时笔记入口照常可用）；
  * - toOwnPt：视口点→own 域（clientToOwnPt 单源——timeline-zoom 三域律；
  *   content 缺席防御回落原值）；
  * - clampToContent：钳内容域不丢失（[0, contentW−w]×[NOTE_GRIP_H,
@@ -26,7 +26,6 @@ import type { Pt } from './routing/anchors'
 import { clientToOwnPt } from './timeline-zoom'
 import { useLineageStore } from './lineage.store'
 import { lineageIoInFlight } from './lineage-session-model'
-import { useLineageViewStore } from './lineage-view.store'
 
 /** 笔记默认占位（own px——宽/最小高 inline 单源+创建钳制基值） */
 export const NOTE_W = 220
@@ -36,16 +35,8 @@ export const NOTE_H = 96
  *  双向锚定：theme-lineage-notes.css .tl-note-grip 注） */
 export const NOTE_GRIP_H = 14
 
-/** 交互门单读（edit+select 且非在途写才有创建菜单/拖动/编辑/删除交互面；
- *  native 监听面与 React interactive 面同门） */
-export const notesInteractive = (): boolean => {
-  const v = useLineageViewStore.getState()
-  return (
-    v.mode === 'edit' &&
-    v.tool === 'select' &&
-    !lineageIoInFlight(useLineageStore.getState())
-  )
-}
+/** [UI02、R4] 原生事件在操作时复核在途写，线型不影响笔记。 */
+export const notesInteractive = (): boolean => !lineageIoInFlight(useLineageStore.getState())
 
 /** 视口点→own 域（clientToOwnPt 单源——右键创建/拖动指针两消费面） */
 export const toOwnPt = (contentRef: RefObject<HTMLDivElement | null>, clientX: number, clientY: number): Pt => {

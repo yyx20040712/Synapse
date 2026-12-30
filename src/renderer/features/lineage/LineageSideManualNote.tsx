@@ -7,8 +7,8 @@
  * 行为：选中节点 paperId 驱动惰性取数（notes/get→Note|null）；loading/
  * error+重试/空态（null=「暂无全文笔记」非错误——INV-02 列表型）/
  * contentMd 纯文本呈现（md 不渲染只展示）。stale 守卫
- * 同 LineageSideAiNotes（请求序号）。无跳转交互（全文笔记无锚语义——
- * 双击链唯一=片段条目，见 LineageSidePanel 实现注）。
+ * 同 LineageSideAiNotes（请求序号）。全文笔记没有原文锚，按 D9 只从公式按钮
+ * 请求回到原篇编辑，侧板不持有草稿或写入入口。
  *
  * [W10-N] 已确认写回显（notes-authority 发布单点）按课题/篇轻量失效：订阅先于
  * 初读关漏沿窗；命中本篇→推进本地读号尾随重读（在飞旧成功与旧错误一律不发布，
@@ -18,6 +18,8 @@
 import { useEffect, useState } from 'react'
 import { api, unwrap } from '../../api/client'
 import { RetryButton } from '../../shared/ui/RetryButton'
+import { NoteFormulaPreview } from '../../shared/NoteFormulaPreview'
+import type { FormulaSelection } from '../../shared/note-formula'
 import { subscribePaperNoteInvalidation } from '../../shared/paper-note-invalidation'
 import type { Note } from '@shared/models/note'
 
@@ -33,8 +35,11 @@ const NOTE_CARD = {
   borderColor: 'var(--note-border)'
 } as const
 
-export function LineageSideManualNote(props: { paperId: string }): JSX.Element {
-  const { paperId } = props
+export function LineageSideManualNote(props: {
+  paperId: string
+  onEditFormula?(target: FormulaSelection): void
+}): JSX.Element {
+  const { paperId, onEditFormula } = props
   const [note, setNote] = useState<Note | null>(null)
   const [phase, setPhase] = useState<Phase>('loading')
   const [message, setMessage] = useState('')
@@ -74,9 +79,10 @@ export function LineageSideManualNote(props: { paperId: string }): JSX.Element {
 
   return (
     <section data-testid="lineage-side-manual-note" className="flex flex-col gap-1">
+      {/* [UI01] 分节标题=局部标题（正文档、常规字重、墨色）——写法见 LineageSidePanel 引用节 */}
       <h4
-        className="m-0 pl-1.5 font-medium"
-        style={{ color: 'var(--text-dim)', borderLeft: '3px solid var(--accent)' }}
+        className="m-0 pl-1.5 text-xs"
+        style={{ color: 'var(--ink)', borderLeft: '3px solid var(--accent)' }}
       >
         全文笔记
       </h4>
@@ -98,7 +104,11 @@ export function LineageSideManualNote(props: { paperId: string }): JSX.Element {
         (note === null ? (
           <p className="m-0" style={{ color: 'var(--text-dim)' }}>暂无全文笔记</p>
         ) : (
-          <p className="m-0 whitespace-pre-wrap rounded border px-2 py-1" style={{ ...NOTE_CARD, color: 'var(--text)' }}>{note.contentMd}</p>
+          /* [UI01] 总评正文=笔记正文（正文档墨色），与阅读器笔记输入同档 */
+          <p className="m-0 min-w-0 whitespace-pre-wrap rounded border px-2 py-1 text-xs" style={{ ...NOTE_CARD, color: 'var(--text)' }}>
+            <NoteFormulaPreview source={note.contentMd} onEdit={note.paperId === paperId && onEditFormula
+              ? inner => onEditFormula({ source: note.contentMd, inner }) : undefined} />
+          </p>
         ))}
     </section>
   )

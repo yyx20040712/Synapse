@@ -18,7 +18,6 @@ const DASHED_KEY = 'synapse:linetype:color:dashed'
 beforeEach(() => {
   localStorage.clear()
   useLineageViewStore.setState({
-    mode: 'edit',
     focusSet: [],
     navCollapsed: false,
     navWidth: 208,
@@ -140,11 +139,11 @@ describe('F-UIRES-03 C1 状态机·Esc 分层退出（delta-W3a）', () => {
     expect(v.tool).toBe('draw-solid')
   })
 
-  it('paletteFor=null 时 Esc=退画线（→select）', () => {
+  it('paletteFor=null 时 Esc 不改变所选虚线', () => {
     useLineageViewStore.setState({ tool: 'draw-dashed', paletteFor: null })
     useLineageViewStore.getState().escapeStep()
     const v = useLineageViewStore.getState()
-    expect(v.tool).toBe('select')
+    expect(v.tool).toBe('draw-dashed')
     expect(v.paletteFor).toBeNull()
   })
 
@@ -165,15 +164,12 @@ describe('F-UIRES-03 C1 状态机·中止复位面', () => {
     expect(v.paletteFor).toBeNull()
   })
 
-  it('setMode：模式切换=工具态中止（paletteFor 一并收）', () => {
-    useLineageViewStore.setState({ tool: 'draw-solid', paletteFor: 'solid' })
-    useLineageViewStore.getState().setMode('browse')
-    const v = useLineageViewStore.getState()
-    expect(v.tool).toBe('select')
-    expect(v.paletteFor).toBeNull()
-  })
+  // [UI02 第 8 项] 原「setMode：模式切换=工具态中止（paletteFor 一并收）」随三模式退役：模式切换
+  // 这个触发源不再存在，动作面即上面 resetTool（tool→select+paletteFor→null）。仍会调用它的两个
+  // 正式入口在各自文件经真实动作核对——切图（lineage.store setFolder）见 lineage-session-registry
+  // 「focusSet 按图挂起」，课题切换成功（resetForWorkspace）见 lineage-mode-focus-table #26；本件不重复。
 
-  it('resetForMount：paletteFor 归 null+色值不重置（per-kind 色跨挂载驻留）', () => {
+  it('resetForMount：paletteFor 归 null+线型和色值不重置（per-kind 色跨挂载驻留）', () => {
     useLineageViewStore.setState({
       tool: 'draw-solid',
       paletteFor: 'dashed',
@@ -181,7 +177,7 @@ describe('F-UIRES-03 C1 状态机·中止复位面', () => {
     })
     useLineageViewStore.getState().resetForMount()
     const v = useLineageViewStore.getState()
-    expect(v.tool).toBe('select')
+    expect(v.tool).toBe('draw-solid')
     expect(v.paletteFor).toBeNull()
     expect(v.currentLineColor.solid).toBe(LINE_TYPE_COLORS[1])
     expect(v.currentLineColor.dashed).toBe(LINE_TYPE_COLORS[2])

@@ -3,7 +3,7 @@ import { subscribeActiveFolder, useActiveFolderId } from '../../app/folder-comma
 import { useLineageStore } from './lineage.store'
 
 export function useActiveGraphProjection(): string | null {
-  // [T6.1-B] 图挂载按已核 C 单点同步（挂载+ctx.folderId 变化沿——picker 成功
+  // [T6.1-B] 图挂载按已核 C 单点同步（挂载或 ctx.folderId 变化时，
   // 仅此一处 setFolder/activate）。同图=既有会话不双取：ready+needsReload=0 时
   // 零 graph IPC——渲染走会话驻留数据（P-2），不论图是否为空（[回炉 W-B2·R-W2]
   // 「ready 空图挂载重取」例外退役：只有悬浮笔记的图也是 ready 会话；后台失效
@@ -16,7 +16,7 @@ export function useActiveGraphProjection(): string | null {
     const current = useLineageStore.getState()
     if (current.folderId === ctxFolderId && current.status === 'ready' && !current.needsReload) {
       // [B5 设计稿 §2.2/§5.2] 同图 ready 重挂：零 graph IPC，但仍经 registry 的活动投影同步口对活动集合做
-      // 恒等防御剪枝（合法集合同值同引用、既有死 id 才移除——不重置 mode、不重取、不双取）
+      // 恒等防御剪枝（合法集合同值同引用、既有死 id 才移除——不重置工具、不重取、不双取）
       useLineageStore.getState().syncActiveSession()
       return
     }

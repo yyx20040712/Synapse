@@ -43,6 +43,7 @@ import type {
   LineageHistoryDirection
 } from '@shared/ipc/lineage-history.schemas'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
+import type { SlotLanding } from '@shared/history/lineage-slot-reroute-contract'
 import type { FloatingNote, LineageEdge, LineageNode } from '@shared/models/lineage'
 import type { WriteAction } from '@shared/models/lineage-edit'
 import type { EditCommands } from './lineage-edit-commands'
@@ -96,6 +97,11 @@ export interface LineageDragTarget {
   dragId: string
 }
 
+/** 手势身份在抓取时确定；目标格只能在松手时确定。 */
+export interface LineageLandingTarget extends LineageDragTarget {
+  landing: SlotLanding
+}
+
 /** [§11.2] 历史深度上限（@shared/constants 单源——与 reader 两层同值） */
 export const LINEAGE_HISTORY_DEPTH_MAX = HISTORY_DEPTH_MAX
 
@@ -138,7 +144,7 @@ export interface LineageStore extends EditCommands, NoteOps {
   status: LineageStatus
   error: string | null
   /** [F-LGRAPH-01①U4] 当前图作用域：恒有值（主图 __main__ 兜底不可删） */
-  /** 并集退役——每图只显示自身；消费面=load 载荷（恒显式 folderId）+导航窗格图/文件夹下拉；
+  /** 并集退役——每图只显示自身；消费面=load 载荷（恒显式 folderId）+图页工具栏标题与每图窗格记忆；
    *  IPC/main 侧 folderId 可选性保留（历史兼容，不收紧 schema） */
   folderId: string
   /** IO 轴四态投影（clean=idle/Q0、dirty=idle/Q≥1、saving=在途、error=失败） */
@@ -174,7 +180,7 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** 权威取数（挂载/重试/切图；已有会话刷新不清历史与 U） */
   load(): Promise<void>
   /** [B5 设计稿 §2.2/§5.2] 活动投影同步口（LineagePage 同图 ready 重挂消费面——零 graph IPC）：对活动集合做
-   *  恒等防御剪枝（合法集合同值同引用，既有死 id 才移除）；不覆写 mode、不重置工具态 */
+   *  恒等防御剪枝（合法集合同值同引用，既有死 id 才移除）；不重置工具态 */
   syncActiveSession(): void
   /** [B4 L2] 当前会话代际（新建会话（首次创建、移除后同键重建）与 remap 原位换代递增——迟到响应身份键之一） */
   sessionGeneration: number
@@ -184,7 +190,7 @@ export interface LineageStore extends EditCommands, NoteOps {
   /** [B4 L2 §9.3] 拖放落位写（身份=拖拽激活时捕获的 folder+generation+drag id）：经内部 settle 写路径
    *  串行入原会话写链（不经用户编辑闸）；true=已被写链接纳，false=目标会话已失效（丢弃并提示）。
    *  [W9⑦] draggedNodeId=实际被拖卡（W8 逆向定位身份透传——隔离档冻结取原 entry 值） */
-  reorderMonthSlots(target: LineageDragTarget, nodeIds: string[], draggedNodeId?: string): boolean
+  reorderMonthSlots(target: LineageLandingTarget, nodeIds: string[], draggedNodeId: string): boolean
   /** IO 收口（不定稿）：退出握手/课题切换消费面——[F-VISFB-14] 可等待 */
   /** 退出握手走 save() 正道消费，不旁路队列；flushing 中让位早退=调用方收口后查 saveStatus，INV-141 fulfilled≠已落库 */
   save(): Promise<void>

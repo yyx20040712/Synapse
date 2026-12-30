@@ -147,7 +147,7 @@ it.each(cases)('无磁盘：$outcome × $edit「$text」× $back 回页', async 
     seedNote(A, '旧稿')
     seedNote(SENTINEL, '异图正文', 90, 80, FOLDER_B)
     show()
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+    useLineageViewStore.setState({ tool: 'select', zoom: 1 })
     await act(async () => {
       mountPage()
     })

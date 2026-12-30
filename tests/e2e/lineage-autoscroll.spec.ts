@@ -80,7 +80,6 @@ test.describe('F-VISFB-66 拖拽自动滚动（裁定 4——容器 20% 触发�
       style.textContent = '.timeline { margin-top: 120px !important; height: calc(100% - 240px) !important }'
       document.head.append(style)
     })
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-solid').click()
     const card = win.locator('.tl-card', { hasText: '滚动甲' }).first()
     const rb = await card.boundingBox()
@@ -127,7 +126,6 @@ test.describe('F-VISFB-66 拖拽自动滚动（裁定 4——容器 20% 触发�
     const win = await app.firstWindow()
     await openLineage(win, '拖滚甲')
     await injectScrollDomain(win)
-    await win.getByTestId('lineage-mode-edit').click()
     const card = win.locator('.tl-card', { hasText: '拖滚甲' }).first()
     await card.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const rb = await card.boundingBox()
@@ -215,7 +213,6 @@ test.describe('F-VISFB-66 拖拽自动滚动（裁定 4——容器 20% 触发�
     await injectScrollDomain(win)
     // ③a 笔记柄拖：空白右键建笔记（62 号 UI——notes.spec createNoteTyping 同
     // 型）→edit+select→拖柄入下带→滚
-    await win.getByTestId('lineage-mode-edit').click()
     const content = win.locator('.tl-content')
     const cb0 = await content.boundingBox()
     if (cb0 === null) throw new Error('内容层不可见')
@@ -257,12 +254,24 @@ test.describe('F-VISFB-66 拖拽自动滚动（裁定 4——容器 20% 触发�
     await win.locator('.timeline').evaluate((el) => {
       el.scrollTop = Math.min(150, el.scrollHeight - el.clientHeight)
     })
+    // 原柄正上方会滚入本卡的另一枚锚。取两卡外侧较宽的可见空列，
+    // 让松手时的空域不依赖自动滚动已走过几帧（默认缩放下吸附半径 12px）。
+    const blank = await win.locator('.timeline').evaluate((el) => {
+      const { left, right } = el.getBoundingClientRect()
+      const cards = Array.from(el.querySelectorAll('.tl-card[data-node-id]'), (card) => card.getBoundingClientRect())
+      const leftGap = Math.min(...cards.map((r) => r.left)) - left
+      const rightGap = right - Math.max(...cards.map((r) => r.right))
+      const margin = Math.max(leftGap, rightGap) / 2
+      return { count: cards.length, margin, x: leftGap > rightGap ? left + margin : right - margin }
+    })
+    expect(blank.count).toBe(2)
+    expect(blank.margin, '上带空列须远离两卡锚点和滚动条').toBeGreaterThan(16)
     const fh = await win.locator('[data-testid="edge-handle-end"][data-end="from"]').boundingBox()
     if (fh === null) throw new Error('端柄不可见')
     await win.mouse.move(fh.x + fh.width / 2, fh.y + fh.height / 2)
     await win.mouse.down()
     const tr2 = await timelineRect(win)
-    await win.mouse.move(fh.x + fh.width / 2, tr2.top + 30, { steps: 5 })
+    await win.mouse.move(blank.x, tr2.top + 30, { steps: 5 })
     const topBefore = await scrollTopOf(win)
     await expect
       .poll(async () => await scrollTopOf(win), { timeout: 8_000 })

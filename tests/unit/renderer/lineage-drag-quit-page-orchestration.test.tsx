@@ -203,7 +203,7 @@ beforeEach(async () => {
     lastWriteError: null, queue: [], flushing: false, inflight: null, needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0,
     folderId: MAIN, sessionGeneration: generation, invalidationEpoch: 0, staleHistory: null
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
+  useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
 })
 
 afterEach(() => {
@@ -319,7 +319,6 @@ describe('页面真实编排：App 根 Rail 切离脉络与返回（[回炉 W-D1
     act(() => { railButton('脉络').click() })
     await act(async () => { await vi.waitFor(() => expect(cardOrder()).toEqual(['A', 'B', 'C'])) }) // LineagePage 挂载：时间线真实卡片
     expect(cardOf('A').textContent).toContain('节点A')
-    act(() => { useLineageViewStore.getState().setMode('edit') }) // 进页缺省 browse（resetForMount）——拖卡=edit 专属
     await turns(4)
     const graphBefore = stubApi.lineage.graph.mock.calls.length
     dragIntoStateOne()

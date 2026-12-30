@@ -7,8 +7,8 @@
 import type { TopicHistoryUnit } from '@shared/history/topic-contract'
 import { unwrap } from '../../api/client'
 import {
-  acknowledgeReady, allocateTopicHistoryRequestId, api, ensureTopicHistorySession,
-  observeAndRefresh, type TopicHistoryUnitOutcome
+  allocateTopicHistoryRequestId, api, confirmOrdinaryReply, ensureTopicHistorySession,
+  observeOrdinaryReply, type TopicHistoryUnitOutcome
 } from '../../shared/history/topic-history-client'
 import type { FrozenTopicEdgeIntent } from './lineage-topic-edge-intent'
 import type { FrozenTopicLineNamesIntent } from './lineage-topic-line-names-intent'
@@ -55,9 +55,10 @@ export async function submitForward(prepared: ForwardIntent): Promise<TopicHisto
   }
   const response = await unwrap(api().submit(request))
   // 投影刷新和连续确认失败都不能把已取得的业务终态改报为传输未知。
-  await observeAndRefresh(session, response).catch(() => undefined)
-  if (response.currentGeneration !== session.generation) return { done: false, reason: 'stale' }
-  await acknowledgeReady(session).catch(() => false)
+  await observeOrdinaryReply(session, response)
+  const ack = confirmOrdinaryReply(session, response)
+  if (ack === null) return { done: false, reason: 'stale' }
+  await ack
   if (response.status === 'committed' || response.status === 'no_change') return { done: true, response }
   return {
     done: false,

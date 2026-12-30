@@ -1,19 +1,22 @@
-// b3: T3-P8
-// lnfix2: 跨月联动死码清理（frameAt/frameContains 删——注册链随 registerFrame 退役，
-// 零消费 grep 终核 2026-10-03）
-/**
- * [F-LGRAPH-01①U2] card-drag-geometry —— 拖拽几何判定域（自 useCardDrag 拆出，
- * 纯函数无 DOM 状态）。[F-SLOTGRID-01 U3] insertIndexFromRects/CardRect 随
- * 算术网格化退役删除（承接=card-drag-grid.ts insertIndexFromGrid）；现存=
- * srcGroupIdsOf 源月组全序。
- */
+/** [UI02] 一次抓取的月组基准。预览改的是投影，不反过来改变下一帧的命中。 */
 import type { LineageNode } from '@shared/models/lineage'
+import { monthGrid } from '@shared/lineage/month-slots'
+import type { SlotScene } from '@shared/history/lineage-slot-reroute-contract'
+import { buildSnapshot } from './edge-overlay-geom'
 
-/** 源月组全序 id（nodes 过滤序——组内序=nodes 序单源 INV-75；[F-UIRES-03 C3]
- *  groups 派生路随改月链退役收窄为单路（groups 与 nodes 过滤序等价） */
-export function srcGroupIdsOf(nodes: readonly LineageNode[], srcKey: string): string[] {
-  const [ys, ms] = srcKey.split('|')
-  const year = ys === 'null' ? null : Number(ys)
-  const month = ms === 'null' ? null : Number(ms)
-  return nodes.filter((n) => n.year === year && n.month === month).map((n) => n.id)
+/** [INV-75] 保留图内全序。自动排布未测宽时只需成员下标，手动组可直接还原源格。 */
+export function sourceGrid(nodes: readonly LineageNode[], source: LineageNode) {
+  const members = nodes.filter((n) => n.year === source.year && n.month === source.month)
+  const grid = monthGrid(members, 0)
+  const srcIdx = grid.slots[members.indexOf(source)]!
+  return { srcIds: members.map((n) => n.id), grid, srcIdx, manual: grid.width > 0 }
+}
+
+/** 在激活读段、拖卡离流前采一次，坐标与 EdgeOverlay 同源。 */
+export function readSlotScene(content: HTMLElement): SlotScene {
+  const { cards, labels, yearHeads, frames, contentH } = buildSnapshot(content)
+  return {
+    cards: [...cards].map(([id, box]) => ({ id, ...box })), labels, yearHeads, contentH,
+    frames: frames.map(({ x, y, w, h }) => ({ x, y, w, h }))
+  }
 }

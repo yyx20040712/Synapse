@@ -63,10 +63,6 @@ function mount(): void {
       />
     )
   })
-  // 拖卡=edit 专属闸（browse/focus pointerdown 即拒）——edit 态驱动
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
 }
 
 const pDown = (el: Element, x: number, y: number): void => {
@@ -103,7 +99,7 @@ beforeEach(() => {
   toastStoreSpy.mockClear()
   reorder.mockClear()
   onNodeClick.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 
 afterEach(() => {

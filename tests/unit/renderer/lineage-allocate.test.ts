@@ -3,8 +3,8 @@
  * docs/design/2026-11-19_f-lanegrid01-design.md §2.5 手推算例①②/§3.2 最小拐
  * 弯确定性搜索/§3.3 同锚错峰/§3.4 段级溢出/§6.3 carried 载入占用；裁决④⑤）。
  * 夹具=帧 padding-box 系（B1 同口径：frame {x:−1.6,y:0,w:453.2,h:250} → x 域
- * [0,450]；卡 128×72、节距 200×144、错位 100）。期望值全部从夹具几何+队列
- * 全序（拐点数,长度,y,x,方向序=上0/下1/右2/左3；settle-first-wins）手推，
+ * [0,450]；卡 128×72、节距 200×144、错位 100）。期望值全部按夹具几何、拐点数、
+ * 长度和 UX8 留道规则手推，仍并列按 y、x、方向序（上0/下1/右2/左3）和先到顺序，
  * 算式注于断言旁，禁抄实现输出。always-active 裸 describe。
  */
 import { describe, expect, it } from 'vitest'
@@ -182,17 +182,47 @@ describe('F-LANEGRID-01 B2a：同锚错峰（§3.3 i mod K 指派+复用登记�
     expect(paths[1]!.overlapSpans, '嵌套前缀 [90,100] 与 e0 桩冲突照记').toContain('v76:90-100')
   })
 
-  it('错峰指派前三边全点列（占用让道手推）：e0 经 x=150、e1 让道 x=158、e2 让道 x=166', () => {
-    const edges = [geom('e0', 'S', 'G', an('bottom', 1)), geom('e1', 'S', 'G', an('bottom', 1)), geom('e2', 'S', 'G', an('bottom', 1))]
-    const paths = routeAll(edges, F7)
-    // 目标端散开 l0/l1/l2=(212,{180,198,216})；中段竖道让道：e0 取最小存活
-    // x=150（76 穿卡死区、108 落 A 卡死区不可用）；e1 候选 150 与 e0 同道
-    // [100,180] 重叠 → 158（|Δ|=8 合距）；e2 候选 150/158 均冲突 → 166
+  it('UX8 错峰指派前三边全点列：首桩仍逐道，中段等长时隔道，末锚仍散开', () => {
+    const paths = routeAll([0, 1, 2].map((i) => geom(`e${i}`, 'S', 'G', an('bottom', 1))), F7)
+    // 首边走最左存活道 150。e1 留出 158 后，末桩与 h180 之间没有贯通到卡边的道，
+    // 取最右列隙道 198 使并行末桩最短。e2 在两道之间左右各留一道，h116 与 h108、
+    // h216 与 h180 的共同长度之和不变，取最先到达的 166。三条均是三拐、无绕行。
     expect(paths[0]!.pts).toEqual([pt(76, 90), pt(76, 100), pt(150, 100), pt(150, 180), pt(212, 180)])
-    expect(paths[0]!.anchorMarks).toBe('S:b1,G:l0')
-    expect(paths[1]!.pts).toEqual([pt(76, 90), pt(76, 108), pt(158, 108), pt(158, 198), pt(212, 198)])
+    expect(paths[1]!.pts).toEqual([pt(76, 90), pt(76, 108), pt(198, 108), pt(198, 198), pt(212, 198)])
     expect(paths[2]!.pts).toEqual([pt(76, 90), pt(76, 116), pt(166, 116), pt(166, 216), pt(212, 216)])
-    for (const p of paths) expect(p!.clearance, `${p!.edgeId} 非阻塞`).toBeUndefined()
+    expect(paths.map((p) => p.anchorMarks)).toEqual(['S:b1,G:l0', 'S:b1,G:l1', 'S:b1,G:l2'])
+    for (const p of paths) expect(p.clearance, `${p.edgeId} 非阻塞`).toBeUndefined()
+  })
+})
+
+describe('UX8 手调线与自动线共用走廊', () => {
+  const snap = snapOf([
+    ['A', rect(12, 40)], ['B', rect(112, 184)], ['C', rect(312, 184)], ['D', rect(12, 328)]
+  ], { frames: [frame(-1.6, 0, 555.2, 440)], contentW: 552, contentH: 440 })
+  const via = [pt(76, 122), pt(250, 122), pt(250, 238)]
+  const manual = geom('m', 'A', 'C', an('bottom', 1), an('left', 2), via)
+  const auto = geom('a', 'D', 'C', an('top', 1), an('left', 0))
+
+  it('已显示的手调线不论边序或集外预载都保留原折点；自动线在 [202,238] 留出 v258', () => {
+    const [m, a] = routeAll([manual, auto], snap)
+    const [first, last] = routeAll([auto, manual], snap)
+    const [kept, next] = routeAll([manual, auto], snap, noop, [m!])
+    expect(m!.pts).toEqual([pt(76, 112), ...via, pt(312, 238)])
+    expect(m!.clearance).toBeUndefined()
+    expect(last).toEqual(m)
+    expect(kept === m).toBe(true)
+    expect(a!.anchorMarks).toBe('D:t1,C:l0')
+    expect(a!.clearance).toBeUndefined()
+    expect(a!.overlapSpans).toBeUndefined()
+    expect([a!.pts[2]!.x, first!.pts[2]!.x, next!.pts[2]!.x].every((x) => x >= 266 && x <= 298)).toBe(true)
+    expect(first).toEqual(a)
+    expect(next).toEqual(a)
+    // 同样跨过 v250，但中途穿过 B 的线不可见，不得挤走自动线。
+    const blocked = { ...manual, via: [...via, pt(150, 238)] }
+    const [unaffected, hidden] = routeAll([auto, blocked], snap)
+    expect(hidden!.clearance).toBe('blocked')
+    expect(unaffected).toEqual(routeEdge(auto, snap))
+    expect(unaffected!.pts[2]!.x).toBe(250)
   })
 })
 

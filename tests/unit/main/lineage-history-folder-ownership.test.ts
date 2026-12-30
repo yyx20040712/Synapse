@@ -233,7 +233,7 @@ describe('T6-A 复合面：raw NULL 声明主图（投影不作授权证据）',
     // 判据替代旧投影夹查、slot-reroute=新增触及端点层——旧实现两处均写穿
     expectRejected(await submitParsed(fwd(MAIN, 'remove-node', { kind: 'remove-node', workspaceId: WS, folderId: MAIN, nodeId: 'n-main', frame: { year: 2026, month: 1 }, expectedCascadeEdges: [], expectedSurvivingViaEdges: [] }, 'u-rn-main')), 'conditional-write-conflict')
     expect(rawRow()).toBe(1)
-    expectRejected(await submitParsed(fwd(MAIN, 'slot-reroute', { kind: 'slot-reroute', workspaceId: WS, folderId: MAIN, dragId: 'd-main', nodeId: 'n-main', frame: { year: 2026, month: 1 }, expectedSlots: [{ nodeId: 'n-main', slot: 0 }, { nodeId: 'n-main2', slot: 1 }], order: ['n-main2', 'n-main'], expectedViaEdges: [] }, 'u-sr-main')), 'conditional-write-conflict')
+    expectRejected(await submitParsed(fwd(MAIN, 'slot-reroute', { kind: 'slot-reroute', workspaceId: WS, folderId: MAIN, dragId: 'd-main', nodeId: 'n-main', frame: { year: 2026, month: 1 }, landing: { width: 528, slot: 1 }, expectedSlots: [{ nodeId: 'n-main', slot: 0, slotWidth: null }, { nodeId: 'n-main2', slot: 1, slotWidth: null }], order: ['n-main2', 'n-main'], expectedViaEdges: [] }, 'u-sr-main')), 'conditional-write-conflict')
     expect((db.prepare('SELECT slot FROM lineage_nodes WHERE id = ?').get('n-main') as { slot: number }).slot).toBe(0)
     expect((db.prepare('SELECT slot FROM lineage_nodes WHERE id = ?').get('n-main2') as { slot: number }).slot).toBe(1)
     selectEmpty(A)

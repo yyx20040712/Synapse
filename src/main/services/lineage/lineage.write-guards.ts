@@ -8,6 +8,11 @@
  *
  * - normalizeMonthSlot：D-I-1 三分支归一（slot 透写/新建组 max+1/同组更新
  *   保留/跨组落组末）+month 缺省=null（全量语义）。
+ * - [UI02-6 月内占槽] slotWidthOfGroup/resolveSlotWidth：槽宽归一（与 slot 同
+ *   组键、同「同组保留/入组沿目标组」分支）——同组保留现值（null=显式回自动）、
+ *   入组（新建或组键变化）沿目标组现行槽宽（纯自动组/空组=null）。值域校验在
+ *   调用面（isLineageSlotWidth），本件不验值。消费：lineage.service patchNode、
+ *   library.service（updateMeta 入组/moveFolder）、import.service 建节点。
  */
 import { MAIN_GRAPH_ID, type LineageNode, type LineageNodeUpsert } from '../../../shared/models/lineage'
 
@@ -82,4 +87,54 @@ export function normalizeMonthSlot(
     return { month, slot: input.slot !== undefined ? input.slot : existing.slot }
   }
   return { month, slot: nextSlotInGroup(nodes, folder, input.year, month) }
+}
+
+/**
+ * [UI02-6 月内占槽] 目标组现行槽宽（组键=folderId/year/month 三面——与
+ * nextSlotInGroup 同组键）：组内首个非 null slotWidth；全组无宽（纯自动组或
+ * 空组）=null。存量手调宽不因个别成员缺宽而被判无（首值即组宽）。
+ */
+export function slotWidthOfGroup(
+  nodes: readonly LineageNode[],
+  folderId: string,
+  year: number | null,
+  month: number | null
+): number | null {
+  for (const n of nodes) {
+    if (n.folderId !== folderId || n.year !== year || n.month !== month) continue
+    if (n.slotWidth != null) return n.slotWidth
+  }
+  return null
+}
+
+/** [UI02-6] resolveSlotWidth 入参：既有节点定位键＋目标组键＋调用方槽宽意图 */
+export interface SlotWidthInput {
+  id?: string
+  folderId?: string
+  year?: number | null
+  month?: number | null
+  slotWidth?: number | null
+}
+
+/**
+ * [UI02-6 月内占槽] 槽宽归一（与 normalizeMonthSlot 并调；本函数组键含 folderId
+ * 三面——moveFolder 随迁恒为新夹入组，不适用 slot 那面的「恒显式 slot 透传」例外）：
+ * - 同组（既有行在场且 folderId/year/month 均未变）：slotWidth 缺省（含显式
+ *   undefined 键）=保留现值（手调不丢）；null=显式回自动；值=显式改宽。
+ * - 入组（新建节点，或既有行组键任一变化）：沿目标组现行槽宽——手调组采纳
+ *   其宽、纯自动组/空组=null（节点原手调宽不随行）。
+ */
+export function resolveSlotWidth(input: SlotWidthInput, nodes: readonly LineageNode[]): number | null {
+  const existing = input.id !== undefined ? nodes.find((n) => n.id === input.id) : undefined
+  const month = input.month ?? null
+  const folder = input.folderId ?? existing?.folderId ?? MAIN_GRAPH_ID
+  if (
+    existing !== undefined &&
+    existing.folderId === folder &&
+    existing.year === input.year &&
+    existing.month === month
+  ) {
+    return input.slotWidth === undefined ? existing.slotWidth ?? null : input.slotWidth
+  }
+  return slotWidthOfGroup(nodes, folder, input.year ?? null, month)
 }

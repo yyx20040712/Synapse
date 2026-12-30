@@ -8,6 +8,8 @@
  *   ——由 service 计算）；UPDATE 分支=对既有行的反向更新：created_at 不得被
  *   改写（不在 SET 列），updated_at=写点单调守卫值（同一 SQL 标量 max 公式，
  *   updated-at-guard.ts 单源——与三 repo upsert 同式）。
+ *   [UI02-6 月内占槽] putNodeExact 同写 slot_width（029 列：月组手调网格基准，
+ *   NULL=自动组）——delta 载荷缺省/null 即落 NULL。
  * - remove*：单行删（缺席=0 changes）；删事件落账由 026/028 触发器承担。
  * - 读行原语 getNode/getEdge/getFloatingNote；nodeBelongsToFolder [T6-A]=原始键
  *   判属（图历史命令写前授权面——见方法注）；readMaxDeletedAt(entity,id)=该 id
@@ -86,12 +88,13 @@ const toNote = (r: FloatingNoteRow): FloatingNote => ({
 
 export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
   const putNodeStmt = db.prepare(
-    `INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, month, slot, folder_id, created_at, updated_at)
-     VALUES (@id, @paperId, @title, @year, @x, @y, @month, @slot, @folderId, @createdAt, @updatedAt)
+    `INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, month, slot, slot_width, folder_id, created_at, updated_at)
+     VALUES (@id, @paperId, @title, @year, @x, @y, @month, @slot, @slotWidth, @folderId, @createdAt, @updatedAt)
      ON CONFLICT(id) DO UPDATE SET
        paper_id = excluded.paper_id, title = excluded.title, year = excluded.year,
        x = excluded.x, y = excluded.y, month = excluded.month, slot = excluded.slot,
-       folder_id = excluded.folder_id, updated_at = ${monotonicUpdatedAt('lineage_nodes')}`
+       slot_width = excluded.slot_width, folder_id = excluded.folder_id,
+       updated_at = ${monotonicUpdatedAt('lineage_nodes')}`
   )
   const putEdgeStmt = db.prepare(
     `INSERT INTO lineage_edges (id, from_node, to_node, label, kind, sub, via, from_anchor, to_anchor, dashed, color, created_at, updated_at)
@@ -152,6 +155,8 @@ export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
     y: n.y,
     month: n.month ?? null,
     slot: n.slot ?? null,
+    // [UI02-6] 精确写全行替换：缺省/null→NULL=自动组（值域由 delta 载荷 schema 把关）
+    slotWidth: n.slotWidth ?? null,
     folderId: n.folderId,
     createdAt: n.createdAt,
     updatedAt: n.updatedAt

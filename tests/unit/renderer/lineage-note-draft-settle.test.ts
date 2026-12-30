@@ -70,7 +70,7 @@ beforeEach(async () => {
   unregisterNoteDraftFlush()
   setNoteDraftSnapshot(null)
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+  useLineageViewStore.setState({ tool: 'select' })
 })
 
 afterEach(() => {

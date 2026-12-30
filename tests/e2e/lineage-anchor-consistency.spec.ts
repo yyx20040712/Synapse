@@ -56,7 +56,6 @@ async function dragPreviewEnds(
   srcTitle: string,
   tgtTitle: string
 ): Promise<{ x1: number; y1: number; x2: number; y2: number; fromAnchor: { x: number; y: number }; toAnchor: { x: number; y: number } }> {
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-solid').click()
   await win.locator('.tl-card', { hasText: srcTitle }).first().scrollIntoViewIfNeeded()
   await win.locator('.tl-card', { hasText: tgtTitle }).first().scrollIntoViewIfNeeded()
@@ -314,11 +313,11 @@ test.describe('F-ANCHFIX-01 批 1c 占用协同（armed 12 锚全显+占用槽�
     const app = await launch(userData)
     const win = await app.firstWindow()
     await openLineage(win, '占协甲')
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-solid').click()
-    // armed：每卡恰 12 dot 且可见（显示域=判定域）
+    // UI02：移近后每卡恰 12 dot 且可见（显示域=判定域）
     for (const title of ['占协甲', '占协乙']) {
       const card = win.locator('.tl-card', { hasText: title }).first()
+      await card.hover({ position: { x: 2, y: 36 } })
       await expect(card.locator('.card-anchor-dot')).toHaveCount(12)
       await expect(card.locator('.card-anchor-dot[data-anchor-side="top"][data-anchor-slot="0"]')).toBeVisible()
       await expect(card.locator('.card-anchor-dot[data-anchor-side="right"][data-anchor-slot="2"]')).toBeVisible()
@@ -367,13 +366,13 @@ test.describe('F-ANCHFIX-01 批 1c 占用协同（armed 12 锚全显+占用槽�
     if (shotDir !== undefined && shotDir !== '') {
       await win.screenshot({ path: join(shotDir, 'b1c-shot-armed.png') })
     }
-    // edit-hover 态存证：中点 4 锚（slot1——hover 通道 ½ 子集沿承）
+    // UI02：取消线型后悬停卡身，不显示不可用的连接点
     await win.getByTestId('lineage-tool-select').click()
     const cardA = win.locator('.tl-card', { hasText: '占协甲' }).first()
     const rb = await cardA.boundingBox()
     if (rb === null) throw new Error('1c hover 态卡不可见')
     await win.mouse.move(rb.x + rb.width / 2, rb.y + rb.height / 2)
-    await expect(cardA.locator('.card-anchor-dot[data-anchor-slot="1"]').first()).toBeVisible()
+    await expect(cardA.locator('.card-anchor-dot[data-anchor-slot="1"]').first()).toBeHidden()
     if (shotDir !== undefined && shotDir !== '') {
       await win.screenshot({ path: join(shotDir, 'b1c-shot-hover.png') })
     }
@@ -415,7 +414,6 @@ test.describe('F-ANCHFIX-01 批 1c 占用协同（armed 12 锚全显+占用槽�
     const app = await launch(userData)
     const win = await app.firstWindow()
     await openLineage(win, '钉占甲')
-    await win.getByTestId('lineage-mode-edit').click()
     await win.getByTestId('lineage-tool-solid').click()
     await expect
       .poll(async () => await win.evaluate(() => document.querySelectorAll('.card-anchor-dot[data-occupied="1"]').length), { timeout: 10_000 })

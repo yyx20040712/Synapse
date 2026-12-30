@@ -12,7 +12,7 @@
  * - #43 迟到响应归属：事件前发起的旧读（读捕获 epoch<会话当前）不得清 needsReload、
  *   不得写图态——判据落位=lineage-session-loader applyKeyed（folderId+sessionGeneration
  *   +loadSeq+读捕获 epoch 全匹配才写）；本件只负责推进 epoch。
- * - #42/#40 后台删夹（活夹清单落定后判定——picker 首拉/事件后重拉）：命中会话
+ * - #42/#40 后台删夹（活夹清单落定后判定——图页首拉/事件后重拉）：命中会话
  *   IO clean→清会话（历史清）；
  *   有未决写（Q/F/草稿）→不得静默清，会话保留走既有冲突径（退化态沿承）。活动
  *   会话被清→回退主图。
@@ -47,6 +47,8 @@ export interface FolderReconcile {
   onStructureChanged(): void
   /** #42/#40：活夹清单落定——不在清单的会话处置 */
   onFoldersRefreshed(aliveFolderIds: readonly string[]): FolderGoneResult
+  /** [UI01] 文献库重核已确认原夹删除，只处理该夹。 */
+  onDirectoryFallback(sourceId: string): void
 }
 
 export function createFolderReconcile(deps: FolderReconcileDeps): FolderReconcile {
@@ -70,6 +72,15 @@ export function createFolderReconcile(deps: FolderReconcileDeps): FolderReconcil
       // 按 epoch 判废后续拉；Q/F/草稿会话=位保留、链尾续拉。
       if (active === undefined || active.data.status !== 'ready' || !ioClean(active.key)) return
       deps.reconcileActive()
+    },
+    onDirectoryFallback(sourceId) {
+      const r = deps.registry
+      const source = r.entry(sourceId)
+      if (!source || source.data.deleted || !ioClean(sourceId)) return
+      const active = r.activeFolder() === sourceId
+      r.remove(sourceId)
+      // 库页只切换驻留投影，未访问的主图留到图页挂载时再取数。
+      if (active) r.activate(MAIN_GRAPH_ID)
     },
     onFoldersRefreshed(aliveFolderIds) {
       const r = deps.registry

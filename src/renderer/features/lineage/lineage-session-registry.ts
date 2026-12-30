@@ -158,14 +158,14 @@ export interface LineageRegistry {
   /** 会话移除：该 entry 置 deleted、lane dispose、出表——在途链任务的迟到写只落孤儿 entry 的物理账本，不投影。
    *  同键新代=移除后经 ensure/activate 重建（新 sessionGeneration；status=loading，取数由 loader 起步） */
   remove(folderId: string): void
-  /** [§2.5 #38] 课题切换：全部会话失效、活动=新建主图会话；view.store 经 resetForWorkspace 归 browse */
+  /** [§2.5 #38] 课题切换：全部会话失效、活动=新建主图会话；view.store 经 resetForWorkspace 复位工具 */
   resetWorkspace(workspaceId: string): void
   attachProjector(projector: RegistryProjector): void
   /** 活动会话整幅投影（store 初态装配——LineageStore 全部状态字段） */
   projected(): StoreStateOf<LineageStore>
   /** 活动投影写闸（useLineageStore.setState 的落地） */
   patchActive(patch: StorePatch): void
-  /** [B5 §2.2/§5.2] 活动投影同步口（LineagePage 同图 ready 重挂的零 graph IPC 分支）：恒等防御剪枝——合法集合同值同引用、既有死 id 才移除；不覆写 mode、不重置工具态 */
+  /** [B5 §2.2/§5.2] 活动投影同步口（LineagePage 同图 ready 重挂的零 graph IPC 分支）：恒等防御剪枝——合法集合同值同引用、既有死 id 才移除；不重置工具态 */
   syncActiveSession(): void
   focusSetOf(folderId: string): string[]
   clearFocusOf(folderId: string): void
@@ -295,7 +295,7 @@ export function createSessionRegistry(): LineageRegistry {
       workspaceId = next
       activeFolder = MAIN_GRAPH_ID
       const entry = ensure(MAIN_GRAPH_ID)
-      projection.resetWorkspaceView(entry) // [B5 §5.2] 全部集合清空并归 browse（view.store 独立动作 resetForWorkspace）＋整幅投影
+      projection.resetWorkspaceView(entry) // [B5 §5.2] 清空聚焦集并复位工具（view.store 独立动作 resetForWorkspace）＋整幅投影
       notify()
     },
     attachProjector(p) {

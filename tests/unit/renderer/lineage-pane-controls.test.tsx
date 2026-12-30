@@ -15,15 +15,10 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
+import { makeApiStub } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
-  folders: { list: vi.fn() },
   lineage: { graph: vi.fn(), upsertNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn() }
-})
-stubApiEvents({
-  // NavGraphPicker 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
-  onFoldersChanged: vi.fn(() => () => undefined)
 })
 
 import type { LineageNode } from '../../../src/shared/models/lineage'
@@ -106,20 +101,13 @@ const navPrefsOf = (folderId: string): unknown => {
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
-  stubApi.folders.list.mockResolvedValue({
-    ok: true,
-    data: [
-      { id: '__main__', name: '主图', position: 0, paperCount: 0 },
-      { id: 'f-x', name: '测试图乙', position: 1, paperCount: 0 }
-    ]
-  })
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
   useLineageStore.setState({
     nodes: [], edges: [], status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
     queue: [], flushing: false, folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null
+    focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null
   })
   latest = null
 })
@@ -267,7 +255,9 @@ describe('[B5 §3.4/§6.3] 收起不占空 rail＋恢复原宽＋原窗格内无
     mount(<Harness />)
     await flush()
     const navPane = req('[data-testid="lineage-nav-pane"]')
-    expect(navPane.querySelectorAll('button')).toHaveLength(1) // 仅图/文件夹下拉钮
+    // [UI01] 空图仍有年月索引，但窗格内没有选夹或开合按钮。
+    expect(navPane.querySelector('[data-testid="lineage-nav-index"]')?.textContent).toBe('暂无时间线')
+    expect(navPane.querySelectorAll('button').length).toBe(0)
     expect(navPane.querySelector('[data-testid="lineage-nav-collapse"]')).toBeNull()
     expect(navPane.querySelector('[data-testid="lineage-nav-expand"]')).toBeNull()
     expect(navPane.querySelector('.nav-head')).toBeNull()

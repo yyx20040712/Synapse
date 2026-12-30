@@ -133,7 +133,7 @@ beforeEach(async () => {
     queue: [], flushing: false, inflight: null, needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN,
     sessionGeneration: generation, invalidationEpoch: 0, staleHistory: null
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
+  useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
 })
 
 afterEach(() => {
@@ -223,7 +223,7 @@ describe('flight×undo 三交错（§9.3、§2.5 #13/#16——[回炉 W-D1]；[W
     // 撤销在途时：新落位到达（直呼 store 落位口——拖拽链覆盖见交①③；owner 槽被占→等前驱）
     const generation = entry().data.sessionGeneration
     act(() => {
-      expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'd2' }, ['A', 'C', 'B'], 'B')).toBe(true)
+      expect(state().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'd2', landing: { width: 528, slot: 2 } }, ['A', 'C', 'B'], 'B')).toBe(true)
     })
     await turns()
     expect(forwardSubmits(), '新落位排在在途撤销之后（owner 槽等前驱——尚未派发）').toHaveLength(2)

@@ -242,11 +242,10 @@ const contentBox = async (win: Page): Promise<{ width: number; height: number }>
 export async function ready(win: Page): Promise<void> {
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 }
-/** 进脉络视图，切 edit 模式＋select 工具（笔记交互门） */
+/** 进脉络图并取消线型选择 */
 export async function openLineageEdit(win: Page): Promise<void> {
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(card(win, BUSINESS_PAPER.title)).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
 }
 /** 锚卡与卡标签真文本在场 */

@@ -99,7 +99,9 @@ export function EdgeMenu(props: {
       style={{ left: pos.left, top: pos.top, background: 'var(--panel)', borderColor: 'var(--border)' }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="px-3 py-1 text-[10px] tracking-wide" style={{ color: 'var(--faint)' }} data-testid="edge-menu-title">
+      {/* [UI01] 标题行、分组说明与线形行标的字号字色归 .lg-menu-cap（theme-lineage.css），
+          替代不受 @theme 重绑的 arbitrary 字号类与行内浅灰 */}
+      <div className="lg-menu-cap px-3 py-1 tracking-wide" data-testid="edge-menu-title">
         {title}
       </div>
       {t.kind === 'edge' && (
@@ -160,14 +162,10 @@ export function EdgeMenu(props: {
             </button>
           )}
           {/* 线形与颜色：实/虚两行×6 色板（当前值描边指示——复用工具组色板数据） */}
-          <div className="px-3 py-1 text-[10px]" style={{ color: 'var(--faint)' }}>
-            线形与颜色
-          </div>
+          <div className="lg-menu-cap px-3 py-1">线形与颜色</div>
           {[false, true].map((dashedRow) => (
             <div className="flex items-center gap-1.5 px-3 py-0.5" key={String(dashedRow)}>
-              <span className="w-6 text-[10px]" style={{ color: 'var(--text-dim)' }}>
-                {dashedRow ? '虚线' : '实线'}
-              </span>
+              <span className="lg-menu-cap w-6">{dashedRow ? '虚线' : '实线'}</span>
               {LINE_TYPE_COLORS.map((c) => {
                 const on = props.dashed === dashedRow && props.color === c
                 return (

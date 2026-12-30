@@ -97,7 +97,7 @@ beforeEach(async () => {
   seedNote('fn-1', '内容甲', 100, 100)
   api.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true as const, data: { ...node(String(req.id), MAIN), ...req, updatedAt: 'server' } }))
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
 })
 
 /** 本例挂起的写回显的放行句柄（收尾一律放行——断言先红时不留悬挂写链） */

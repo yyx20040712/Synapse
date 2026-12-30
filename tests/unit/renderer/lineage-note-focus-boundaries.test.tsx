@@ -100,7 +100,7 @@ describe('创建意图的身份与宿主边界（课题链世界——[batch6] �
     bridgeRoot = (await import('react-dom/client')).createRoot(bridgeHost!)
     await act(async () => {
       bridgeRoot!.render(<LineageFloatingNotes contentRef={contentRef} />)
-      useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+      useLineageViewStore.setState({ tool: 'select' })
     })
   }
   const unmountBridge = async (): Promise<void> => {
@@ -178,7 +178,7 @@ describe('创建意图的身份与宿主边界（课题链世界——[batch6] �
     })
   })
 
-  it('B4 只有子编辑器的创建 saving 让位可保留，父卸载与模式工具退场不可', async () => {
+  it('B4 只有子编辑器的创建 saving 让位可保留，父卸载或焦点主动外移不保留自动复焦许可', async () => {
     // 格 a1：父卸载（W 相位——drain 在途、holdMain 扣住原创建）
     {
       const id = await armedB()
@@ -219,20 +219,21 @@ describe('创建意图的身份与宿主边界（课题链世界——[batch6] �
       await drain()
       expect(document.querySelector('.tl-note')).toBeNull() // A 相位父卸载同样不可保留
     }
-    // 格 b：模式退场（browse）——view 沿判废，恢复模式后编辑器在场但不持焦
+    // 格 b：离开笔记再回到 body，回执到达时外部控件已不持焦，仍不得自动夺焦。
     await remountBridge()
-    {
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    try {
       const id = await armedB()
-      await act(async () => {
-        useLineageViewStore.setState({ mode: 'browse' }) // C5 模式退场（同步沿）
-      })
-      expect(taOfB(id)).toBeNull() // browse 隐藏编辑器（既有行为）
-      await act(async () => {
-        useLineageViewStore.setState({ mode: 'edit' }) // 回 edit——会话未关（既有行为）
-      })
+      await act(async () => { outside.focus() })
+      expect(document.activeElement === outside).toBe(true)
+      expect(taOfB(id) === null).toBe(true)
+      await act(async () => { outside.blur() })
       await settleB(id)
-      expect(taOfB(id)).not.toBeNull() // 真回执后编辑器回挂
-      expect(document.activeElement).not.toBe(taOfB(id)) // 退场沿已取消：不复活（变异=只核最终态此处红）
+      expect(taOfB(id) !== null).toBe(true)
+      expect(document.activeElement === taOfB(id)).toBe(false)
+    } finally {
+      outside.remove()
     }
   })
 

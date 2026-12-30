@@ -31,7 +31,6 @@ const stubApi = makeApiStub({
 import {
   noteDraftPending,
   noteDraftSnapshot,
-  setNoteDraftPending,
   setNoteDraftSnapshot,
   subscribeNoteDraft,
   unregisterNoteDraftFlush,
@@ -89,7 +88,6 @@ afterEach(async () => {
   host?.remove()
   host = null
   setNoteDraftSnapshot(null)
-  setNoteDraftPending(false)
   vi.restoreAllMocks()
 })
 
@@ -128,20 +126,6 @@ describe('pending 是内容快照的派生投影', () => {
     setNoteDraftSnapshot(null)
     expect(changes).toHaveLength(2) // true→false：推送
     unsubscribe()
-  })
-
-  it('兼容入口保留：无快照的在场标记（仅测试夹具使用）——pending 真、快照 null；置假清空', () => {
-    setNoteDraftPending(true)
-    expect(noteDraftPending()).toBe(true)
-    expect(noteDraftSnapshot()).toBeNull()
-    setNoteDraftSnapshot(null) // null=清空任意草稿状态
-    expect(noteDraftPending()).toBe(false)
-    setNoteDraftPending(true)
-    setQuitClosing(true)
-    setNoteDraftPending(true) // 等值零 emit；置真仍受 closing gate 拒绝（语义不变）
-    setQuitClosing(false)
-    setNoteDraftPending(false)
-    expect(noteDraftPending()).toBe(false)
   })
 })
 

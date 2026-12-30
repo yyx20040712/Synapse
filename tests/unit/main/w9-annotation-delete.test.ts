@@ -16,6 +16,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
 import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import { multiInput } from '../../utils/annotation-parts'
+import { columnInput } from '../../utils/annotation-column'
 import { createSubmitParsed } from './reader-history-scope-fixture'
 import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
@@ -24,6 +26,7 @@ import { createTopicHistoryCoordinator } from '../../../src/main/services/histor
 import { topicHistoryRequestSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { topicHistoryResponseSchema } from '../../../src/shared/history/topic-isolation-surface'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
+import { annotationInputSchema } from '../../../src/shared/models/annotation'
 
 let db: Db
 let realRepos: Repos
@@ -157,6 +160,41 @@ function keyText(keys: readonly unknown[]): string[] {
 }
 
 describe('W9③ 独立批注删除合约（正向与改指）', () => {
+  it('交错选文一次撤删恢复全部原段及已提交批注，重做只删新实例', async () => {
+    const input = { ...multiInput(), comment: '已提交的批注' }
+    const row = realRepos.annotations.insert(paperId, input)
+    expect((await submitDelete(row)).status).toBe('committed')
+    const units = coordinator.getSnapshot(generation).past
+    expect(units).toHaveLength(1)
+    expect(units[0]!.inverse.undo).toMatchObject({ input })
+    expect((await submitReverse('undo', units[0]!.unitId)).status).toBe('committed')
+    const restored = realRepos.annotations.listByPaper(paperId)
+    expect(restored).toHaveLength(1)
+    expect(restored[0]!.id).not.toBe(row.id)
+    expect(restored[0]).toMatchObject(input)
+    expect((await submitReverse('redo', units[0]!.unitId)).status).toBe('committed')
+    expect(realRepos.annotations.countByPaper(paperId)).toBe(0)
+  })
+
+  it('跨栏锚一次撤删恢复全部原段及已提交批注并更换 ID，重做整条删除', async () => {
+    const input = annotationInputSchema.parse(columnInput())
+    const row = realRepos.annotations.insert(paperId, input)
+    expect(row.multiAnchor).toEqual(input.multiAnchor)
+    expect((await submitDelete(row)).status).toBe('committed')
+    const units = coordinator.getSnapshot(generation).past
+    expect(units).toHaveLength(1)
+    expect(units[0]!.inverse.undo).toMatchObject({ input })
+    expect((await submitReverse('undo', units[0]!.unitId)).status).toBe('committed')
+    const restored = realRepos.annotations.listByPaper(paperId)
+    expect(restored).toHaveLength(1)
+    expect(restored[0]!.id, '撤销重建换新 ID').not.toBe(row.id)
+    expect(restored[0]).toMatchObject(input)
+    expect(restored[0]!.multiAnchor).toEqual(input.multiAnchor)
+    expect(restored[0]!.comment).toBe('已提交的跨栏批注')
+    expect((await submitReverse('redo', units[0]!.unitId)).status).toBe('committed')
+    expect(realRepos.annotations.countByPaper(paperId)).toBe(0)
+  })
+
   it('正向严格实读行：删后缺席、deps 两向三键、结算 forward=实读行 undo=重建载荷', async () => {
     const row = await submitCreate('A')
     await submitCommentSave(row.id, row, 'B')

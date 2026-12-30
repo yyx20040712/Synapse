@@ -5,10 +5,10 @@
  * 取真实 hook 面——annotation-late-echo 先例）：
  * 1) 真实菜单删（hook deleteAnnotation）隔离档：恰一条 reader/annotation-delete W1
  *    单元（冻结整行载荷）、B8 操作栈零入项、常规 IPC 零调用、墓碑/移行/置 U 原样；
- * 2) confirm 取消：零占号零提交零写；
+ * 2) 菜单取消零占号、零提交、零写、零墓碑由 annotation-delete-actions.test.tsx 实点验证；
  * 3) 明确失败（改键后删=conditional-write-conflict）：草稿回补留页可重试、dirty、
  *    零单元零墓碑；
- * 4) 结果未知（双传输失败）：保原号两次同号尝试、墓碑不打、草稿回填；
+ * 4) 结果未知（双传输失败）：保原号两次同号尝试、墓碑不打、不按明确失败回填；
  * 5) W8 双方向：undo 重建（真实新 id 回显、旧 id 消失）、redo 删除重建 id；
  * 6) 旧文本目标删除后失效：关联表清空、迟到局部回执零派发（旧 UUID 不重挂）。
  */
@@ -40,7 +40,7 @@ import {
   saveAnnotationDraft
 } from '../../../src/renderer/features/reader/interact/annotation-draft-registry'
 import type { TopicHistorySnapshot, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
-import { peekTopicHistorySession, type TopicHistorySubmitResponseData } from '../../../src/renderer/shared/history/topic-history-client'
+import type { TopicHistorySubmitResponseData } from '../../../src/renderer/shared/history/topic-history-client'
 import { listCommentAssociationUnitIds } from '../../../src/renderer/features/reader/interact/annotation-comment-reconcile'
 import { dispatchCommentSave, dispatchCommentTextReconcile } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { resetRetainedTopicAnnotationDeletesForTests, peekRetainedTopicAnnotationDelete } from '../../../src/renderer/shared/history/topic-annotation-delete-client'
@@ -132,14 +132,12 @@ afterEach(() => {
   teardownW4IsolationFixture()
 })
 
-/** 真实 hook 面删注（confirm 桩只恢复自身——不清共享 toast spy 历史） */
-async function menuDelete(row: ReturnType<typeof insertAnnotation>, confirmResult = true): Promise<void> {
-  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(confirmResult)
+/** 通过菜单和编辑器共用的 hook 删除单条标注。 */
+async function menuDelete(row: ReturnType<typeof insertAnnotation>): Promise<void> {
   const actions = mountActions()
   await act(async () => {
     await actions.deleteAnnotation(row)
   })
-  confirmSpy.mockRestore()
 }
 
 describe('W9③ 独立删除隔离回执', () => {
@@ -163,20 +161,6 @@ describe('W9③ 独立删除隔离回执', () => {
     expect(useReaderStore.getState().tabs[paperId]?.unfinalized).toBe(true)
     expect(useReaderStore.getState().tabs[paperId]?.dirty).toBe(false)
     expect(repos.annotations.findById(row.id)).toBeNull()
-  })
-
-  it('confirm 取消：零占号零提交零写零墓碑', async () => {
-    const row = insertAnnotation('A')
-    seedStoreRow(row)
-    await menuDelete(row, false)
-    expect(submitCalls).toHaveLength(0)
-    expect(useReaderStore.getState().tabs[paperId]?.annotations).toHaveLength(1)
-    expect(repos.annotations.findById(row.id)).not.toBeNull()
-    expect(coordinator.getSnapshot(generation).past).toHaveLength(0)
-    // [W11-R 回炉 B2] 取消零占号=请求号分配器未动（confirm 在 prepare 前短路）：
-    // 审核 mut-cancel-r2 变异=confirm 前移到 prepare 之后（已分配请求号再取消）——
-    // 本断言在变异下红（nextRequestId 推进）。
-    expect(peekTopicHistorySession()?.nextRequestId ?? 1).toBe(1)
   })
 
   it('明确失败（改键后删）：草稿回补留页可重试、dirty、零单元零墓碑', async () => {
@@ -404,9 +388,7 @@ describe('W9③ 独立删除隔离回执', () => {
       }
     }
     // 删除流程不包进未完成的 act（订阅更新会被压到流程结束才渲染）：入口通知落在 act 之外
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const deleting = Promise.resolve(mountActions().deleteAnnotation(row))
-    confirmSpy.mockRestore()
     for (let i = 0; i < 20000 && release === null; i += 1) await Promise.resolve()
     expect(release, '删除提交未到达桥').not.toBeNull()
     await drainProbe()

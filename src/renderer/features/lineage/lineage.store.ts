@@ -61,7 +61,7 @@ import { installLineageStarProjection } from './lineage-star-projection'
 import { dropStaleHistory } from './lineage-history-stale'
 import { hasUnsettledWrites, settledIoPhase } from './lineage-io-phase'
 import { canRetrySave, writeFailureCleared } from './lineage-write-failure'
-import type { LineageDragTarget, LineageStore } from './lineage-session-model'
+import type { LineageLandingTarget, LineageStore } from './lineage-session-model'
 
 export type { LineageHistoryEntry, LineageInflight, LineageSaveStatus, LineageStatus, LineageStore } from './lineage-session-model'
 export type { DrawEdgeResult, ReconnectResult } from './lineage-edit-commands'
@@ -133,7 +133,8 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
         })
       }
       const entry = registry.activate(folderId) // ③④ B 有会话直接投影；activeFolder 同步变 B
-      useLineageViewStore.getState().resetTool() // 画线工具中止（视图域隔离——view.store 零反向依赖）
+      // [UI02、INV-182] 同图重试和重读也走这里。照常交稿和激活，只有实际切图才取消线型。
+      if (from !== folderId) useLineageViewStore.getState().resetTool()
       const decision = registry.loader.activate(entry)
       if (decision === 'reload') void registry.loader.load(entry)
       else if (decision === 'reconcile' && !noteDraftPending()) void entry.lane.reconcileNow() // #34：needsReload∧IO clean 单飞和解
@@ -188,19 +189,19 @@ export const useLineageStore = create<LineageStore>()((set, get) => {
      *  重锚——[回炉 W-B2·实验①]）。返回 true=落位已终结（入链或守卫拒绝零写）；
      *  false=会话已失效（丢弃并提示）。
      *  [W9⑦][W12-E2 02c] 唯一路由：落位准入已核、dragEnd 唤醒等待者**之前**从原 entry 数据同步冻结
-     *  （月组全体原 slot/新序/应清 via 边两端完整值+dragId 手势身份——不给 dragEnd 后的闭包
+     *  （月组原格位与基准/目标格与预览序/手调线完整值+dragId 手势身份——不给 dragEnd 后的闭包
      *  去另一活动会话取 before 的机会，也不回 settleEdit 内再 chainTask）；冻结成功=W1 入链
      *  （旧 patch/edge 串全不再排）；**冻结 null 或 reroute=false 终止零写**（计划行 109——不进
      *  settleEdit/applyObstacleReroute；形状不符=status 非 ready/被拖卡缺席/order≠成员集，
      *  均可真实产生——零写零提示，同拒绝语义不假成功）。 */
-    reorderMonthSlots(target: LineageDragTarget, nodeIds, draggedNodeId?: string) {
+    reorderMonthSlots(target: LineageLandingTarget, nodeIds, draggedNodeId) {
       if (!registry.admitDragLanding(target)) {
         showToast('拖拽调整的目标图已不在当前会话，本次落位未写入', 'error')
         return false
       }
       const entry = registry.entry(target.folderId)
       if (entry === undefined) return false
-      const intent = entry.lane.freezeReroute({ nodeIds, draggedNodeId: draggedNodeId ?? '', dragId: target.dragId })
+      const intent = entry.lane.freezeReroute({ nodeIds, draggedNodeId, dragId: target.dragId, landing: target.landing })
       registry.dragEnd(target.folderId, target.generation, target.dragId) // 数据写前清两态（等待者唤醒）
       if (intent === null) return true // 冻结形状不符=终止零写（不进 B8 落位写）
       return entry.lane.reroute(intent) // 拒绝（busy/闸）=false 同样终止——零写

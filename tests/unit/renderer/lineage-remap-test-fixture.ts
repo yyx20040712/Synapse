@@ -30,7 +30,6 @@ import { useLineageViewStore } from '../../../src/renderer/features/lineage/line
 import { getConflictState, resetConflictResolution } from '../../../src/renderer/features/lineage/conflictResolution'
 import { lineageRegistry as registry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import {
-  setNoteDraftPending,
   setNoteDraftSnapshot,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -104,14 +103,13 @@ export async function resetRemapFixture(): Promise<void> {
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
     needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 }
 
 /** 用例后清理：会话清空（未落定写先 flush）、草稿注册归零、真实定时器 */
 export function cleanupRemapFixture(): void {
   resetLineageSessionsForTests()
   unregisterNoteDraftFlush()
-  setNoteDraftPending(false)
   setNoteDraftSnapshot(null)
   vi.useRealTimers()
 }

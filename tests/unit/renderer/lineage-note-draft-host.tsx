@@ -1,8 +1,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
-import { PickerHost } from './lineage-picker-host'
+import { useActiveGraphProjection } from '../../../src/renderer/features/lineage/use-active-graph-projection'
+import { useLineageGraphName } from '../../../src/renderer/features/lineage/use-lineage-graph-name'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -18,34 +18,38 @@ function seedContentEl(): void {
   Object.defineProperty(contentEl, 'offsetHeight', { value: 800, configurable: true })
 }
 
-/** picker+笔记层共挂（folders 含 FOLDER/主图 → 无误触重核/回退——种子不被冲） */
-function mountPickerWithNotes(): void {
+/** 只挂图页的生产投影与清单读取。S2 需单独注册提交句柄，不挂笔记编辑器。 */
+function GraphTitle(): JSX.Element {
+  useActiveGraphProjection()
+  const name = useLineageGraphName()
+  return <>{name}</>
+}
+
+function mountGraphWithNotes(): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   seedContentEl()
   root = createRoot(host)
   act(() => {
     root?.render(
-      // [T6.1 局部夹具] 真实宿主（生产投影 hook+picker 提交选夹链）
-      <PickerHost>
-        <NavGraphPicker />
+      <>
+        <GraphTitle />
         <LineageFloatingNotes contentRef={{ current: contentEl }} />
-      </PickerHost>
+      </>
     )
   })
 }
 
-/** picker 单挂（S2——无笔记层=手动句柄不被桥覆盖） */
-function mountPicker(): void {
+function mountGraphTitle(): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
-    root?.render(<PickerHost />) // [T6.1 局部夹具] 真实宿主
+    root?.render(<GraphTitle />)
   })
 }
 
-/** 直挂组件面（R6①——无 picker 域） */
+/** 直挂组件面（R6①——不订阅图页清单） */
 function mountNotes(): void {
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -74,18 +78,6 @@ const editDraft = (id: string, text: string): void => {
     typeInto(noteElOf(id)!.querySelector('textarea')! as HTMLTextAreaElement, text)
   })
 }
-const openPickerMenu = (): void => {
-  act(() => {
-    host!.querySelector('[data-testid="lineage-nav-graph"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-}
-const pickFolder = (id: string): void => {
-  act(() => {
-    host!
-      .querySelector(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-}
 async function unmountNotes(): Promise<void> {
   await act(async () => {
     root?.unmount()
@@ -96,4 +88,4 @@ async function unmountNotes(): Promise<void> {
   contentEl = null
 }
 
-export { host, mountPickerWithNotes, mountPicker, mountNotes, editDraft, noteElOf, openPickerMenu, pickFolder, unmountNotes }
+export { host, mountGraphWithNotes, mountGraphTitle, mountNotes, editDraft, noteElOf, unmountNotes }

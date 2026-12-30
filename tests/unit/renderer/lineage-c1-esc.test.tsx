@@ -38,7 +38,7 @@ beforeEach(() => {
     ok: true, data: { nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select', currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] }, paletteFor: null
   })
   host = document.createElement('div')
@@ -73,12 +73,12 @@ describe('F-UIRES-03 C1·RR1 Esc 接线（use-lineage-esc——输入焦点守�
     expect(v.tool).toBe('draw-solid') // 画线保持（不退）
   })
 
-  it('非 INPUT Esc=分层（对照）：板开只关板→再 Esc 退画线', () => {
+  it('非 INPUT Esc=分层（对照）：板开只关板→再 Esc 保留线型', () => {
     useLineageViewStore.setState({ tool: 'draw-solid', paletteFor: 'solid' })
     esc(document.body)
     expect(useLineageViewStore.getState().paletteFor).toBeNull()
     expect(useLineageViewStore.getState().tool).toBe('draw-solid')
     esc(document.body)
-    expect(useLineageViewStore.getState().tool).toBe('select')
+    expect(useLineageViewStore.getState().tool).toBe('draw-solid')
   })
 })

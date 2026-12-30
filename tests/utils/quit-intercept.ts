@@ -55,7 +55,7 @@ interface QuitHandshakeObserver {
  * 同步注册两项监听并返回非 thenable 对象；resolver 先捕获、订阅在 Promise executor
  * 外注册（本地 lib=ES2022 无 Promise.withResolvers），注册异常不被 executor 吞掉；
  * 第二项抛错时回滚第一项并原样上抛，调用方尚未关窗。 */
-function observeQuitHandshake(win: Page): Promise<JSHandle<QuitHandshakeObserver>> {
+export function observeQuitHandshake(win: Page): Promise<JSHandle<QuitHandshakeObserver>> {
   return win.evaluateHandle(() => {
     /** 注册一项监听：返回单条 Promise 与幂等退订；首帧即时退订并一次性结算 */
     const first = (
@@ -108,7 +108,7 @@ function observeQuitHandshake(win: Page): Promise<JSHandle<QuitHandshakeObserver
 }
 
 /** 清理观察句柄：退订 renderer 剩余监听后 dispose；try/finally 保证两边都尝试 */
-async function cleanupQuitHandshake(handle: JSHandle<QuitHandshakeObserver>): Promise<void> {
+export async function cleanupQuitHandshake(handle: JSHandle<QuitHandshakeObserver>): Promise<void> {
   try {
     await handle.evaluate((observer) => observer.cleanup())
   } finally {

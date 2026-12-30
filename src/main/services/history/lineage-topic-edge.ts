@@ -3,7 +3,8 @@
  * 不得删减凑数，压缩靠代码紧凑）。
  * W9⑤：edge-style 正向执行体与其逆向走查驻同族分件 lineage-topic-style（同族
  * 分派不加新域）——本件导出族共用面（EDGE_CONFLICT/edgeEntityKeys/
- * settlementUnit/executeLineageEdgeReverse）供其复用，五子型本体行为零变。
+ * executeLineageEdgeReverse）供其复用，五子型本体行为零变。通用结算由
+ * lineage-topic-settlement 提供。
  * [T6-A] scopeRejection 与 deps 类型迁驻 lineage-topic-ownership（同族共用面，
  * 增声明夹存活）；正向各子型在写前（同值早退前）按实读触及端点判属
  * （ownsGraphNodes——原始键，见 ownership 件注）：画边双端、编辑/删除实际旧行
@@ -42,6 +43,7 @@ import { DomainError } from '../shared/domain-error'
 import { createLineageHistoryUnitService } from '../lineage/lineage-history-unit.service'
 import { createLineageService } from '../lineage/lineage.service'
 import { ownsGraphNodes, scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
+import { settlementUnit } from './lineage-topic-settlement'
 
 const CONFLICT = { kind: 'rejected' as const, reason: 'conditional-write-conflict' }
 /** [W9⑤] 同族分派导出：条件冲突折叠形状（style 执行体共用——同族不加新域） */
@@ -67,12 +69,6 @@ export function edgeEntityKeys(repos: Repos, folderId: string, edgeId: string, p
     if (paperId !== undefined && paperId !== null) keys.push(singleKindKey('paper', paperId))
   }
   return keys
-}
-
-/** [W9⑤] 同族分派导出：结算单元合成（entityDeps 两向同键＋可选三槽同载荷） */
-export function settlementUnit(selected: TopicHistoryUnit, keys: TopicEntityKey[], forward: TopicHistoryUnit['forward'],
-  inverse?: { undo: TopicHistoryUnit['forward']; redo: TopicHistoryUnit['forward'] }): TopicHistoryUnit {
-  return { ...selected, entityDeps: { forward: keys, inverse: keys }, forward, ...(inverse === undefined ? {} : { inverse }) }
 }
 
 export function executeLineageEdgeCommand(deps: LineageEdgeExecutorDeps, input: TopicHistoryDomainInput, selected: TopicHistoryUnit): TopicHistoryDomainResult {

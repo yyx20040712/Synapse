@@ -14,22 +14,22 @@
  *
  * ── 跳转接缝三方头注锚定（回炉 R10 回锚）──本页+LineageSidePanel+open-paper-
  * bus（阅读器消费侧=open-paper-anchor.ts）。「去文献库」=选夹链同一入口（先核
- * 实目标、终态先置查询选中再广播——gotoLibraryPlan 单源；「回炉 R10 回锚」原
- * setQuery 直写范围链随 setQuery 剥除 folderScope 退役）。
+ * 实目标、终态先置查询选中再广播——requestFolderSelection 直提；「回炉 R10 回
+ * 锚」原 setQuery 直写范围链随 setQuery 剥除 folderScope 退役）。
  */
 import { useEffect } from 'react'
 import { requestOpenPaper, requestOpenPaperAnchored } from '../../shared/open-paper-bus'
+import type { FragmentJump } from '../../shared/annotation-anchor-payload'
 import { useLibraryStore } from '../library/library.store'
 import { useLineageStore } from './lineage.store'
 import { useLineageViewStore } from './lineage-view.store'
-import { gotoLibraryPlan } from './goto-library-plan'
 import { requestFolderSelection } from '../../app/folder-navigation'
 import { useActiveGraphProjection } from './use-active-graph-projection'
 import { LineagePageBody } from './LineagePageBody'
 import { lineagePageMounted, lineagePageUnmounted } from './lineage-page-presence'
 
 export function LineagePage(): JSX.Element {
-  // [B5 设计稿 §2.2 #23/§3.3] graph loading/error 只收 palette（mode、focusSet 与画线工具不动——
+  // [B5 设计稿 §2.2 #23/§3.3] graph loading/error 只收 palette（focusSet 与画线工具不动——
   // 状态切换不清内存会话）；write error 走独立告警，不与 graph load error 合并
   const graphStatus = useLineageStore((s) => s.status)
   useEffect(() => {
@@ -52,36 +52,23 @@ export function LineagePage(): JSX.Element {
   }, [aligned])
 
   useEffect(() => {
-    // [F-LGRAPH-01②A1 兑现] 挂载恒走视图态 reset（只收 tool/paletteFor）；[B5 设计稿 §2.2 #2/#5、
-    // §14 决策 1——原 P-1「进页缺省 browse」翻案] resetForMount 不读写 mode/focusSet：页面切换
-    // 保留模式与聚焦集；数据暂存保留[P-2]正交——view 态 reset≠数据 discard
+    // [F-LGRAPH-01②A1、B5 §2.2 #2/#5] 同图重挂只收色板，聚焦、线型与图内暂存不变。
     useLineageViewStore.getState().resetForMount()
   }, [])
 
-  /** 侧板跳转上抛→总线发送（payload 构造在 SidePanel，本页只转发归一；B2 AI 载荷
-   *  字段退役——片段双击=唯一链；[F-LOCATE-01] anchor.annotationId 随 spread 透传） */
-  const handleJumpToPaper = (payload: {
-    paperId: string
-    anchor?: { quoteText: string; prefixText: string; suffixText: string; anchorPage: number | null; annotationId?: string }
-  }): void => {
+  /** 侧板回查和公式编辑共用已核投影夹，B2 退役的 AI 载荷不恢复。
+   *  [F-LOCATE-01] anchor.annotationId 随锚透传，全文笔记的 null 不转成页锚。 */
+  const handleJumpToPaper = (payload: FragmentJump): void => {
+    const { anchor, ...request } = payload
     requestOpenPaperAnchored({
-      paperId: payload.paperId,
-      anchor:
-        payload.anchor === undefined
-          ? undefined
-          : { ...payload.anchor, anchorPage: payload.anchor.anchorPage ?? undefined }
+      ...request, anchor: anchor == null ? anchor : { ...anchor, anchorPage: anchor.anchorPage ?? undefined }
     }, projectedFolderId)
   }
 
-  /** [F-UIRES-03 C3·v1.7→B5①] 「去文献库」钮编排（[T6.1-B] 选夹链同一入口——
-   *  先核实目标与设置查询选中，成功终态才 requestOpenLibrary；原「plan→setQuery
-   *  （先置数）→selectPaper→requestOpenLibrary」直写范围链随 setQuery 剥除
-   *  folderScope 退役）：分支计划=gotoLibraryPlan 单源（[RR1-A] 抽件——分支
-   *  单测面），paperId=null 主题节点不置选中、带篇经主端核实归属。被拒/核实
-   *  失败=零换装零选中零广播（选择、视图均不变，原因经 toast 说明） */
+  /** [F-UIRES-03 C3、T6.1-B] 只提交节点所在夹与可选篇号。主题节点不选篇，
+   *  主图也有真实文件夹。导航核实归属后才设置选中并通知回库，失败时保留原视图。 */
   const handleCardGotoLibrary = (paperId: string | null, folderId: string): void => {
-    const plan = gotoLibraryPlan(paperId, folderId)
-    requestFolderSelection(plan.folderScope.folderId, { kind: 'library', paperId: plan.paperId })
+    requestFolderSelection(folderId, { kind: 'library', paperId })
   }
 
   /** [F-UIRES-03 C3·v1.7→B5①] 「去阅读器」钮编排（requestOpenPaper 单字段
@@ -100,7 +87,8 @@ export function LineagePage(): JSX.Element {
         data-testid="lineage-context-pending"
         aria-busy="true"
       >
-        <p className="p-4" role="status">
+        {/* [UI01] 等待和失败原因使用普通正文档 */}
+        <p className="p-4 text-xs" role="status">
           {ctxError !== null ? `当前文件夹核实失败：${ctxError}` : '正在同步当前文件夹的脉络图…'}
         </p>
       </div>

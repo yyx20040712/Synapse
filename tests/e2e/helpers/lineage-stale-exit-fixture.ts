@@ -87,12 +87,12 @@ function expectRestoredRow(row: Row | undefined, original: Row, title = original
   })
 }
 
-async function openLineageEdit(win: Page): Promise<void> {
+/** [UI02] 冷启动直接进图：默认「选择」在场即可经节点菜单删卡——原「先进编辑模式」退役 */
+async function openLineage(win: Page): Promise<void> {
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: ROOT.title })).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
-  await win.getByTestId('lineage-tool-select').click()
+  await expect(win.getByTestId('lineage-tool-select')).toHaveAttribute('aria-pressed', 'true')
 }
 
 async function deleteNode(win: Page, card: Locator): Promise<void> {
@@ -154,7 +154,7 @@ export async function createStaleJourney(direction: Direction, viewport: { width
   await win.setViewportSize(viewport)
   await installD3WriteProbe(app)
   const base = await installTopicGate(app, { legacyChannels: [...DEFAULT_LEGACY_CHANNELS, 'lineage/remove-node'] })
-  await openLineageEdit(win)
+  await openLineage(win)
   const trackBefore = await trackBox(win)
   const cardJia = win.locator('.tl-card[data-node-id]').filter({ hasText: STALE_JIA.title })
   const cardYi = win.locator('.tl-card[data-node-id]').filter({ hasText: STALE_YI.title })
@@ -339,9 +339,4 @@ export async function expectHistoryAlertPresented(j: StaleJourney): Promise<void
   expect(geo!.alertRight).toBeLessThanOrEqual(geo!.shellRight + 0.5)
   expect(Math.abs(geo!.trackTop - j.trackBefore.top)).toBeLessThanOrEqual(0.5)
   expect(Math.abs(geo!.trackHeight - j.trackBefore.height)).toBeLessThanOrEqual(0.5)
-}
-
-export async function switchMode(win: Page, button: 'lineage-mode-browse' | 'lineage-mode-focus'): Promise<void> {
-  await win.getByTestId(button).click()
-  await expect(win.getByTestId(button)).toHaveAttribute('aria-pressed', 'true')
 }

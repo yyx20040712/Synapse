@@ -15,6 +15,7 @@ import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineag
 import type { TimelineYearGroup } from '../../../src/renderer/features/lineage/lineage-timeline'
 import { EdgeOverlay } from '../../../src/renderer/features/lineage/EdgeOverlay'
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 
 // act() 环境声明（lineage-timeline.test 同口径）
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -50,8 +51,7 @@ function stubRaf(): void {
 
 /** 挂载+卡 DOM 伴生+rAF 冲洗（createRoot 首渲染清空宿主→卡注入在 render 后，
  *  rAF 队列化使快照采集读到卡 DOM——jsdom 零 rect 下产出退化几何但非空路径）。
- *  [B5 设计稿 §4.1/§4.2/§11.4——wave C 2026-11-25 断言翻转] extra=可选 prop 透传（focusMode——focus 模式
- *  hover 扫描的独立交互信号；原 focusDim/brightIds 判定集面随无 dim 退役） */
+ *  [UI02 第 8 项] 三模式入参（focusMode 等）随入口退役：悬停扫描恒在场。 */
 /** [F-LANEGRID-01 B2b] 月框伴生（快照 frames 源——车道 x 域；jsdom 零盒下
  *  无框即空车道表→自动边全 blocked）：rect 桩 (0,0,600,400) 覆盖全部夹具卡 */
 function addFrameRect(parent: HTMLElement): void {
@@ -70,8 +70,7 @@ function mountOverlay(
   edges: LineageEdge[],
   routeEpoch = 0,
   contentW = 0,
-  rects: Array<[string, number, number, number, number]> = [],
-  extra?: { focusMode?: boolean }
+  rects: Array<[string, number, number, number, number]> = []
 ): void {
   stubRaf()
   host = document.createElement('div')
@@ -91,7 +90,6 @@ function mountOverlay(
         shiftedIds={new Set()}
         groups={[]}
         routeEpoch={routeEpoch}
-        focusMode={extra?.focusMode}
       />
     )
   })
@@ -130,6 +128,7 @@ afterEach(() => {
   host = null
   rafs = []
   vi.unstubAllGlobals()
+  useLineageStore.setState({ nodes: [], edges: [] })
 })
 
 /** [B5 §4.1] d 属性最长段中点（jsdom 零布局——几何由 d 值单源推导；hover 扫描命中点） */
@@ -405,9 +404,12 @@ describe('T3-P7A EdgeOverlay 结构渲染（D-1/D-2/D-22；U8 视觉内联）', 
     expect(onHit).toHaveBeenCalledWith('e1', expect.objectContaining({ clientX: 33, clientY: 44 }))
   })
 
-  it('[回炉 R2] 悬停高亮=命中层驱动同键类：pointerover 命中层→可见层挂 .hovered；pointerout 撤；非 edit 不挂', () => {
+  it('[回炉 R2] 悬停高亮=命中层驱动同键类：pointerover 命中层→可见层挂 .hovered；pointerout 撤；选中线不挂', () => {
     // 交互面：.tl-edge pointer-events:none 恒不可 hover——由命中层
-    // .tl-edge-hit 的 pointerover/out 联动可见层同键类（edit 态）
+    // .tl-edge-hit 的 pointerover/out 联动可见层同键类（[UI02] 入口不随模式启停）
+    const nodes = [node('A'), node('B')]
+    const edges = [edge('e1', 'A', 'B'), edge('e2', 'B', 'A')]
+    useLineageStore.setState({ nodes, edges }) // 选中态须在 store 边集内驻留（边消失=idle 防御）
     stubRaf()
     host = document.createElement('div')
     host.className = 'tl-content'
@@ -417,21 +419,17 @@ describe('T3-P7A EdgeOverlay 结构渲染（D-1/D-2/D-22；U8 视觉内联）', 
       configurable: true
     })
     root = createRoot(host)
-    const renderAt = (edit: boolean): void => {
-      act(() => {
-        root?.render(
-          <EdgeOverlay
-            nodes={[node('A'), node('B')]}
-            edges={[edge('e1', 'A', 'B'), edge('e2', 'B', 'A')]}
-            shiftedIds={new Set()}
-            groups={[]}
-            routeEpoch={0}
-            editEnabled={edit}
-          />
-        )
-      })
-    }
-    renderAt(true)
+    act(() => {
+      root?.render(
+        <EdgeOverlay
+          nodes={nodes}
+          edges={edges}
+          shiftedIds={new Set()}
+          groups={[]}
+          routeEpoch={0}
+        />
+      )
+    })
     addFrameRect(host)
     for (const n of [node('A'), node('B')]) {
       const card = document.createElement('div')
@@ -454,25 +452,20 @@ describe('T3-P7A EdgeOverlay 结构渲染（D-1/D-2/D-22；U8 视觉内联）', 
       hit?.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
     })
     expect(vis?.classList.contains('hovered')).toBe(false) // 移出撤类
-    // 非 edit：命中层零交互（hover 面不挂）
-    renderAt(false)
-    flushRafs()
-    const hit2 = host?.querySelector<SVGElement>('path.tl-edge-hit[data-edge-id="e1"]')
-    act(() => {
-      hit2?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
-    })
-    const vis2 = host?.querySelector<SVGElement>('path.tl-edge[data-edge-id="e1"]')
-    expect(vis2?.classList.contains('hovered')).toBe(false)
+    // 不变负例（原「非 edit：命中层零交互」随模式退役改锚）：已选中的线悬停只呈现 .selected，不挂 .hovered
+    act(() => { hit?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    act(() => { hit?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })) })
+    const sel = host?.querySelector<SVGElement>('path.tl-edge[data-edge-id="e1"]')
+    expect([sel?.classList.contains('selected'), sel?.classList.contains('hovered')]).toEqual([true, false])
   })
 
-  it('[B5 §4.1/§4.2 第 3 条/§11.4 断言翻转] 无 dim：focusMode=true 时根不挂 .dimmed-focus、逐径无 .dim、零 inline opacity；hover 扫描由独立 focusMode 信号驱动（hovered 挂/移开撤）', () => {
+  it('[B5 §4.1/§4.2 第 3 条/§11.4 断言翻转][UI02] 无 dim：根不挂 .dimmed-focus、逐径无 .dim、零 inline opacity；悬停扫描恒在场（单帧后挂 .hovered、移开即撤）', () => {
     mountOverlay(
       [node('A'), node('B'), node('C'), node('D')],
       [edge('e1', 'A', 'B'), edge('e2', 'C', 'D')],
-      0, 0, [['A', 0, 0, 10, 10], ['B', 0, 100, 10, 10], ['C', 200, 0, 10, 10], ['D', 200, 100, 10, 10]],
-      { focusMode: true }
+      0, 0, [['A', 0, 0, 10, 10], ['B', 0, 100, 10, 10], ['C', 200, 0, 10, 10], ['D', 200, 100, 10, 10]]
     )
-    // 原「两端均非 bright 才 dim、根挂 dimmed-focus」翻转：所有边一律全亮
+    // 无 dim 合同不变：所有边一律全亮（原「两端均非 bright 才 dim、根挂 dimmed-focus」已翻转）
     expect(host?.querySelector('svg.tl-edges')?.classList.contains('dimmed-focus')).toBe(false)
     for (const id of ['e1', 'e2']) {
       const vis = host?.querySelector<SVGPathElement>(`path.tl-edge[data-edge-id="${id}"]`)
@@ -481,26 +474,30 @@ describe('T3-P7A EdgeOverlay 结构渲染（D-1/D-2/D-22；U8 视觉内联）', 
       expect(vis?.style.opacity, `${id} 基态零 inline opacity`).toBe('')
     }
     expect(host?.querySelector('path.tl-edge.dim')).toBeNull()
-    // hover 扫描：focusMode 驱动（document pointermove 数学命中）——挂 .hovered、移开即撤
+    // 悬停扫描：document pointermove 数学命中，经单帧 rAF 落地——挂 .hovered、移开即撤
     const hit = host?.querySelector<SVGElement>('path.tl-edge-hit[data-edge-id="e1"]')
     expect(hit, '命中层在场').not.toBeNull()
     const mid = longestSegMid(hit?.getAttribute('d') ?? '')
     docMove(mid.x, mid.y)
-    expect(host?.querySelector('path.tl-edge[data-edge-id="e1"]')?.classList.contains('hovered'), 'focusMode：hover 挂类').toBe(true)
+    flushRafs() // [UI02] 原 focus 扫描在事件内同步挂类；合并后每帧至多一次扫描——真实单帧后断言
+    expect(host?.querySelector('path.tl-edge[data-edge-id="e1"]')?.classList.contains('hovered'), '悬停挂类').toBe(true)
     docMove(900, 900)
+    flushRafs()
     expect(host?.querySelector('path.tl-edge[data-edge-id="e1"]')?.classList.contains('hovered'), '移开撤类').toBe(false)
   })
 
-  it('[B5 §4.1] focusMode 缺省=false：hover 扫描不激活（对照——非 focus 模式零 .hovered）', () => {
-    mountOverlay(
-      [node('A'), node('B')],
-      [edge('e1', 'A', 'B')],
-      0, 0, [['A', 0, 0, 10, 10], ['B', 0, 100, 10, 10]]
-    )
+  // [UI02] 原「focusMode 缺省=false：hover 扫描不激活（对照）」随模式入口退役。对照改锚为
+  // 节流不变量：扫描不在事件内同步挂类（每帧至多一次）——未冲帧零 .hovered，单帧后挂类。
+  it('[UI02] 悬停扫描节流对照：指针落线身未冲帧零 .hovered（一帧恰一挂起扫描）；真实单帧后挂类', () => {
+    mountOverlay([node('A'), node('B')], [edge('e1', 'A', 'B')], 0, 0, [['A', 0, 0, 10, 10], ['B', 0, 100, 10, 10]])
     const hit = host?.querySelector<SVGElement>('path.tl-edge-hit[data-edge-id="e1"]')
     const mid = longestSegMid(hit?.getAttribute('d') ?? '')
+    const hovered = (): boolean => host?.querySelector('path.tl-edge[data-edge-id="e1"]')?.classList.contains('hovered') === true
+    rafs.length = 0
     docMove(mid.x, mid.y)
-    expect(host?.querySelector('path.tl-edge[data-edge-id="e1"]')?.classList.contains('hovered')).toBe(false)
+    expect([rafs.length, hovered()]).toEqual([1, false])
+    flushRafs()
+    expect(hovered()).toBe(true)
   })
 
   it('[F-VISFB-21 N1] 图例零残留：渲染树无 .tl-legend/.lc 节点（死指示删除）', () => {

@@ -2,7 +2,7 @@
  * [B5 设计稿 §5 C3 图态写点收口剪枝、§2.1 成员有效性不变量、§5.2 落点；B5-D03=甲]
  * lineage-focus-membership —— 聚焦集成员剪枝纯件。
  *
- * 背景（B4 遗留缺陷 C3）：toggleFocus/clearFocus/setMode 与 graph·history 的图态回写都不按图
+ * 背景（B4 遗留缺陷 C3）：toggleFocus/clearFocus 与 graph·history 的图态回写都不按图
  * 成员剪枝——聚焦已恢复的卡后重做删除，会把已不存在的 node id 留在集合中，计数与 .focused
  * 投影失真。
  *

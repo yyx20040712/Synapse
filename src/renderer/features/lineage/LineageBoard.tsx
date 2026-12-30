@@ -47,8 +47,11 @@
  *
  * ── 接口层 ──
  * - export function LineageBoard(props: { onSelectNode(id: string |
- *     null): void; selectedNodeId?: string | null }): JSX.Element
- *   （选择上抛=04 侧板消费面；本实现为 LG-03 交付）
+ *     null): void; selectedNodeId?: string | null; onOpenPaper?(paperId:
+ *     string): void }): JSX.Element
+ *   （选择上抛=04 侧板消费面；本实现为 LG-03 交付。[UI02 脉络图直接操作] 卡身
+ *   双击打开原文：时间线以 onOpenPaper(paperId) 上抛，本件原样转给页面——页面注入
+ *   侧板「去阅读器」的同一回调，原图归属与开篇语义由页面编排；本件不另判双击）
  *
  * ── 架构层 ──
  * - renderer/features/lineage 域内聚（Board 编辑层与渲染宿主
@@ -79,16 +82,20 @@
  *   导入草稿入口（动作件）随草稿导入链退役删除
  *   （用户裁决 2026-09-30——ADR-0022）
  */
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import type { LineageLandingTarget } from './lineage-session-model'
 import { useLineageStore } from './lineage.store'
 import { LineageTimeline } from './LineageTimeline'
 import { LineageBoardMenu, type MenuTarget } from './LineageBoardMenu'
+import type { TimelineCallbacks } from './timeline-interactions'
 
 export function LineageBoard(props: {
   onSelectNode(id: string | null): void
   selectedNodeId?: string | null
   /** [F-UIRES-03 B5①] 卡面两钮上抛 props 随迁移退役删除（消费面=SidePanel
-   *  操作行经 Page 直连；[F-LGRAPH-01②U4/A6] onNodeDblClick 卡双击链 v1.7 已删） */
+   *  操作行经 Page 直连）。[UI02] 卡身双击打开原文：透传时间线的 onOpenPaper
+   *  （载荷=paperId），页面以侧板「去阅读器」的同一回调注入。 */
+  onOpenPaper?: TimelineCallbacks['onOpenPaper']
 }): JSX.Element {
   const nodes = useLineageStore((s) => s.nodes)
   const edges = useLineageStore((s) => s.edges)
@@ -117,12 +124,19 @@ export function LineageBoard(props: {
     },
     [nodes]
   )
-  const handleReorderMonthSlots = useCallback((ids: string[], draggedNodeId: string, target: { folderId: string; generation: number; dragId: string }): void => {
+  const handleReorderMonthSlots = useCallback((ids: string[], draggedNodeId: string, target: LineageLandingTarget): void => {
     // [B4 L2 §9.3] 落位写只到拖拽激活时捕获的会话（不读切换后的 activeFolder）；
     // 会话已失效=丢弃并提示（store.reorderMonthSlots 承载）
     // [W9⑦] draggedNodeId 透传（隔离档冻结绑实际被拖卡+W8 逆向定位）
     // getState 静态单源（store 面稳定——deps 空）
     useLineageStore.getState().reorderMonthSlots(target, ids, draggedNodeId)
+  }, [])
+  // [UI02] 卡身双击转发：传给时间线的引用跨渲染恒定（Timeline→Years 卡链的 memo 以引用
+  // 判定——[B3 §8]）；页面注入的回调经 ref 读取最新值
+  const onOpenPaperRef = useRef(props.onOpenPaper)
+  onOpenPaperRef.current = props.onOpenPaper
+  const handleOpenPaper = useCallback((paperId: string): void => {
+    onOpenPaperRef.current?.(paperId)
   }, [])
 
   return (
@@ -142,6 +156,7 @@ export function LineageBoard(props: {
         selectedNodeId={props.selectedNodeId ?? null}
         contextNodeId={menu?.node.id ?? null}
         onNodeClick={handleNodeClick}
+        onOpenPaper={handleOpenPaper}
         onNodeContextMenu={handleNodeContextMenu}
         onReorderMonthSlots={handleReorderMonthSlots}
       />

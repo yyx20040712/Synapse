@@ -27,6 +27,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { API_SURFACE } from '../../../src/shared/ipc/api-surface'
+import { newCaseDirectory } from '../../utils/g0-scratch'
 import { seedLineageGraph, seedPaperRow } from '../e2e-env'
 
 // ── 常量（测试侧已知数据） ──
@@ -287,8 +288,8 @@ export interface SensitivityFact {
  * 夹具灵敏度哨兵：在本例新建的独立探针目录里造「内容改写／同名替换／删除」，核清单差异与
  * 目录事件都能指认。与产品和 profile 无关，证明零差异/零事件不是探针失明。
  */
-export async function verifyFixtureSensitivity(): Promise<SensitivityFact> {
-  const scratch = await newProfile('sentinel')
+export async function verifyFixtureSensitivity(info: Parameters<typeof newCaseDirectory>[1]): Promise<SensitivityFact> {
+  const scratch = await newCaseDirectory('sentinel', info)
   const probe = join(scratch, 'probe')
   const file = (name: string): string => join(probe, name)
   await mkdir(probe)

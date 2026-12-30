@@ -9,6 +9,7 @@
  * [F-UIRES-03 C1] 同件增出 ExpandButton（色板族拆件——展开 chevron 钮与
  * 列表同域；LineageToolbar 250 行红线收纳）。
  */
+import { commandLabel } from '../../shared/ui/command-label'
 import { useEffect, useRef, useState } from 'react'
 import { LINE_TYPE_COLORS } from '@shared/models/lineage'
 import type { LineTypeKind } from './lineage-view.store'
@@ -36,8 +37,7 @@ export function ExpandButton(props: {
       data-testid={`lineage-tool-${props.kind}-expand`}
       disabled={props.lock}
       aria-expanded={props.open}
-      aria-label="展开色板"
-      title="展开色板"
+      {...commandLabel('展开色板')}
       onClick={() => props.onToggle(props.kind)}
     >
       {ICON_CHEVRON_DOWN}
@@ -52,7 +52,7 @@ export function LineTypeMenu(props: {
   currentColor: string
   /** 列表挂载面（展开钮锚槽——solid/dashed 由容器传） */
   anchorKind: 'solid' | 'dashed'
-  /** [closeout B1 2026-11-26] 行级锁（=容器工具组锁）：图非 ready/saving/非 edit——选色、进入改名、改名提交全禁（防经已展开列表把写送入非 ready 图的队列；已进入的改名草稿在锁出现时丢弃不写） */
+  /** [closeout B1 2026-11-26] 行级锁（=容器工具组锁）：图非 ready/saving——选色、进入改名、改名提交全禁（防经已展开列表把写送入非 ready 图的队列；已进入的改名草稿在锁出现时丢弃不写） */
   lock: boolean
   /** 选行（收起+该 kind 当前色变——容器承接 per-kind 写） */
   onPick(color: string): void
@@ -71,10 +71,10 @@ export function LineTypeMenu(props: {
   const composing = useComposingCommit(inputRef, () => commitRename(inputRef.current?.value))
 
   // 点外部收起（[F-UIRES-03 C1] delta-W3b——该次点击**不吞**：本监听只收板，
-  // 事件正常路由（点卡=锚选/点空白=平移，关板为伴随效果）；排除域=色板 DOM
+  // 事件正常路由（点卡=选中/点空白=平移，关板为伴随效果）；排除域=色板 DOM
   // 与展开 chevron 钮外全域（原 A12 排除 tool 图标本体钮随「点图标=armed+
   // 列表展开」语义退役改为排除 chevron——图标钮点击属点外部（toggleLineTool
-  // 切模式本就收板，双径同果不冲突））
+  // 换线型本就收板，双径同果不冲突））
   useEffect(() => {
     const onDoc = (e: MouseEvent): void => {
       const t = e.target
@@ -93,7 +93,7 @@ export function LineTypeMenu(props: {
   }, [props])
 
   /** 提交改名（nameOverride=序 B 补提交的 DOM 定案文本——state 可能滞后）；
-   *  [closeout B1] 锁出现（图转非 ready/saving/切模式）时丢弃草稿不写——loading 期改名不得入队 */
+   *  [closeout B1] 锁出现（图转非 ready/saving）时丢弃草稿不写——loading 期改名不得入队 */
   const commitRename = (nameOverride?: string): void => {
     if (editingIndex === null) return
     const idx = editingIndex

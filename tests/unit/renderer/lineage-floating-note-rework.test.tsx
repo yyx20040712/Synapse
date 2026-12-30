@@ -107,7 +107,7 @@ const blurTa = (ta: HTMLElement): void => {
 beforeEach(async () => {
   await setupEdgeScope()
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
   document.documentElement.style.removeProperty('--ui-scale')
 })
 

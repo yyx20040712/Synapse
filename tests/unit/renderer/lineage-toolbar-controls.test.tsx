@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 /**
- * [B5 设计稿 §2.3/§3.1/§6.2/§6.3——wave C 2026-11-25 新增] LineageToolbar 三模式命令面＋保存钮 title 恒定
- * ＋history 来源告警＋缩放控件。
+ * [B5 设计稿 §2.3/§3.1/§6.2/§6.3——wave C 2026-11-25 新增；UI02 第 8 项等强迁移] LineageToolbar 命令面＋
+ * 保存钮 title 恒定＋history 来源告警＋缩放控件。
  *
  * 自 lineage-toolbar-session.test.tsx 拆出（该件锁「[②U2] 工具组+线型列表」既有合同；本组为 B5 新增面，
  * 独立成件——该 .tsx 受 ESLint max-lines 500 约束）。harness 与 lineage-toolbar-session 同型
  * （createRoot+act+makeApiStub 工厂——受锁件禁为复用改面）。always-active 裸 describe（K3）。
  *
- * - 三模式命令面（§2.3/§6.3）：browse/focus 下保存=显式保存定稿（清 redo/U、undo 保留）、撤销/重做按栈可用。
- * - 保存钮 title/aria 恒为「保存全部修改（Ctrl+S——落库并标记为已保存）」（§6.2：failed 态不再变成
- *   通用重试——重试入口=告警内 lineage-save-retry，只随 save 来源渲染）。
+ * - 命令面（§2.3/§6.3）：[UI02] 编辑/浏览/聚焦三模式入口已撤，原「三模式命令面统一」改为线型与聚焦态
+ *   对照——各视图态下保存=显式保存定稿（清 redo/U、undo 保留）、撤销/重做按课题顶如实禁用，命令不改变
+ *   线型与聚焦集。
+ * - 保存钮 title/aria 恒为「定稿当前文件夹」（[W12-E2 02d]；failed 态不再变成通用重试——重试入口=告警内
+ *   lineage-save-retry，只随 save 来源渲染）。
  * - history 来源告警（§2.4）：方向文案＋「历史栈未变化」指引、无保存重试；重按原方向命令即重试。
  * - 缩放控件 LineageZoomControls（§3.1）：zoom-badge 迁百分比复位钮（纯 N%）、−/+ 边界禁用、图非 ready 禁用。
- * - 稳定外壳（§2.3 loading/error 追加门）：图非 ready 时保存/撤销/重做/清空聚焦禁用，模式钮与左右栏开关可用。
+ * - 稳定外壳（§2.3 loading/error 追加门）：图非 ready 时撤销/重做/清空聚焦与五编辑控件禁用，主钮与左右栏
+ *   开关可用；模式栏与三模式钮退役负锚（在场即红）。
  */
 import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
@@ -29,9 +32,10 @@ import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 import type { LineageNode } from '../../../src/shared/models/lineage'
 import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { useLineageViewStore, type LineageTool } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { LineageToolbar } from '../../../src/renderer/features/lineage/LineageToolbar'
 import type { LineagePaneControls } from '../../../src/renderer/features/lineage/use-lineage-pane-controls'
+import { publishGraphWork } from './folder-finalize-work-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -59,10 +63,18 @@ const PANES: LineagePaneControls = {
   }
 }
 
-/** 工具栏挂载——模式取 view.store（工具栏不再收 mode prop：三模式同一 DOM），挂载前置模式 */
-function mountToolbar(mode: 'edit' | 'browse' | 'focus' = 'edit'): void {
+/** [UI02 等强迁移] 视图态对照=线型 × 聚焦集（原 edit/browse/focus 三格——三模式入口已撤，不建兼容模式） */
+type ViewState = { label: string; tool: LineageTool; focusSet: string[] }
+const VIEW_STATES: ViewState[] = [
+  { label: 'select', tool: 'select', focusSet: [] },
+  { label: 'draw-solid＋聚焦非空', tool: 'draw-solid', focusSet: ['A'] },
+  { label: 'draw-dashed＋聚焦非空', tool: 'draw-dashed', focusSet: ['A'] }
+]
+
+/** 工具栏挂载——线型与聚焦态取 view.store（[UI02] 无模式：同一 DOM），挂载前置视图态 */
+function mountToolbar(view: Pick<ViewState, 'tool' | 'focusSet'> = VIEW_STATES[0]!): void {
   installCommandFolder('default', 'toolbar-controls', '__main__')
-  useLineageViewStore.setState({ mode })
+  useLineageViewStore.setState({ tool: view.tool, focusSet: view.focusSet, paletteFor: null })
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -70,6 +82,9 @@ function mountToolbar(mode: 'edit' | 'browse' | 'focus' = 'edit'): void {
     root?.render(<LineageToolbar graphName="主图" panes={PANES} />)
   })
 }
+
+/** 已退役的三模式入口（[UI02] 撤下——在场即红） */
+const RETIRED_MODE_BAR = ['lineage-mode-bar', 'lineage-mode-edit', 'lineage-mode-browse', 'lineage-mode-focus']
 
 const q = (sel: string): Element | null => host?.querySelector(sel) ?? null
 const req = (sel: string): Element => {
@@ -113,7 +128,7 @@ beforeEach(() => {
     unfinalized: false, editRevision: 0, folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null, zoom: 1
@@ -127,9 +142,9 @@ afterEach(() => {
   host = null
 })
 
-// ── [B5 设计稿 §2.3/§3.1/§6.2——wave C 2026-11-25] 三模式命令面＋保存钮 title 恒定＋history 来源告警＋缩放控件 ──
+// ── [B5 设计稿 §2.3/§3.1/§6.2——wave C 2026-11-25] 命令面＋保存钮 title 恒定＋history 来源告警＋缩放控件 ──
 
-describe('[B5 §6.2/§6.3] 三模式命令面＋保存钮 title 恒定＋history 来源告警', () => {
+describe('[B5 §6.2/§6.3] 命令面＋保存钮 title 恒定＋history 来源告警', () => {
   const settleTurns = async (): Promise<void> => {
     await act(async () => {
       for (let i = 0; i < 12; i++) await Promise.resolve()
@@ -184,24 +199,29 @@ describe('[B5 §6.2/§6.3] 三模式命令面＋保存钮 title 恒定＋history
     expect(redoAlert.textContent).toContain('重按重做即可重试')
     expect(q('[data-testid="lineage-save-retry"]')).toBeNull()
     expect(btn('lineage-redo').disabled).toBe(true)
-    expect(btn('lineage-save-btn').disabled, 'history 失败不改变主钮可用性（busy/frozen 判）').toBe(false)
+    // [RW4] 正控前提＝真实图修改工作：history 来源失败不改变主钮可用性（不因此禁用）
+    publishGraphWork('__main__')
+    expect(btn('lineage-save-btn').disabled, 'history 失败不改变主钮可用性（有图修改工作）').toBe(false)
   })
 
-  it('[02d] 三模式命令面统一：主钮=定稿单飞（缺传输零写——零旧主保存旁路）、双钮按课题顶如实禁用', async () => {
-    for (const mode of ['browse', 'focus'] as const) {
-      mountToolbar(mode)
+  it('[02d] 命令面不随线型与聚焦改变：各视图态下主钮=定稿单飞（缺传输零写——零旧主保存旁路）、双钮按课题顶如实禁用', async () => {
+    // [UI02 等强迁移] 原 browse/focus 两格改为现存视图态对照（select／draw-solid／draw-dashed）
+    for (const view of VIEW_STATES) {
+      mountToolbar(view)
       act(() => {
         useLineageStore.getState().moveNode('A', 10, 10)
       })
-      expect(btn('lineage-undo').disabled, `${mode}：课题空禁用（B8 栈不驱动）`).toBe(true)
-      expect(btn('lineage-redo').disabled, `${mode}：课题空禁用`).toBe(true)
-      expect(btn('lineage-save-btn').disabled, `${mode}：主钮按 busy/quit（可点）`).toBe(false)
+      expect(btn('lineage-undo').disabled, `${view.label}：课题空禁用（B8 栈不驱动）`).toBe(true)
+      expect(btn('lineage-redo').disabled, `${view.label}：课题空禁用`).toBe(true)
+      expect(btn('lineage-save-btn').disabled, `${view.label}：主钮按 busy/quit（可点）`).toBe(false)
       click(btn('lineage-save-btn'))
       await settleTurns()
       // 缺传输：定稿 unavailable——零旧 saveActiveFolder 旁路（redo/U/undo 全原样）
       expect(useLineageStore.getState().unfinalized).toBe(true)
       expect(useLineageStore.getState().redoStack).toHaveLength(0)
       expect(useLineageStore.getState().undoStack).toHaveLength(1)
+      // 命令不改变视图态：线型与聚焦集原样（工具与命令互不替代）
+      expect([useLineageViewStore.getState().tool, useLineageViewStore.getState().focusSet], `${view.label}：命令后视图态不变`).toEqual([view.tool, view.focusSet])
       unmountNow()
     }
   })
@@ -229,7 +249,7 @@ describe('[B5 §3.1] 缩放控件 LineageZoomControls（zoom-badge 迁百分比�
     expect(zoom()).toBe(1)
   })
 
-  it('边界禁用：50% 处 − 禁用（+ 可用）；200% 处 + 禁用（− 可用）；图非 ready 时三钮全禁用', () => {
+  it('边界禁用：50% 处 − 禁用（+ 可用）；200% 处 + 禁用（− 可用）；图非 ready 时三钮全禁用（主钮不因图非 ready 禁用——有图修改工作）', () => {
     mountToolbar()
     setViewState({ zoom: 0.5 })
     expect(btn('lineage-zoom-out').disabled).toBe(true)
@@ -240,9 +260,11 @@ describe('[B5 §3.1] 缩放控件 LineageZoomControls（zoom-badge 迁百分比�
     expect(btn('lineage-zoom-out').disabled).toBe(false)
     expect(btn('zoom-badge').textContent).toBe('200%')
     setViewState({ zoom: 1 })
+    // [RW4] loading 只在空时禁用：有图修改工作时图非 ready 不禁用主钮（空加载的原生禁用=v08h 件）
+    publishGraphWork('__main__')
     for (const status of ['loading', 'error'] as const) {
       setState({ status })
-      // [02d] 主钮可用性=busy/quit——图非 ready 不禁用（显式定稿不依赖图 ready）
+      // [02d] 主钮可用性不依赖图 ready——正控前提＝真实图修改工作
       expect(btn('lineage-save-btn').disabled, `图 ${status}：主钮仍可点`).toBe(false)
       for (const id of ['lineage-zoom-out', 'zoom-badge', 'lineage-zoom-in']) {
         expect(btn(id).disabled, `图 ${status}：${id} 应禁用`).toBe(true)
@@ -254,47 +276,51 @@ describe('[B5 §3.1] 缩放控件 LineageZoomControls（zoom-badge 迁百分比�
     }
   })
 
-  it('[B5 §2.3/02d] 图非 ready：双钮禁用（课题空）、清空聚焦禁用、主钮仍可点（busy/quit 判）；模式钮与左右栏开关仍可用（稳定外壳）', () => {
-    mountToolbar('focus')
-    setViewState({ focusSet: ['A'] }) // 集非空：清空聚焦钮在 ready 下本可用——非 ready 才是禁用原因
+  it('[B5 §2.3/02d] 图非 ready：双钮禁用（课题空）、清空聚焦禁用、主钮仍可点（有图修改工作）；左右栏开关仍可用（稳定外壳），三模式入口退役负锚', () => {
+    mountToolbar({ tool: 'select', focusSet: ['A'] }) // 集非空：清空聚焦钮在 ready 下本可用——非 ready 才是禁用原因
+    publishGraphWork('__main__') // [RW4] 图非 ready 不禁用主钮的正控前提＝真实图修改工作
     setState({ status: 'loading' })
-    expect(btn('lineage-save-btn').disabled).toBe(false) // [02d] 主钮按 busy/quit——不依赖图 ready
+    expect(btn('lineage-save-btn').disabled).toBe(false) // [02d/RW4] 有工作：主钮不因图非 ready 禁用
     expect(btn('lineage-undo').disabled).toBe(true)
     expect(btn('lineage-redo').disabled).toBe(true)
     expect(btn('lineage-focus-clear').disabled).toBe(true)
     setState({ status: 'ready' })
     expect(btn('lineage-focus-clear').disabled, '对照：ready 且集非空=可用').toBe(false)
-    for (const id of ['lineage-mode-edit', 'lineage-mode-browse', 'lineage-mode-focus', 'lineage-nav-collapse', 'lineage-sidebar-collapse']) {
+    for (const id of ['lineage-nav-collapse', 'lineage-sidebar-collapse']) {
       expect(btn(id).disabled, `${id} 不随图状态禁用`).toBe(false)
+    }
+    // [UI02] 模式栏与编辑/浏览/聚焦钮已撤下（在场即红）
+    for (const id of RETIRED_MODE_BAR) {
+      expect(q(`[data-testid="${id}"]`), `${id} 已退役`).toBeNull()
     }
     expect(req('[data-testid="lineage-graph-title"]').textContent).toBe('主图') // 图名显示编排注入值
   })
 })
 
-// ── [B5 §2.3 loading/error 追加门——closeout 隔离一审 B1 回炉 2026-11-26] edit 模式下编辑工具与色板行同门 ──
-// 既有稳定外壳用例自 focus 模式出发（「非 edit 禁用」掩盖了缺 graphReady 门的交错），本组补 edit × loading/error。
-describe('[B5 §2.3·closeout B1] edit × 图非 ready：五编辑控件禁用；色板行不可达；改名零入队', () => {
+// ── [B5 §2.3 loading/error 追加门——closeout 隔离一审 B1 回炉 2026-11-26；UI02 第 8 项] 图非 ready 时编辑工具与色板行同门 ──
+// [UI02 等强迁移] 原「edit × loading/error」：模式门已撤，图就绪成为状态门（写在途门见 lineage-toolbar-session）。
+describe('[B5 §2.3·closeout B1] 图非 ready：五编辑控件禁用；色板行不可达；改名零入队', () => {
   const EDIT_IDS = ['lineage-tool-select', 'lineage-tool-solid', 'lineage-tool-solid-expand', 'lineage-tool-dashed', 'lineage-tool-dashed-expand']
 
-  it('edit × loading 与 edit × error：选择/实线/虚线/两展开钮禁用（可见不消失）；模式钮可用（对照）', () => {
-    mountToolbar('edit')
+  it('loading 与 error：选择/实线/虚线/两展开钮禁用（可见不消失）；左右栏开关可用（对照）', () => {
+    mountToolbar()
     for (const status of ['loading', 'error'] as const) {
       setState({ status })
       for (const id of EDIT_IDS) {
-        expect(btn(id).disabled, `edit × ${status}：${id} 应禁用`).toBe(true)
+        expect(btn(id).disabled, `图 ${status}：${id} 应禁用`).toBe(true)
       }
-      for (const id of ['lineage-mode-edit', 'lineage-mode-browse', 'lineage-mode-focus']) {
-        expect(btn(id).disabled, `edit × ${status}：${id}（三模式钮）应可用`).toBe(false)
+      for (const id of ['lineage-nav-collapse', 'lineage-sidebar-collapse']) {
+        expect(btn(id).disabled, `图 ${status}：${id}（外壳开关）应可用`).toBe(false)
       }
     }
     setState({ status: 'ready' })
     for (const id of EDIT_IDS) {
-      expect(btn(id).disabled, `对照：ready × edit＝${id} 可用`).toBe(false)
+      expect(btn(id).disabled, `对照：图 ready＝${id} 可用`).toBe(false)
     }
   })
 
-  it('edit × loading：色板行不可达——点击行名不进入改名输入；点击非当前色行选色无效（列表在场也不放开写口）', () => {
-    mountToolbar('edit')
+  it('loading：色板行不可达——点击行名不进入改名输入；点击非当前色行选色无效（列表在场也不放开写口）', () => {
+    mountToolbar()
     setViewState({ paletteFor: 'solid' }) // ready 期已展开（展开钮禁用只挡新开，不追溯收起在场列表）
     setState({ status: 'loading' })
     const names = host?.querySelectorAll('[data-testid="lineage-linetype-name"]') ?? []
@@ -313,7 +339,7 @@ describe('[B5 §2.3·closeout B1] edit × 图非 ready：五编辑控件禁用�
   })
 
   it('判别：ready 期已进入改名、图转 loading 后提交——改名不得入队（零写）', async () => {
-    mountToolbar('edit')
+    mountToolbar()
     setViewState({ paletteFor: 'solid' })
     act(() => {
       ;(host?.querySelector('[data-testid="lineage-linetype-name"]') as HTMLElement).click()

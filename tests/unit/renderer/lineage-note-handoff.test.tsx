@@ -45,7 +45,7 @@ beforeEach(async () => {
   root = createRoot(host)
   await act(async () => {
     root.render(<><LineageFloatingNotes contentRef={{ current: host }} /><LineageWriteErrorAlert /></>)
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+    useLineageViewStore.setState({ tool: 'select' })
   })
 })
 

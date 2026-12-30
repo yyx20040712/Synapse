@@ -6,8 +6,8 @@
  * 卸载=类撤）。
  *
  * ── 渲染源（单一渲染点——dragging 态 DrawPreview 吸附圆点收敛删除）──
- * - idle 待机：hint 通道（useDrawLine document move 数学命中——leading
- *   节流 50ms，与可起拖判定同一数学，所见即可拖）；
+ * - idle 待机：hint 通道（useDrawLine 在当前卡或月框内立即判定，只有全图扫描
+ *   节流 50ms；提示与按下共用最近锚判定）；
  * - dragging：snap 维（useDrawLine state.snap——预览线端点同源，P4）。
  * 两源由 LineageTimeline 合成（phase 分派）传入 anchor 单 prop。
  *

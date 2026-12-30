@@ -105,7 +105,7 @@ beforeEach(() => {
     editRevision: 0,
     folderId: '__main__'
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null, navCollapsed: false, navWidth: 208 })
 })
 
 describe('F-LGRAPH-01②U1 暂存（enqueue 不 flush——A7 单一写路径）', () => {
@@ -278,13 +278,22 @@ describe('F-LGRAPH-01②U1 save() 批量落库（IO 收口——§2.5 #8/#9）',
 })
 
 describe('F-LGRAPH-01②U1 跨格序列（§2.6 拷问面）', () => {
-  it('§2.6-1 edit(dirty)→browse→edit：暂存保留、栈不清、保存钮仍亮（dirty 保持）', () => {
+  it('§2.6-1 edit(dirty)→视图态往返（线型切换/聚焦/重挂收板）：暂存保留、栈不清、保存钮仍亮（dirty 保持）', () => {
     useLineageStore.setState({ nodes: [node('A')] })
     state().moveNode('A', 10, 10)
     const queueBefore = state().queue
     const undoBefore = state().undoStack.length
-    useLineageViewStore.getState().setMode('browse')
-    useLineageViewStore.getState().setMode('edit')
+    // [UI02 等强迁移] 原 setMode(browse)→setMode(edit)：三模式入口已撤，改为现存的视图态动作
+    // （P-2 同义：queue/saveStatus 驻 lineage.store，view.store 动作零接触）
+    const view = () => useLineageViewStore.getState()
+    view().togglePalette('solid')
+    view().toggleLineTool('solid')
+    view().toggleFocus('A')
+    expect([view().tool, view().paletteFor, view().focusSet], '前提：视图动作生效').toEqual(['draw-solid', null, ['A']])
+    view().resetForMount() // 页面重挂：只收色板
+    view().resetTool()
+    view().clearFocus()
+    expect([view().tool, view().focusSet], '前提：视图态已回到缺省').toEqual(['select', []])
     expect(state().queue).toBe(queueBefore) // 同引用=未动
     expect(state().undoStack).toHaveLength(undoBefore)
     expect(state().saveStatus).toBe('dirty')

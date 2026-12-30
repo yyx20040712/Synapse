@@ -12,6 +12,7 @@
  *    store 行证明真实锚（W9② 实证缺口修复面；判别力经仓外探针 MUT 还原旧分支取红）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { replaceStoredAnchor } from '../../utils/annotation-parts'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 
 import { makeApiStub, toastSpy } from '../../utils/api-client-mock'
@@ -101,7 +102,7 @@ describe('W9② 批注更新隔离回执', () => {
     const flightA = dispatchCommentSave({ annotation: rowA, comment: 'B', isGenerationCurrent: () => true })
     await vi.waitFor(() => expect(submitGate?.armed).toBe(true))
     // freeze 后 A 篇锚被合法写入改变；用户切到 B 篇并写入
-    repos.annotations.update(reanchorA(rowA))
+    replaceStoredAnchor(db, reanchorA(rowA))
     useReaderStore.setState({ activeId: 'p-2' })
     expect((await flightC(rowC)).ok).toBe(true)
     expect(dbRow(rowC.id).comment).toBe('C 已落')
@@ -125,7 +126,7 @@ describe('W9② 批注更新隔离回执', () => {
     submitGate = { requestId: 1, release: () => undefined, armed: false }
     const flightA = dispatchCommentSave({ annotation: rowA, comment: 'B', isGenerationCurrent: () => true })
     await vi.waitFor(() => expect(submitGate?.armed).toBe(true))
-    repos.annotations.update(reanchorA(rowA))
+    replaceStoredAnchor(db, reanchorA(rowA))
     // 同篇关闭重开：新 tab 实例持加载刻快照（旧值旧行）
     useReaderStore.setState({
       tabs: { [paperId]: makeTab(paperId, { instanceId: 'tab-w4-reopen', annotations: [rowA] }) },
@@ -182,7 +183,7 @@ describe('W9② 批注更新隔离回执', () => {
     const rowA = insertAnnotation('A')
     seedStoreRow(rowA)
     // 界面基线过时：真库已落 B＋锚已变（旧写已提交、本实例回执丢失），store 仍持旧值旧锚
-    repos.annotations.update({ ...reanchorA(rowA), comment: 'B' })
+    replaceStoredAnchor(db, { ...reanchorA(rowA), comment: 'B' })
     const realRow = dbRow(rowA.id)
     const echo = await dispatchCommentSave({ annotation: rowA, comment: 'B', isGenerationCurrent: () => true }) as { ok: boolean; row: Annotation | null }
     expect(echo.ok).toBe(true)

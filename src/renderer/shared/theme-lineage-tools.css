@@ -2,9 +2,21 @@
    theme-lineage.css 分域拆件——check-quality 450 行红线；token 沿承主件） */
 /* [F-LGRAPH-01②U2] 编辑工具组（§3.3——保存/选择/线型图标/撤销重做）+线型列表（CAD 式扁平
    6 色行）。[B5 设计稿 §3.1/§3.2——wave C 2026-11-25] 工具栏=页面顶部单排三层壳（轨道间距随壳
-   迁 theme-lineage.css；原「仅 edit 模式渲染」与工具组间距修饰类退役——三模式常驻） */
+   迁 theme-lineage.css；选择和线型常驻同一排） */
 .lg-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--line); }
-.lg-btn.save { display: inline-flex; align-items: center; gap: 5px; }
+/* [R20] 图页的文件夹定稿与库页、阅读器共用浅底勾选图标，不用保存本篇的实底。 */
+.lg-btn.save {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.lg-btn.save:enabled:hover { background: var(--panel); }
 .lg-btn.save:disabled { opacity: 0.45; filter: grayscale(0.8); cursor: default; }
 .lg-btn.ghost.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .lg-btn.save .spinner {
@@ -20,11 +32,14 @@
    DOM 在 .lg-toolbar-shell 内、.lg-toolbar-scroll 外：工具控件行恒不折行，告警出现前后控件轨道
    top/height 不变；错误文本可完整换行，但只影响自己的告警区高度（ROADMAP 窄视口备注①闭环）。
    几何验收=tests/e2e/lineage-conflict.spec；样式合约=
-   tests/unit/renderer/lineage-toolbar-save-error-class.test.tsx。 */
+   tests/unit/renderer/lineage-toolbar-save-error-class.test.tsx。
+   [UI01 常规界面的配色与字体] 告警文字与告警内按钮用次要信息档（12px）：长消息换行时
+   告警区高度受既有验收约束（<80px），不随常规文字升到 13px；按钮 500 字重、墨色文字配
+   浅墨绿底，错误色只用于告警文字与底边 */
 .lg-save-error {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
   overflow-wrap: anywhere; box-sizing: border-box;
-  padding: 4px 18px; font-size: var(--fs-micro);
+  padding: 4px 18px; font-size: var(--fs-body);
   color: var(--danger); background: var(--danger-a08);
   border-bottom: 1px solid var(--danger);
 }
@@ -32,8 +47,8 @@
 /* 告警内按钮（重试钮与出口钮）：不伸缩、不折行——不得再出现一字一行竖排 */
 .lg-save-error button {
   flex: 0 0 auto; white-space: nowrap;
-  padding: 1px 8px; border-radius: 5px; font-size: var(--fs-micro);
-  background: var(--accent-soft); color: var(--accent);
+  padding: 1px 8px; border-radius: 5px; font-size: var(--fs-button); font-weight: var(--fw-regular);
+  background: var(--accent-soft); color: var(--ink);
 }
 /* [F-UIRES-03 C1] 展开 chevron 钮（线型图标右侧独立钮——aria-expanded 随
    paletteFor；开态=accent 指示（.on 沿承）+chevron 翻转指示） */
@@ -66,28 +81,25 @@
 .linetype-row:hover { background: var(--accent-soft); }
 .linetype-row.on { background: var(--accent-soft); }
 .linetype-sample { display: inline-block; width: 26px; height: 0; }
-.linetype-name { flex: 1; font-size: var(--fs-tl-hint); color: var(--text); }
+/* [UI01] 线型列表是常规菜单列表：行名与改名输入框用正文档墨色 */
+.linetype-name { flex: 1; font-size: var(--fs-body); color: var(--text); }
 .linetype-name-input {
-  flex: 1; min-width: 0; font-size: var(--fs-tl-hint);
+  flex: 1; min-width: 0; font-size: var(--fs-body);
   padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px;
   background: var(--bg); color: var(--text);
 }
 
-.linetype-check { color: var(--accent); font-size: var(--fs-micro); }
+.linetype-check { color: var(--accent); font-size: var(--fs-body); }
 
-/* [F-LGRAPH-01②U3] 画线拖动预览层（内容坐标 SVG——瞬态零持久化）+画线态光标 */
-.draw-preview {
+/* [F-LGRAPH-01②U3 / lnfix1 / V08d] 预览线和锚点提示要盖过年段与卡面（z2），
+   否则卡面会遮住锚心和经过的线段。两层均不接收事件，已有线的命中层仍在 z4。 */
+.draw-preview,
+.draw-anchor-hint {
   position: absolute; inset: 0; overflow: visible;
-  pointer-events: none; z-index: 2;
+  pointer-events: none; z-index: 3;
 }
 .tl-content.drawing { cursor: crosshair; }
 .tl-content.drawing .tl-card { cursor: pointer; }
-
-/* [lnfix1] 画线 armed 待机锚点指示层（.draw-preview 同层结构——零交互瞬态） */
-.draw-anchor-hint {
-  position: absolute; inset: 0; overflow: visible;
-  pointer-events: none; z-index: 2;
-}
 
 /* [F-LGRAPH-01②U5] 手动调线编辑态：选中线 accent 加粗 2.2+手柄族+虚影+
    磁吸指示+穿卡警示（P-10/P-9——零持久化渲染态） */
@@ -126,19 +138,10 @@
   pointer-events: none;
   z-index: 5;
 }
-/* 容器显隐两支并集（P1；[F-UIRES-03 B5①搭车 v1.15 第五轮①] hover 支收窄仅
-   edit 态——browse/focus 无画线工具，hover 显锚=不可用操作暗示的视觉噪声；
-   CSS 单选择器收窄=.timeline.editing 域作用）：①armed（.tl-content.drawing
-   ——idle+dragging 全程）全部卡；②edit 态（.timeline.editing）hover 中的卡 */
-.tl-content.drawing .card-anchors { display: block; }
-.timeline.editing .tl-card:hover .card-anchors { display: block; }
-/* 12 锚 dot（4 side×3 slot ¼/½/¾）：直径单源 var(--anchor-dot-r)（基值
-   4px=直径 8 画布 px 沿承——token 定义单源 theme.css 脉络小卡族表）；fill
-   票面浅色语义经 --accent-ink token 随主题取值+1.5 画布 px 主色描边
-   （色值字面量禁令——token 承载）；dot 默认隐藏（两通道规则显启——armed
-   全 12/hover 仅 ½） */
+/* [UI02] 近锚提示和可见卡同源。未选择线型或指针在卡身中央时不显锚。
+   12 个点沿用批 1c 的直径 5 画布 px；不改变边框、命中容差或布局尺寸。 */
+.timeline .tl-card.near-anchor .card-anchors { display: block; }
 .card-anchor-dot {
-  display: none;
   position: absolute;
   width: calc(var(--anchor-dot-r) * 2);
   height: calc(var(--anchor-dot-r) * 2);
@@ -147,13 +150,7 @@
   border: 1.5px solid var(--accent);
   box-sizing: border-box;
 }
-/* armed 通道：全 12 dot 显示+半径小型化（局部覆写 2.5px=直径 5 画布 px
-   ——批 1c 裁决 C/R4 视觉初值，最终验收=用户视检） */
-.tl-content.drawing .card-anchor-dot { display: block; --anchor-dot-r: 2.5px; }
-/* edit-hover 通道（B5① 收窄语义沿承）：仅 ½ 位（slot1）显示，其余 slot
-   dot 保持基值 display:none（直径沿承 8px 不小型化） */
-.timeline.editing .tl-card:hover .card-anchor-dot[data-anchor-slot="1"] { display: block; }
-/* 占用槽高亮（双通道同规则——占用标记单源=routeAll anchorMarks/
+/* 占用槽高亮（占用标记单源=routeAll anchorMarks/
    data-anchors，INV-120）：占用 dot 主色填充 */
 .card-anchor-dot[data-occupied="1"] { background: var(--accent); }
 /* 12 锚定位（四向×三序）：沿边=calc(¼/½/¾ 位−var(--anchor-dot-r))、边向外=−var(--anchor-dot-r)

@@ -37,8 +37,8 @@ import type { LineageEdge, LineageNode } from '../../../shared/models/lineage'
 import { DomainError } from '../shared/domain-error'
 import { createLineageHistoryUnitService } from '../lineage/lineage-history-unit.service'
 import { createLineageService } from '../lineage/lineage.service'
-import { settlementUnit } from './lineage-topic-edge'
 import { ownsGraphNodes, scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
+import { settlementUnit } from './lineage-topic-settlement'
 
 const CONFLICT = { kind: 'rejected' as const, reason: 'conditional-write-conflict' }
 

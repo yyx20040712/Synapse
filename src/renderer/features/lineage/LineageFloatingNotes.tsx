@@ -5,7 +5,7 @@
  * store 三动作=lineage-note-ops 域件（①段拆件）；本组件零 store 新面
  * （useLineageStore.getState() 单口）。
  *
- * ── 行为面（交互门=edit 模式+select 工具；几何/门域辅助=lineage-note-geom）──
+ * ── 行为面（[UI02] 线型只选样式，不再让位。几何/门域辅助=lineage-note-geom）──
  * - 创建：右键空白（.tl-content contextmenu——事件目标不在卡〔.tl-card〕/
  *   边命中层〔.tl-edge-hit(s)〕/笔记〔.tl-note〕上）→单项锚定菜单「新建
  *   悬浮笔记」→点击以**右键点** own 坐标调 addFloatingNote(x,y,'')；原位置
@@ -15,12 +15,11 @@
  *   正文区自由拖）——会话机制=use-note-drag.ts（live!==start 才提交，
  *   44 号零位移先例）。
  * - 编辑：textarea 受控（宪法禁富文本）；blur 提交 update(id,{content})；
- *   内容未变不提交（零写单元）；**空内容失焦→removeFloatingNote(id)**（空
- *   笔记回收——undo 可恢复，61 已锁 undo 族）。
+ *   已有正文不变时零写；结束编辑时仅回收新建未定稿的空白或被清空的原文
+ *   （removeFloatingNote，undo 可恢复，61 已锁 undo 族）。
  * - 删除：笔记右键→菜单「删除笔记」→removeFloatingNote(id)（无确认框——
  *   undo 承载）。
- * - browse/focus=只读显示（可见不可写：无 grip/textarea+inline
- *   pointer-events none）；tool≠select（画线 armed）同法让位画线。
+ * - [UI02] 已选实线/虚线只决定连线样式，不限制笔记。写入受限时只读，已开正文另判。
  * - z 序：点击/指针按下笔记→置顶（order 局部序——DOM 末位=最后交互在上）。
  * - 菜单=LineageNoteMenu（portal 出 .tl-content——EdgeMenuHost 先例）。
  * [回炉轮 1] R2 恰一编辑会话+本笔记态内 pointerdown 不重置 draft+打断（点
@@ -42,7 +41,6 @@
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { useLineageStore } from './lineage.store'
 import { lineageIoInFlight } from './lineage-session-model'
-import { useLineageViewStore } from './lineage-view.store'
 import { NOTE_GRIP_H, NOTE_H, NOTE_W } from './lineage-note-geom'
 import { useNoteDrag } from './use-note-drag'
 import { failedNoteDraftSnapshot, useNoteDraftBridge } from './lineage-note-draft'
@@ -52,7 +50,7 @@ import { useNoteOpenPress } from './use-note-open-press'
 import { useNoteCreateMenu } from './use-note-create-menu'
 import { useNoteDraftRestoreCtl } from './use-note-draft-restore-ctl'
 import { noteForwardFailed, noteForwardWrite, noteNewInteractionBlocked } from './use-note-write-handoff'
-import { quitWriteBlocked } from '../../app/quit-closing-gate'
+import { FloatingNoteBody } from './FloatingNoteBody'
 import { LineageNoteMenuPortal, type NoteMenu } from './LineageNoteMenu'
 
 export function LineageFloatingNotes(props: {
@@ -60,18 +58,13 @@ export function LineageFloatingNotes(props: {
 }): JSX.Element {
   const { contentRef } = props
   const notes = useLineageStore((s) => s.floatingNotes)
-  const mode = useLineageViewStore((s) => s.mode)
-  const tool = useLineageViewStore((s) => s.tool)
-  // [R4] saving 窗口让位（画线 armed 同法）；[B4 L1 INV-149/W2] 判据=活动会话 IO 在途
+  // [R4] saving 窗口让位；[B4 L1 INV-149/W2] 判据=活动会话 IO 在途
   const saving = useLineageStore(lineageIoInFlight)
   const forwardWrite = useLineageStore(noteForwardWrite)
   const forwardFailed = noteForwardFailed(forwardWrite)
   const newInteractionBlocked = useLineageStore(noteNewInteractionBlocked)
-  // [回炉 W-B2·D-3] sessionOpen=模式/工具（不含 IO 在途）——已开编辑会话的基础在场条件；
-  // saving 窗是否让位按 keepOpen 与输入法合成期（[回炉 W-B4·R1]）分流（见下）。interactive 另含 !saving：开编辑/创建/拖柄/菜单等
-  // 新交互的 saving 闸不变（INV-149）
-  const sessionOpen = mode === 'edit' && tool === 'select'
-  const interactive = sessionOpen && !saving && !newInteractionBlocked
+  // [回炉 W-B2·D-3、INV-149] 新操作受写入状态限制，已打开的编辑器由 editorPresent 单独判断。
+  const interactive = !saving && !newInteractionBlocked
   // [S1①] saving 进入=关停在飞菜单（两态清态——防 saving 结束后陈菜单复活）
   useEffect(() => {
     if (saving || newInteractionBlocked) setMenu(null)
@@ -80,11 +73,12 @@ export function LineageFloatingNotes(props: {
   const { drag, onGripDown } = useNoteDrag(contentRef)
   // [F-VISFB-62] 编辑会话（恰一会话/打断收口/id 守卫/创建即编辑态——[回炉 W-B2·D-3] 迁
   // use-note-edit-session：布线 hook 化，行为注释随代码）
+  const session = useNoteEditSession(contentRef)
   const {
-    order, raise, editingId, setEditingId, draft, setDraft, inputDraft, layerRef, keepOpen,
-    composing, settledText, composeStart, resetCompose,
-    createNoteAt, beginEdit, closeEdit, commitActiveEdit, commitRef, idleCommitRef, createFocus
-  } = useNoteEditSession(contentRef)
+    order, raise, editingId, setEditingId, setDraft, layerRef, keepOpen,
+    composing, settledText, resetCompose,
+    createNoteAt, beginEdit, commitActiveEdit, commitRef, idleCommitRef
+  } = session
   const failedTextId = forwardFailed && forwardWrite?.action === 'text' ? forwardWrite.noteId : null
   useEffect(() => {
     // [G1] 正文失败后不再提交：退出编辑器但不走 closeEdit，保留稿由只读正文展示并允许复制。
@@ -107,13 +101,13 @@ export function LineageFloatingNotes(props: {
     return [...notes.filter((n) => !known.has(n.id)), ...order.flatMap((id) => notes.filter((n) => n.id === id))]
   }, [notes, order])
 
-  // [回炉 W-B2·D-3] 编辑中的笔记的编辑会话在场且模式/工具放行；saving 窗只在「自身 idle
+  // [回炉 W-B2·D-3] saving 窗只在「自身 idle
   // 提交随之而来」的那一段不让位（keepOpen）——其余 saving 窗保持 R4 让位（textarea 卸载）
   // [回炉 W-B4·R1] 第二个不让位条件=输入法合成期（卸载会打断合成）；合成结束即恢复 R4 让位。
   // 各笔记的 editOpen 与下面的复位效应共用这一式
-  const editorPresent = sessionOpen && !forwardFailed && forwardWrite?.action !== 'create' &&
+  const editorPresent = !forwardFailed && forwardWrite?.action !== 'create' &&
     (!saving || keepOpen || composing) && notes.some((n) => n.id === editingId)
-  // [回炉 W-B4·R1] 编辑器节点不在场（模式/工具让位、笔记离图）=浏览器已终止合成，且
+  // [回炉 W-B4·R1] 编辑器节点不在场（如笔记离图）=浏览器已终止合成，且
   // compositionend 不再到达（React 不对已卸载节点派发事件）→ 复位：此后草稿按 draft 实际值
   // 进快照并照常 idle 提交
   useEffect(() => {
@@ -155,7 +149,7 @@ export function LineageFloatingNotes(props: {
               onContextMenu={(e: ReactMouseEvent) => {
                 if (!interactive) return
                 // [R5] 编辑态 textarea 上右键=原生菜单放行（剪切/复制/粘贴）
-                if ((e.target as HTMLElement).closest('textarea') !== null) return
+                if ((e.target as HTMLElement).closest('textarea, .note-formula-tools') !== null) return
                 e.preventDefault()
                 // [R2③/R3] 开删除菜单前先收口编辑态（空稿收口=remove 在先）
                 if (!commitActiveEdit()) return
@@ -177,40 +171,17 @@ export function LineageFloatingNotes(props: {
                   }}
                 />
               )}
-              {editOpen ? (
-                <textarea
-                  className="tl-note-input"
-                  value={draft}
-                  title="输入笔记内容（空内容失焦自动回收）"
-                  ref={createFocus.editorRef}
-                  onPointerDown={(e) => {
-                    // [S4] 正文区点击止于 textarea（不达容器画线处理器——caret 定位不触画线链）
-                    e.stopPropagation()
-                  }}
-                  onChange={(e) => {
-                    // [回炉 W-B4·R1] 非合成输入（isComposing=false）而合成状态仍在=compositionend 漏发
-                    // 的自愈：复位（快照随即跟随草稿）；isComposing 为 undefined（非 InputEvent）时不动
-                    if ((e.nativeEvent as InputEvent).isComposing === false) resetCompose()
-                    // [F-VISFB-64·回炉 W2] closing gate：草稿内容写入口（本地态先行于 pending 置真；
-                    // ②.5 收口同步域不受影响）
-                    if (quitWriteBlocked()) return
-                    inputDraft(e.target.value)
-                  }}
-                  // [回炉 W-B4·R1] 合成开始记组词前值／合成结束复位（状态机与守卫驻 use-note-edit-session）
-                  onCompositionStart={composeStart}
-                  onCompositionEnd={resetCompose}
-                  onBlur={(e) => {
-                    // [F-NOTEFOCUS-01] blur 先以发出事件的节点+容器判 C1 主动移焦（真正 blur
-                    // 仍走原 closeEdit——composition 复位/门序/空稿回收不动）
-                    createFocus.beforeEditorBlur(n.id, e.relatedTarget)
-                    closeEdit(n.id, draft)
-                  }}
-                />
-              ) : (
-                <div className="tl-note-text" style={retained === null ? undefined : { userSelect: 'text' }}>
-                  {retained?.text ?? n.content}
-                </div>
-              )}
+              <FloatingNoteBody
+                id={n.id}
+                source={retained?.text ?? n.content}
+                retained={retained !== null}
+                editor={editOpen ? session : null}
+                onEdit={interactive && !drag ? inner => {
+                  openPress.supersede()
+                  raise(n.id)
+                  beginEdit(n, inner)
+                } : undefined}
+              />
             </div>
           )
         })}

@@ -51,13 +51,8 @@ export function bridgeDragFlight(target: LineageDragTarget, job: FlightJob): voi
 
 /** 态一有界 settle 请求（注册给 registry.dragSettler——quit/folder 切换/页面切换的 awaitDragSettle 触发） */
 function requestPointercancelSettle(): void {
-  // §9.3 态一出口=现行 pointercancel 同型有界 settle（endSession judgeByLastClient
-  // 判定链复用——card-drag-session 行为零改；jsdom 无 PointerEvent 时降级 Event）
-  const cancel =
-    typeof PointerEvent === 'function'
-      ? new PointerEvent('pointercancel', { pointerId: 1, clientX: 0, clientY: 0, bubbles: true })
-      : new Event('pointercancel')
-  document.dispatchEvent(cancel)
+  // §9.3 有界收口沿用 lastClient 落位；这是内部请求，不冒充某个硬编码的指针。
+  document.dispatchEvent(new Event('pointercancel'))
 }
 
 /**

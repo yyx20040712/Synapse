@@ -21,6 +21,7 @@
  *   承接）。确定性红线沿承；纯函数零 DOM import。
  */
 import type { LineageAnchor, LineageViaPoint } from '@shared/models/lineage'
+import type { Rect } from './anchors'
 import type { EdgeGeomInput, LayoutSnapshot, RoutedPath } from './chain'
 import { computeRerouteScope, rectEq, SCOPE_EPS, type RerouteScope } from './scope'
 
@@ -108,24 +109,28 @@ export function classifyInputDiff(
   return { kind: 'structural', changed: all }
 }
 
-/** 布局快照全等（帧/卡/标注/年份头/尺寸 ε 等——「布局未变」判定单源） */
-export function snapshotsEqual(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
-  if (a.contentW !== b.contentW || Math.abs(a.contentH - b.contentH) > SCOPE_EPS) return false
+const exactRect = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+
+/** 帧、卡、标注、年份头及尺寸逐项比较。同次挂载容许布局抖动，重挂复用须与独立首算输入完全相同。 */
+export function snapshotsEqual(a: LayoutSnapshot, b: LayoutSnapshot, strict = false): boolean {
+  const sameRect = strict ? exactRect : rectEq
+  if (a.contentW !== b.contentW) return false
+  if (strict ? a.contentH !== b.contentH : Math.abs(a.contentH - b.contentH) > SCOPE_EPS) return false
   if (a.frames.length !== b.frames.length) return false
   for (let i = 0; i < a.frames.length; i++) {
     const fa = a.frames[i]!
     const fb = b.frames[i]!
-    if (fa.frameKey !== fb.frameKey || fa.year !== fb.year || !rectEq(fa, fb)) return false
+    if (fa.frameKey !== fb.frameKey || fa.year !== fb.year || !sameRect(fa, fb)) return false
   }
   if (a.cards.size !== b.cards.size) return false
   for (const [id, r] of a.cards) {
     const rb = b.cards.get(id)
-    if (rb === undefined || !rectEq(r, rb)) return false
+    if (rb === undefined || !sameRect(r, rb)) return false
     if ((a.cardFrame.get(id) ?? null) !== (b.cardFrame.get(id) ?? null)) return false
   }
   if (a.labels.length !== b.labels.length || a.yearHeads.length !== b.yearHeads.length) return false
-  for (let i = 0; i < a.labels.length; i++) if (!rectEq(a.labels[i]!, b.labels[i]!)) return false
-  for (let i = 0; i < a.yearHeads.length; i++) if (!rectEq(a.yearHeads[i]!, b.yearHeads[i]!)) return false
+  for (let i = 0; i < a.labels.length; i++) if (!sameRect(a.labels[i]!, b.labels[i]!)) return false
+  for (let i = 0; i < a.yearHeads.length; i++) if (!sameRect(a.yearHeads[i]!, b.yearHeads[i]!)) return false
   return true
 }
 

@@ -53,7 +53,6 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 function mountToolbar(): void {
-  useLineageViewStore.setState({ mode: 'edit' })
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -103,7 +102,7 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
-  useLineageViewStore.setState({ mode: 'browse', tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
   teardownEdgeScope()
 })
 

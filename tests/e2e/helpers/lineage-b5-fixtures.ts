@@ -1,9 +1,12 @@
 /**
- * [B5 设计稿 §12] 工具栏稳定外壳/模式与聚焦生命周期/告警分流夹具
+ * [B5 设计稿 §12] 工具栏稳定外壳/聚焦生命周期/告警分流夹具
  * （W12-E3 02a 中性拆件——自 lineage.spec B5 段逐字迁驻，行为注释随代码迁移；
  * 宿主行数锁内承接 #29-41 主干迁移增量）。
+ * [UI02 脉络图直接操作] 三模式入口退役：聚焦标记只经工具栏专用钮 lineage-focus-toggle
+ * 添加或取消（focusViaToggle／unfocusViaToggle），1024 档横滚用例改用长名真实图名
+ * （B5_LONG_GRAPH——图名=文件夹名单源）。
  */
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -78,6 +81,66 @@ export async function b5Seed(userData: string): Promise<void> {
   await firstHop(userData)
   await seedLineagePapers(userData)
   await seedLineageGraph(userData, chainSeed())
+}
+
+/**
+ * [UI02] 1024 档工具栏横滚用例的真实长图名（图名=文件夹名单源，29 字＜FOLDER_NAME_MAX）。
+ * 三模式钮撤下后「主图」两字在 1024×768 不再使工具轨道溢出；B5-E09 与
+ * lineage-lineui01 LU-02 把同一份种子图放进本夹，轨道溢出仍是产品真实前提，
+ * scrollWidth>clientWidth 与可滚范围门槛不变。
+ */
+export const B5_LONG_GRAPH = { id: 'e2e-lg-long-name', name: '城市供水管网漏损控制与压力精细化管理研究的长名横滚验收专题' } as const
+
+/** 与 b5Seed 同一张链图，改放长名文件夹（三篇随节点归夹） */
+export async function b5SeedLongGraph(userData: string): Promise<void> {
+  await firstHop(userData)
+  await seedLineagePapers(userData)
+  const chain = chainSeed()
+  await seedLineageGraph(userData, {
+    folders: [B5_LONG_GRAPH],
+    nodes: chain.nodes.map((n) => ({ ...n, folderId: B5_LONG_GRAPH.id })),
+    edges: chain.edges
+  })
+}
+
+/** 先在文献库目录选中目标夹再进脉络（图名=该夹名），等 readyTitle 在场并核对真实图名 */
+export async function b5OpenFolder(
+  win: Page,
+  vp: { width: number; height: number },
+  folder: { id: string; name: string },
+  readyTitle: string
+): Promise<void> {
+  await expect(win.getByRole('button', { name: '文献库', exact: true })).toBeVisible({ timeout: 20_000 })
+  await win.setViewportSize(vp)
+  const row = win.locator(`.lib-fn-row[data-folder-id="${folder.id}"]`)
+  await row.click()
+  await expect(row).toHaveAttribute('aria-current', 'true')
+  await win.getByRole('button', { name: '脉络', exact: true }).click()
+  await expect(nodeG(win, readyTitle)).toBeVisible({ timeout: 10_000 })
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText(folder.name)
+}
+
+/**
+ * [UI02] 添加聚焦标记：卡身单击只选中（不改标记），再按工具栏专用钮「聚焦此卡」。
+ * 原「聚焦模式点卡即切换」入口随三模式退役；计数非空即显示。
+ */
+export async function focusViaToggle(win: Page, card: Locator): Promise<void> {
+  await card.click()
+  await expect(card).toHaveClass(/\bsel\b/)
+  await expect(card).not.toHaveClass(/\bfocused\b/)
+  const toggle = win.getByTestId('lineage-focus-toggle')
+  await toggle.click()
+  await expect(card).toHaveClass(/\bfocused\b/)
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+}
+
+/** [UI02] 取消聚焦标记同样只经专用钮；再点卡身仍是选中，不切换聚焦 */
+export async function unfocusViaToggle(win: Page, card: Locator): Promise<void> {
+  await card.click()
+  await expect(card).toHaveClass(/\bsel\b/)
+  await expect(card).toHaveClass(/\bfocused\b/)
+  await win.getByTestId('lineage-focus-toggle').click()
+  await expect(card).not.toHaveClass(/\bfocused\b/)
 }
 
 /** 进脉络页（先钉视口）并等主图 ready（readyTitle=该图一张真实卡标题在场——非 loading 占位）。

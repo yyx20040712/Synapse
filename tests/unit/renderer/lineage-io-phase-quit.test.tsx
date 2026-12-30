@@ -136,7 +136,7 @@ beforeEach(() => {
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null,
     needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
+  useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
 })
 
 afterEach(() => {

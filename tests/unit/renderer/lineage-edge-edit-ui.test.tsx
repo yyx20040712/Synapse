@@ -3,7 +3,9 @@
  * [F-LGRAPH-01②U5] 手动调线编辑态交互 —— 首红测试组（TDD）。
  *
  * 设计真相源=mockup §3.6+§2.5+F-LINEAGE-02 design-final §2.3：
- * - edit 模式单击线=selected（手柄集显示：via 方柄+端点圆柄）；点空白/Esc=idle。
+ * - 单击线=selected（手柄集显示：via 方柄+端点圆柄）；点空白/Esc=idle。
+ *   [UI02] 调线入口不随线型或页面模式启停（原「非 edit 模式零手柄」随三模式
+ *   入口退役，收尾转移改由 Esc 观察）。
  * - 拖顶点=一编辑单元（beginUnit——undoStack+1+队列载 via 载荷）；pointerup
  *   落定=selected 保持。
  * - 双击段=段中点加点（via+1）。
@@ -72,9 +74,6 @@ function mount(): void {
   act(() => {
     root?.render(<LineageTimeline nodes={nodes} edges={edges} />)
   })
-  act(() => {
-    useLineageViewStore.setState({ mode: 'edit' })
-  })
 }
 
 /** 卡/锚几何定值（jsdom 零布局——gBCR spy） */
@@ -128,7 +127,7 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
   teardownEdgeScope()
 })
 
@@ -440,12 +439,15 @@ describe('U5 手动调线编辑态', () => {
     expect(host!.querySelector('[data-testid="edge-handles"]')).toBeNull() // 末态 idle（scroll 帧不复活）
   })
 
-  it('非 edit 模式零手柄（收尾转移：切模式=态清空）', () => {
+  // [UI02] 原「非 edit 模式零手柄（收尾转移：切模式=态清空）」随三模式入口退役。收尾转移
+  // 仍在场的入口=Esc：清选中手柄；与旧切模式的差别=不清所选线型（线型是样式，Esc 不复位）。
+  it('收尾转移：已选线型下 Esc 清手柄且不清线型（原「非 edit 模式零手柄」改锚）', () => {
     layout([{ x: 200, y: 66 }])
+    act(() => { useLineageViewStore.getState().toggleLineTool('dashed') })
     click(hitOf('e1'))
     expect(host!.querySelector('[data-testid="edge-handles"]')).not.toBeNull()
-    act(() => { useLineageViewStore.getState().setMode('browse') })
-    expect(host!.querySelector('[data-testid="edge-handles"]')).toBeNull()
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    expect([host!.querySelector('[data-testid="edge-handles"]') === null, useLineageViewStore.getState().tool]).toEqual([true, 'draw-dashed'])
   })
 
   /**

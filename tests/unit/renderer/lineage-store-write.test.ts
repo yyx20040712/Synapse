@@ -349,3 +349,14 @@ enqueueRaw(edgeDrawAction('e-cb', 'C', 'B')) // 首条：CONFLICT 丢弃（不�
     expect(state().status).toBe('ready')
   })
 })
+
+it('R21 新边没有静默选项也须回填一次，不另发成功通知', async () => {
+  useLineageStore.setState({ nodes: [node('A'), node('B')], edges: [] })
+  enqueueRaw({ kind: 'upsert-edge', input: { id: 'e-ba', fromNode: 'B', toNode: 'A', label: '' }, isNew: true })
+  state().save()
+  await settle()
+  expect(stubApi.lineage.upsertEdge).toHaveBeenCalledTimes(1)
+  expect(state().edges.map((item) => item.id)).toEqual(['e-ba'])
+  expect(state().queue).toHaveLength(0)
+  expect(showToast).not.toHaveBeenCalled()
+})

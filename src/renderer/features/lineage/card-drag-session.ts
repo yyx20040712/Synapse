@@ -5,29 +5,38 @@
 // b3: 审查回炉批（2026-11-22，独立审查 FAIL 处置单）：R1 激活帧坐标域+R2 pending scrollDirty+W2 卸载残帧代次+W1 屏障 committed-.stretch 判据（屏障本体=drag-layout-barrier.ts）+观测三处陈旧注释；会话域模型迁 drag-session-model.ts（行数预算申报）。
 /**
  * [F-LGRAPH-01①U2] card-drag-session —— pointer 拖拽会话域（几何判定=card-drag-geometry，读取/换算=drag-session-geometry，飞行机制=card-drag-flight，
- * rAF 调度=drag-frame-scheduler）。[F-SLOTGRID-01 U3] 落点=算术网格（insertIndexFromGrid——INV-111 消费面；padding-box 换算语义=card-drag-grid.ts 头注）。
+ * rAF 调度=drag-frame-scheduler）。[F-SLOTGRID-01 U3] 落点=算术网格（gridDropSlot——INV-111 消费面；padding-box 换算语义=card-drag-grid.ts 头注）。
  * [F-UIRES-03 C3] 改月弹层互斥闸随改月链退役删除（INV-107）；源框物理域判定收窄语义=纯回弹护栏+同框下拉带（非改月判定面）。
  * [F-VISFB-31] 会话坐标族整体 own 域（00A 三域律）——换算族本体与自查面注=drag-session-geometry.ts 头注。
  * [R1·W-2 主控裁定] 激活阈（DRAG_THRESHOLD）=屏幕反馈量恒 client 域比较不换算（INV-144 补句）。
  *
  * ── 态空间（宪法状态纪律）── drag ∈ {idle, pending(按下未过 5px), dragging, settle(飞行过渡期——settle 落定编排归 useCardDrag)}：
- * - 拖拽无 Esc 取消（松手恒落当前槽）；settle 期再 pointerdown=忽略；阈值未过 pointerup=单击选中既有链（click 事件自然派发）
+ * - [UI02] 松手前 Esc=取消已过阈值的拖拽：回原位、零写、无残留（取消径=会话 effect 内 onSessionEsc）；阈值内（<5px）没有
+ *   可取消的可见临时态，Esc 归上层；松手后（settle 期）手势已收尾，Esc 不触碰落定——松手恒落当前槽沿承。
+ *   settle 期再 pointerdown=忽略；阈值未过 pointerup=单击选中既有链（click 事件自然派发）
  * - [R5] pointercancel 同松手径=落当前候选槽（判定输入=session.lastClient——B3 迁移 11）；[R6] 未消费 click 抑制随新会话清零
+ * - [UI02] 指针归属：move/up/cancel 只受理会话主指（pointerId 相同），他指事件不驱动、不收尾、不取消本会话；
+ *   无 pointerId 的事件放行——注册表有界 settle 的合成 pointercancel（card-drag-registry requestPointercancelSettle，
+ *   B4 L2 §9.3）不携带会话指针身份，沿原径受理
  * - [B3 §2/§3] 帧协议：pointermove=记点+schedule；rAF flush=段 0（泵 tick+scrollDirty 滚动子批）→段 1（指针批：读→算→写→仅真变化提交）；调度器 inFrame/pendingInput 合流+激活帧起自续泵（无指针帧=泵空转零拖拽几何读写——AS-02）
- * ── 写路径（无乐观写——P7B R5 同族）── settle flight finish 清场后写 onReorderMonthSlots→store.applyObstacleReroute 复合单元〔[F-LANEGRID-01 B3] 槽位透写+变化帧 via 清除〕；routeEpoch bump=布局终局（barrier——子波 2）；写失败沿 store 既有。
+ * [W9⑦] 飞行完成后由 store.reorderMonthSlots 在原图接纳，乐观投影实际格位和需要修复的折点。
+ * 路由重算仍等待布局终局（INV-186）；未决写由既有原号核账处理。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import type { LineageNode } from '@shared/models/lineage'
 import { frameKeyOf } from './lineage-timeline'
 import type { FlightJob } from './card-drag-flight'
 import type { LayoutBarrier } from './drag-layout-barrier'
-import { srcGroupIdsOf } from './card-drag-geometry'
+import type { SlotLanding } from '@shared/history/lineage-slot-reroute-contract'
+import { readSlotScene, sourceGrid } from './card-drag-geometry'
 import { createFrameScheduler } from './drag-frame-scheduler'
-import type { DragPhase, DragSession, DragSlotPreview } from './drag-session-model'
+import { isSessionPointer, type DragPhase, type DragSession, type DragSlotPreview } from './drag-session-model'
 import { ghostOwnAt, planSettle, readActivationFrame, readFrozenFrameBaseline, sampleFrameHit, samplePullBand, toOwn } from './drag-session-geometry'
-import { effectiveScale } from './timeline-zoom'
+import { effectiveScale, uiScaleFactor } from './timeline-zoom'
+import { useLineageViewStore } from './lineage-view.store'
 import { startAutoScroll, type AutoScrollHandle } from './drag-autoscroll'
+import { canEscapeCanvas } from './use-lineage-esc'
 
 // 会话域模型单源迁 drag-session-model.ts（审查回炉批——本件行数预算回落）；
 // 既有导出面沿 useCardDrag re-export 链保持，消费方零改动。
@@ -38,8 +47,6 @@ const DRAG_THRESHOLD = 5
 
 export function useDragSession(args: {
   nodes: LineageNode[]
-  /** [F-LGRAPH-01①U5] 拖拽闸：拖卡=edit 专属（browse/focus pointerdown 即拒） */
-  dragEnabled: boolean
   /** 互斥闸：拾取中/线型弹层开（任一禁拖） */
   isPicking: boolean
   popOpen: boolean
@@ -48,9 +55,9 @@ export function useDragSession(args: {
   onFlightReady(job: FlightJob): void
   /** [B3 §2/§3.5] 布局终局屏障（实例=useCardDrag ref 持有——激活/extend 真变化/flight finish/pointerdown 锁四接线点） */
   barrier: LayoutBarrier
-  /** settle 落定后月组全序写路径（无乐观写——飞行窗禁写）。[W9⑦] 第二参=实际被
+  /** settle 落定后落位写路径（飞行窗不入写链）。[W9⑦] 第二参=实际被
    *  拖卡（W8 逆向定位身份透传——落位冻结须绑实际被拖 nodeId）。 */
-  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string) => void
+  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string, landing: SlotLanding) => void
 }): {
   phase: DragPhase
   slot: DragSlotPreview | null
@@ -65,6 +72,8 @@ export function useDragSession(args: {
   const sessionRef = useRef<DragSession | null>(null)
   const flightRef = useRef<FlightJob | null>(null)
   const suppressClickRef = useRef(false)
+  /** [UI02] Esc 取消的提交后清场单（取消径写入；下方 layout effect 消费——React 提交 slot=null 后、绘制前执行） */
+  const cancelCleanupRef = useRef<{ nodeId: string; frameEl: HTMLDivElement | null; marginLeft0: string } | null>(null)
   /** [B3 迁移 15/W1] effect 代次（激活提交触发重挂后，旧调度器残帧凭代次过期=no-op——stub caf 环境下残帧不可真摘） */
   const frameGenRef = useRef(0)
   // [B3 §8] handleCardPointerDown 稳定化：args/phase 经 ref-latest（引用跨渲染恒定=渲染间 props diff 恒 false——memo 配套回调链源头）
@@ -72,6 +81,18 @@ export function useDragSession(args: {
   const phaseRef = useRef(phase); phaseRef.current = phase
 
   const findCard = (nodeId: string): HTMLElement | null => contentRef.current?.querySelector(`.tl-card[data-node-id="${nodeId}"]`) ?? null
+
+  // [V08d] 快速越过下拉带时，首次判框读到的是扩展前的底边。新行提交后复核一次，
+  // 不要求指针再动；仍在框外就保持淡化。两种布局变化都交给现有帧批，提交后不回读。
+  const zoom = useLineageViewStore((s) => s.zoom)
+  useLayoutEffect(() => {
+    const s = sessionRef.current
+    if (s?.activated) s.pointerDirty = true
+  }, [zoom])
+  useLayoutEffect(() => {
+    const s = sessionRef.current
+    if (s && slot?.active && slot.extend && !slot.overFrame) s.pointerDirty = true
+  }, [slot])
 
   // ── pointer 会话（pending/dragging 期 document 级监听；帧批=scheduler 驱动）──
   useEffect(() => {
@@ -107,7 +128,7 @@ export function useDragSession(args: {
       const card = findCard(s.nodeId)
       if (content === null || card === null) return false
       const act = s.activated ? null : readActivationFrame(card, content, s.sx, s.sy)
-      const baseline = act !== null && s.frameEl !== null && s.frameEl.isConnected ? readFrozenFrameBaseline(s.frameEl) : null
+      const baseline = act !== null && s.frameEl !== null && s.frameEl.isConnected ? readFrozenFrameBaseline(s.frameEl, content) : null
       // [审查 R1] 激活帧 ghost=grab 冻结基准 own 域位移：pointerdown 时点卡位
       // toOwn+client 域指针差 ÷s_eff（整数差单次除法=精确 own 差值——审查探针
       // 16px 8px 口径）。grab 偏移冻结语义=INV-100 族（偏移关系冻结于 pointerdown，
@@ -125,8 +146,15 @@ export function useDragSession(args: {
       } else {
         ghost = ghostOwnAt(content, s.lastClient.x, s.lastClient.y, s.ox, s.oy)
       }
-      const pull = samplePullBand(s.lastClient.x, s.lastClient.y, { bottom: s.frameBottom0, left: s.frameLeft0, right: s.frameRight0 })
+      // [INV-100] 扩框不改变触发边界。先绕内容原点缩放抓取时的框，再扣除滚动差。
+      // 首笔调线的回执可能在拖动中到达。离流前一次取实卡，冻结时才决定是否需要传输。
+      if (act !== null) s.scene = readSlotScene(content)
+      const scroll = { x: container?.scrollLeft ?? 0, y: container?.scrollTop ?? 0 }
+      const dx = (scroll.x - s.scroll0.x) * uiScaleFactor()
+      const dy = (scroll.y - s.scroll0.y) * uiScaleFactor()
+      const pull = samplePullBand(s.lastClient.x, s.lastClient.y, s.frame0, dx, dy)
       const hit = sampleFrameHit(s, s.lastClient.x, s.lastClient.y, pull.inPullBand)
+      s.grid.width = hit.width
       // ② 纯计算（零 DOM 访问）：锚=offsetLeft/Top（gFrame）；渲染位恒等式=锚+translate=ghost−frameOrigin（INV-96 族）
       const anchor = act !== null ? act.gFrame : null
       const baseGhost = act !== null ? act.ghost : s.ghost0
@@ -135,9 +163,8 @@ export function useDragSession(args: {
       if (act !== null) {
         ;({ ox: s.ox, oy: s.oy, ghost: s.ghost0, frameOrigin: s.frameOrigin, marginLeft0: s.marginLeft0 } = act)
         if (baseline !== null) {
-          s.frameBottom0 = baseline.bottom
-          s.frameLeft0 = baseline.left
-          s.frameRight0 = baseline.right
+          s.scroll0 = scroll
+          s.frame0 = baseline
         }
         card.style.position = 'absolute'
         card.style.left = `${anchor!.x}px`
@@ -162,7 +189,7 @@ export function useDragSession(args: {
         s.overFrame = hit.over
         s.insertIdx = hit.nextIdx
         s.extend = pull.inPullBand
-        setSlot({ nodeId: s.nodeId, srcKey: s.srcKey, insertIdx: hit.nextIdx, active: true, overFrame: hit.over, extend: pull.inPullBand })
+        setSlot({ nodeId: s.nodeId, srcKey: s.srcKey, insertIdx: hit.nextIdx, grid: s.manual ? s.grid : undefined, active: true, overFrame: hit.over, extend: pull.inPullBand })
         setPhase('dragging')
         args.barrier.begin() // [B3 迁移 4b/§3.5] 激活帧开屏障+连续挂起窗（dragging 激活起→布局终局止）
       } else if (hit.over !== s.overFrame || hit.nextIdx !== s.insertIdx || pull.inPullBand !== s.extend) {
@@ -200,9 +227,15 @@ export function useDragSession(args: {
         if (s.activated) scheduler.schedule() // 会话期自续泵（激活帧起——静止光标 autoscroll 不中断）
       }
     })
+    // [UI02] 会话指针归属（判定=isSessionPointer）：他指 move/up/cancel 不驱动、不收尾、不取消本会话
+    const samePointer = (e: PointerEvent, s: DragSession): boolean => isSessionPointer(e.pointerId, s.pointerId)
+    const owns = (e: PointerEvent): boolean => {
+      const s = sessionRef.current
+      return s !== null && samePointer(e, s)
+    }
     const onMove = (e: PointerEvent): void => {
       const s = sessionRef.current
-      if (s === null) return
+      if (s === null || !samePointer(e, s)) return
       // [B3 迁移 3/4/7] 事件时点零读/零写/零提交：记录 lastClient；pending 未过阈=仅记录（latch 不置位）
       s.lastClient = { x: e.clientX, y: e.clientY }
       if (!s.activated && !s.exceeded) {
@@ -231,7 +264,7 @@ export function useDragSession(args: {
       // [F-LGRAPH-01②U6] 限本月=物理域落位换算（planSettle——INV-98 实时域单源；INV-83 跨月拒绝子句已退役，代码面零残留）
       const cx = judgeByLastClient ? s.lastClient.x : e.clientX
       const cy = judgeByLastClient ? s.lastClient.y : e.clientY
-      const { settleIdx, finalIds, changed } = planSettle(s, cx, cy)
+      const { settleIdx, finalIds, changed, width } = planSettle(s, cx, cy)
       args.onFlightReady({
         nodeId: s.nodeId,
         fromX: s.ghost.x,
@@ -243,17 +276,42 @@ export function useDragSession(args: {
           setPhase('idle')
           setSlot(null)
           args.barrier.noteFlightDone() // [B3 §2 迁移 12/§3.5.4] 置 flightDone 并 tryLayoutFinish——routeEpoch bump 移至布局终局（数据写时点不变）
-          if (changed) args.onReorderMonthSlots?.(finalIds, s.nodeId) // [W9⑦] 携实际被拖 nodeId（dragId 手势身份在 target——二者不混）
+          if (changed) args.onReorderMonthSlots?.(finalIds, s.nodeId, { width, slot: settleIdx, scene: s.scene }) // [W9⑦] 携实际被拖 nodeId（dragId 手势身份在 target——二者不混）
         }
       })
-      setSlot({ nodeId: s.nodeId, srcKey: s.srcKey, insertIdx: settleIdx, active: false, overFrame: true })
+      setSlot({ nodeId: s.nodeId, srcKey: s.srcKey, insertIdx: settleIdx, grid: s.grid, active: false, overFrame: true })
       setPhase('settle')
     }
-    const onUp = (e: PointerEvent): void => endSession(e, false)
-    const onCancel = (e: PointerEvent): void => endSession(e, true)
+    const onUp = (e: PointerEvent): void => {
+      if (owns(e)) endSession(e, false)
+    }
+    const onCancel = (e: PointerEvent): void => {
+      if (owns(e)) endSession(e, true)
+    }
+    // [UI02] 松手前 Esc=取消已过阈值的拖拽（阈值内按点击处理——Esc 归上层）。document 捕获期先于全局单口
+    //（use-lineage-esc 挂 window）；canEscapeCanvas=输入/组词/对话框/菜单/已消费的 Esc 让路（一次 Esc 只处理最上一层）。
+    // 屏障接线同松手径：extend 真变假启动 padding 回落跟踪（.stretch 已提交），本会话无飞行——直接置 flightDone 求布局
+    // 终局（无扩框=立即终局，下一笔即可激活；有扩框=padding 终局后释放，G11 同款窗口）。零写：不建 FlightJob、不调 onReorderMonthSlots。
+    const onSessionEsc = (e: KeyboardEvent): void => {
+      const s = sessionRef.current
+      if (s === null || !s.exceeded || !canEscapeCanvas(e)) return
+      e.preventDefault()
+      e.stopImmediatePropagation() // 封同目标后续监听（调线域 Esc 退选等——一次 Esc 不叠退两层）
+      sessionRef.current = null
+      suppressClickRef.current = true
+      // 过阈值就归拖拽会话；若首帧尚未执行，既没有布局屏障，也没有样式需要还原。
+      if (s.activated) {
+        args.barrier.noteExtend(s.extend, false, s.frameEl)
+        args.barrier.noteFlightDone()
+        cancelCleanupRef.current = { nodeId: s.nodeId, frameEl: s.frameEl, marginLeft0: s.marginLeft0 }
+        setSlot(null)
+      }
+      setPhase('idle')
+    }
     document.addEventListener('pointermove', onMove)
     document.addEventListener('pointerup', onUp)
     document.addEventListener('pointercancel', onCancel)
+    document.addEventListener('keydown', onSessionEsc, true)
     // [B3 迁移 4b/8] pending→dragging 换 effect（激活提交触发重挂）不拆泵语义：会话已激活即重启自续泵
     if (sessionRef.current?.activated === true) scheduler.schedule()
     return () => {
@@ -262,9 +320,30 @@ export function useDragSession(args: {
       document.removeEventListener('pointermove', onMove)
       document.removeEventListener('pointerup', onUp)
       document.removeEventListener('pointercancel', onCancel)
+      document.removeEventListener('keydown', onSessionEsc, true)
     }
     // args 回调经 ref 闭包稳定（finish 期读回调需最新——phase 之外零重挂）
   }, [phase, nodes])
+
+  // [UI02] Esc 取消的提交后清场（layout effect——React 已提交 slot=null：.stretch 摘除、拖卡回原位后、绘制前）：
+  // ①先摘类后清 --lg-pull（§7 清序定式——useCardDrag settle 径同款）；②拖卡激活帧写入的 inline 键全清
+  //（React style diff 不重写未变值——须自清；键集=startFlight ①同族，marginLeft 恢复拖前值）
+  useLayoutEffect(() => {
+    const cleanup = cancelCleanupRef.current
+    if (cleanup === null) return
+    cancelCleanupRef.current = null
+    cleanup.frameEl?.style.removeProperty('--lg-pull')
+    const card = findCard(cleanup.nodeId)
+    if (card === null) return
+    card.style.position = ''
+    card.style.left = ''
+    card.style.top = ''
+    card.style.width = ''
+    card.style.translate = ''
+    card.style.marginLeft = cleanup.marginLeft0
+    card.style.transition = ''
+    card.style.willChange = ''
+  }, [phase])
 
   // [审查 W2] 卸载清场（mount-once——cleanup 仅卸载运行）：同步递增帧代次+清会话
   // 引用——残帧凭 gen 过期/s null 双守卫 no-op（stub caf 环境 caf 无效，不等下一
@@ -283,23 +362,25 @@ export function useDragSession(args: {
     suppressClickRef.current = false
     if (phaseRef.current !== 'idle') return // settle/dragging/pending 期忽略
     if (argsRef.current.barrier.isLayoutActive()) return // [B3 迁移 13/方案 A] 布局屏障未终局期拒绝（flight finish 后 padding 终局前——G11；旧屏障不被新会话清除）
-    if (!argsRef.current.dragEnabled) return // [U5] 模式闸：拖卡=edit 专属（pointerdown 即拒）
     if (ev.button !== 0) return
     if (argsRef.current.isPicking || argsRef.current.popOpen) return // 拾取/弹层互斥
     const cardEl = ev.currentTarget
     const n = argsRef.current.nodes.find((x) => x.id === nodeId)
     const frameEl = cardEl.closest('.month-frame') as HTMLDivElement | null
-    if (n === undefined || frameEl === null) return
+    const content = argsRef.current.contentRef.current
+    if (n === undefined || frameEl === null || content === null) return
     const r = cardEl.getBoundingClientRect()
     // [lnfix2] 冻结基准 grab 帧同步取值（拖前稳态布局——卡未离流/占位槽未入驻；后续占位槽腾行与 stretch padding 推高均不再反噬判定）
-    const fr0 = readFrozenFrameBaseline(frameEl)
+    const frame0 = readFrozenFrameBaseline(frameEl, content)
     const srcKey = frameKeyOf(n.year, n.month)
-    const srcIds = srcGroupIdsOf(argsRef.current.nodes, srcKey)
+    const source = sourceGrid(argsRef.current.nodes, n)
+    const viewport = frameEl.closest('.timeline')
     sessionRef.current = {
       nodeId,
       srcKey,
       frameEl,
-      srcIds,
+      ...source,
+      scroll0: { x: viewport?.scrollLeft ?? 0, y: viewport?.scrollTop ?? 0 },
       sx: ev.clientX,
       sy: ev.clientY,
       ox: ev.clientX - r.left,
@@ -310,15 +391,13 @@ export function useDragSession(args: {
       ghost: { x: r.left, y: r.top },
       ghost0: { x: r.left, y: r.top },
       frameOrigin: { x: 0, y: 0 },
-      insertIdx: srcIds.indexOf(nodeId),
-      srcIdx: srcIds.indexOf(nodeId),
+      insertIdx: source.srcIdx,
       overFrame: true,
       extend: false,
-      frameBottom0: fr0.bottom,
-      frameLeft0: fr0.left,
-      frameRight0: fr0.right,
+      frame0,
       marginLeft0: '',
-      lastClient: { x: ev.clientX, y: ev.clientY }
+      lastClient: { x: ev.clientX, y: ev.clientY },
+      pointerId: ev.pointerId
     }
     try {
       cardEl.setPointerCapture(ev.pointerId)

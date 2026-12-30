@@ -9,7 +9,7 @@
  *   ready 会话走 syncActiveSession 零 graph IPC 分支；needsReload 置位才交 setFolder 裁决。
  * - 对照（非 ready / needsReload 的普通会话挂载仍和解）=既有 lineage-b2-remount-refetch.test.tsx
  *   「needsReload=true 同图挂载仍重取」，本文件不重复。
- * mock 面申报：makeApiStub（api/client 展开型）+apiEvents.onFoldersChanged（nav-graph-picker
+ * mock 面申报：makeApiStub（api/client 展开型）+apiEvents.onFoldersChanged（use-lineage-graph-name
  * 订阅面）。always-active。
  */
 import { act } from 'react'
@@ -156,7 +156,7 @@ beforeEach(() => {
     undoStack: [],
     redoStack: []
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
   // [T6.1 局部夹具] 已核主图夹安装（生产换装单点；显式 makeFolderContext，
   // C.folderId='__main__' 与本件植入会话/节点/笔记实际归属完全一致）——
@@ -248,7 +248,7 @@ describe('边界：显式同图重选保持现状（#34 显式返回路径）', 
     })
     expect(graphCalls()).toEqual([])
     act(() => {
-      state().setFolder('__main__') // 用户在图下拉里重选当前图
+      state().setFolder('__main__') // 显式调用同值 setFolder，不经过目录重选
     })
     await flush()
     expect(graphCalls()).toEqual([{ folderId: '__main__' }])

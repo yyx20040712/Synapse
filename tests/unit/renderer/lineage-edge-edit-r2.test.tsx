@@ -5,8 +5,11 @@
  * P-18——document pointermove 数学命中扫描）+effect deps 收敛/edges 响应式
  * 订阅+hover 回升 inline 单源。主控裁决 RR5/RR8/RR10 测试锚驻此。
  * [B5 设计稿 §4.1/§4.2 第 4 条/§11.4「去 focusDim 参数和 .dimmed-focus」——wave C 2026-11-25 断言翻转]
- * focus 态边 hover 扫描改由独立 focusMode 信号驱动（空集也可 hover）；无 dim——线不挂 .dim、根不挂
- * .dimmed-focus；edgeVisualOpacity 删 focusDim 入参（保留 fade/hovered）。
+ * 无 dim——线不挂 .dim、根不挂 .dimmed-focus；edgeVisualOpacity 删 focusDim 入参
+ * （保留 fade/hovered）。
+ * [UI02 第 8 项] 三模式入口退役：边 hover 扫描与线名扫描合并为单一扫描，恒在场
+ * （原独立 focusMode 信号删除），仍与聚焦集是否为空无关；合并扫描经单帧 rAF
+ * 落地，hover 断言在真实单帧后读取。
  * always-active 裸 describe（K3）。装配面与 ui 件同构（jsdom 零布局——
  * gBCR spy 定值几何）。
  */
@@ -92,9 +95,6 @@ function mount(nodes: LineageNode[], edges: LineageEdge[]): void {
   act(() => {
     root?.render(<LineageTimeline nodes={nodes} edges={edges} />)
   })
-  act(() => {
-    useLineageViewStore.setState({ mode: 'edit' })
-  })
 }
 
 /** 卡/锚几何定值（jsdom 零布局——gBCR spy） */
@@ -132,7 +132,7 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
   teardownEdgeScope()
 })
 
@@ -168,7 +168,7 @@ const hitOf = (edgeId: string): SVGElement => {
   return el
 }
 
-describe('U5 [RR5→B5 §4.1] focus 态线 hover 扫描（独立 focusMode 信号——document pointermove 数学命中）', () => {
+describe('U5 [RR5→UI02] 线 hover 扫描（单一扫描——document pointermove 数学命中，与聚焦集是否为空无关）', () => {
   /** d 属性最长段中点（jsdom 零布局——几何由 d 值单源推导） */
   const longestSegMid = (d: string): { x: number; y: number } => {
     const nums = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
@@ -189,10 +189,10 @@ describe('U5 [RR5→B5 §4.1] focus 态线 hover 扫描（独立 focusMode 信�
     act(() => { document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })) })
   }
 
-  it('[B5 §4.1 断言翻转] focus 集非空：线不挂 .dim、根不挂 .dimmed-focus；hover 命中线挂 .hovered+移开即撤', () => {
+  it('[B5 §4.1 断言翻转] 聚焦集非空：线不挂 .dim、根不挂 .dimmed-focus；hover 命中线挂 .hovered+移开即撤', () => {
     layout([{ x: 200, y: 66 }], true)
     act(() => {
-      useLineageViewStore.setState({ mode: 'focus', focusSet: ['C'] })
+      useLineageViewStore.setState({ focusSet: ['C'] })
     })
     const vis = host!.querySelector('path.tl-edge[data-edge-id="e1"]') as SVGPathElement
     expect(vis.classList.contains('dim'), '无 dim（原「两端均非 bright=dim」翻转）').toBe(false)
@@ -200,29 +200,33 @@ describe('U5 [RR5→B5 §4.1] focus 态线 hover 扫描（独立 focusMode 信�
     expect(vis.style.opacity, '基态零 inline opacity').toBe('')
     const mid = longestSegMid(hitOf('e1').getAttribute('d') ?? '')
     docMove(mid.x, mid.y) // 指针落线身（数学命中——pointer-events 零变更不抢卡点击）
+    flushRafs() // [UI02] 合并扫描经单帧 rAF 落地——真实单帧后断言
     const hovered = host!.querySelector('path.tl-edge[data-edge-id="e1"]') as SVGPathElement
-    expect(hovered.classList.contains('hovered')).toBe(true) // focus 模式 hover 扫描挂类
+    expect(hovered.classList.contains('hovered')).toBe(true) // 悬停扫描挂类
     expect(hovered.classList.contains('dim')).toBe(false)
     expect(hovered.style.opacity, 'hover 回升=inline 0.65 单源（RR10 沿承）').toBe('0.65')
     docMove(700, 500) // 移开
+    flushRafs()
     const cleared = host!.querySelector('path.tl-edge[data-edge-id="e1"]') as SVGPathElement
     expect(cleared.classList.contains('hovered')).toBe(false)
     expect(cleared.classList.contains('dim')).toBe(false)
   })
 
-  it('[B5 §4.1 断言翻转] focus 空集=无 dim，且 hover 扫描激活（空集也可 hover——原「空集=零 hover 面」翻转）', () => {
+  it('[B5 §4.1 断言翻转] 聚焦集空=无 dim，且 hover 扫描激活（空集也可 hover——原「空集=零 hover 面」翻转）', () => {
     layout([{ x: 200, y: 66 }])
     act(() => {
-      useLineageViewStore.setState({ mode: 'focus', focusSet: [] })
+      useLineageViewStore.setState({ focusSet: [] })
     })
     const vis = host!.querySelector('path.tl-edge[data-edge-id="e1"]') as SVGPathElement
     expect(vis.classList.contains('dim')).toBe(false)
     expect(host!.querySelector('.tl-edges')?.classList.contains('dimmed-focus')).toBe(false)
     const mid = longestSegMid(hitOf('e1').getAttribute('d') ?? '')
     docMove(mid.x, mid.y)
+    flushRafs()
     const after = host!.querySelector('path.tl-edge[data-edge-id="e1"]') as SVGPathElement
-    expect(after.classList.contains('hovered'), 'focusMode 与聚焦集是否为空无关').toBe(true)
+    expect(after.classList.contains('hovered'), '悬停与聚焦集是否为空无关').toBe(true)
     docMove(700, 500)
+    flushRafs()
     expect(host!.querySelector('path.tl-edge[data-edge-id="e1"]')?.classList.contains('hovered')).toBe(false)
   })
 })

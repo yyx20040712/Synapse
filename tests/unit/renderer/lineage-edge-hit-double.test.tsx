@@ -8,8 +8,9 @@
  *   document 层读 defaultPrevented——不依赖「有一个点」；移除 svg 分派即红）。
  * - D2 已有 via 的可加点段只由 dblclick 增一点（入口恰一次=恰一撤销单元；
  *   重复 path+svg 分派变异=+2 即红）。
- * - D3 已存在的柄/端柄/跨边/拖动中断/只读态不借用首拍凭据（忽略 edgeId
- *   变异=跨边格红）。
+ * - D3 已存在的柄/端柄/跨边/拖动中断不借用首拍凭据（忽略 edgeId
+ *   变异=跨边格红）。原 3e「只读态零分派零写」随三模式入口退役（[UI02] 调线
+ *   入口不随模式启停），改锚为：已选线型下双击线身=普通加点恰一次且不改线型。
  * - D4 无效格点不写、不冒记物化成功（绕过门后 store 闸变异=第二击被吞红）。
  * always-active 裸 describe。
  */
@@ -94,7 +95,6 @@ function layoutEx(nodes: LineageNode[], edges: LineageEdge[]): void {
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => { root?.render(<StoreProjectedTimeline />) })
-  act(() => { useLineageViewStore.setState({ mode: 'edit' }) })
   stubRect(host.querySelector('.month-frame') as HTMLElement, 0, 0, 800, 200)
   stubRect(host.querySelector('.tl-content') as HTMLElement, 0, 0, 800, 400)
   // [E2 回炉 r1-F3] C 卡移出 e1 的 A→B 走廊（y=30→150）：3c 跨边格曾把 e2 的
@@ -160,7 +160,7 @@ afterEach(() => {
   host?.remove()
   host = null
   vi.restoreAllMocks()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
   teardownEdgeScope()
 })
 
@@ -238,7 +238,7 @@ describe('线身双击事件归属（F-EDGEDBL-01）', () => {
     expect(dblConsumed).toEqual([true])
   })
 
-  it('D3 已存在的柄、端柄、跨边、拖动中断及只读态不借用首拍凭据', async () => {
+  it('D3 已存在的柄、端柄、跨边及拖动中断不借用首拍凭据；已选线型下双击线身照常加点且不改线型', async () => {
     // 3a 已存在的顶点柄（无物化凭据）——不接管不消费
     layout([{ x: 198, y: 66 }])
     click(hitOf('e1'))
@@ -286,15 +286,19 @@ describe('线身双击事件归属（F-EDGEDBL-01）', () => {
     s = useLineageStore.getState()
     expect(s.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 恰一点（冒记变异=0 即红）
     expect(snap().past.length).toBe(before3d + 1)
-    // 3e 只读态零分派零写
+    // 3e [UI02 改锚] 原「只读态零分派零写」随三模式入口退役：调线入口不随模式启停，
+    // 已选线型下双击线身=普通加点恰一次，线型与色板不被双击改动（双击不充当工具切换）。
+    // 「双击必须零分派零写」的面由上方 3a–3d 与 D4b 承担。
     layout(undefined)
-    act(() => { useLineageViewStore.setState({ mode: 'browse' }) })
+    act(() => { useLineageViewStore.getState().toggleLineTool('solid') })
     const before3e = snap().past.length
     dbl(hitOf('e1'), 276, 66)
+    await drain()
     s = useLineageStore.getState()
-    expect(s.edges[0]?.via).toBeUndefined()
-    expect(snap().past.length).toBe(before3e)
-    expect(dblConsumed[dblConsumed.length - 1]).toBe(false)
+    expect(s.edges[0]?.via).toEqual([{ x: 278, y: 66 }]) // 恰一点（与未选线型时的物化点相同）
+    expect(snap().past.length).toBe(before3e + 1) // 入口恰一次
+    const v3e = useLineageViewStore.getState()
+    expect([v3e.tool, v3e.paletteFor, dblConsumed[dblConsumed.length - 1]]).toEqual(['draw-solid', null, true])
   })
 
   it('D4a 无效格点（legacy 自由 via）门拒不写、不冒记凭据（两击皆走门）', () => {

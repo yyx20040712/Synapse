@@ -175,7 +175,7 @@ beforeEach(async () => {
   api.lineage.patchNode.mockImplementation((req: Partial<LineageNode>) => Promise.resolve(patchEcho(req)))
   api.lineage.removeFloatingNote.mockResolvedValue({ ok: true as const, data: { deleted: 1 } })
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
 })
 
 afterEach(async () => {
@@ -423,21 +423,26 @@ describe('标记复位的三条路径（E4／E5／E6b）', () => {
     expect(dbNote('fn-e')).toMatchObject({ content: '组词前中' })
   })
 
-  it('T8 合成期编辑器让位（切 browse）：标记复位——快照＝编辑器实际文本；回 edit 后到期照常提交', async () => {
+  it('T8 合成中笔记暂离当前投影，编辑器离场即复位；同一行重新出现后保留实字并提交一次', async () => {
     mountNotes()
     openEditor('fn-e')
     const ta = taOf('fn-e')!
     await type(ta, '组词前')
     composeStart(ta)
     composeInput(ta, 'zhong', '组词前中')
-    act(() => { useLineageViewStore.setState({ mode: 'browse' }) })
-    expect(taOf('fn-e'), 'browse 模式：textarea 让位').toBeNull()
-    expect(noteDraftSnapshot(), '编辑器不在场=合成已终止：快照＝编辑器实际文本').toEqual({ noteId: 'fn-e', text: '组词前中' })
-    act(() => { useLineageViewStore.setState({ mode: 'edit' }) })
-    expect(taOf('fn-e')?.value, '回 edit：编辑器回挂、文本保留').toBe('组词前中')
+    expect(noteDraftSnapshot()).toEqual({ noteId: 'fn-e', text: '组词前' })
+    // 只替换组件看到的行，不切换会话或提交删除；浏览器不会再向离场的节点派发 compositionend。
+    const rows = state().floatingNotes
+    act(() => { useLineageStore.setState({ floatingNotes: rows.filter((n) => n.id !== 'fn-e') }) })
+    expect(taOf('fn-e') === null).toBe(true)
+    expect(noteSubmits()).toEqual([])
+    // 快照只为在场的原行生成。恢复投影后、再次输入前即须用实际文本，不得滞留组词前值。
+    act(() => { useLineageStore.setState({ floatingNotes: rows }) })
+    expect(noteDraftSnapshot()).toEqual({ noteId: 'fn-e', text: '组词前中' })
+    expect(taOf('fn-e')?.value).toBe('组词前中')
     await advance(IDLE_FLUSH_MS)
     await microtasks()
-    expect(noteSubmits(), '到期照常提交').toEqual([{ id: 'fn-e', content: '组词前中' }])
+    expect(noteSubmits()).toEqual([{ id: 'fn-e', content: '组词前中' }])
     expect(dbNote('fn-e')).toMatchObject({ content: '组词前中' })
     expect(noteDraftSnapshot()).toBeNull()
   })

@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 /**
- * [B3 设计先行] G 空槽 occupancy mask 红测试（设计稿
- * docs/design/2026-11-22_b3-drag-frame-g-g2-design.md §6——设计稿先于实现：
- * 本件全部用例对当前 src 为红，实现批（plan-v1.md §5 B3 commit C
- * 「G/G2 视觉」）后转绿，测试正文零改）。
- *
- * ── 语义基线（plan-v1 §5.2 + summary §11 终裁 5「物理空位+有限网格」）──
- * 候选 faded 槽=**末行未占 cell 全画**；被预览卡占用的 cell **零 faded**；
- * 当前插入占位槽=**唯一加深槽**（新类 `target`）；occupancy/目标位置/松手
- * 落点同源（partitionRows/positionOf/candidateSlotAt/insertIndexFromGrid
- * ——card-drag-grid.ts/capacity.ts 数学零改，仅消费面换 mask）。
- * 现行方案（drag-slot-candidates.tsx:27-41「全 cell 0..total−1 除 insertIdx
- * 逐格画、多数被卡覆盖+提层 z3 兜可见」）整体退役=本件红因。
+ * [B3 / UI02] 候选可见性：所有未占实格均可选；目标唯一，已占格不画 faded。
+ * M5 在下拉前保留原行满负锚；下拉后按一整行新格和实际落点查验。
+ * 旧布局依据 docs/design/2026-11-22_b3-drag-frame-g-g2-design.md §6。
  *
  * 几何定值：injectW 752→归一化 W=728→N=4/M=3（capacity 四锚同系）。
  * cell k 坐标=candidateSlotAt(k,728)（FRAME_PAD_LEFT 12/FRAME_PAD_TOP 38/
@@ -65,9 +56,6 @@ function mount(nodes: LineageNode[]): void {
       <LineageTimeline nodes={nodes} edges={[]} onNodeClick={onNodeClick} onReorderMonthSlots={reorder} />
     )
   })
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
 }
 
 /** W 注入（lineage-drag-session-grid 同法：frame inline width→挂载帧同步首读；
@@ -111,7 +99,7 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
   reorder.mockClear()
   onNodeClick.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 afterEach(() => {
   act(() => {
@@ -132,7 +120,7 @@ const flushRaf = (): void => {
   })
 }
 
-describe('[B3 红测试] G 空槽 occupancy mask（对当前 src 全红）', () => {
+describe('[B3 / UI02] G 空槽 occupancy mask', () => {
   it('M1 被占格零 faded+末行未占全画：3 卡 W=728（cap4/3）插位 1——候选恰=cell3（612,38）；红因=现行占用格 {0,2} 在画', async () => {
     const nodes = [node('A'), node('B'), node('C')]
     mount(nodes)
@@ -171,7 +159,7 @@ describe('[B3 红测试] G 空槽 occupancy mask（对当前 src 全红）', () 
     expect(ph.textContent).toBe('置 入')
   })
 
-  it('M5 下拉带有限网格：4 卡 W=728 行满（[4]）——band 插位 3 时预览 cell 全占、候选=0（红因=现行 3 个占用格 faded 在画）', async () => {
+  it('M5 四卡满行无候选，下拉到奇行左格；空位不压实卡，落位明确写格 4', async () => {
     const nodes = [node('A'), node('B'), node('C'), node('D')]
     mount(nodes)
     await injectW(nodes, 752)
@@ -179,14 +167,26 @@ describe('[B3 红测试] G 空槽 occupancy mask（对当前 src 全红）', () 
     pDown(cardOf('A'), 60, 40)
     pMove(66, 44)
     flushRaf()
-    pMove(240, 440) // 底缘下拉带（冻结 bottom0=400；y=440∈(400,482]）→ extend 组末
-    flushRaf()
-    // 下拉带触发语义沿承（现状绿面——守卫）
-    expect(req('.month-frame').classList.contains('stretch')).toBe(true)
-    const ph = req('.drag-slot:not(.cand)')
-    expect(ph.previousElementSibling?.isEqualNode(cardOf('D'))).toBe(true) // 组末（现状绿面）
-    // 预览布局：kids=[B,C,D,占位@3]→partition(4,728)=[4] 行满——cells 0..3 全占
-    // 红：现行全 cell 画（k∈{0,1,2}——B/C/D 占用格全部在画）
     expect(host!.querySelectorAll('.drag-slot.cand').length).toBe(0)
+    pMove(240, 440)
+    flushRaf()
+    expect(req('.month-frame').classList.contains('stretch')).toBe(true)
+    const rows = host!.querySelectorAll('.month-frame .tl-row')
+    const ph = req('.drag-slot:not(.cand)')
+    expect(rows.length).toBe(2)
+    expect(rows[1]?.firstElementChild === ph).toBe(true)
+    expect(ph.textContent).toBe('置 入')
+    expect(ph.classList.contains('target')).toBe(true)
+    // 源格 0 和第 5、6 格空出；B/C/D 仍占 1、2、3，不再紧缩到 0、1、2。
+    const cands = [...host!.querySelectorAll<HTMLElement>('.drag-slot.cand')]
+    expect(cands.map((c) => [c.style.left, c.style.top])).toEqual([
+      ['12px', '38px'], ['312px', '182px'], ['512px', '182px']
+    ])
+    act(() => { document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 240, clientY: 440 })) })
+    act(() => { cardOf('A').dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'translate' })) })
+    expect(reorder).toHaveBeenCalledTimes(1)
+    expect(reorder).toHaveBeenCalledWith(['B', 'C', 'D', 'A'], 'A', expect.objectContaining({
+      landing: expect.objectContaining({ width: 728, slot: 4 })
+    }))
   })
 })

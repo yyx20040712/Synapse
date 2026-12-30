@@ -23,7 +23,6 @@ import { groupTimeline } from '../../../src/renderer/features/lineage/lineage-ti
 import { FRAME_PAD_LEFT, FRAME_PAD_TOP, GAP, OFFSET_O, partitionRows } from '../../../src/renderer/features/lineage/capacity'
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
 import { TimelineYears } from '../../../src/renderer/features/lineage/TimelineYears'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 
 // act() 环境声明（library-cards.test 同口径——免 React 警告刷屏）
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -174,7 +173,6 @@ describe('T3-P6 LineageTimeline 结构渲染（真实文本）', () => {
   })
 
   it('[B5 §11.2/§3.5 断言翻转] 空图：不渲染「暂无脉络图」，画布 .tl-content 在场；工具栏不在 Timeline 渲染树；添加节点/导入入口零残留负锚', () => {
-    useLineageViewStore.setState({ mode: 'edit' })
     mount(<LineageTimeline nodes={[]} edges={[]} />)
     expect(host?.textContent).not.toContain('暂无脉络图') // 原「空态文案保活」随 §3.5 文案删除翻转
     expect(host?.querySelector('.tl-content'), '空图画布在场').not.toBeNull()
@@ -434,13 +432,13 @@ describe('T3-P6 CSS 逐值文本锁（theme-lineage.css——mockup L203-262 誊
     expect(css).toMatch(/\.tl-content\s*\{[^}]*padding:\s*18px 28px 46px 20px/)
   })
 
-  it('年份头：.tl-year margin-bottom 38px；数字 serif+--fs-tl-year+--ink+letter-spacing 1px；meta mono faint；::after flex1 1px --line', () => {
+  it('年份头：.tl-year margin-bottom 38px；数字继承界面字体+--fs-body+--ink+letter-spacing 1px；meta 继承界面字体且保留 faint；::after flex1 1px --line', () => {
     expect(css).toMatch(/\.tl-year\s*\{[^}]*margin-bottom:\s*38px/)
     expect(css).toMatch(
-      /\.tl-year-num\s*\{[^}]*font-family:\s*var\(--serif\);[^}]*font-size:\s*var\(--fs-tl-year\);[^}]*color:\s*var\(--ink\);[^}]*letter-spacing:\s*1px/
+      /\.tl-year-num\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--ink\);[^}]*letter-spacing:\s*1px/
     )
     expect(css).toMatch(
-      /\.tl-year-meta\s*\{[^}]*font-family:\s*var\(--mono\);[^}]*font-size:\s*var\(--fs-micro\);[^}]*color:\s*var\(--faint\)/
+      /\.tl-year-meta\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--faint\)/
     )
     expect(css).toMatch(
       /\.tl-year-head::after\s*\{[^}]*flex:\s*1;[^}]*height:\s*1px;[^}]*background:\s*var\(--line\)/
@@ -503,23 +501,23 @@ describe('T3-P6 CSS 逐值文本锁（theme-lineage.css——mockup L203-262 誊
     expect(css).not.toMatch(/margin-left:\s*82px/)
   })
 
-  it('[②U4] c-* 微族迁移：c-no mono faint；c-title --fs-tl-title 两行 clamp；c-l1 高 18/c-l3 高 12；c-if mono accent/c-cited mono dim/c-venue faint；旧 .mb.core/.c-idea/.c-meta 零残留', () => {
+  it('[②U4、UI02] 卡片编号和期刊用深灰，题名常规字重、最多两行；首末行高 18/12，IF 强调色、被引深灰，旧样式零残留', () => {
     const cardCss = readFileSync(join(process.cwd(), 'src/renderer/shared/theme-lineage-card.css'), 'utf8') // [②U4] 卡三层族拆件
     expect(cardCss).toMatch(
-      /\.c-no\s*\{[^}]*font-family:\s*var\(--mono\);[^}]*font-size:\s*var\(--fs-tl-meta\);[^}]*color:\s*var\(--faint\)/
+      /\.c-no\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--dim\)/
     )
     expect(cardCss).toMatch(
-      /\.c-title\s*\{[^}]*font-size:\s*var\(--fs-tl-title\);[^}]*font-weight:\s*600;[^}]*-webkit-line-clamp:\s*2;[^}]*overflow:\s*hidden/
+      /\.c-title\s*\{[^}]*font-size:\s*var\(--fs-body\);[^}]*font-weight:\s*var\(--fw-regular\);[^}]*-webkit-line-clamp:\s*2;[^}]*overflow:\s*hidden/
     )
     expect(cardCss).toMatch(/\.c-l1\s*\{[^}]*height:\s*18px/)
     expect(cardCss).toMatch(/\.c-l3\s*\{[^}]*height:\s*12px/)
     expect(cardCss).toMatch(
-      /\.c-if\s*\{[^}]*font-family:\s*var\(--mono\);[^}]*font-size:\s*var\(--fs-tl-meta\);[^}]*color:\s*var\(--accent\)/
+      /\.c-if\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--accent\)/
     )
     expect(cardCss).toMatch(
-      /\.c-cited\s*\{[^}]*font-family:\s*var\(--mono\);[^}]*font-size:\s*var\(--fs-tl-meta\);[^}]*color:\s*var\(--dim\)/
+      /\.c-cited\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--dim\)/
     )
-    expect(cardCss).toMatch(/\.c-venue\s*\{[^}]*font-size:\s*var\(--fs-tl-idea\);[^}]*color:\s*var\(--faint\)/
+    expect(cardCss).toMatch(/\.c-venue\s*\{[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--dim\)/
     )
     // 旧族退役负锚（退役行 8/9——方案切换=删旧）
     expect(css).not.toMatch(/\.mb\.core/)

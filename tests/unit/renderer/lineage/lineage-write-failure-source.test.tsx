@@ -5,7 +5,7 @@
  * 的目标语义（现状实现未满足=红；实现波落地后转绿）。
  *
  * 归属与边界：
- * - 告警组件面取自稳定 Page 外壳的工具栏（[B5 wave C] LineageWriteErrorAlert=横滚容器的兄弟节点，三模式
+ * - 告警组件面取自稳定 Page 外壳的工具栏（[B5 wave C] LineageWriteErrorAlert=横滚容器的兄弟节点，所有工具状态下
  *   可达；原「现宿主=edit 态 LineageToolbar 的保存错误行」已迁移——挂载点改、断言不变）；单告警迁稳定 Page 外壳
  *   （LineageWriteErrorAlert，§6.2/§6.3）属后续波——届时本段改挂载点、断言不变。
  * - rekey 行：设计稿只明示「message 与 source 一起随原会话归属迁移，不落到别的 folder」与
@@ -102,7 +102,7 @@ beforeEach(() => {
     status: 'ready', error: null, folderId: MAIN, saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false,
     inflight: null, needsReload: false, invalidationEpoch: 0, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0
   })
-  useLineageViewStore.setState({ mode: 'edit', focusSet: [], tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
 })
 
 afterEach(async () => {
@@ -427,7 +427,7 @@ describe('retrySave 的 source guard（§6.1：只有 save 才执行保存重试
   })
 })
 
-describe('告警按源分流（§2.4；宿主=稳定 Page 外壳工具栏内 LineageWriteErrorAlert——[B5 wave C] 三模式同一 DOM）', () => {
+describe('告警按源分流（§2.4；宿主=稳定 Page 外壳工具栏内 LineageWriteErrorAlert——[B5 wave C] 共用同一 DOM）', () => {
   it('save：告警「保存失败：{message}」＋保存重试在场', () => {
     mountToolbar()
     implantError('写入失败', 'save')

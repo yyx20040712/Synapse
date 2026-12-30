@@ -59,10 +59,11 @@ import {
   undo,
   undoIds,
   unitCalls,
+  unmountToolbar,
   setupStaleExitFixture
 } from './lineage-history-stale-fixture'
 import { seedFolder, seedPaper } from '../../utils/lineage-history-db'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { useLineageViewStore, type LineageTool } from '../../../src/renderer/features/lineage/lineage-view.store'
 // [T6.3-B 旧合约接线·B-fixture-3b] D3 真桥两半（renderer 安装＋主端四字段核实/
 // live repos）：已核夹由各例按其 seedSession 的图夹显式指定，不从待测请求反推。
 import { resetFixtureFolder, installFixtureFolder, rendererFixtureFolderPorts } from '../../utils/renderer-fixture-folder'
@@ -273,49 +274,61 @@ describe('R-D1 其余 CONFLICT 拒因（B8 面——FOLDER_MISSING 既有事务�
   })
 })
 
-// ── [B5 设计稿 §6.2/§6.3 R4 三模式可达——wave C 2026-11-25] 告警与丢弃出口在 edit/browse/focus 均可达 ──
+// ── [B5 设计稿 §6.2/§6.3 R4 → UI02 等强迁移] 告警与丢弃出口不随视图态改变：各线型/聚焦态与工具栏重挂后均可达 ──
+// 原 browse/focus 两格锁「出口不依赖页面模式」；三模式入口已撤，对照改为现存的视图态（线型、聚焦集）
+// 与工具栏重挂——不建兼容模式。
 
-describe('[B5 §6.3 R4] 过期历史丢弃出口三模式可达（browse/focus 被拒后出口在场、可确认丢弃）', () => {
-  for (const mode of ['browse', 'focus'] as const) {
-    it(`${mode} 模式：撤销被 HISTORY_STALE 拒→告警在场（方向文案、无保存重试）→丢弃出口在场→确认丢弃→更旧历史可撤`, async () => {
-      seedPaper(rig().db, 'p-a')
-      seedPaper(rig().db, 'p-b')
-      seedTwoNodes()
-      seedSession()
-      edit(() => {
-        state().moveNode('A', 10, 10)
-        state().moveNode('B', 20, 20)
-      })
-      await save()
-      const [olderId, topId] = undoIds()
-      rig().repos.lineage.upsertNode(forkInput(dbNode('B')!, { x: 77, y: 77 }))
-      mountToolbar(mode)
-      expect(useLineageViewStore.getState().mode, '挂载于目标模式').toBe(mode)
-      expect(q(DROP_BTN)).toBeNull() // 前提：尚无过期项
+/** 视图态对照：pressed=工具栏上呈按下的线型钮；count=聚焦计数（null=无标记）；remount=被拒后卸载再挂载工具栏 */
+const VIEW_STATES: Array<{ label: string; tool: LineageTool; pressed: string; count: string | null; remount: boolean }> = [
+  { label: '实线工具', tool: 'draw-solid', pressed: 'lineage-tool-solid', count: null, remount: false },
+  { label: '虚线工具＋聚焦非空', tool: 'draw-dashed', pressed: 'lineage-tool-dashed', count: '聚焦 1', remount: false },
+  { label: '工具栏重挂后', tool: 'select', pressed: 'lineage-tool-select', count: null, remount: true }
+]
 
-      expect(await undo()).toBe(false) // HISTORY_STALE
-      expect(unitCalls()[0]?.unitId).toBe(topId)
-      // 三模式可达：告警在场、方向文案、无保存重试；编辑工具在非 edit 禁用（不影响出口）
-      expect(q(ERROR_ROW), `${mode}：告警在场`).not.toBeNull()
-      expect(q(ERROR_ROW)?.textContent).toContain(`撤销失败：${staleMessage('B')}`)
-      expect(q('[data-testid="lineage-save-retry"]'), `${mode}：history 来源无保存重试`).toBeNull()
-      const drop = q(DROP_BTN)
-      expect(drop, `${mode}：丢弃出口在场`).not.toBeNull()
-      expect(drop!.textContent).toBe(ACTION_TEXT)
-
-      click(drop, `${mode} 丢弃出口`)
-      expect(dialog(), `${mode}：确认框`).not.toBeNull()
-      expect(dialog()!.textContent).toContain(staleMessage('B'))
-      clickDialogButton('丢弃')
-      expect(dialog()).toBeNull()
-      expect(undoIds()).toEqual([olderId]) // 只移除栈顶这一条
-      expect(state().saveStatus).toBe('clean')
-      expect(q(ERROR_ROW)).toBeNull()
-      // 更旧项可达：撤销成功
-      expect(await undo()).toBe(true)
-      expect(unitCalls().at(-1)?.unitId).toBe(olderId)
+describe('[B5 §6.3 R4] 过期历史丢弃出口各视图态可达（线型与聚焦不拦出口；重挂后出口仍在场、可确认丢弃）', () => {
+  it.each(VIEW_STATES)('$label：撤销被 HISTORY_STALE 拒→告警在场（方向文案、无保存重试）→丢弃出口在场→确认丢弃→更旧历史可撤', async ({ label, tool, pressed, count, remount }) => {
+    seedPaper(rig().db, 'p-a')
+    seedPaper(rig().db, 'p-b')
+    seedTwoNodes()
+    seedSession()
+    edit(() => {
+      state().moveNode('A', 10, 10)
+      state().moveNode('B', 20, 20)
     })
-  }
+    await save()
+    const [olderId, topId] = undoIds()
+    rig().repos.lineage.upsertNode(forkInput(dbNode('B')!, { x: 77, y: 77 }))
+    useLineageViewStore.setState({ tool, focusSet: count === null ? [] : ['A'], paletteFor: null })
+    mountToolbar()
+    expect([q(`[data-testid="${pressed}"]`)?.getAttribute('aria-pressed'), q('[data-testid="lineage-focus-count"]')?.textContent ?? null], `${label}：挂载于目标视图态（工具栏如实呈现）`).toEqual(['true', count])
+    expect(q(DROP_BTN)).toBeNull() // 前提：尚无过期项
+
+    expect(await undo()).toBe(false) // HISTORY_STALE
+    expect(unitCalls()[0]?.unitId).toBe(topId)
+    // 出口可达不依赖视图态：告警在场、方向文案、无保存重试
+    expect(q(ERROR_ROW), `${label}：告警在场`).not.toBeNull()
+    expect(q(ERROR_ROW)?.textContent).toContain(`撤销失败：${staleMessage('B')}`)
+    expect(q('[data-testid="lineage-save-retry"]'), `${label}：history 来源无保存重试`).toBeNull()
+    if (remount) {
+      unmountToolbar() // 出口随会话态，不随工具栏组件实例
+      mountToolbar()
+    }
+    const drop = q(DROP_BTN)
+    expect(drop, `${label}：丢弃出口在场`).not.toBeNull()
+    expect(drop!.textContent).toBe(ACTION_TEXT)
+
+    click(drop, `${label} 丢弃出口`)
+    expect(dialog(), `${label}：确认框`).not.toBeNull()
+    expect(dialog()!.textContent).toContain(staleMessage('B'))
+    clickDialogButton('丢弃')
+    expect(dialog()).toBeNull()
+    expect(undoIds()).toEqual([olderId]) // 只移除栈顶这一条
+    expect(state().saveStatus).toBe('clean')
+    expect(q(ERROR_ROW)).toBeNull()
+    // 更旧项可达：撤销成功
+    expect(await undo()).toBe(true)
+    expect(unitCalls().at(-1)?.unitId).toBe(olderId)
+  })
 })
 
 // ── [W12-E3 批01b·D3 新面] 课题链真 remove 顶×测试层分叉（两例旧前提迁移）──

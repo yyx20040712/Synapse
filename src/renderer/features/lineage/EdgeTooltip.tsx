@@ -1,6 +1,6 @@
 // b3: F-VISFB-23
 /**
- * [F-VISFB-23 N2] EdgeTooltip —— browse 态边名 tooltip（EdgeOverlay 拆件
+ * [F-VISFB-23 N2] EdgeTooltip —— 悬停线身的边名 tooltip（EdgeOverlay 拆件
  * ——250 行红线）：数据源=边真实 label（空串门在宿主——空线名零展示面）；
  * 定位=随指针 client 域：portal 挂 document.body+fixed（transform 祖先劫持
  * fixed 包含块——先例=EdgeMenuHost R14）+视口钳制两相（先例=EdgeMenu R19，

@@ -56,7 +56,7 @@ const armedStage = (): string | null => ctl!.armedSnapshot()?.stage ?? null
 beforeEach(async () => {
   setQuitClosing(false)
   useLineageStore.setState({ folderId: FOLDER, sessionGeneration: 1, floatingNotes: [] })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+  useLineageViewStore.setState({ tool: 'select' })
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

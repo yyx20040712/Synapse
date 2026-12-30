@@ -92,7 +92,7 @@ beforeEach(() => {
     editRevision: 0,
     folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
 })
 
 describe('folder 切换 flush-first（§2.5 #32、§8.1 同步段四步）', () => {
@@ -200,14 +200,14 @@ describe('切图挂起：每图 U/历史/focusSet 驻留（§2.3、§2.5 #32/#33
     expect(state().nodes[0]).toMatchObject({ id: 'B1', x: 1, y: 1 })
   })
 
-  it('focusSet 按图挂起：A 聚焦集在 A 返回时恢复；B 显示自身（空）集——切图不清其他图', async () => {
-    useLineageViewStore.setState({ mode: 'focus' })
+  it('focusSet 按图挂起：A 聚焦集在 A 返回时恢复；B 显示自身（空）集——切图复位线型工具、不清其他图', async () => {
+    useLineageViewStore.getState().toggleLineTool('solid')
     useLineageViewStore.getState().toggleFocus('A1')
     expect(useLineageViewStore.getState().focusSet).toEqual(['A1'])
     state().setFolder('f-b')
     await settle()
     expect(useLineageViewStore.getState().focusSet).toEqual([]) // B 自身集
-    expect(useLineageViewStore.getState().mode).toBe('focus') // 模式保持
+    expect(useLineageViewStore.getState().tool, '切图复位线型（setFolder→resetTool），不清其他图的聚焦').toBe('select')
     state().setFolder(MAIN)
     await settle()
     expect(useLineageViewStore.getState().focusSet).toEqual(['A1'])
@@ -287,14 +287,14 @@ describe('改键=新身份（§2.3 sessionGeneration、§2.5 #19/#35、§2.6 #43
 //    §14 终裁 2）。既有「focusSet 按图挂起」例只覆盖切图不清其他图；本段覆盖只作用于目标图的三个输入。
 //    [Task 4 T5] 恢复载入消费面（applyRecoverySession）随磁盘恢复域退役：前两例的输入改为会话失活重建
 //    （lineage-entry-rebuild 助手——真实移除＋同名新代）。保留义务=恢复目标换代→同名新代（代际递增、
-//    旧 entry 出表）、模式保持、旁图聚焦集驻留、被清的图不复活；「路由到恢复目标」是恢复专有行为，
-//    改为挂起图原位留（重建不夺活动会话），进入目标走真实 setFolder。显式清空的现存消费面=
-//    ghost 降级 registry.clearFocusOf（第三例，不变）。
+//    旧 entry 出表）、线型保持（重建会话与显式清空都不是切图）、旁图聚焦集驻留、被清的图不复活；「路由到恢复目标」是恢复专有行为，
+//    改为挂起图原位留（重建不夺活动会话），进入目标走真实 setFolder。[UI02 第 8 项] 原「模式保持」
+//    观察点逐项改为线型工具观察点：预置虚线后，重建与清空不复位，切图复位。
+//    显式清空的现存消费面=ghost 降级 registry.clearFocusOf（第三例，不变）。
 describe('会话失活重建与显式清空只作用于目标图（§2.3 focusSet 行、§14 终裁 2——[回炉 W-D1]）', () => {
   const view = () => useLineageViewStore.getState()
-  /** 主图（活动）聚焦 [A1]、f-b 挂起且聚焦 [B1]——两图各有聚焦集，活动图=主图 */
+  /** 主图（活动）聚焦 [A1]、f-b 挂起且聚焦 [B1]——两图各有聚焦集，活动图=主图；回到主图后预置虚线线型 */
   const seedFocusBoth = async (): Promise<void> => {
-    useLineageViewStore.setState({ mode: 'focus' })
     view().toggleFocus('A1')
     state().setFolder('f-b')
     await settle()
@@ -302,9 +302,10 @@ describe('会话失活重建与显式清空只作用于目标图（§2.3 focusSe
     state().setFolder(MAIN)
     await settle()
     expect(view().focusSet).toEqual(['A1']) // 前提：返回主图=自身集恢复
+    view().toggleLineTool('dashed') // 预置线型：重建与清空不得复位，切图才复位
   }
 
-  it('同名新代·目标=活动图（失活重建）：活动图聚焦集回新会话初值空集、模式保持；另一挂起图的聚焦集原样驻留，被清的图不复活', async ({ onTestFinished }) => {
+  it('同名新代·目标=活动图（失活重建）：活动图聚焦集回新会话初值空集、线型保持；另一挂起图的聚焦集原样驻留，被清的图不复活', async ({ onTestFinished }) => {
     const { resetLineageSessionsForTests } = await import('./lineage-test-session-reset')
     onTestFinished(() => resetLineageSessionsForTests()) // 本段新建挂起会话——用后清出，不跨例残留
     await seedFocusBoth()
@@ -320,17 +321,18 @@ describe('会话失活重建与显式清空只作用于目标图（§2.3 focusSe
     expect(state().folderId, '目标=活动图：活动键不变（原位留活动）').toBe(MAIN)
     expect(state().sessionGeneration, '活动投影=新会话').toBe(entry.data.sessionGeneration)
     expect(view().focusSet, '新会话初值集合为空（活动图）').toEqual([])
-    expect(view().mode, '模式保持（重建会话≠退出聚焦模式）').toBe('focus')
+    expect(view().tool, '线型保持（重建会话≠切图）').toBe('draw-dashed')
     state().setFolder('f-b')
     await settle()
     expect(view().focusSet, '另一图的聚焦集不受波及').toEqual(['B1'])
+    expect(view().tool, '切图复位线型').toBe('select')
     state().setFolder(MAIN)
     await settle()
     expect(view().focusSet, '被清的图不复活（返回=新会话的空集）').toEqual([])
     expect(ids(), '重建带入的图态在返回后显示').toEqual(['A1'])
   })
 
-  it('同名新代·目标=挂起图（各有聚焦集）：目标图原位挂起（不夺活动）、其聚焦集回新会话初值空集；原活动图的聚焦集与模式不动，进入目标后返回恢复', async ({ onTestFinished }) => {
+  it('同名新代·目标=挂起图（各有聚焦集）：目标图原位挂起（不夺活动）、其聚焦集回新会话初值空集；原活动图的聚焦集与线型不动，进入目标后线型复位、返回恢复聚焦集', async ({ onTestFinished }) => {
     const { resetLineageSessionsForTests } = await import('./lineage-test-session-reset')
     onTestFinished(() => resetLineageSessionsForTests())
     await seedFocusBoth() // 主图活动 [A1]、f-b 挂起 [B1]
@@ -347,7 +349,7 @@ describe('会话失活重建与显式清空只作用于目标图（§2.3 focusSe
     expect(lineageRegistry.activeFolder(), '挂起图原位留：重建不夺活动会话').toBe(MAIN)
     expect(state().folderId).toBe(MAIN)
     expect(view().focusSet, '活动图聚焦集不动（同引用——挂起会话的集合不写入活动面）').toBe(activeFocus)
-    expect(view().mode).toBe('focus')
+    expect(view().tool, '活动图线型不动').toBe('draw-dashed')
     expect(lineageRegistry.focusSetOf('f-b'), '目标图（仍挂起）集合=新会话初值空集').toEqual([])
     expect(lineageRegistry.entry(MAIN) === main, '其他 folder 不动：会话未替换').toBe(true)
     expect(main.data.sessionGeneration).toBe(mainGeneration)
@@ -355,7 +357,7 @@ describe('会话失活重建与显式清空只作用于目标图（§2.3 focusSe
     state().setFolder('f-b') // 进入重建图（真实切图）
     await settle()
     expect(view().focusSet, '进入目标：旧集合不复活').toEqual([])
-    expect(view().mode).toBe('focus')
+    expect(view().tool, '切图复位线型').toBe('select')
     expect(ids()).toEqual(['B1'])
     expect(stubApi.lineage.graph.mock.calls.length, '带入 ready 图态=不重取').toBe(reads)
     state().setFolder(MAIN)
@@ -378,9 +380,10 @@ describe('会话失活重建与显式清空只作用于目标图（§2.3 focusSe
     // [B5 设计稿 §5 C3 断言翻转] 原用不存在的节点 id 'B2' 聚焦并断言其跨挂起存活——锁的是死 id 缺陷本身；
     // 挂起前按离场图 nodes 剪枝后死 id 不再残留，改用 f-b 图内真实节点（意图不变：挂起集合跨切换存活）
     expect(lineageRegistry.focusSetOf('f-b')).toEqual(['B1'])
+    view().toggleLineTool('solid') // 预置线型：显式清空只清聚焦集
     lineageRegistry.clearFocusOf(MAIN) // 活动图被矫正：只清活动图
     expect(view().focusSet).toEqual([])
-    expect(view().mode).toBe('focus')
+    expect([view().tool, view().paletteFor], '清空聚焦不改线型').toEqual(['draw-solid', null])
     expect(lineageRegistry.focusSetOf('f-b'), '挂起图的聚焦集不动').toEqual(['B1'])
   })
 })

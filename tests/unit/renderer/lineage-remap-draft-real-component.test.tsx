@@ -168,7 +168,7 @@ describe('remap 时有打开的草稿（真实组件×运行期普通队列—�
     installRealCoordinatorBridge(r)
     lineagePageMounted()
     vi.useFakeTimers()
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+    useLineageViewStore.setState({ tool: 'select', zoom: 1 })
     mountNotes()
     // 死夹经正常加载成为活动会话（keyed 读=夹具真链：真 lineage.service 读真库）
     await graphReady(() => state().setFolder(DOOM), DOOM)

@@ -7,6 +7,7 @@
  * pid 恒数字形态——原全套件走 undefined 兜底分支，删 id===pid 分支不可见）。
  * always-active 裸 describe（K3）。
  */
+import { approachAnchor } from './lineage-approach-anchor'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -101,7 +102,7 @@ beforeEach(async () => {
   show()
   useLineageStore.setState({ lineTypeNames: ['主供水线', '待命名', '待命名', '待命名', '待命名', '待命名'] })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
@@ -123,6 +124,7 @@ describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首�
       useLineageViewStore.getState().toggleLineTool('solid') // armed
     })
     const content = req('.tl-content')
+    approachAnchor(content, 228, 136)
     pointerOn(content, 'pointerdown', 228, 136) // 第一指（鼠标型 pid=undefined）落 A 右中锚
     expect(q('[data-testid="draw-preview"]')).not.toBeNull() // dragging 在场
     // 第二指（pid=2）落 B 左中锚 (100,336)——原实现=覆盖会话（from 重置为 B）
@@ -149,6 +151,7 @@ describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首�
       useLineageViewStore.getState().toggleLineTool('solid')
     })
     const content = req('.tl-content')
+    approachAnchor(content, 228, 136)
     pointerOn(content, 'pointerdown', 228, 136) // 首指起会话
     // 第二指 down+cancel（触屏系统手势吞指）——本会话不受扰
     pointerOn(content, 'pointerdown', 100, 336, 2)
@@ -173,6 +176,7 @@ describe('RR17 多指针重入 phase 闸（dragging 中第二指忽略——首�
       useLineageViewStore.getState().toggleLineTool('solid')
     })
     const content = req('.tl-content')
+    approachAnchor(content, 228, 136)
     pointerOn(content, 'pointerdown', 228, 136, 1) // 首指 pid=1 落 A 右中锚
     expect(q('[data-testid="draw-preview"]')).not.toBeNull() // dragging 在场
     docPointer('pointermove', 400, 336, 1) // pid=1 move 驱动会话（游标推进）

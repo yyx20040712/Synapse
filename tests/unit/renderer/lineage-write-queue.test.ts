@@ -69,7 +69,7 @@ beforeEach(() => {
     // [F-LGRAPH-01①U4 回炉 R7] folderId 恒有值契约（主图兜底）
     folderId: '__main__'
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null, navCollapsed: false, navWidth: 208 })
 })
 
 describe('F-LGRAPH-01②U1 lineage-write-queue（编辑会话暂存机制）', () => {
@@ -175,13 +175,18 @@ describe('F-LGRAPH-01②U1 lineage-write-queue（编辑会话暂存机制）', (
     expect(bare.needsReload).toBe(true)
   })
 
-  it('P-2 模式切换不丢编辑会话暂存：dirty+queue 非空态 setMode(browse)→setMode(edit) 后原样保留', async () => {
+  it('P-2 视图态往返不丢编辑会话暂存：dirty+queue 非空态 线型切换/聚焦/重挂收板 后原样保留', async () => {
     useLineageStore.setState({ nodes: [node('A')] })
     state().moveNode('A', 5, 5) // 入暂存（dirty）
     expect(useLineageStore.getState().saveStatus).toBe('dirty') // 前提锁：dirty 态在场
     expect(useLineageStore.getState().queue.length).toBe(1)
-    useLineageViewStore.getState().setMode('browse') // 模式切换（P-2：暂存保留）
-    useLineageViewStore.getState().setMode('edit')
+    // [UI02 等强迁移] 原 setMode(browse)→setMode(edit)：三模式入口已撤，改为现存的视图态动作（P-2：暂存保留）
+    const view = () => useLineageViewStore.getState()
+    view().toggleLineTool('dashed')
+    view().toggleFocus('A')
+    view().resetForMount() // 页面重挂：只收色板
+    view().resetTool()
+    expect([view().tool, view().focusSet], '前提：视图动作生效（线型往返、聚焦保留）').toEqual(['select', ['A']])
     expect(useLineageStore.getState().queue.length).toBe(1) // 队列不清
     expect(useLineageStore.getState().saveStatus).toBe('dirty') // 保存态不清
     state().save() // 收尾（防跨用例泄漏）

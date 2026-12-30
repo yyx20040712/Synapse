@@ -98,7 +98,7 @@ beforeEach(() => {
     folderId: '__main__',
     floatingNotes: []
   })
-  useLineageViewStore.setState({ mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 
 describe('① 三联判据（B-07）：kind+code+reason 全中才询问', () => {

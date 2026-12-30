@@ -36,8 +36,8 @@ import { singleKindKey } from '../../../shared/history/topic-entity-deps'
 import { DomainError } from '../shared/domain-error'
 import { createLineageHistoryUnitService } from '../lineage/lineage-history-unit.service'
 import { createFloatingNotesService } from '../lineage/floating-notes.service'
-import { settlementUnit } from './lineage-topic-edge'
 import { scopeRejection, type LineageEdgeExecutorDeps } from './lineage-topic-ownership'
+import { settlementUnit } from './lineage-topic-settlement'
 
 const CONFLICT = { kind: 'rejected' as const, reason: 'conditional-write-conflict' }
 

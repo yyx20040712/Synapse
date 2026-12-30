@@ -18,20 +18,22 @@ const css =
   readFileSync(join(process.cwd(), 'src/renderer/shared/theme-lineage-drag.css'), 'utf8')
 
 describe('T3-P7A/P7B EdgeOverlay CSS 锁（D-1/D-2/D-22；U8 视觉内联）', () => {
-  it('CSS 锁：svg z=1 低于卡 2+inset/overflow；opacity --dur-tint 过渡（[F-SLOTGRID-01 U1] 测量冻结 opacity:0 规则随瀑布退役删）；命中层 stroke 8 且 P7a 期 pointer-events:none；图例族零残留', () => {
+  it('CSS 锁：svg z=1 低于卡 2+inset/overflow；opacity --dur-tint 过渡（[F-SLOTGRID-01 U1] 测量冻结 opacity:0 规则随瀑布退役删）；命中层 stroke 8 且基线 pointer-events:none；图例族零残留', () => {
     expect(css).toMatch(/\.tl-edges\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*overflow:\s*visible;[^}]*z-index:\s*1/)
     expect(css).toMatch(/\.tl-edges\s*\{[^}]*transition:\s*opacity var\(--dur-tint\)/)
     // [F-LGRAPH-01②U8] 四 kind 色 selector 退役负锚（视觉=inline dashed/color）
     expect(css).not.toMatch(/\.tl-edge\[data-kind/)
+    // 命中层基线 none 保留（[UI02] 时间线内由 .timeline .tl-edge-hit 覆盖为 stroke——下例）
     expect(css).toMatch(/\.tl-edge-hit\s*\{[^}]*stroke-width:\s*8;[^}]*pointer-events:\s*none/)
     // [F-VISFB-21 N1] 图例族（.tl-legend/.lc）CSS 零残留负锚
     expect(css).not.toMatch(/\.tl-legend/)
     expect(css).not.toMatch(/\.lc[\s.{]/)
   })
 
-  it('CSS 锁 [T3-P7B/U2]：编辑态双闸（CSS 面）+.lg-*/.pop 族+悬停高亮（U2 票面④ v95-6B；[F-VISFB-66] link-src 退役负锚化）', () => {
-    // 双闸 CSS 面：view 基线 none（上行既有锁）+edit 态开 stroke（M-pointer-events 变异锚）
-    expect(css).toMatch(/\.timeline\.editing \.tl-edge-hit\s*\{[^}]*pointer-events:\s*stroke;[^}]*cursor:\s*pointer/)
+  it('CSS 锁 [T3-P7B/U2、UI02]：命中层在时间线内直开 stroke（CSS 面——.timeline .tl-edge-hit）+.lg-*/.pop 族+悬停高亮（U2 票面④ v95-6B；[F-VISFB-66] link-src 退役负锚化）', () => {
+    // [UI02] 原「编辑态双闸」的 .timeline.editing 前缀随三模式退役：基线 none（上例）+时间线内直开
+    // stroke+pointer（M-pointer-events 变异锚不变）
+    expect(css).toMatch(/\.timeline \.tl-edge-hit\s*\{[^}]*pointer-events:\s*stroke;[^}]*cursor:\s*pointer/)
     // 悬停高亮：hover 线=宽 1.6→2.6+opacity 0.65（mockup §3.3）。
     // [回炉 R2] 可见层 pointer-events:none 使 :hover 恒不触发（死样式）——
     // 改命中层驱动同键类 .hovered；负锚锁死样式不再回潮。
@@ -46,14 +48,14 @@ describe('T3-P7A/P7B EdgeOverlay CSS 锁（D-1/D-2/D-22；U8 视觉内联）', (
     expect(css).not.toMatch(/link-src/)
     // [R6①] 意图值升特异性真正生效（原 .acc-body .pbtn 同特异性被 .pop .pbtn
     // 源序覆盖=死声明）
-    expect(css).toMatch(/\.pop \.acc-body \.pbtn\s*\{[^}]*font-size:\s*var\(--fs-tl-hint\);[^}]*padding:\s*4px 0/)
+    expect(css).toMatch(/\.pop \.acc-body \.pbtn\s*\{[^}]*font-size:\s*var\(--fs-button\);[^}]*padding:\s*4px 0/)
     // [R6②] .pop .schip i 的 border-top-width 恒被组件 inline borderTop 覆盖
     // ——死属性已删（宽度面全权 inline）
     expect(css).toMatch(/\.pop \.schip i\s*\{[^}]*width:\s*26px;[^}]*display:\s*inline-block/)
     expect(css).not.toMatch(/\.pop \.schip i\s*\{[^}]*border-top-width/)
-    // 编辑态卡 hover faint（mockup L259-260）
-    expect(css).toMatch(/\.timeline\.editing \.tl-card\s*\{[^}]*outline:\s*1px dashed transparent/)
-    expect(css).toMatch(/\.timeline\.editing \.tl-card:hover\s*\{[^}]*outline-color:\s*var\(--faint\)/)
+    // 卡 hover faint 轮廓（mockup L259-260）——[UI02] 时间线内恒在场，不随模式
+    expect(css).toMatch(/\.timeline \.tl-card\s*\{[^}]*outline:\s*1px dashed transparent/)
+    expect(css).toMatch(/\.timeline \.tl-card:hover\s*\{[^}]*outline-color:\s*var\(--faint\)/)
     // [B5 设计稿 §3.2——wave C 2026-11-25 断言翻转] 原「.lg-toolbar sticky 挂 .timeline 内」退役（工具栏迁页面
     // 顶部稳定外壳）：单排工具栏三层壳——shell=flex 列 shrink-0 子件（min-width:0）；scroll=原生横滚
     // （overflow-x:auto／overflow-y:hidden／max-width:100%）；toolbar=不折行（nowrap、width:max-content、
@@ -74,7 +76,7 @@ describe('T3-P7A/P7B EdgeOverlay CSS 锁（D-1/D-2/D-22；U8 视觉内联）', (
       /\.lg-btn\s*\{[^}]*color:\s*var\(--accent-ink\);[^}]*background:\s*var\(--accent\);[^}]*padding:\s*6px 14px;[^}]*border-radius:\s*8px;[^}]*box-shadow:\s*var\(--shadow-lg-btn\)/
     )
     expect(css).toMatch(
-      /\.lg-btn\.ghost\s*\{[^}]*background:\s*var\(--panel\);[^}]*color:\s*var\(--dim\);[^}]*border:\s*1px solid var\(--line\);[^}]*box-shadow:\s*none/
+      /\.lg-btn\.ghost\s*\{[^}]*background:\s*var\(--panel\);[^}]*color:\s*var\(--ink\);[^}]*border:\s*1px solid var\(--line\);[^}]*box-shadow:\s*none/
     )
     // [B5 §3.5 文案删除 1/§11.2] drag-hint 三态与其全部 .drag-hint CSS 退役——零残留负锚（原三组正则翻转）
     expect(css).not.toMatch(/\.drag-hint/)
@@ -82,16 +84,16 @@ describe('T3-P7A/P7B EdgeOverlay CSS 锁（D-1/D-2/D-22；U8 视觉内联）', (
     // .pop 弹层基础面（mockup L287 逐值——fixed 240px 挂视口；[F-UIRES-03 C3]
     // 脉络侧弹层消费面已随改月链退役——基础面留驻供通用弹层族）
     expect(css).toMatch(/\.pop\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*130;[^}]*width:\s*240px;[^}]*border-radius:\s*10px;[^}]*box-shadow:\s*var\(--shadow-drag\)/)
-    expect(css).toMatch(/\.pop h4\s*\{[^}]*letter-spacing:\s*2px;[^}]*color:\s*var\(--faint\)/)
+    expect(css).toMatch(/\.pop h4\s*\{[^}]*letter-spacing:\s*2px;[^}]*color:\s*var\(--ink\)/)
     // .acc 手风琴（mockup L304-310）+schip chip i 预览（L294-296——[R6②]
     // border-top-width 死属性已删，断言迁移至 R6 段）
     expect(css).toMatch(/\.acc\s*\{[^}]*border:\s*1px solid var\(--line\);[^}]*border-radius:\s*8px;[^}]*overflow:\s*hidden/)
-    expect(css).toMatch(/\.acc-head\.on\s*\{[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--accent\)/)
+    expect(css).toMatch(/\.acc-head\.on\s*\{[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--ink\)/)
     expect(css).toMatch(/\.pop \.schip\.on\s*\{[^}]*border-color:\s*var\(--accent\);[^}]*background:\s*var\(--accent-soft\)/)
     // acts 三型（pri/sec/dgr——dgr=三稿同值 token 承载）
     expect(css).toMatch(/\.pop \.pbtn\.pri\s*\{[^}]*background:\s*var\(--accent\);[^}]*color:\s*var\(--accent-ink\)/)
     expect(css).toMatch(/\.pop \.pbtn\.dgr\s*\{[^}]*border:\s*1px solid var\(--pop-danger-a50\);[^}]*color:\s*var\(--pop-danger\)/)
-    expect(css).toMatch(/\.pop \.foot-note\s*\{[^}]*color:\s*var\(--faint\)/)
+    expect(css).toMatch(/\.pop \.foot-note\s*\{[^}]*color:\s*var\(--dim\)/)
   })
 })
 

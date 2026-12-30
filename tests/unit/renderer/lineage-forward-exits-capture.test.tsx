@@ -144,7 +144,7 @@ beforeEach(() => {
     undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, needsReload: false,
     saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null, forwardWrite: null
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
 })
 
 afterEach(() => {

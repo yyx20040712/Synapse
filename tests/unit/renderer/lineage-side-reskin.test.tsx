@@ -22,13 +22,13 @@ const stubApi = makeApiStub({
   notes: { get: vi.fn() },
   reader: { listAnnotations: vi.fn() },
   lineage: { graph: vi.fn() },
-  // [B5 §3.4] Page 级 harness（工具栏开关→受控 AsideHost）：NavGraphPicker 文件夹域面
+  // [B5 §3.4] Page 级 harness（工具栏开关→受控 AsideHost）：useLineageGraphName 文件夹域面
   folders: { list: vi.fn() },
   // [F-UIRES-04 批 3b 回炉 r1] SidePaperInfo M1 接缝面（主控裁 reject：error 态最小 DOM 增量，M2/pdfjs 链不进单测）
   library: { detail: vi.fn(() => Promise.reject(new Error('library.detail: b3b 接缝面未桩接'))) }
 })
 
-// [B5 §3.4] NavGraphPicker 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
+// [B5 §3.4] useLineageGraphName 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
 stubApiEvents({ onFoldersChanged: vi.fn(() => () => undefined) })
 
 import type { LineageNode } from '../../../src/shared/models/lineage'
@@ -85,7 +85,7 @@ beforeEach(() => {
   stubApi.folders.list.mockResolvedValue({ ok: true, data: [{ id: '__main__', name: '主图', position: 0, paperCount: 0 }] })
   localStorage.clear() // 右栏宽/收起持久化（synapse:sidebar:*）——每例从缺省展开态起步
   useLineageStore.setState({ nodes: [], edges: [], status: 'ready', error: null, folderId: '__main__', saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
 })
 
 afterEach(() => {

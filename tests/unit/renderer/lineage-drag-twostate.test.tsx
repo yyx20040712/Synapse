@@ -91,7 +91,7 @@ beforeEach(async () => {
     saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false, inflight: null, needsReload: false,
     undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', paletteFor: null, focusSet: [] })
+  useLineageViewStore.setState({ tool: 'select', paletteFor: null, focusSet: [] })
 })
 
 afterEach(() => {
@@ -177,7 +177,7 @@ describe('§9.3 两态登记与有界 settle 出口', () => {
     expect(entry === before, '失活重建=新 entry（非同 entry 原位换代）').toBe(false)
     expect(entry.data.sessionGeneration, '同名新代').toBeGreaterThan(generationAtDragStart)
     const stale = { folderId: MAIN, generation: generationAtDragStart, dragId: 'drag-x' } // 拖拽激活时捕获的身份
-    expect(useLineageStore.getState().reorderMonthSlots(stale, ['B', 'A', 'C'])).toBe(false)
+    expect(useLineageStore.getState().reorderMonthSlots({ ...stale, landing: { width: 528, slot: 0 } }, ['B', 'A', 'C'], 'B')).toBe(false)
     expect(lineageRegistry.entry(MAIN)!.data.undoStack).toHaveLength(0) // 未写新会话
   })
 

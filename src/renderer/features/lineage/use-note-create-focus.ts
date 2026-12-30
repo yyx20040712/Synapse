@@ -7,8 +7,9 @@
  * 且回显同 id 成功 A→同链 clean、F 与 forwardWrite 已清、行与图/代/epoch 有效才交付。
  * 菜单路径在交付同步段调用原 K 绑定的开框回调，随后 consume 复核同记录、当前节点
  * 与门，先摘票再 focus({preventScroll:true}) 恰一次；无回调的直接 hook 路径仍同步消费
- * 已挂节点，缺节点即清，不等下轮、不补焦。外控件、模式/工具退场、冻结上升沿只不可逆
- * 撤焦并降级为仅开框；空白与滚动不撤。失败、中止、异回显、删除、换图换代、切目标、
+ * 已挂节点，缺节点即清，不等下轮、不补焦。外控件、冻结上升沿只不可逆
+ * 撤焦并降级为仅开框；空白与滚动不撤。[UI02] 线型只选样式：换线型或保持已选线型
+ * 都不是退场，不撤焦也不拦交付（原「/工具」判据退役）。失败、中止、异回显、删除、换图换代、切目标、
  * 父卸载清整条，重试不重新接纳。开框异常只清原记录，不误清回调内可能登记的新票。
  * 旧事实总线、动作引用/链实例/宿主身份过滤与序号不归零合约不变；不碰写链和草稿，
  * 不查第一个 textarea，决不以清许可代替提交或清草稿。
@@ -16,7 +17,6 @@
 import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import type { WriteAction } from '@shared/models/lineage-edit'
 import { useLineageStore } from './lineage.store'
-import { useLineageViewStore } from './lineage-view.store'
 import { subscribeNoteCreateFact, type NoteCreateFact } from './note-create-write-receipt'
 import { quitUserCommandFrozen } from '../../app/quit-closing-gate'
 import { subscribeQuitFreezeChanged } from '../../shared/command-freeze-events'
@@ -35,7 +35,7 @@ interface ArmedIntent {
   sessionGeneration: number
   epoch: number
   hostToken: number
-  focusEligible: boolean // 外移/模式/冻结只把他改成 false；记录仍负责成功开框
+  focusEligible: boolean // 外移或冻结只撤销自动聚焦；记录仍负责成功开框
   open: OpenCreatedEditor | null // 菜单创建绑定；直接 hook 不绑开框器
 }
 
@@ -104,12 +104,10 @@ export function useNoteCreateFocus(layerRef: MutableRefObject<HTMLDivElement | n
     teardown()
     if (!cur.focusEligible) return // 仅开框：记录交付完毕，焦点资格不复活
     const s = useLineageStore.getState()
-    const v = useLineageViewStore.getState()
     if (s.flushing || s.forwardWrite !== null) return // F/待命令必须已清
     if (s.folderId !== cur.folderId || s.sessionGeneration !== cur.sessionGeneration ||
       s.invalidationEpoch !== cur.epoch) return
     if (!s.floatingNotes.some((n) => n.id === cur.noteId)) return
-    if (v.mode !== 'edit' || v.tool !== 'select') return
     if (quitUserCommandFrozen()) return
     const live = layerRef.current?.querySelector<HTMLTextAreaElement>(`.tl-note[data-note-id="${cur.noteId}"] textarea`) ?? null
     if (node === null || node !== live || !node.isConnected) return // 缺节点即清
@@ -190,10 +188,6 @@ export function useNoteCreateFocus(layerRef: MutableRefObject<HTMLDivElement | n
     }
     unsubsRef.current.push(subscribeNoteCreateFact(onFact))
     unsubsRef.current.push(subscribeQuitFreezeChanged((v) => void (v && revokeFocus())))
-    unsubsRef.current.push(useLineageViewStore.subscribe(() => {
-      const v = useLineageViewStore.getState()
-      if (v.mode !== 'edit' || v.tool !== 'select') revokeFocus()
-    }))
     unsubsRef.current.push(useLineageStore.subscribe(() => {
       const cur = armed.current
       if (cur === null) return

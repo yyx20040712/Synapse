@@ -8,7 +8,8 @@
  *
  * 归属说明：
  * - 基态 opacity=1、accent、清空钮禁用等真渲染面=e2e（§12 B5-E05）；清空钮与「聚焦 N」的组件面
- *   断言另见 lineage-mode-focus-table.test.tsx（#12/#13、§5.3-3）。
+ *   断言另见 lineage-mode-focus-table.test.tsx（#12/#13、§5.3-3）。[UI02 第 8 项] 三模式退役：本件
+ *   原「模式保持/不重置 mode」观察点逐项改为线型工具观察点（同图重挂、重建与历史写点都不复位线型）。
  * - 设计稿对「活动 entry 的会话替换（discardSession）集合读源」只对 rekey 明示捕获自 view.store。
  *   [Task 4 T5] 会话替换入口（replace／discardSession）随磁盘恢复域退役：原「非活动 entry 的
  *   replace」一例改为非活动 entry 的失活重建（lineage-entry-rebuild 助手）；活动会话的重建集合语义
@@ -53,7 +54,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const foldersStub = makeApiStub({ folders: { list: vi.fn() } })
 stubApiEvents({ onFoldersChanged: vi.fn(() => () => undefined) })
 
-import { LineageModeBar } from '../../../src/renderer/features/lineage/LineageModeBar'
+import { LineageFocusCount } from '../../../src/renderer/features/lineage/LineageFocusControls'
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
 import { resolveGhostFolderDecision } from '../../../src/renderer/features/lineage/conflictResolution'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
@@ -90,6 +91,7 @@ const graphOf = (nodes: LineageNode[]): LineageGraphRes =>
   ({ nodes, edges: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: defaultLineTypeNames(), floatingNotes: [] })
 const ids = (): string[] => state().nodes.map((n) => n.id)
 const focus = (): string[] => useLineageViewStore.getState().focusSet
+const tool = (): string => useLineageViewStore.getState().tool
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -121,7 +123,7 @@ beforeEach(() => {
     needsReload: false, invalidationEpoch: 0, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0,
     staleHistory: null, folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'focus', focusSet: [], navCollapsed: false, navWidth: 208, tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, tool: 'select', paletteFor: null })
 })
 
 afterEach(async () => {
@@ -164,7 +166,7 @@ describe('纯件 lineage-focus-membership（§5.2 pruneFocusMembers）', () => {
 
 describe('活动会话写点：nodes 与剪枝后的集合在同一写提交生效（§2.2 #19、§5.3-2）', () => {
   it('② graph reload：权威图缺卡即剪', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    useLineageViewStore.setState({ focusSet: ['A', 'C'] })
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: graphOf([node('B'), node('C')]) })
     await state().load()
     expect(ids()).toEqual(['B', 'C'])
@@ -172,7 +174,7 @@ describe('活动会话写点：nodes 与剪枝后的集合在同一写提交生�
   })
 
   it('③ 权威和解：needsReload 位下的 keyed 读应用即剪', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    useLineageViewStore.setState({ focusSet: ['A', 'C'] })
     useLineageStore.setState({ needsReload: true })
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: graphOf([node('B'), node('C')]) })
     await registry.lane(MAIN).reconcileNow()
@@ -182,7 +184,7 @@ describe('活动会话写点：nodes 与剪枝后的集合在同一写提交生�
 
   it('⑤ 无死 id 的 patch 保留集合引用（活动会话——避免无意义重渲染，§5.3-5）', () => {
     const set = ['A']
-    useLineageViewStore.setState({ mode: 'focus', focusSet: set })
+    useLineageViewStore.setState({ focusSet: set })
     registry.writeEntry(registry.entry(MAIN)!, { nodes: [node('A'), node('B'), node('C')] })
     expect(focus()).toBe(set)
   })
@@ -206,7 +208,7 @@ describe('活动会话写点·课题链删卡（桥世界——isolatedRemoveNod
   })
 
   it('① 普通删卡：同帧剪除被删卡，其余成员同序', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    useLineageViewStore.setState({ focusSet: ['A', 'C'] })
     state().removeNode('A')
     expect(ids(), '接纳段乐观移除（同步）').toEqual(['B', 'C'])
     expect(focus(), '删卡同一写提交内集合收敛').toEqual(['C'])
@@ -216,7 +218,7 @@ describe('活动会话写点·课题链删卡（桥世界——isolatedRemoveNod
   })
 
   it('④⑤ history 写点·undo：删除→undo 恢复卡，逆向定位幂等加入恢复目标（B5 窄让步例外——§2.2 #21 修订、§5.3-4）', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    useLineageViewStore.setState({ focusSet: ['A', 'C'] })
     state().removeNode('A')
     await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     expect(await runKeyboard('undo')).toBe(true)
@@ -230,7 +232,7 @@ describe('活动会话写点·课题链删卡（桥世界——isolatedRemoveNod
   })
 
   it('④⑤ history 写点·undo（删除前未聚焦）：locate 加入证明=当前定位效果，非旧成员关系复活', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['C'] }) // A 删除前不在集合
+    useLineageViewStore.setState({ focusSet: ['C'] }) // A 删除前不在集合
     state().removeNode('A')
     await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     expect(focus(), '删除同帧只剪死 id（A 原不在集合）').toEqual(['C'])
@@ -241,8 +243,8 @@ describe('活动会话写点·课题链删卡（桥世界——isolatedRemoveNod
     expect(dbNode('A')).not.toBeNull()
   })
 
-  it('④⑤ history 写点·redo：undo locate 已聚焦不再 toggle 移出→redo 再删除，同帧移出；集合因此为空仍停留 focus（§2.2 #22 修订、§5.3-3）', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A'] })
+  it('④⑤ history 写点·redo：undo locate 已聚焦不再 toggle 移出→redo 再删除，同帧移出；集合因此为空（空集合法、线型不变）（§2.2 #22 修订、§5.3-3）', async () => {
+    useLineageViewStore.setState({ focusSet: ['A'], tool: 'draw-dashed', paletteFor: null })
     state().removeNode('A')
     await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     expect(await runKeyboard('undo')).toBe(true)
@@ -254,14 +256,14 @@ describe('活动会话写点·课题链删卡（桥世界——isolatedRemoveNod
     await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     expect(ids()).toEqual(['B', 'C'])
     expect(focus(), 'redo 删除同帧从集合移出').toEqual([])
-    expect(useLineageViewStore.getState().mode, '停留 focus').toBe('focus')
+    expect([tool(), useLineageViewStore.getState().paletteFor], '空集合法：历史写点不改线型').toEqual(['draw-dashed', null])
   })
 })
 
 describe('挂起会话写点：只剪该会话（§2.2 #20、§5.3-1）', () => {
   /** A（主图）聚焦 [A,B]→切到 B 图并聚焦 [X]——返回两会话句柄与 B 的活动集合引用 */
   async function suspendA(): Promise<{ a: SessionEntry; bFocus: string[] }> {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'B'] })
+    useLineageViewStore.setState({ focusSet: ['A', 'B'] })
     await act(async () => {
       state().setFolder(B)
       await settle()
@@ -313,7 +315,7 @@ describe('失活重建 / activate / rekey / resetWorkspace 写点（§5.2）', (
   })
 
   it('activate：目标会话集合含既有死 id 时，恢复到活动集合的已按其 nodes 剪', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A'] })
+    useLineageViewStore.setState({ focusSet: ['A'] })
     await act(async () => {
       state().setFolder(B)
       await settle()
@@ -330,16 +332,16 @@ describe('失活重建 / activate / rekey / resetWorkspace 写点（§5.2）', (
 
   it('§5.3-6 rekey 同时改键并缩减 nodes：entry.data.focusSet 与活动 view.store.focusSet 同步收敛为 [N1]；计数「聚焦 1」', async () => {
     useLineageStore.setState({ nodes: [node('N1'), node('N2')] })
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['N1', 'N2'] })
+    useLineageViewStore.setState({ focusSet: ['N1', 'N2'] })
     useLineageStore.setState({ folderId: 'f-rk', nodes: [node('N1', 'f-rk')] }) // 植入改键＋缩 nodes
     expect(registry.entry('f-rk')!.data.focusSet, '迁移集合先按 patch 后 nodes 剪').toEqual(['N1'])
     expect(focus(), '切活动键后活动投影同步（不得只剪 registry）').toEqual(['N1'])
-    await mount(createElement(LineageModeBar))
+    await mount(createElement(LineageFocusCount))
     expect(host!.querySelector('[data-testid="lineage-focus-count"]')?.textContent).toBe('聚焦 1')
   })
 
   it('resetWorkspace：全部会话与集合清空——新课题不带旧 id（§2.2 #26 的数据面）', async () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'C'] })
+    useLineageViewStore.setState({ focusSet: ['A', 'C'] })
     await act(async () => {
       state().setFolder(B)
       await settle()
@@ -358,20 +360,20 @@ describe('重挂两例（§5.3-8）', () => {
   beforeEach(() => installCommandFolder('default', 'focus-remount', MAIN))
   it('① 合法 F 在同图 ready 重挂前后同值同引用，graph IPC 增量=0', async () => {
     const set = ['A']
-    useLineageViewStore.setState({ mode: 'focus', focusSet: set })
+    useLineageViewStore.setState({ focusSet: set })
     await mount(createElement(LineagePage))
     expect(focus()).toBe(set)
     expect(stubApi.lineage.graph).not.toHaveBeenCalled()
   })
 
-  it('② 预置含死 id 的 F：resetForMount 单呼不动它（同引用）；完整 Page 挂载只移除死 id——不重置 mode、不清其他成员', async () => {
+  it('② 预置含死 id 的 F：resetForMount 单呼不动它（同引用）；完整 Page 挂载只移除死 id——不重置线型、不清其他成员', async () => {
     const set = ['A', 'A-dead', 'C']
-    useLineageViewStore.setState({ mode: 'focus', focusSet: set })
+    useLineageViewStore.setState({ focusSet: set, tool: 'draw-solid', paletteFor: null })
     useLineageViewStore.getState().resetForMount()
     expect(useLineageViewStore.getState().focusSet, 'resetForMount 自身不剪').toBe(set)
     await mount(createElement(LineagePage))
     expect(focus(), '完整挂载经活动投影同步口只剪死 id').toEqual(['A', 'C'])
-    expect(useLineageViewStore.getState().mode, '挂载不重置 mode').toBe('focus')
+    expect(tool(), '挂载不重置线型').toBe('draw-solid')
     expect(stubApi.lineage.graph).not.toHaveBeenCalled()
   })
 })
@@ -387,7 +389,6 @@ describe('§5.3-7 remap 对照：经 core.activate 的终态走统一激活/投�
   })
 
   it('存活主图会话集合含死 id：remap 终态激活主图时按其 nodes 剪，活动集合同步收敛；归属断言保留', async () => {
-    useLineageViewStore.setState({ mode: 'focus' })
     const { flush } = await enterGhostConflict()
     registry.entry(MAIN)!.data.focusSet = ['A', 'A-dead'] // 主图缓存会话（挂起）预置死 id
     resolveGhostFolderDecision('remap-main-graph')
