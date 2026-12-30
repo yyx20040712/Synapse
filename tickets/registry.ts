@@ -504,6 +504,9 @@ export const TICKETS: readonly Ticket[] = [
   { id: 'F-SESS-02', file: 'tests/e2e/corpus-export.spec.ts', area: 'infra', owner: 'strong', status: 'open', summary: '语料导出重载格再次非确定失败：第二次导出已启动，停在“提取全文 1/2”，两次目录应答均已消费，无最终清单。核第二篇请求、上一篇回执与提取器释放的实际顺序，区分用例观察与服务推进问题。原题复跑通过不销项；保留完成文字断言。见 INV-18、INV-65 和 flake-ledger 全链导出系。' },
   { id: 'F-DBOPEN-01', file: 'src/main/db/connection.ts', area: 'db', owner: 'strong', status: 'open', summary: '切换到损坏的课题库时，设置 pragma 失败曾使未交付的连接继续持有文件。openDatabase 现先关闭连接再抛出原错。真实坏库回归核实连接已关闭且 SQLITE_NOTADB 原样传出；Windows 坏库回选和目录清理复验通过，待整体验收。见 INV-35、tests/unit/db/connection.test.ts、tests/unit/main/active-folder-scope.test.ts。' },
   { id: 'F-WINSETUP-01', file: 'scripts/installer-smoke.mjs', area: 'infra', owner: 'strong', status: 'open', summary: 'Windows NSIS 静默安装以 0xC0000005 退出，尚未定位故障模块。打包目录的入口、绑定、公式资源和许可检查通过，不能替代安装后检查。须在隔离环境核实安装失败原因，复验同版安装、启动、已装资源和卸载。升级和断网使用另验。见开发指南 §7、ADR-0038、SR-PKG-02。' },
+  { id: 'F-WINEXIT-01', file: 'tests/e2e/helpers/lineage-quit-restart-observe.ts', area: 'e2e', owner: 'strong', status: 'open', summary: 'Windows 强退测试在启动外壳退出时仍探测到对应 Electron 主进程。重开出现未交付正文，旧实例何时提交尚未核实。须按实例核实实际写者退出，保留未交付、委托、事务、重开与 Linux 信号证据。见 V10、T4N-01、T4C-05 至 08、lineage-quit-scene.ts。' },
+  { id: 'F-WINWATCH-01', file: 'tests/e2e/helpers/lineage-disk-guard.ts', area: 'e2e', owner: 'strong', status: 'open', summary: 'Windows 混放旧根场景出现活槽文件变化通知，清单不变。无应用对照只在检查清单时收到同类通知。须区分夹具取样与应用操作，不抵扣正式事件，不削弱零访问、监测存活与逐点清单保护。见 R24、V09、T4B-mixed-root 与 lineage-disk-free-bootstrap.test.ts。' },
+  { id: 'F-WINCARD-01', file: 'src/renderer/shared/theme-lineage-card.css', area: 'lineage', owner: 'strong', status: 'open', summary: 'Windows 脉络卡片短刊名、被引和影响因子的内容高度为 14 px，超过底行的 12 px，宽度足够。待核实真实字形与裁切，保留完整显示、等高卡片和锚点保护；底行高度受 INV-111 及原单测约束。见 UI02、lineage-ui02-card.spec.ts、lineage-card-layer.test.tsx 和 lineage-timeline.test.tsx。' },
 ] as const
 
 export const TICKET_MAP: ReadonlyMap<string, Ticket> = new Map(TICKETS.map((t) => [t.id, t]))
