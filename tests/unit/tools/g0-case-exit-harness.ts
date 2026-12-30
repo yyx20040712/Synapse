@@ -79,7 +79,10 @@ export function closeCount(call: ControlledCall): number {
 
 /** 发起一次受控启动：launch 已调用、尚未兑现——此刻替换受控 app.close（兑现后即被原位补丁包住） */
 export function startLaunch(h: Harness, opts: { userData?: string; close?: () => Promise<void> } = {}): StartedLaunch {
-  const pending = launchSynapse({ userData: opts.userData ?? '/u/g0-case-exit', groupPhase: 'g0-case-exit' }, h.deps)
+  const pending = launchSynapse(
+    { userData: opts.userData ?? '/u/g0-case-exit', groupPhase: 'g0-case-exit' },
+    { ...h.deps, platform: () => 'linux' }
+  )
   const call = h.calls[h.calls.length - 1] as StartedLaunch
   call.pending = pending
   pending.catch(() => {})
