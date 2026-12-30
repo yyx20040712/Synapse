@@ -34,7 +34,7 @@ beforeEach(async () => {
   setNoteDraftSnapshot(null)
   seedNote('n1', '既有底稿')
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
 })
 
 afterEach(async () => {

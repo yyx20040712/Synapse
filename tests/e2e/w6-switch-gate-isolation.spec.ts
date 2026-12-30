@@ -1,10 +1,8 @@
 /**
  * W6 切换定稿门隔离验收（F-UNDOHIST-02 W6；显式隔离构建+临时课题目录，逐阶段
- * setup）。真实 UI 驱动三入口门：库页选夹/右键进图（W6a 文案）、图页 picker
- * （W6b 文案）、课题卡与新建即切（W6a/W6c 文案）、busy 三面共用文案、定稿后
- * 放行全链、全新空课题豁免（裁决 13）。异图被拦分支由 jsdom
- * lineage-switch-gate.test.tsx 承接（已决④）。断言一律真实文本（1024×768 滚动
- * 锚定）。常规 reader/off 负向在 w6-switch-gate-regular.spec.ts（同一轮常规产物）。
+ * setup）。[UI01] 从文献库目录选夹、右键进图或切换课题，定稿期间从侧栏尝试回库。
+ * 拒绝时保留来源，定稿后手动重选才放行。全新空课题豁免（裁决 13）。按真实文本
+ * 验收，1024×768 滚动锚定。常规两种启动见 w6-switch-gate-regular.spec.ts。
  * [T6.1-B 等强对照] 普通列表无虚拟行（「全部文献」随退役删除）：门例种子一律
  * nodeFolderId='__main__' 把来源篇置主图（选中/列表断言锚=实主图行）；带另一
  * 实夹作异值目标。原「去文献库被拦（图≠库 scope）」链随图挂载依据改签退役，
@@ -13,6 +11,8 @@
  * 错属不进旧篇、不增第二标注、不重放；同夹实篇正常恢复；乙夹选中与列表不变
  * （受控错属卡点侧板的零广播/零改选反例在 U lineage-switch-gate.test.tsx）。
  */
+import { createWorkspaceAndSwitch, currentTopic, topicRow, workspaceName } from './helpers/workspace-directory'
+import { expectGraphSwitchBlocked, reopenSourceGraph } from './helpers/directory-graph'
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
@@ -202,45 +202,38 @@ test('W6a 隔离档定稿后重点夹放行：结果行 success+列表真实刷�
   }
 })
 
-test('W6c 隔离档新建课题即切被拦：新课题卡仍在清单（不删）+toast 文案', async () => {
+test('W6c 隔离档新建课题即切被拦：新课题行仍在清单（不删）+toast 文案', async () => {
   guardHistoryCase()
   const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
-    await win.locator('input[aria-label="新课题名称"]').fill('W6 新课题')
-    await win.locator('button.ws-create').click()
+    await createWorkspaceAndSwitch(win, 'W6 新课题')
     await expectGateToast(win, REQUIRED_TEXT)
-    await expect(win.locator('.ws-card', { hasText: 'W6 新课题' }), '新建被拒不删——卡在清单').toBeVisible()
-    await expect(win.locator('.ws-card.on', { hasText: '默认课题' }), '留旧课题').toBeVisible()
+    await expect(topicRow(win, 'W6 新课题'), '新建被拒不删').toBeVisible()
+    await expect(currentTopic(win).locator('.ws-tree-name'), '留旧课题').toHaveText('默认课题')
     await expect(win.getByText(REQUIRED_GRAPH_TEXT)).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-test('W6c 隔离档定稿后新建课题点卡放行：reload 后进入新课题（页面实字）', async () => {
+test('W6c 隔离档定稿后新建课题放行：reload 后进入新课题（页面实字）', async () => {
   guardHistoryCase()
   const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
     await gotoFinalizeAndClick(win)
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
-    await win.locator('input[aria-label="新课题名称"]').fill('W6 新课题')
-    await win.locator('button.ws-create').click()
+    await createWorkspaceAndSwitch(win, 'W6 新课题')
     // 成功切换=location.reload（Electron 同 webContents——win 句柄仍有效）
-    await expect(win.locator('.rail-ws .lb')).toHaveText('W6 新', { timeout: 15_000 })
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-card.on', { hasText: 'W6 新课题' })).toBeVisible({ timeout: 10_000 })
+    await expect(workspaceName(win)).toHaveText('W6 新课题', { timeout: 15_000 })
+    await expect(currentTopic(win).locator('.ws-tree-name')).toHaveText('W6 新课题')
   } finally {
     await app.close()
   }
 })
 
-test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍候」（[W11-T] 扣交付）', async () => {
+test('W6 busy 隔离档图页定稿中回库被拒：原图保留，交付后不重放，手动重选才切夹', async () => {
   guardHistoryCase()
   const { app, win, userData } = await setupStage(seedPaperAndGraph)
   try {
@@ -256,27 +249,20 @@ test('W6 busy 隔离档真实写在途点夹：toast=「定稿进行中，请稍
     expect(heldBusy.status).toBe('committed')
     await gotoFinalizeAndClick(win)
     const library = win.getByRole('button', { name: '文献库', exact: true })
-    const picker = win.getByTestId('lineage-nav-graph')
     const title = win.getByTestId('lineage-graph-title')
-    // [T6.5 / INV-187] 侧栏先拦离图；仍可从图选择器尝试进入同一个异夹。
+    // [T6.5 / INV-187] 侧栏已拒绝离图，用户还没进入文献库目录。
     await library.click()
     await expectGateToast(win, BUSY_TEXT)
     await expect(title).toHaveText('主图')
     await expect(win.locator('.lib-fn-row')).toHaveCount(0)
-    // 等首条消失，不能用侧栏提示替选夹作证。
-    await expect(win.getByText(BUSY_TEXT)).toHaveCount(0, { timeout: 8_000 })
-    await picker.click()
-    const target = win.getByRole('option', { name: FOLDER_NAME, exact: true })
-    await target.scrollIntoViewIfNeeded()
-    await target.click()
-    await expectGateToast(win, BUSY_TEXT)
-    await expect(picker).toContainText('主图')
     await expect(win.locator('.tl-card', { hasText: 'W6 主图节点' })).toBeVisible()
     expect(await finalizeSealEvents(app)).toHaveLength(0)
-    // 收尾：测试进程释放扣交付让定稿落定（环境清场，不残留在途写）
+    // [W11-T] 释放真实回执后仍在原图，不自动执行先前的回库。
     await releaseFinalizeGate(app)
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await expect(title).toHaveText('主图')
+    await expect(win.locator('.tl-card', { hasText: 'W6 主图节点' })).toBeVisible()
+    await expect(win.locator('.lib-fn-row')).toHaveCount(0)
     await library.click()
     const folderRow = win.locator('.lib-fn-row', { hasText: FOLDER_NAME })
     await expect(win.locator('.lib-fn-row[aria-current="true"]')).toContainText('主图')
@@ -391,22 +377,18 @@ test('W6a 隔离档裸 Rail 恢复错属旧篇被拒：不进旧篇、不增第�
   }
 })
 
-test('W6b 隔离档图页 picker 选异图被拦：当前图名不变+toast=W6b 文案', async () => {
+test('W6b 隔离档从主图回库右键进入异图被拒：目录仍选主图，重进仍见原卡', async () => {
   guardHistoryCase()
   const { app, win } = await setupStage(seedPaperAndGraph)
   try {
     await highlightOnce(win)
-    await win.getByRole('button', { name: '脉络', exact: true }).click()
-    const pickerButton = win.getByTestId('lineage-nav-graph')
-    await expect(pickerButton).toBeVisible({ timeout: 10_000 })
-    await expect(pickerButton).toContainText('主图')
-    await pickerButton.click()
-    const item = win.locator('[data-testid="lineage-nav-graph-menu"] [data-folder-id]').filter({ hasText: FOLDER_NAME })
-    await expect(item).toBeVisible({ timeout: 5_000 })
-    await item.click()
-    await expectGateToast(win, REQUIRED_GRAPH_TEXT)
-    await expect(pickerButton, '当前图名不变（零 setFolder）').toContainText('主图')
-    await expect(win.locator('[data-testid="lineage-nav-graph-menu"]')).toHaveCount(0)
+    await reopenSourceGraph(win, '主图')
+    const card = win.locator('.tl-card', { hasText: 'W6 主图节点' })
+    await expect(card).toBeVisible()
+    await expectGraphSwitchBlocked(win, '__main__', FOLDER_ID)
+    await expect(win.getByText(TITLE)).toBeVisible()
+    await reopenSourceGraph(win, '主图')
+    await expect(card).toBeVisible()
   } finally {
     await app.close()
   }
@@ -423,14 +405,12 @@ test('W6c 裁决 13 隔离档全新空课题新建→切换直接放行（豁免
   const app = await launchIsolation(userData)
   const win = await app.firstWindow()
   try {
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
+    await win.getByRole('button', { name: '新建课题', exact: true }).click()
     await win.locator('input[aria-label="新课题名称"]').fill('W6 空课题')
     await win.locator('button.ws-create').click()
     // 门第零级豁免：无凭证也放行（零 toast）——reload 后进入新课题
-    await expect(win.locator('.rail-ws .lb')).toHaveText('W6 空', { timeout: 15_000 })
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-card.on', { hasText: 'W6 空课题' })).toBeVisible({ timeout: 10_000 })
+    await expect(workspaceName(win)).toHaveText('W6 空课题', { timeout: 15_000 })
+    await expect(currentTopic(win).locator('.ws-tree-name')).toHaveText('W6 空课题')
     await expect(win.getByText(REQUIRED_TEXT)).toHaveCount(0)
     await expect(win.getByText(BUSY_TEXT)).toHaveCount(0)
   } finally {

@@ -32,6 +32,7 @@ import {
 } from './w8-key-routing-fixture'
 import { counters } from './w8-key-routing-steps'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { stackDepth, clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { resetTopicHistoryClientForTests, syncSnapshot, prepareTopicAnnotationCreate, submitPreparedTopicAnnotationCreate } from '../../../src/renderer/shared/history/topic-history-client'
@@ -89,19 +90,7 @@ function mountReaderToolbar(): void {
   act(() => {
     root = createRoot(host!)
     root.render(
-      <ReaderToolbar
-        page={0}
-        totalPages={1}
-        zoom={1}
-        color="yellow"
-        onNavigate={() => undefined}
-        onZoom={() => undefined}
-        onColor={() => undefined}
-        outlineOpen
-        onToggleOutline={() => undefined}
-        researchOpen
-        onToggleResearch={() => undefined}
-      />
+      <ReaderToolbar {...toolbarProps({ totalPages: 1, outlineOpen: true, researchOpen: true })} />
     )
   })
 }

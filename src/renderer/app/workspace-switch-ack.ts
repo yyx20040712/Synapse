@@ -1,6 +1,6 @@
 /**
  * [F-FOLDERFLOW-01] workspace-switch-ack —— 切换前确认水位补核（prepareWorkspaceSwitch
- * 末端分支；选卡与创建即切共用同一入口）。
+ * 末端分支；选择课题与创建即切共用同一入口）。
  *
  * ── 同步判定（runPrepare 尾部直接 return 其结果；只有欠确认才进入异步流程）──
  * - 无绑定会话 → true：常态，零新增 IPC/点击/异步空跳。

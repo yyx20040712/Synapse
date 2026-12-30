@@ -23,6 +23,11 @@
  *   lineage_nodes.tags/006 lineage_edges.kind 入导出面=「迁移终态全列」；
  *   [F-VISFB-66] 025 lineage_edges.from_anchor/to_anchor 随链入导出面（钉定
  *   锚=持久数据——快照保真面随迁移扩两列）；
+ *   [UI02-6] 029 lineage_nodes.slot_width 随链入导出面（月内占槽网格基准列
+ *   ——持久数据，同前例随迁移扩列；import 写面=同全列）；
+ *   [RW2] 030 annotations.multi_anchor_json 随链入导出面（多段引文 JSON 文本，
+ *   无分段行=NULL；import 写面=同全列；入站多段行在闸④b 经 shared
+ *   annotationInputSchema 严格校验——import-snapshot.guards annotationAnchorValid）；
  *   [F-VISFB-61] 导出面九表→十表：+floating_notes（迁移 024——无 paper_id
  *   纯画布节点；table_counts 键集恰十键）；
  *   [DB-3 U3 回炉 R1] U3 import 写面=同全列（「出库真值/入写真值」对偶对称
@@ -111,7 +116,8 @@ export const TABLE_SPECS = [
     table: 'annotations',
     columns: [
       'id', 'paper_id', 'page', 'kind', 'color', 'quote_text', 'prefix_text', 'suffix_text',
-      'start_offset', 'end_offset', 'rects_json', 'sort_key', 'comment', 'created_at', 'updated_at'
+      'start_offset', 'end_offset', 'rects_json', 'sort_key', 'comment', 'created_at', 'updated_at',
+      'multi_anchor_json'
     ],
     orderBy: 'updated_at, id'
   },
@@ -119,7 +125,7 @@ export const TABLE_SPECS = [
     table: 'lineage_nodes',
     columns: [
       'id', 'paper_id', 'title', 'core_idea', 'year', 'x', 'y', 'created_at', 'updated_at',
-      'month', 'slot', 'folder_id', 'tags'
+      'month', 'slot', 'folder_id', 'tags', 'slot_width'
     ],
     orderBy: 'updated_at, id'
   },
@@ -161,7 +167,7 @@ export interface SnapshotRepo {
   readExportTables(): SnapshotExportRows
   /** deletion_events 全量读（ORDER BY seq——只读消费，§13.1） */
   readDeletionEvents(): SnapshotDeletionEvent[]
-  /** PRAGMA user_version（envelope schema_version 字段源——基线压缩后链尾=26（F-SNAPCLEAN-01，迁移面单件 026_baseline.sql）） */
+  /** PRAGMA user_version（envelope schema_version 字段源——基线压缩后链尾=26（F-SNAPCLEAN-01，迁移面单件 026_baseline.sql），其后随新增迁移前进：030 落链后=30） */
   readSchemaVersion(): number
 }
 

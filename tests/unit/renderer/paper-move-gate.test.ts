@@ -30,7 +30,7 @@ import { useLibraryStore } from '../../../src/renderer/features/library/library.
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { enqueueTabTask, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -73,7 +73,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
   resetLineageSessionsForTests()
   resetTabLanes()
   configureReaderHistoryBackend('reader')
@@ -111,7 +111,7 @@ describe('F-STRUCTGATE-01 移动前置保存门·常规档（B8 拦/放矩阵）
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
     expect(toastSpy).toHaveBeenCalledTimes(1)
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot({ noteId: 'fn-move', text: '悬浮笔记草稿' })
     await movePaperToFolder('p1', 'f-1')
     expect(stubApi.papers.moveFolder).not.toHaveBeenCalled()
     expect(toastSpy).toHaveBeenCalledTimes(2)

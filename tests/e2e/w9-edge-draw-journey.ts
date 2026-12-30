@@ -1,7 +1,7 @@
 /**
  * [W11-G 回炉 B1] 画线（edge-draw）真实旅程（兄弟 helper——不注册 test、不
  * import .spec.ts；由登记 spec tests/e2e/w3-lineage-isolation.spec.ts 发起，
- * w9-edge-reconnect-journey 同型）。真实指针链：编辑模式选画线工具（实线）→
+ * w9-edge-reconnect-journey 同型）。真实指针链：进图选画线工具（实线）→
  * 源卡右中锚按下→拖到目标卡左中锚→松手=画线（useDrawLine/anchor-consistency
  * 同径——W1 隔离档此前无真实画线手势证据，B1 闭合面）。断言：恰一条
  * edge-draw W1 单元（past 恰一＋unitId=UUID 形唯一单元标识；B8 零入项由
@@ -37,7 +37,6 @@ export async function runEdgeDrawJourney(win: Page, userData: string, titles: [s
   const [titleA, titleB] = titles
   await gotoLineage(win)
   await expect(card(win, titleA!)).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   // 种子自检：两卡行在、零边（画线前的空基线）
   await expect.poll(async () => (await nodeRows(userData, titleA!)).length, { timeout: 10_000 }).toBe(1)
   await expect.poll(async () => (await nodeRows(userData, titleB!)).length, { timeout: 10_000 }).toBe(1)

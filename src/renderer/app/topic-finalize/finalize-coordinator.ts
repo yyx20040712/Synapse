@@ -20,11 +20,11 @@
  *   订按新修订保留，不补认作已定稿、不扩大关联清理范围（关联按边界判读）。
  *
  * ── 写入轮次（L3b-r3；renderer/shared/history/write-round）──
- * 普通新定稿通过入口门、排除 unknownFlight 后，在 capturing、发布忙态和
- * 第一次 await 之前同步取严格轮起点与涉及身份（打开篇、在途及未打开的待写篇），
- * 与参与者一起捕获，沿 settleParticipants 下传：轮内某篇实际写失败后同轮
- * 收口不再为该篇派发；封口前末次按轮检查，本轮失败过的篇不被稍后转净的状态
- * 遮住。忙碌返回与同号核账路径不另取起点（不重新捕获/收口）。
+ * 普通新定稿通过入口门、排除 unknownFlight 后，在发布忙态和第一次 await 之前
+ * 同步捕获参与者，由同一快照取严格轮涉及的身份（打开篇、在途及未打开的待写篇），沿
+ * settleParticipants 下传：轮内某篇实际写失败后同轮收口不再为该篇派发；封口前
+ * 末次按轮检查，本轮失败过的篇不被稍后转净的状态遮住。忙碌返回与同号核账路径
+ * 不另取起点（不重新捕获/收口）。
  *
  * ── sealing 短窗口 ──
  * 最后修订核对、取号冻结与请求组装在同一无 await 段完成（renderer→main 的最后
@@ -172,6 +172,11 @@ export function hasTopicFinalizeUnknownFlight(): boolean {
   return unknownFlight !== null
 }
 
+/** 已提交但回显未确认时历史版本可能已前进；核原号只认请求携带的来源。 */
+export function pendingFinalizeSource(): FolderContext | null {
+  return unknownFlight?.request.source ?? null
+}
+
 /** 测试隔离锚（生产代码不调用）：清凭证与冻结请求。 */
 export function resetTopicFinalizeCoordinatorForTests(): void {
   busy = false
@@ -295,13 +300,14 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
   // L3b-r3：在首次等待和忙态通知前，固定同一来源的参与者及已接收写入的结果。
   const source = currentRendererHistorySource()
   if (!source) return { outcome: 'failed', message: '请先核实当前文件夹' }
-  const round = beginStrictWriteRound(captureRoundIdentities(source.workspaceId))
-  activeRound = round
   phase = 'capturing'
   let session: TopicHistoryClientState
   let capture: FinalizeCapture
+  let round: WriteRound
   try {
     capture = captureParticipants(source.workspaceId, source.generation, true)
+    round = beginStrictWriteRound(captureRoundIdentities(capture))
+    activeRound = round
     setTopicFinalizeView({ kind: 'busy' })
     session = await ensureTopicHistorySession()
   } catch {
@@ -374,17 +380,19 @@ async function runFinalize(): Promise<TopicFinalizeOutcome> {
   return { outcome: 'failed', message: `当前文件夹未定稿：${reason}` }
 }
 
-function present(outcome: TopicFinalizeOutcome): TopicFinalizeOutcome {
+function present(outcome: TopicFinalizeOutcome, source: FolderContext | null): TopicFinalizeOutcome {
   switch (outcome.outcome) {
     case 'success':
       setTopicFinalizeView({ kind: 'success', message: '当前文件夹已定稿（撤销和重做已清空）' })
       break
     case 'failed':
-      setTopicFinalizeView({ kind: 'failed', message: outcome.message })
+    case 'partial': {
+      // 已接收的写可能在等待期间推进历史。重试依据本轮结束时的版本，来源仍取开始时的原件。
+      const snapshot = peekTopicHistorySession()?.projection.snapshot
+      const retry = source && snapshot?.generation === source.generation ? { source, version: snapshot.version } : null
+      setTopicFinalizeView({ kind: outcome.outcome, message: outcome.message, ...(retry && { retry }) })
       break
-    case 'partial':
-      setTopicFinalizeView({ kind: 'partial', message: outcome.message })
-      break
+    }
     case 'changed':
       setTopicFinalizeView({ kind: 'changed', message: outcome.message })
       break
@@ -408,8 +416,9 @@ export async function runTopicGlobalFinalize(): Promise<TopicFinalizeOutcome> {
   if (busy) return { outcome: 'busy' }
   busy = true
   try {
+    const source = pendingFinalizeSource() ?? currentRendererHistorySource()
     const outcome = await runFinalize()
-    return present(outcome)
+    return present(outcome, source)
   } finally {
     busy = false
     phase = 'idle'

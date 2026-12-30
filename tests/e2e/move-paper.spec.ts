@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 import { MAIN_GRAPH, expectFolderView, folderRow } from './workspaces-l2-fixture'
 import { finalizeTopicS } from './helpers/lineage-finalize-s'
 import type { LineageGraphRes } from '../../src/shared/ipc/schemas'
+import { annotationCommentOf, expectAnnotationSaved } from './helpers/save-feedback'
 
 /**
  * [F-FOLDER-02·F/S1] move-paper e2e —— 移动事务序（design §3.4 终裁）：
@@ -153,20 +155,12 @@ test('移动 F1→F2 边清理+null 移出通道拒+S1 队列闸拒绝', async (
     'e2e-mp-b',
     'e2e-mp-c'
   ])
-  // 渲染面：夹一图=A 独卡；夹二图=B/C 双卡（真实文本）——[F-LGRAPH-01①]
-  // 图切换经导航窗格下拉（并集切换器 select 退役）
+  // [F-LGRAPH-01① / UI01] 夹一图=A 独卡；从目录进入夹二图=B/C 双卡，A 不串入。
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹一' }).click()
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('文件夹一')
   await expect(nodeCard(win, '移动甲文献')).toBeVisible({ timeout: 10_000 })
   await expect(nodeCard(win, '移动乙文献')).toHaveCount(0)
-  // 同一窗口从夹一直接到夹二，菜单关闭，原夹卡片不串入目标图。
-  const picker = win.getByTestId('lineage-nav-graph')
-  await expect(picker).toContainText('文件夹一')
-  await picker.click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '文件夹二' }).click()
-  await expect(picker).toContainText('文件夹二')
-  await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
+  await switchGraphViaDirectory(win, f2, '文件夹二')
   await expect(nodeCard(win, '移动甲文献')).toHaveCount(0)
   await expect(nodeCard(win, '移动丙文献')).toBeVisible()
   await expect(nodeCard(win, '移动乙文献')).toBeVisible({ timeout: 10_000 })
@@ -247,14 +241,17 @@ async function verifyMoveAfterClose(win: Page, userData: string): Promise<void> 
     return r.ok ? r.data.id : ''
   })
   expect(f2).not.toBe('')
-  // 生成「已落库但 U 在」的编辑：批注 comment 保存回执已保存（落库），tab 未定稿
+  // 生成「已落库但 U 在」的编辑：批注 comment 已落库，tab 未定稿
   await win.getByText('移动门旅程文献').first().dblclick()
   await expect(win.getByText('P7BA-MARK').first()).toBeVisible({ timeout: 20_000 })
   await win.getByTestId('annotation-rect').first().click()
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   const textarea = win.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' })
   await textarea.fill('落库未定稿正文')
-  await expect(win.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 10_000 })
+  // [UX6-A/R21] 成功无标记（旧锚=saved-flag 含「已保存」）：落定=编辑器自身 saved 且
+  // 旗标不在场；Escape 前按标注 ID 读回实际正文（静默不是成功凭据）
+  await expectAnnotationSaved(win.getByTestId('annotation-editor'), 10_000)
+  await expect.poll(() => annotationCommentOf(win, 'e2e-sg01-paper', 'e2e-sg01-anno'), { timeout: 10_000 }).toBe('落库未定稿正文')
   await textarea.press('Escape')
   // [R13/V03a] 用未打开的旁篇单独验证结构门，不能让本篇的关闭提示遮住原来的两次拒绝。
   const folderOf = async (id = 'e2e-sg01-paper'): Promise<string> =>

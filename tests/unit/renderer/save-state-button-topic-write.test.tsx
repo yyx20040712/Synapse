@@ -292,7 +292,6 @@ describe('F-VISFB-13 写链（W12-E2 02b 迁移）—— A1 闸/Escape 同链/fa
     const paperId = 'p-sbs-n1'
     const a = insertRealSbsAnno(paperId)
     seedTab(paperId, a)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     sbsWorkspaceRef.current = 'stale'
     const setEditingSpy = renderPopups(a)
     typeInto(textarea(), '逃生稿')
@@ -314,7 +313,6 @@ describe('F-VISFB-13 写链（W12-E2 02b 迁移）—— A1 闸/Escape 同链/fa
     expect(setEditingSpy).toHaveBeenCalledWith(null)
     expect(host!.querySelector('[data-testid="annotation-editor"]')).toBeNull()
     expect(takeAnnotationDraft(a.id)).toBeNull()
-    confirmSpy.mockRestore()
   })
 
   it('切目标 fire-first：failed 态点他条标注→注册表承接立存第二发+菜单即开', async () => {

@@ -53,8 +53,10 @@ import {
   acknowledgeReady,
   allocateTopicHistoryRequestId,
   api as topicApi,
+  confirmOrdinaryReply,
   ensureTopicHistorySession,
   observeAndRefresh,
+  observeOrdinaryReply,
   type TopicHistoryClientState,
   type TopicHistorySubmitResponseData
 } from '../../shared/history/topic-history-client'
@@ -327,10 +329,10 @@ export async function writeNoteViaTopic(input: NoteTopicWriteInput): Promise<Not
     }
   }
   if (response.unrecorded !== true && DEFINITE.has(response.status)) originals.delete(input.paperId)
-  await observeAndRefresh(session, response).catch(() => undefined)
-  if (response.currentGeneration !== session.generation) throw new Error('总评隔离写课题已变化')
-  const confirmationOk = await acknowledgeReady(session).catch(() => false)
-  void confirmationOk
+  await observeOrdinaryReply(session, response)
+  const ack = confirmOrdinaryReply(session, response)
+  if (ack === null) throw new Error('总评隔离写课题已变化')
+  await ack
   if (response.status === 'committed') {
     const settled = response.settledUnit
     const parsed = settled !== undefined && settled.unitId === unit.unitId
@@ -345,8 +347,8 @@ export async function writeNoteViaTopic(input: NoteTopicWriteInput): Promise<Not
   if (response.status === 'no_change') {
     // 无变化分型：只读权威行校验当前修订——不捏造 Note/时戳消 P
     const row = await unwrap(notesApi.notes.get({ paperId: input.paperId }))
-    if (row !== null && row.contentMd === input.content) return row
-    if (row === null && input.content === '') return null
+    if (expectedRow === null && row === null && input.content === '') return null
+    if (row !== null && row.id === expectedRow?.id && row.contentMd === input.content) return row
     throw new Error('总评无变化回执缺少可证实端态')
   }
   throw new Error(`总评隔离写未提交：${response.status}${response.reason === undefined ? '' : `（${response.reason}）`}`)

@@ -1,8 +1,7 @@
 /**
  * [W12-E2 01 批中性拆件] lineage-switch-gate 世界件——原单件的共享夹具迁驻
- * （桥桩/图桩/finalize 助手/挂载与 picker 交互助手/前后钩子体）。断言与行为
- * 零改动：原件七个 describe 全部留驻，仅经本世界取夹具（host 为 export let
- * 活绑定读面；写面只在 mount/unmount）。 HISTORY_ISOLATION_BUILD 的模块桩由
+ * 维护图数据、严格核夹、真实定稿和页面挂载。host 只由 mount/unmount 更新。
+ * HISTORY_ISOLATION_BUILD 的模块桩由
  * 各测试文件自持（vi.mock 文件本地作用域——vitest 提升到测试文件全部 import
  * 之前，本世界内组件加载同获该桩）。
  *
@@ -35,7 +34,6 @@ stubApiEvents({
   onFoldersChanged: vi.fn(() => () => undefined)
 })
 
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
 import { ensureActiveFolderVerified } from '../../../src/renderer/app/folder-navigation'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
@@ -122,7 +120,7 @@ folderContext.mockImplementation(async (req: Record<string, unknown>): Promise<u
 
 // ── [T6.2 迁移] workspaces.folderWork 只读事实桥（显式装配——setupWorld 复位为
 // 未装配态，缺桥负例环境保留）。严格核对完整来源 expected 四键（与 folderContext
-// 桥同一实夹 clampCtx）与目标在册；事实由用例显式给：原 W6b picker / W6a 异夹
+// 桥同一实夹 clampCtx）与目标在册；事实由用例显式给：目录进图与异夹
 // 回库的仅只读签负例=准确 hasHistory 真。查询不改变选择、不预放行——目标篇归属
 // 与真实交换仍由 select 终核（readFolderWork 客户端只交叉核对来源）。 ──
 export const folderWork = stubApi.workspaces.folderWork
@@ -231,34 +229,6 @@ export const flush = async (turns = 8): Promise<void> => {
 export const graphCalls = (): Array<{ folderId: string }> =>
   stubApi.lineage.graph.mock.calls.map((c) => c[0] as { folderId: string })
 
-/** picker 独立挂载（nav-graph-picker 既有测试同型） */
-export async function renderPicker(): Promise<void> {
-  await mount(<NavGraphPicker />)
-  await flush(4)
-}
-
-function pickerButton(): HTMLButtonElement {
-  const el = host?.querySelector('[data-testid="lineage-nav-graph"]')
-  if (el === null || el === undefined) throw new Error('picker 按钮未渲染')
-  return el as HTMLButtonElement
-}
-
-export async function openMenu(): Promise<void> {
-  await act(async () => {
-    pickerButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  await flush(2)
-}
-
-export async function pickFolder(id: string): Promise<void> {
-  const el = host?.querySelector(`[data-testid="lineage-nav-graph-menu"] [data-folder-id="${id}"]`)
-  if (el === null || el === undefined) throw new Error(`picker 选项未渲染：${id}`)
-  await act(async () => {
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  await flush(4)
-}
-
 /** 原 lineage-switch-gate.test.ts beforeEach 体（逐行保留）。 */
 export function setupWorld(): void {
   vi.clearAllMocks()
@@ -316,7 +286,7 @@ export function setupWorld(): void {
     undoStack: [],
     redoStack: []
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
   // [T6.1-B] 已核 C 域复位：ctxState=idle（C 只经 verifyCurrentFolder 真实首核
   // 回执换装——禁全局默认核成；原 query 预置随 scopeTo 退役删除）
   clampCtx = { workspaceId: WS_ID, generation, folderId: '__main__', folderEpoch: 0 }

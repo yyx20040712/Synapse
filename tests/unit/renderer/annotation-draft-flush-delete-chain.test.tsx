@@ -200,7 +200,6 @@ describe('F-VISFB-12 ③ 删除链与切目标 —— AnnotationPopups/Annotatio
     useReaderStore.setState({
       tabs: { [a.paperId]: makeTabOf(a) }, order: [a.paperId], activeId: a.paperId
     })
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const setEditingSpy = renderPopups(a)
     typeInto(textarea(), '待删草稿')
     act(() => {
@@ -219,7 +218,6 @@ describe('F-VISFB-12 ③ 删除链与切目标 —— AnnotationPopups/Annotatio
     })
     renderEditor(a)
     expect(textarea().value).toBe('')
-    confirmSpy.mockRestore()
   })
 
   it('迟到写判废（代际守卫）：删除发起后在途写 resolve → 零 store 同步零复活', async () => {
@@ -227,7 +225,6 @@ describe('F-VISFB-12 ③ 删除链与切目标 —— AnnotationPopups/Annotatio
     useReaderStore.setState({
       tabs: { [a.paperId]: makeTabOf(a) }, order: [a.paperId], activeId: a.paperId
     })
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     renderPopups(a)
     typeInto(textarea(), 'w')
     armGate()
@@ -251,7 +248,6 @@ describe('F-VISFB-12 ③ 删除链与切目标 —— AnnotationPopups/Annotatio
     expect(useReaderStore.getState().tabs[a.paperId]?.annotations.some((x) => x.id === a.id)).toBe(true)
     expect(useReaderStore.getState().tabs[a.paperId]?.dirty).toBe(true)
     expect(takeAnnotationDraft(a.id)).toBeNull()
-    confirmSpy.mockRestore()
   })
 
   it('切目标先 flush（AnnotationLayer）：编辑 A 中点击他条 B → 立即立存 A 草稿且菜单即开', async () => {

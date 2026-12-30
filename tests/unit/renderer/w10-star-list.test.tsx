@@ -27,7 +27,7 @@ const stubApi = makeApiStub({
   tags: { list: vi.fn() }
 })
 stubApiEvents({ onFoldersChanged: () => () => undefined, onImportProgress: () => () => undefined })
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { togglePaperStar } from '../../../src/renderer/features/library/paper-star'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
@@ -86,7 +86,7 @@ let host: HTMLDivElement | null = null
 async function renderPage(): Promise<void> {
   host = document.createElement('div'); document.body.appendChild(host)
   root = createRoot(host)
-  await act(async () => { root?.render(createElement(LibraryPage)) })
+  await act(async () => { root?.render(createElement(LibraryPageWithFolderRows)) })
   await flush()
 }
 const rowEl = (pid: string): HTMLElement | undefined => [...(host?.querySelectorAll<HTMLElement>('.lib-row') ?? [])].find((r) => r.querySelector('.lib-r-title')?.textContent === row(pid)?.title)

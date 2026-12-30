@@ -20,7 +20,6 @@ import {
 } from './w8-key-routing-fixture'
 import { counters } from './w8-key-routing-steps'
 import { LineageToolbar } from '../../../src/renderer/features/lineage/LineageToolbar'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
 import { resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
@@ -47,7 +46,6 @@ let host: HTMLDivElement | null = null
 
 beforeEach(async () => {
   await setupW8Keys()
-  useLineageViewStore.setState({ mode: 'edit' })
   host = document.createElement('div')
   document.body.appendChild(host)
 })

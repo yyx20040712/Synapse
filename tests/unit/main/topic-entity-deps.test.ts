@@ -134,7 +134,7 @@ describe('G 生产适配器实写后的 entityDeps', () => {
         kind: 'slot-reroute' as const, workspaceId: workspace, folderId: node.folderId,
         dragId: 'drag-deps-1', nodeId: node.id,
         frame: { year: 2026, month: 1 },
-        expectedSlots: [ { nodeId: node.id, slot: 0 }, { nodeId: themeNode.id, slot: 1 } ],
+        landing: { width: 528, slot: 1 }, expectedSlots: [ { nodeId: node.id, slot: 0, slotWidth: null }, { nodeId: themeNode.id, slot: 1, slotWidth: null } ],
         order: [themeNode.id, node.id],
         expectedViaEdges: []
       }

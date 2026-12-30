@@ -1,6 +1,6 @@
 # ADR-0034 统一课题撤销历史契约与生产装配
 
-日期：2026-11-27；2026-11-29 增补 W1 课题会话历史协议、W2 阅读器批注新增接线和 W4 批注文字失焦因果与局部文本撤销接线；2026-12-08 增补 W9① 总评（全文笔记）正向与局部和解、W9③ 独立批注删除（可逆动作＋重建改指）和 W9④ 独立边编辑载荷族；2026-12-09 增补 W9⑤–⑧ 颜色/行名、悬浮笔记、拖放重排和删节点复合项，以及 W10 数据单源投影；2026-12-11 增补 W11-T：测试专用逆向与定稿钩子退役，逆向统一经正常工具栏与快捷键的共享执行体；2026-12-13 修订为常规构建唯一启用 main 协调器，并补充同代确认水位恢复、图正向写归属、结构权威重读及恢复/退出/切换边界；2026-12-14 修订总评未决原请求、同轮失败、有前驱权威代复查与离体残留结算。状态：设计已批准；实施与最终验收以 F-UNDOHIST-02、F-DRAFTQUIT-01 和 F-NOTEFOCUS-01 的工单记录为准，本 ADR 不代替验收结论。
+日期：2026-11-27；2026-11-29 增补 W1 课题会话历史协议、W2 阅读器批注新增接线和 W4 批注文字失焦因果与局部文本撤销接线；2026-12-08 增补 W9① 总评（全文笔记）正向与局部和解、W9③ 独立批注删除（可逆动作＋重建改指）和 W9④ 独立边编辑载荷族；2026-12-09 增补 W9⑤–⑧ 颜色/行名、悬浮笔记、拖放重排和删节点复合项，以及 W10 数据单源投影；2026-12-11 增补 W11-T：测试专用逆向与定稿钩子退役，逆向统一经正常工具栏与快捷键的共享执行体；2026-12-13 修订为常规构建唯一启用 main 协调器，并补充同代确认水位恢复、图正向写归属、结构权威重读及恢复/退出/切换边界；2026-12-14 修订总评未决原请求、同轮失败、有前驱权威代复查与离体残留结算；2026-12-22 按 UI02 修订决策 19 的月内占槽和手调折点，按 R13 修订决策 15 的单条标注删除入口。状态：设计已批准；实施与最终验收以 F-UNDOHIST-02、F-DRAFTQUIT-01、F-NOTEFOCUS-01 和 F-FOLDERFLOW-01 的工单记录为准，本 ADR 不代替验收结论。
 
 ## 背景
 
@@ -295,10 +295,13 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     定稿，同图挂载满足复用条件时不重取。只有核准的进入动作才可广播；目录和删除通知
     只触发重核，不代表已切换。
 
-    `topicSwitchGateVerdict` 仍用于结构写。`hasNoFinalizableWork` 检查阅读器标签、总评
-    待写、脉络会话、悬浮笔记草稿和在途历史意图。启动期没有内容也没有待写的主图会话
-    不算参与者。五类全空且课题历史双侧为空时免凭证；仅有撤销或仅有重做均不豁免。
-    先排除定稿执行中和结果待核实，再判空。需要凭证时核原范围、历史版本、实例、修订和参与者。
+    **移动和快照导入。** 原 W6 要求阅读器标签、总评待写、脉络会话、悬浮笔记草稿和
+    在途历史意图这五类参与者及历史双侧全空，否则须有覆盖当前参与者的定稿凭证。
+    这会把只读打开一篇或查看存量图当成再次定稿的理由。[R13、D8](../design/2026-12-14_folder-workflow-requirements.md#23-有效历史与定稿范围)
+    取代这一必要条件：两项操作各自在发起时核实实际工作，不沿用导航结论。仅浏览不要求
+    定稿；不能由此跳过被移篇关页、待写、未确认修改、定稿执行中、结果未知和各自的业务检查。
+    历史任一侧或可恢复的重做资格仍在，都需要定稿。无法核实则停止，不自动定稿或重放。
+    本项仅改变发起条件，不改变定稿捕获范围、清理条件或原号核实。
 
     选卡和新建即切在当前课题幂等判断之后、待写确认之前检查来源。被拦不发切库请求，
     不删除已建课题。切换受阻时说明原因；有未定稿工作则提示先定稿当前文件夹。
@@ -369,11 +372,18 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     在本轮失败即不得封口，稍后成功不能抹除本轮已经发生的失败；下一次独立
     用户操作才使用新起点。
 
-    总评面板卸载残留的结算经 note-topic-ports 的 notes→reader 回调接入，reader
-    侧复用 annotationDraftSaved 的写成功等值清。只有最新修订普通写成功且派发
-    后无新编辑时调用；前驱回显、旧修订回执、失败、核实未知与换代判废均不调用。
-    条目正文等于已落库正文才出表，后续新修订或不同正文保留，退出、切换与
-    定稿继续读取同一草稿注册表终态。
+    [V02a](../design/2026-12-14_folder-workflow-requirements.md#9-版本验收场景)
+    区分两种无变化：已有总评以回读的真实行确认；从无记录开始输入后又清空，
+    只有写前预期缺行、正文为空、主进程返回 `no_change` 且回读仍缺行，才确认
+    零业务写。空白显示值相同不能代替核实。停笔、失焦、卸载、主动保存和命令
+    前预写复用原写入链。回执仍在同一权威代时，普通写按派发修订，预写按命令
+    起步修订和正文，比对当前草稿。只清相符修订的待写及冲突，不生成 Note、保存
+    时间、写入通知或统一历史。之后又改回空白的修订仍待处理。灰点按 R21 独立确认。
+
+    总评面板卸载后的草稿由 `note-topic-ports` 将普通保存结果交给阅读器。
+    只有最新修订取得真实行或确认空稿且期间没有新编辑，才按 `annotationDraftSaved`
+    核对正文并移除相符条目。前驱回显、旧修订回执、失败、结果未知与过期回执都
+    不清后稿。退出、切换与定稿继续读取同一草稿注册表。
 
     局部 Ctrl+Z/重做逆写独走原裸写体（api.notes.save 严格整行条件写，不入 W1 正
     向），成功后派发原 text-local-reconcile 的总评严格分支（reader 判定端口
@@ -383,8 +393,10 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     重挂。高亮（W2 失焦因果）与 W5 全局收口经共享等候口
     （renderer/shared/history/note-topic-ports）追加等待总评收口终态——先失
     败后点击不放行，同篇成功替代修订放行；等待中新输入留 P（含同字新修订）。
-    无变化与写回分型：no_change 按只读权威行校验当前修订，不捏造 Note/时戳消
-    P；缺行且无业务输入只确认零业务写、保后来 P、不调用真写回调。丢回执沿 W1
+    经核实的空稿只为对应局部文本单元尚未确认的空后值登记 `missing`（确认缺行），
+    不改已有物理端态。撤销该次清空时，以 `expected.row = null` 严格恢复非空正文，
+    再用真实行回显作为重做条件。普通读到缺行、尚未确认的端态、布尔成功或无行
+    回执本身都不授予逆写资格。数据库已有记录时拒绝按缺行恢复。丢回执沿 W1
     惯例同号同载荷核账重试一次；transport 失败零降级普通 IPC。W8 对
     paper-note-save 开放双方向读顶与逆写：Note 回显经组合端口回喂 notes 权
     威基线（按方向重锚）与显示值采纳——不塞 tab.annotations、不捏造批注锚，
@@ -393,32 +405,30 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     「标注写失败」。B8 本地文本栈（FIFO/rebase/回显台账）只保留局部文本撤销，
     不产生第二条课题全局历史。
 
-15. W9③ 在统一课题历史中接线独立批注删除（可逆动作）与重建改指。
-    真实菜单删除（confirm、草稿出表、代际自增、放弃收口原样）经
-    `reader/annotation-delete` strict 正向命令：载荷携带冻结整行 expected，
-    main 侧在 W1 外层事务内严格比对非空实读行（annotationDeleteStrictInTran
-    saction——不可用裸幂等 ack 当实删）、删除、删后核缺席；结算 forward=实读
-    删前行、inverse.undo=重建载荷（冻结业务行的 input 投影＋无回显）、
-    inverse.redo=forward，deps 两向=paper+annotation+comment。undo=从冻结业
-    务行 insert 重建（新 UUID/新 createdAt、业务值保留；insert 后 findById 核
-    真实行，核读失败整事务回滚零残留）；redo=再删除严格期望最新重建行。凡重
-    建（本片撤删与 W2 重做重建同路）都用 relatedUnitsFor→类型化改指器
-    （reader-topic-annotation-remap：reference/comment-save/create/delete 四
-    类载荷三侧＋内嵌实读行＋deps）→replaceUnits 同提交改指两侧；重建的新
-    id/createdAt 取实回显、各历史前后业务值（含锚/正文）保留，旧 UUID 在两侧
-    新可执行载荷中消失。renderer 成功面只停 B8 `pushUndo(kind delete)` 一处
-    （W1 单元单源），墓碑/草稿/代际失效/置 U 原样；明确失败回补仍属原代的草
-    稿留页可重试，结果未知保原号（同号同载荷重试一次，不伪记终态）。删除成
-    功即清除该注解的局部和解关联与重挂资格镜像
-    （clearCommentAssociationsForAnnotation）——旧文本目标的遗留关联/资格不
-    以旧 UUID 重挂（迟到的局部回执与旧 grant 失去 renderer 派发源）；main 侧
-    旧 id 载荷经重建改指与和解判读（unrelated）及版本门失效。W8 对
-    annotation-delete 开放双方向读顶与逆写：undo apply=重建实回显行（真实新
-    id；回执滞后窗按当前权威行判读，已重删实体判 none 不复活）、redo
-    apply=remove 重建 id；定位按方向取本方向删前行锚（W9③ 重做取 forward 重
-    建回显行、W2 撤新增取 inverse.undo 冻结行），annotationId 不传不闪已删
-    rect。批注删除≠文献删除：不调用 papers/folders 永久删除、不触碰
-    `.trash`/paper 行，W7a 拒绝键仍按 deps 整项清除删除单元。
+15. W9③ 单条 PDF 标注删除与撤销重建。
+    [R13](../design/2026-12-14_folder-workflow-requirements.md) 取代原先点击删除后再询问的步骤。
+    菜单和编辑器直接发起 `reader/annotation-delete`。有未保存的批注时在点击前说明删除会放弃该稿，
+    不代为保存。待核实的批注按决策 12 先查明原结果。核实、准备、排队或执行期间，
+    同一打开实例的同一标注只接纳一次删除。传输失败按原号原载荷重试一次；结果仍未知时
+    保留请求，再点删除只核实原号。明确失败回填仍属原代的草稿，留页可重试。
+
+    正向命令冻结整行 `expected`。主进程在 W1 外层事务中严格核对非空实读行，
+    删除后核对该行确实不存在，不接受普通幂等删除的空回执。`forward` 取实读删前行，
+    `inverse.undo` 取该行的重建输入，初始无回显；`inverse.redo` 与 `forward` 相同。
+    两向依赖均含文献、标注和批注。成功只记一项课题历史，不另写 B8。渲染层打墓碑、
+    使旧文本目标失效、置 U 并清除该标注的局部和解关联与重挂资格，迟到的局部回执不能用
+    旧 UUID 重挂。主进程通过改指、和解判读和版本检查使旧载荷失效。
+
+    撤销按删前业务值重建标注，保留原锚和已提交批注。插入后实读新 UUID 和 `createdAt`，
+    核读失败整笔回滚。与 W2 重做新增相同，`relatedUnitsFor` 找出关联项，
+    `reader-topic-annotation-remap` 改写引用、批注保存、新增和删除的正逆载荷、内嵌行及依赖，
+    `replaceUnits` 在同一提交中替换两侧记录。各项原有的前后业务值不变，可执行载荷不再指向旧 UUID。
+    W8 逆写回显采用真实重建行；回执迟到时按当前权威行判断，已再删的不复活。重做严格核对并删除
+    最新重建行。删除后的定位只取删前行锚（W9③ 重做取 `forward`，W2 撤新增取 `inverse.undo`），
+    不传 `annotationId`，不闪烁已删色块。
+
+    删除标注不调用文献或文件夹的永久删除，不更改文献行和 `.trash`，不改变其他对象的确认规则。
+    W7a 仍按依赖和拒绝键清除整个失效单元。
 
 16. W9④ 在统一课题历史中接线脉络图独立边编辑载荷族：画边（∅→E）、改
     标签、设或清 via（加/拖/删拐点、清/重置走线）、换端、独立删边五个子型，
@@ -511,46 +521,38 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
     逆向回显=权威外部变化（bump 修订）；定位=只结算不导航（无既裁笔记定位面，
     不选代理不开编辑框）。已接 add/update/removeFloatingNote 不再写 B8 全局
     pushHistory；输入/合成→idle 保框（组词期不落片段，end 重新计时）、失焦/离场
-    按既有 closeEdit 提交实际定案值。空稿 idle 不删，真实失焦时回收。跨图交换前
-    在来源图处理原编辑会话；仅在[需求 R14](../design/2026-12-14_folder-workflow-requirements.md#31-统一入口判定r14)
-    的已定稿空笔记情形下只结束编辑，不删除原行。首次捕获的本地编辑标识仅用于辨别
-    此后是否重新开框或输入，不进入历史协议，不改变定稿判定。
+    由原图 `closeEdit` 提交实际定案值。空稿 idle 不删。按[需求 R13](../design/2026-12-14_folder-workflow-requirements.md#23-有效历史与定稿范围)，
+    只有新建未定稿的空白或清空原文才在结束编辑时回收。原图定稿成功、会话代及修订
+    仍相符时，编辑器取消新建空白的回收资格。空文与其他已确认正文一样，同值不写。
+    这取代了“失焦回收、跨图时按定稿凭证识别例外”的决定：焦点变化不代表删除意图。
+    编辑身份不进入定稿凭证或历史协议；导航只消费交接结果。
 
-19. W9⑦ 在统一课题历史中接线拖放重排复合项（独立 `slot-reroute` 命令——
-    非 W3 node-move(x,y)，载荷单源分文件 `lineage-slot-reroute-contract.ts`）：
-    冻结时点=store.reorderMonthSlots 在落位准入已核、registry.dragEnd 唤醒等待
-    者**之前**——从原 entry 数据同步冻结月组全体成员冻结原 slot（含未变成员=
-    完整性见证）、新序与应清 via 边两端完整值；`dragId`=手势身份（非 nodeId，
-    连拖=独立意图），`nodeId`=实际被拖卡（W8 逆向定位用）；冻结形状不符（status
-    非 ready/被拖卡缺席/order≠成员集）=null，本次落位终止且零写，不落回 B8
-    settleEdit；不在 dragEnd 后的闭包去另一活动会话取 before，也不回 settleEdit
-    内再 chainTask。
-    main 在 W1 外层事务内重算/核对本夹同年月成员、顺序与变化帧受影响的全部
-    manual via 边——**集合与每行**均对才可写（不信任 renderer 枚举、不接收任
-    意最终图）；按有效 slot delta 写（同值不写）、via 按帧清除（月域语义：端点
-    卡落在变化帧的 manual via 边——月内边+直连边；穿框边/集外月保留），落笔=
-    既有 service 写面（patchNode slot 主权透写/upsertEdge 边守卫同源），回读
-    touched 结算（forward=实际端态服务器行，echo 判读单源）；同值+零清=noop。
-    逆向=slot-reroute-apply 规范 delta 组经既有 history-unit 同体（嵌套 unit()
-    =同一连接 savepoint——探针 graph-atomic-closure ⑦ A 相实证外层单 COMMIT；
-    第二 prepared 写抛错=外层 ROLLBACK 零半提交）；undo 恢复冻结的原 slot/via、
-    redo 按原组操作，**不再跑 UI 清线启发式**。deps=graph、涉及 node/paper、
-    edge/pair 和端点两侧。renderer 接纳段（owner 检查后同步段）按冻结值乐观投
-    影（slots+应清 via——editRevision 随接纳段前进，提交回执不加一同一修订）；
-    意图键=dragId，同一手势重复 finish 不是第二项（在途 sameFlight 共享、终态
-    markSettled 门闩零派发——传输丢失不闩，保留意图原号核账重试沿 retained），
-    连拖=不同 dragId 独立意图、owner 在途占用时等前驱重入派发（A→B→C 两个已
-    接纳落位按真实提交顺序分别撤）；落位写=内部 settle 写（免用户三闸与
-    pageVisible——同 B8 settleEdit 语义，quit/切图落位不丢）。
-    〔W9 返工 B2，主控裁定扩面至同构图族——④⑤⑥正向执行体与 runReverse 逆向核心同门，单源=lineage-topic-drain-gate〕执行体消费完整 drain 结果：ok 但本次有拒绝型丢弃（conflictTouched）
-    或持久 needsReload 位时先经既有链尾和解（reconcileAtTail 同型），权威重读
-    applied 且准入/epoch 复核通过才提交；未 applied=明确拒绝零提交零移栈
-    （不以排空放行，不吞不静默重试）。回显一次应用全部
-    touched（服务器行整行替换、lineageOrder 重排），W8 逆向回显按载荷 nodeId
-    同图定位实际拖卡（locate 判读 slot-reroute-result）。只停已接拖放落位的
-    `editUnit('applyObstacleReroute')` B8 push 与旧 patch/edge 队列串；低层
-    applyObstacleReroute 只保留给内部复用和直接测试，生产落位不回落。W8 开放集增
-    slot-reroute 两方向（`topic-reverse-top.ts`）。
+19. W9⑦ 拖放重排复合项（`slot-reroute`，对应 [UI02 月内落槽与按实际占槽寻路](../design/2026-12-14_folder-workflow-requirements.md#ui02-脉络图直接操作)）。
+    本决定只替代拖卡时按新序连续编号和按整月清折点的处理，不改变删节点的级联集合，
+    不恢复自由坐标移动或旧 `applyObstacleReroute` 队列写。跨进程载荷单源为
+    `src/shared/history/lineage-slot-reroute-contract.ts`。
+
+    - **接纳与冻结。** 拖卡只允许在原图、原月内落位。拖动激活时在卡片离流前读取真实布局，
+      以便前一笔调线在拖动中回显后仍有原始几何。松手后等飞行完成，由 `store.reorderMonthSlots`
+      在核对原会话身份后、`registry.dragEnd` 唤醒等待者前同步冻结图和来源夹。`dragId` 标识手势，
+      `nodeId` 标识被拖卡。意图包含月组全体原槽及宽度、目标格、容量基准、预览顺序和本图手调线
+      完整值。只有存在手调线才携带实测场景；其两端即使都在别月也不能漏检。会话未就绪、成员
+      缺失或预览与实际计算不符时不写，不转交其他活动图。原位不固化自动组，不清线，不进入历史。
+    - **执行与显示。** `lineage-topic-forward` 通过原图命令入口接纳后同步投影格位和必要的折点，
+      `editRevision` 只增加一次。主进程在 W1 事务内按 `lineageOrder` 取真实月序，验证来源、
+      实际归属、原槽和宽度、成员与手调线集合及各行，再独立推导落位、让位、月框高度变化及
+      受影响的线路；不接收任意终态。首次有效移动使全组采用同一基准，以后只写实际差异。
+      有效手调线不改；新受阻的部分优先保留原折点，用落位后的车道重新连接，不能保留时只有该线
+      回到自动走线。原来已无效的旧折点不因其他卡移动而被清除。界面在布局稳定后按实卡和年月文字
+      重算可见路径；显示重算不是第二笔写入。依赖包含原图、组内节点及文献、改动边、端点对和两端实体。
+    - **在途与失败。** 同手势在途复用执行，已结算不重复派发；连续不同拖动按原命令顺序等待前驱。
+      已接纳落位在切图、退出时仍归原图。传输未决保留原号核账，不以新号重放。排空发现冲突丢弃或
+      `needsReload` 时由 `lineage-topic-drain-gate` 先在链尾核实原图，只有权威重读已应用且代际、
+      准入仍有效才派发。服务写守卫沿用 `patchNode` 和 `upsertEdge`，任一写失败整项回滚，不移栈。
+    - **结算与逆向。** `slot-reroute-result` 一次回显本方向所有已写行，按全序排回节点，保留
+      文献投影的星标。W8 只在原图定位实际拖卡。`slot-reroute-apply` 由 `history-unit` 在同一事务
+      复核并恢复节点和边差异，撤销与重做均不重跑寻路。若后来移入的文献会使恢复后的手调月组
+      混用容量基准、缺格号或重格，最终图守卫拒绝整项；不压紧空位，不改写新成员。
 
 20. W9⑧ 在统一课题历史中接线删节点级联复合项（独立 `remove-node` 命令
     ——非 B8 `editUnit('removeNode')` 的 push 面，载荷单源分文件
@@ -660,13 +662,10 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
   deletion_events append-only 落账——派生/审计足迹只作验收核对对象，不编
   造可撤销键。篇删只摘 paper_tags 挂接（标签定义行保留）；夹删标签定义随
   tags.folder_id CASCADE 真删；PDF 按 INV-133 最后引用方 .trash 隔离。
-  快照导入前置门与竞态防线（W7b）：App 组合根的导入
-  前置谓词复合「旧 B8 阻断条件（quitDirty/两域 U/篇链待写——任一仍拦）||
-  topicSwitchGateVerdict()!=='pass'」（W6 门件谓词族复用：第零级空课题豁
-  免→busy→blocked）；SnapshotImportButton 点击次序与文案零改——被拦=零
-  importFromFile 零文件对话框（INV-07 路径只在 main 侧）、仅一次「请先定稿
-  保存，再导入快照」，不自动定稿不重试；显式定稿（当前夹凭证建立）
-  后重新发起导入。
+  快照导入前置检查与竞态防线（W7b）：App 向设置页提供决策 13 的检查。保留
+  B8（退出待写、两域未定稿、打开篇写链待处理），在打开文件对话框前核实。
+  被拦只提示一次，不调用 `importFromFile`，不打开对话框（INV-07 路径只在 main 侧）。
+  需要定稿时由用户显式定稿，随后重新发起导入。
   互斥口径（R5 裁决）：不新增 structuralImportBusy/importGate 扩面互斥门，
   `topic-snapshot-admission.ts` 不创建——快照导入期间不保证整体互斥，正确
   性由既有机制承担：同进程同步 SQLite 事务串行＋事务内端态裁决＋快照轴防
@@ -678,10 +677,9 @@ reader 曾有操作层与文本值层两套历史；lineage 有 per-folder 命�
   图请求未知时，原号核账可能是首次执行；若确认提交时结构代已变，须按当前代重读
   原图，不能拿重试前的图当作最终状态。重读失败保留待重读状态，不再发送已提交的命令。
   正式删除登记的拒绝键不能靠导入复活，冻结的旧重做请求仍拒绝。
-  文献移动的前置保存门已随 F-STRUCTGATE-01 落地
-  renderer 侧：`paper-move.movePaperToFolder` 在任何 await/IPC 前经
-  `structural-write-gate` 同步只读检（与 W7b 快照门使用同一 W6 verdict），被拦一次提示、零移动 IPC、不自动保存，显式定稿后重新发起；
-  main 侧 lineagePending 互斥（INV-91）不动。
+  文献移动（F-STRUCTGATE-01）：菜单和拖放经 `paper-move.movePaperToFolder` 先同步核对
+  被移动篇已关闭，再由 `structural-write-gate` 按决策 13 检查。被拦只提示一次，不发
+  移动 IPC、不自动保存，用户须重新发起。main 侧 `lineagePending` 互斥（INV-91）不变。
 - 课题切换的收口、连续确认和重载顺序见决策 13。主进程按实际课题 ID 换代，
   同课题改名和同代重载不重置请求账本。换代或进程退出后旧会话历史消亡，崩溃后
   不恢复历史。
@@ -762,6 +760,9 @@ library 范围（2026-11-29 产品裁决收口，取代 2026-11-28 补裁原件�
 - `tests/unit/main/topic-history-reconcile.test.ts` 用真实 SQLite 锁定局部和解完全抵消移栈（可执行顶后移+重挂锚）、端态等于后值零变化、部分抵消改指（全局重做写实际端态）、future 侧拒绝、原位重挂（邻接锚+future 保留+同号重试只插一次）、版本门与两域联验。
 - `tests/unit/renderer/w4-comment-isolation.test.ts`、`w4-comment-isolation-rework.test.ts`、`w4-comment-isolation-selection.test.ts`（共享夹具 `tests/utils/w4-isolation-fixture.ts`）锁定生产 comment 全部自动保存路径恰一条
 - `tests/unit/main/w9-paper-note.test.ts`（真实迁移 SQLite＋生产 adapter＋协调器）锁定总评缺行/在场空行起步首写、首写撤销=更新同 ID 空行、redo 以空物理行作 expected、A→B/B→C 相邻两项、中插图节点 X 撤序 C→B/X/B→A 与重做对称、同值与缺行空文 no_change 零项零造行、旁路改行/外部真删拒绝、局部和解完全/部分抵消与原位重挂、重叠端态零写移栈、同号重发共享终态、deps=paper+note 与传输 schema 单目标 note 和解。
+- `tests/unit/renderer/reader-note-empty.test.tsx` 核实缺行空文的读回、物理写次数、修订、
+  失败重试及局部撤重。`tests/e2e/reader-note-empty.spec.ts` 连续在首次写入前清空并切篇，
+  核实原文、数据库行、统一历史和续写。
 - `tests/unit/renderer/w9-paper-note-isolation.test.tsx`（同夹具）锁定生产真入口
   每实际保存恰一条单元（零 api.notes.save 降级）、同篇收口/无 blur 卸载收口在途时
   高亮等待且失败立即停高亮、他篇先提交、扣回执新修订留 P、迟到权威读不覆正文、
@@ -811,5 +812,6 @@ library 范围（2026-11-29 产品裁决收口，取代 2026-11-28 补裁原件�
   预写后未派发失效、main 提交后回显前失效；未触及项仍可撤，已提交写不追认
   为零写。签名快照组件测试覆盖快照删除后缺行历史端态保留、队列旧写 IPC 前
   停止、权威读失败显式保存零写和后续成功读后重试。真实 ReaderNotesPanel 测试
-  覆盖自动写零派发以及 Ctrl+S 恰一次携带当前 expected 并显示已保存。真实 UI
+  覆盖自动写零派发以及 Ctrl+S 恰一次携带当前 expected；按 R21 核对实际库行、
+  待写状态和静默反馈，不再以成功文字判断回执。真实 UI
   e2e 验证导入前的定稿提示，以及定稿后导入并尝试撤销时仍保留快照正文。签名快照组件测试覆盖旧普通读取、旧计时器和待写回执的交错。

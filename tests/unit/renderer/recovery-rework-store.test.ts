@@ -89,7 +89,7 @@ beforeEach(() => {
     floatingNotes: [],
     needsReload: false,
   })
-  useLineageViewStore.setState({ mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 
 afterEach(() => {
@@ -180,7 +180,7 @@ describe('W1 派生面随权威图读到达（有乐观待写时不覆盖乐观�
 describe('W8 remap 分支当前图矫正主图', () => {
   it('死图 remap 后 store.folderId=__main__+focus 清（收尾重拉不拉死图空面）', async () => {
     const cr = await import('../../../src/renderer/features/lineage/conflictResolution')
-    useLineageViewStore.setState({ focusSet: ['A'], mode: 'edit', navCollapsed: false, navWidth: 208 })
+    useLineageViewStore.setState({ focusSet: ['A'], navCollapsed: false, navWidth: 208 })
     useLineageStore.setState({ folderId: 'f-doom' })
     state().addFloatingNote(0, 0, '救')
     stubApi.lineage.upsertFloatingNote.mockImplementation(async (req: { folderId: string }) =>

@@ -14,6 +14,7 @@
  * （spread 覆写），不依赖 reset。api/Toast 桩=api-client-mock 工厂；React act
  * 与输入模拟对齐 annotation-editor-ux 既有形态。
  */
+import { annotationFailure, expectCommentSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -130,9 +131,6 @@ function textarea(): HTMLTextAreaElement {
   return ta as HTMLTextAreaElement
 }
 
-function savedFlag(): Element | null {
-  return host!.querySelector('[data-testid="annotation-saved-flag"]')
-}
 
 function buttonByLabel(label: string): HTMLButtonElement {
   const btn = [...host!.querySelectorAll('button')].find((b) => b.textContent === label)
@@ -224,19 +222,19 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     act(() => {
       root?.render(<div />)
     })
     renderEditor(a, { onAutosave })
     expect(textarea().value).toBe('奶龙草稿')
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     typeInto(textarea(), '奶龙草稿重试')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave.mock.lastCall?.[0]).toBe('奶龙草稿重试') // 02b：恒携 (comment,key,context)——值断言取首参
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
   })
 
   it('取消先 flush：dirty 点取消 → 立即派发写（不等 800ms）→ 写挂起期间不收层 → resolve 后收层', async () => {
@@ -275,13 +273,13 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(onCancel).not.toHaveBeenCalled()
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     act(() => {
       root?.render(<div />)
     })
     renderEditor(a)
     expect(textarea().value).toBe('b')
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
   })
 
   it('clean 取消零跳变：无待存时点取消同步收层、零写派发', () => {
@@ -326,7 +324,7 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
     })
     renderEditor(a, { onAutosave })
     expect(textarea().value).toBe('v')
-    expect(savedFlag()).toBeNull()
+    expect(annotationFailure(host!)).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
@@ -340,7 +338,7 @@ describe('F-VISFB-12 ② AnnotationEditor —— 卸载恢复与取消先 flush'
     const onAutosave = vi.fn(() => Promise.resolve(true))
     renderEditor(a, { onAutosave })
     expect(textarea().value).toBe('已落盘值')
-    expect(savedFlag()).toBeNull()
+    expect(annotationFailure(host!)).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1600)
     })

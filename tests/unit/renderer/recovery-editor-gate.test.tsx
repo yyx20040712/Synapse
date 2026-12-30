@@ -60,7 +60,7 @@ beforeEach(async () => {
   setNoteDraftSnapshot(null)
   seedNote('fn-1', '底稿', 100, 100)
   show()
-  useLineageViewStore.setState({ mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 
 afterEach(() => {
@@ -232,7 +232,7 @@ it('非空残稿按新 id 真实补写：双侧为空仍拦；旧修订不能放
   const ctx = { workspaceId: 'default', generation: snap().currentGeneration, folderId: FOLDER, folderEpoch: 0 }
   const query = vi.fn(makeFolderWorkBridge(ctx, CLEAN_FOLDER_WORK, (id) => id === FOLDER_B))
   makeApiStub({ workspaces: { folderWork: query } })
-  const check = () => checkDeparture(ctx, { targetFolderId: FOLDER_B }, () => true, true)
+  const check = () => checkDeparture(ctx, { targetFolderId: FOLDER_B }, () => true)
   const capture = () => {
     const entry = captureLineageEntries().find((e) => e.folderId === FOLDER)
     if (!entry) throw new Error('原图未挂载')

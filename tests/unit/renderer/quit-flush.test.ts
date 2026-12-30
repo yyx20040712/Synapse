@@ -31,7 +31,7 @@ import {
 
   noteDraftPending,
   registerNoteDraftFlush,
-  setNoteDraftPending,
+  setNoteDraftSnapshot,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
 
@@ -365,16 +365,16 @@ describe('quit-flush —— renderer 收口序列（F-VISFB-14）', () => {
   })
 
   it('[F-VISFB-64] origin 豁免：closing 中收口 ②.5 fireLineageNoteCommit 不自锁（pending 清→净）', async () => {
-    registerNoteDraftFlush(() => setNoteDraftPending(false))
+    registerNoteDraftFlush(() => setNoteDraftSnapshot(null))
     try {
-      setNoteDraftPending(true)
+      setNoteDraftSnapshot({ noteId: 'fn-q64', text: '豁免域草稿' })
       setQuitClosing(true)
       const stillDirty = await runQuitFlush()
       expect(noteDraftPending()).toBe(false)
       expect(stillDirty).toBe(false)
     } finally {
       unregisterNoteDraftFlush()
-      setNoteDraftPending(false)
+      setNoteDraftSnapshot(null)
       setQuitClosing(false)
     }
   })

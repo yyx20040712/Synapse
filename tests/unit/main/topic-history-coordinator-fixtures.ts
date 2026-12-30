@@ -1,6 +1,7 @@
 /**
  * W1 协调器测试夹具：独立探针库适配器、双领域装配和请求构造。测试体只
- * 消费这些导出；真实 SQLite 连接由测试文件在 beforeEach 注入。
+ * 消费这些导出；真实 SQLite 连接由测试文件在 beforeEach 注入。探针适配器的
+ * committed 结算单元在事务内重建可信 entityDeps（probeSettledUnit），不设夹具豁免。
  */
 import type { SqliteDb } from '../../../src/main/db/connection'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -9,6 +10,8 @@ import type {
   TopicHistoryRequest,
   TopicHistoryUnit
 } from '../../../src/shared/history/topic-contract'
+import { entityKeySetId, singleKindKey } from '../../../src/shared/history/topic-entity-deps'
+import type { TopicEntityDeps, TopicEntityKey } from '../../../src/shared/history/topic-entity-deps'
 import {
   PROBE_ORIGIN_INSTANCE,
   PROBE_WORKSPACE_ID,
@@ -33,6 +36,38 @@ export interface ProbeControl {
   transactionErrors: string[]
   cancelWhileExecuting?: (requestId: number) => void
   capturedCancelStatus?: string
+}
+
+/**
+ * 探针结算单元的可信实体依赖（W7 返工 F6：committed 结算单元必须携带事务内重建的
+ * entityDeps——探针适配器与生产适配器同样在 execute 的业务写之后重建，不设夹具
+ * 豁免）。键的两个来源：
+ * - 作用域实体键恒在且居首：reader=paper、lineage=graph，id 取实际结算单元的
+ *   scopeId[0]（生产两域单元恒含作用域键——同篇/同图删除时整域单元清除；lineage
+ *   归属核要求 graph 键与 scopeId[0] 等值）。
+ * - 行级键＝该单元已声明键中作用域键以外的部分，两侧各自按原顺序保留：探针库
+ *   没有批注/边等行可供实读，depUnit／合成单元声明的 node、edge-pair 等键就是
+ *   该探针单元的模拟行级依赖；既有清除合约（history-delete-boundary「未入库边
+ *   照样清」、topic-history-eviction-coordinator 的 doomed／kill）要求这些键随
+ *   单元入栈。不补造声明之外的行级键。
+ * noop／rejected／failed／抛错没有结算单元，不经本函数。
+ */
+export function probeSettledUnit(unit: TopicHistoryUnit): TopicHistoryUnit {
+  const scope = unit.scopeId[0]
+  if (unit.scopeId.length !== 1 || scope === undefined || scope === '') {
+    throw new Error(`探针结算单元作用域非唯一实体：${unit.unitId}`)
+  }
+  const scopeKey: TopicEntityKey = unit.domain === 'reader' ? singleKindKey('paper', scope) : singleKindKey('graph', scope)
+  const scopeKeyId = entityKeySetId(scopeKey)
+  const merge = (declared: readonly TopicEntityKey[] | undefined): TopicEntityKey[] => [
+    scopeKey,
+    ...(declared ?? []).filter((key) => entityKeySetId(key) !== scopeKeyId)
+  ]
+  const entityDeps: TopicEntityDeps = {
+    forward: merge(unit.entityDeps?.forward),
+    inverse: merge(unit.entityDeps?.inverse)
+  }
+  return { ...unit, entityDeps }
 }
 
 export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAdapter {
@@ -80,9 +115,6 @@ export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAda
   }
 
   return {
-    // W7 返工 F6：合成测试夹具豁免口——本探针适配器手工造单元不硬迁可信 deps
-    // 契约（生产 reader/lineage 适配器恒不设此标记）。
-    trustedDepsExempt: true,
     admit: async (request) => {
       const gate = control.gates.get(request.requestId)
       if (!gate) return
@@ -123,14 +155,16 @@ export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAda
             kind: 'committed',
             committedWrite: {
               actualWrite: { unitId: selected.unitId, domain: selected.domain, change: actualChange },
-              settlementUnit: {
+              // 各 committed 分支的结算单元都在业务写之后经 probeSettledUnit 重建可信 deps；
+              // 本分支先装入实际回显（SQLite 生成值）
+              settlementUnit: probeSettledUnit({
                 ...selected,
                 forward: actualChange,
                 inverse: {
                   undo: { id: selected.unitId, value: null, expectedValue: sqliteValue },
                   redo: actualChange
                 }
-              }
+              })
             }
           }
         }
@@ -140,7 +174,7 @@ export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAda
             kind: 'committed',
             committedWrite: {
               actualWrite: { unitId: 'wrong-id', domain: selected.domain, change: forward },
-              settlementUnit: selected
+              settlementUnit: probeSettledUnit(selected)
             }
           }
         }
@@ -149,7 +183,7 @@ export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAda
           kind: 'committed',
           committedWrite: {
             actualWrite: { unitId: selected.unitId, domain: selected.domain, change: forward },
-            settlementUnit: selected
+            settlementUnit: probeSettledUnit(selected)
           }
         }
       }
@@ -166,7 +200,7 @@ export function createProbeAdapter(control: ProbeControl): TopicHistoryDomainAda
         kind: 'committed',
         committedWrite: {
           actualWrite: { unitId: selected.unitId, domain: selected.domain, change },
-          settlementUnit: selected
+          settlementUnit: probeSettledUnit(selected)
         }
       }
     }

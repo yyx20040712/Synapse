@@ -26,8 +26,10 @@ import {
   acknowledgeReady,
   allocateTopicHistoryRequestId,
   api,
+  confirmOrdinaryReply,
   ensureTopicHistorySession,
   observeAndRefresh,
+  observeOrdinaryReply,
   type TopicHistoryClientState,
   type TopicHistorySubmitResponseData
 } from './topic-history-client'
@@ -105,10 +107,10 @@ export async function submitPreparedTopicAnnotationCommentSave(
   prepared: PreparedTopicAnnotationCommentSave
 ): Promise<TopicCommentSaveOutcome> {
   const response = await unwrap(api().submit(prepared.request))
-  await observeAndRefresh(prepared.session, response).catch(() => undefined)
-  if (response.currentGeneration !== prepared.session.generation) return failure('stale')
-  const confirmationOk = await acknowledgeReady(prepared.session).catch(() => false)
-  void confirmationOk
+  await observeOrdinaryReply(prepared.session, response)
+  const ack = confirmOrdinaryReply(prepared.session, response)
+  if (ack === null) return failure('stale')
+  await ack
   if (response.status === 'committed') {
     return {
       done: true,

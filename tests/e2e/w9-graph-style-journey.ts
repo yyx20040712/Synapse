@@ -4,7 +4,7 @@
  * 真实菜单真字＋SQLite 行交叉：
  * 1) LineTypeMenu 行内改名（真实工具组色板输入+Enter）→ 菜单真字回显＋
  *    `lineTypeNames:__main__` meta 行＋W1 栈版本；
- * 2) 既有边线形/颜色（编辑模式右键边命中层→线形与颜色菜单真字→虚线色点）→
+ * 2) 既有边线形/颜色（右键边命中层→线形与颜色菜单真字→虚线色点）→
  *    SQLite 边行只改 dashed/color（label 原样）；
  * 3) 工具栏撤/重：边样式与色行名各自整组对翻，版本单调，卡片/行名实字在
  *    （[W12-E1① 批一] 撤重入口迁工具栏真实钮——原专口 seam 消费者迁离）。
@@ -43,7 +43,7 @@ async function launchIsolation(userData: string): Promise<ElectronApplication> {
 }
 
 // [W12-E1① 批一] 撤/重入口=工具栏真实钮（编辑态工具栏在场已证——LineageToolbar
-// 三模式常驻；可用性=课题级方向可执行态投影，点击走 runGlobalHistory 同一入场槽）。
+// 工具栏常驻；可用性=课题级方向可执行态投影，点击走 runGlobalHistory 同一入场槽）。
 const toolbarSeam = async (win: Page, direction: 'undo' | 'redo'): Promise<void> => {
   const btn = win.getByTitle(direction === 'undo' ? '撤销' : '重做')
   await expect(btn).toBeEnabled({ timeout: 5_000 })
@@ -103,7 +103,6 @@ export async function runW9GraphStyleJourney(): Promise<void> {
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A }).scrollIntoViewIfNeeded()
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A })).toBeVisible({ timeout: 10_000 })
-    await win.getByTestId('lineage-mode-edit').click()
     // ── 1) 色行名：工具组展开实线色板→行内改名→Enter（真实输入路径）──
     await win.getByTestId('lineage-tool-solid-expand').click()
     const rowName = win.locator('.linetype-row').first().locator('[data-testid="lineage-linetype-name"]')

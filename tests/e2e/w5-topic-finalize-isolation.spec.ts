@@ -330,7 +330,7 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     // 无第二按钮（W5 薄钮退役后负锚——旧定稿专用入口不复辟）
     await win.getByRole('button', { name: '脉络' }).click()
     await expect(win.getByTestId('lineage-finalize-btn')).toHaveCount(0)
-    // 零工作定稿对照：空栈定稿=结果行成功＋两侧保持空＋零业务行＋零提交单元
+    // 零工作定稿对照：不发令、不报成功，版本及双侧不变，零业务行、零提交单元
     const graphSave = win.getByTestId('lineage-save-btn')
     await expect(graphSave).toBeVisible({ timeout: 10_000 })
     expect(await graphSave.textContent()).toContain('定稿当前文件夹')
@@ -338,10 +338,18 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     expect(descId).not.toBeNull()
     await expect(win.locator(`#${descId}`)).toContainText('清空当前文件夹的撤销和重做')
     await graphSave.scrollIntoViewIfNeeded()
-    if (sVia === 'button') await graphSave.click()
-    else await win.keyboard.press('Control+s')
-    await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 10_000 })
+    const initial = await topicSnapshot(win)
+    await expect(graphSave).toBeDisabled()
+    if (sVia === 'button') {
+      const box = await graphSave.boundingBox()
+      if (!box) throw new Error('图页定稿按钮不可见')
+      await win.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    } else await win.keyboard.press('Control+s')
+    await expect(win.getByTestId('workspace-bar')).toContainText('无需定稿')
+    await expect(win.getByTestId('lineage-finalize-result')).toHaveCount(0)
     const emptySides = await topicSnapshot(win)
+    expect(emptySides).toEqual(initial)
+    expect((await topicGateTrace(app)).filter(e => e.ch === 'submit' && e.where === 'receive')).toEqual([])
     expect(emptySides.past).toHaveLength(0)
     expect(emptySides.future).toHaveLength(0)
     expect(await annotationRows(userData)).toHaveLength(0)
@@ -384,7 +392,7 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     await expect.poll(async () => (await topicSnapshot(win)).past, { timeout: 10_000 }).toEqual(['annotation-create'])
     expect(await annotationRows(userData)).toHaveLength(1)
     // S（真实图主钮/快捷键）清两侧：busy 用真实扣回执观察——扣 finalize-folder
-    // committed 回执期间主钮 busy 恒禁用（不把 loading/已保存/无改动当禁用）
+    // committed 回执期间主钮 busy 恒禁用；不能把普通写已落定当成无需定稿
     await installFinalizeIoGate(app, { holdReplyOp: 'finalize-folder' })
     await win.getByRole('button', { name: '脉络' }).click()
     const mainBtn = win.getByTestId('lineage-save-btn')
@@ -392,6 +400,7 @@ async function runW5RegularJourney(app: ElectronApplication, win: Page, userData
     if (sVia === 'button') await mainBtn.click()
     else await win.keyboard.press('Control+s')
     await expect(mainBtn).toBeDisabled({ timeout: 10_000 })
+    await expect(mainBtn).toHaveAttribute('aria-busy', 'true')
     await releaseFinalizeGate(app)
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
     await expect.poll(async () => (await topicSnapshot(win)).past, { timeout: 10_000 }).toHaveLength(0)

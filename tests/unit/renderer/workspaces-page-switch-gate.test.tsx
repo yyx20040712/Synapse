@@ -1,26 +1,27 @@
 // @vitest-environment jsdom
 /**
- * [F-UNDOHIST-02 W6c] WorkspacesPage/ViewHost 门接线隔离档（复审条件 C3/C4——
- * 既有 workspaces-page.test.tsx 零改；隔离档新用例独立文件，真实注入链=
+ * [UI01 / F-UNDOHIST-02 W6c] WorkspaceDirectory 与 ViewHost 切换门。
+ * C3/C4 验证和组合根相同的实际注入：
  * blockWorkspaceEntry/recheckWorkspaceEntry/prepareWorkspaceSwitch/
- * clearAllMemoryHistoryForSwitch/checkWorkspaceAfterFailure——ViewHost 组合根同款）。
+ * clearAllMemoryHistoryForSwitch/checkWorkspaceAfterFailure——ViewHost 组合根同款。
  *
- * 锁面：点异卡被拦强断言（F7——confirm/prepare/switch/reload 全零、提示恰一次、
- * currentId 与卡选中态不变）；新建被拒不删（裁决 8——创建前不含丙、刷新后有卡、
+ * 锁面：点异行被拦强断言（F7——confirm/prepare/switch/reload 全零、提示恰一次、
+ * currentId 与行选中态不变）；新建被拒不删（裁决 8——创建前不含丙、刷新后有行、
  * 无删除 IPC）；成功才清内存先于 reload（afterSwitch 单点）；真实失败终态与真实
- * flight 在途的用户路径（busy 优先、释放后重新点击、全程计数不被 mockClear
- * 掩盖）。
+ * flight 在途的用户路径（busy 优先、释放后重新点击、全程计数不被 mockClear 掩盖）。
+ * 前四组隔离挂真实目录（当前课题挂夹子树=库页同形）；末题经 ViewHost view='library'
+ * 真实接线（真库页、真 FolderNav 夹行），库页读面只补 API 桩，不 mock 业务校验。
  *
  * 面划分（约束取舍）：真实导航不消费定稿凭证与 changed——拦截前提=真实本地待写
  * （tab dirty=pending-writes 单源面）或来源工作事实（洁净/有历史合成桥显式声明，
  * 不按期望返回值设置历史）；参与者非空本身不拦（case「来源净放行」即其负对照）。
- * b 合成档：合成桥、backend、C、清单和当前卡一致（backend 与已核 C 同课题）。
+ * b 合成档：合成桥、backend、C、清单和当前课题一致（backend 与已核 C 同课题）。
  * 真实 W11-T 自建世界固定 default 与实际 generation：在写扣住后取真实会话，先核
  * 已检身份再装 C，不在放行前重装 C（folderWork 严格 CAS 即守卫）。来源 C 的身份
  * 一致/错配负例（错课题/错代/异夹/旧序号/坏包/缺桥/与已绑定历史不符）单源在
  * folder-context-client.test.ts「folder-context-client —— 错包拒绝（不猜主图、
  * 不采用）」与「folder-context-client —— 已绑定历史代比对」两个 describe；
- * 来源查询失败/未核来源不构成管理页免门的处置面在 folder-workspace-extra
+ * 来源查询失败/未核来源不构成目录免门的处置面在 folder-workspace-extra
  * .test.tsx「来源查询失败不得放行…」「选夹重核失败的 ready 横幅不构成回选救援…」。
  * ViewHost 末题为真进入门（blockWorkspaceEntry）——按实际课题补已核 C 与真实
  * hasHistory 事实，原拒绝零副作用与提示次数不删改。
@@ -30,16 +31,21 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
-import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
+import { makeApiStub, stubApiEvents, toastStoreSpy } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 import { makeFolderContext } from './folder-scope-fixture'
 import { makeFolderWorkBridge } from './local-entry-fixture'
 
 const stubApi = makeApiStub({
-  workspaces: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), switch: vi.fn(), folderWork: vi.fn() }
+  workspaces: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), switch: vi.fn(), folderWork: vi.fn() },
+  // [UI01] 末题 ViewHost view='library' 挂真库页的读面桩（只补桩，不 mock 业务校验）
+  library: { list: vi.fn() },
+  folders: { list: vi.fn() },
+  tags: { list: vi.fn() }
 })
+stubApiEvents({ onImportProgress: vi.fn(() => () => undefined) })
 
-import { WorkspacesPage } from '../../../src/renderer/features/workspaces/WorkspacesPage'
+import { DirectoryWithFolder, topicRow } from './workspace-directory-fixture'
 import { ViewHost } from '../../../src/renderer/app/ViewHost'
 import { blockWorkspaceEntry, recheckWorkspaceEntry } from '../../../src/renderer/app/workspace-entry'
 import { checkWorkspaceAfterFailure } from '../../../src/renderer/app/useAppNavigation'
@@ -47,6 +53,7 @@ import { clearAllMemoryHistoryForSwitch, prepareWorkspaceSwitch } from '../../..
 import { dismissFolderNotice } from '../../../src/renderer/app/FolderNavigationNotice'
 import { useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
 import { useLibraryStore, createLibraryStoreInitialState } from '../../../src/renderer/features/library/library.store'
+import { useFolderCatalog } from '../../../src/renderer/features/library/folder-catalog.store'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
 import {
@@ -69,6 +76,7 @@ import {
 import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { TOPIC_SWITCH_FINALIZE_BUSY, TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
+import { openTopicCreate } from './workspace-directory-commands'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -76,7 +84,7 @@ const WS_A = { id: 'a', name: '课题甲', createdAt: '2026-01-01T00:00:00.000Z'
 const WS_B = { id: 'b', name: '课题乙', createdAt: '2026-01-02T00:00:00.000Z', paperCount: 0 }
 /** W11-T 世界档清单项（世界固定 default） */
 const WS_DEFAULT = { id: 'default', name: '默认课题', createdAt: '2026-01-01T00:00:00.000Z', paperCount: 3 }
-/** 创建即切的新课题卡（case 刷新后有卡） */
+/** 创建即切的新课题行（case 刷新后在场） */
 const WS_NEW = { id: 'ws-new', name: '课题丙', createdAt: '2026-01-03T00:00:00.000Z', paperCount: 0 }
 
 const generation = 'w6-ws-page:1'
@@ -95,7 +103,7 @@ function installBridge(): void {
       currentGeneration: generation, currentVersion: version
     })
   window.apiHistoryIsolation = {
-    // [T6.2 §6] b 合成档一致性：start 回包课题=backend=已核 C=当前卡（b）
+    // [T6.2 §6] b 合成档一致性：start 回包课题=backend=已核 C=当前课题（b）
     start: async () => ({ ok: true as const, data: { workspaceId: 'b', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion) } }),
     submit: async (req: { request: { requestId: number } }) => {
       bridgeVersion += 1
@@ -133,7 +141,7 @@ async function finalizeFailed(): Promise<void> {
 }
 
 /** W11-T 世界档装配单源（failed 终态与在途 flight 两例共用）：世界固定 default 与
- *  实际 generation——在写扣住后取真实会话，先核已检身份再装 C 与清单/当前卡；
+ *  实际 generation——在写扣住后取真实会话，先核已检身份再装 C 与清单/当前课题；
  *  folderWork 严格 CAS 桥按该 C 显式装配（缺省洁净事实——事实由世界声明，不按
  *  期望返回值设置历史）。不在放行前重装 C：放行段沿用同一 C，CAS 按原 C 放行即证。 */
 function installDefaultWorldContext(): ReturnType<typeof makeFolderContext> {
@@ -168,7 +176,7 @@ function mount(element: JSX.Element): void {
 /** [T6.2 §6] 真实注入链挂载（ViewHost 组合根同款五 props；dirty=true/prepare 计数面由用例给） */
 function mountRealChain(prepare: () => Promise<boolean>): void {
   mount(
-    <WorkspacesPage
+    <DirectoryWithFolder
       dirty
       gate={blockWorkspaceEntry}
       recheck={recheckWorkspaceEntry}
@@ -187,7 +195,7 @@ const flush = async (turns = 6): Promise<void> => {
   }
 }
 
-const cardNames = (): string[] => [...document.querySelectorAll('.ws-card .nm')].map((n) => n.textContent ?? '')
+const topicNames = (): string[] => [...document.querySelectorAll('.ws-tree-topic .ws-tree-name')].map((n) => n.textContent ?? '')
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -197,6 +205,11 @@ beforeEach(() => {
   stubApi.workspaces.switch.mockReset()
   // [T6.2 §6] folderWork 事实桥缺省=严格洁净（b 合成场景；用例按需覆写事实）
   stubApi.workspaces.folderWork.mockReset().mockImplementation(makeFolderWorkBridge(VIEWHOST_C_SEED))
+  // [UI01] 库页读面（末题）：空文献、主图夹、零标签——目录经真实 FolderNav 取得夹子树
+  stubApi.library.list.mockReset().mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
+  stubApi.folders.list.mockReset().mockResolvedValue({ ok: true, data: [{ id: '__main__', name: '主图', position: 0, paperCount: 0 }] })
+  stubApi.tags.list.mockReset().mockResolvedValue({ ok: true, data: [] })
+  useFolderCatalog.setState({ folders: null, loading: false, error: null, invalidations: 0 })
   reloadSpy = vi.fn(() => {
     readerOrderAtReload = [...useReaderStore.getState().order]
   })
@@ -221,7 +234,7 @@ beforeEach(() => {
   installBridge()
   dismissFolderNotice()
   // [T6.2 §6] 已核 C 与当前课题一致（真实门检查 ctx.workspaceId === currentId）：
-  // 经生产换装唯一通道安装，清单/当前卡与桥同源
+  // 经生产换装唯一通道安装，清单/当前课题与桥同源
   useLibraryStore.setState(createLibraryStoreInitialState())
   useLibraryStore.getState().installActiveContext(makeFolderContext(VIEWHOST_C_SEED))
   useWorkspaceStore.setState({ items: [WS_A, WS_B], currentId: 'b', loading: false, error: null })
@@ -242,6 +255,7 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
+  useFolderCatalog.setState({ folders: null })
   dismissFolderNotice()
   closeFinalizeIoWorlds()
   resetTopicHistoryClientForTests()
@@ -251,8 +265,8 @@ afterEach(() => {
   delete window.apiHistoryIsolation
 })
 
-describe('W6c 点卡被拦强断言（验收 #1——F7，真实注入链）', () => {
-  it('真实本地待写点异卡：拦在确认与切换之前——confirm/prepare/switch/reload 全零、零来源查询、提示恰一次、currentId 与卡选中态不变', async () => {
+describe('W6c 点异课题行被拦强断言（验收 #1——F7，真实注入链）', () => {
+  it('真实本地待写点异课题：拦在确认与切换之前——confirm/prepare/switch/reload 全零、零来源查询、提示恰一次、currentId 与行选中态不变', async () => {
     // 工作前提=真实待写（tab dirty）；仅参与者非空不构成真实导航的工作
     useReaderStore.getState().markTabDirty('p-wsp-blk')
     expect(useReaderStore.getState().tabs['p-wsp-blk']?.dirty, '前提：真实待写在场').toBe(true)
@@ -260,10 +274,9 @@ describe('W6c 点卡被拦强断言（验收 #1——F7，真实注入链）', (
     mountRealChain(prepare)
     await flush()
     const confirmSpy = vi.spyOn(window, 'confirm')
-    const cards = document.querySelectorAll('.ws-card')
-    expect(cards[0]?.classList.contains('on'), '前提：当前卡=b').toBe(false)
+    expect(topicRow(0).classList.contains('on'), '前提：当前课题=b').toBe(false)
     await act(async () => {
-      cards[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      topicRow(0).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
     expect(stubApi.workspaces.folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
@@ -274,25 +287,26 @@ describe('W6c 点卡被拦强断言（验收 #1——F7，真实注入链）', (
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
     expect(useWorkspaceStore.getState().currentId, '留旧课题').toBe('b')
-    const cardsAfter = document.querySelectorAll('.ws-card')
-    expect(cardsAfter[1]?.classList.contains('on'), '卡选中态不变').toBe(true)
-    expect(document.querySelector('.ws-page'), '当前课题数据可见（页面仍在场）').not.toBeNull()
+    expect(topicRow(1).classList.contains('on'), '行选中态不变').toBe(true)
+    expect(document.querySelector('.ws-tree') === null, '目录仍在场（当前课题数据可见）').toBe(false)
   })
 })
 
 describe('W6c 新建被拒不删（验收 #7——Q2/裁决 8 口径，真实注入链）', () => {
-  it('create 成功→创建前不含丙、刷新后有卡→真实门拦：零确认/准备/切换/重载、新课题卡保留、输入已清', async () => {
+  it('create 成功→创建前不含丙、刷新后有行→真实门拦：零确认/准备/切换/重载、新课题行保留、输入已清', async () => {
     useReaderStore.getState().markTabDirty('p-wsp-blk')
-    // 创建前清单不含丙；create 成功后的清单刷新才带丙（真实 store.load 沿）
-    stubApi.workspaces.list
-      .mockResolvedValueOnce({ ok: true as const, data: { items: [WS_A, WS_B], currentId: 'b' } })
-      .mockResolvedValue({ ok: true as const, data: { items: [WS_A, WS_B, WS_NEW], currentId: 'b' } })
+    // 创建前清单=既有真实清单（不含丙；目录挂载不重拉清单）；create 成功后的清单
+    // 刷新才带丙（真实 store.load 沿）——旧件靠管理页挂载重拉消耗首包，目录无此一读
+    stubApi.workspaces.list.mockResolvedValue({ ok: true as const, data: { items: [WS_A, WS_B, WS_NEW], currentId: 'b' } })
     const prepare = vi.fn(prepareWorkspaceSwitch)
     mountRealChain(prepare)
     await flush()
     const confirmSpy = vi.spyOn(window, 'confirm')
-    expect(cardNames(), '创建前不含丙').not.toContain('课题丙')
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="新课题名称"]')!
+    expect(topicNames(), '创建前不含丙').not.toContain('课题丙')
+    expect(stubApi.workspaces.list, '创建前零清单请求（目录挂载不重拉）').not.toHaveBeenCalled()
+    openTopicCreate()
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="新课题名称"]')
+    if (input === null) throw new Error('新建输入框不在场')
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     await act(async () => {
       setter.call(input, '课题丙')
@@ -301,23 +315,24 @@ describe('W6c 新建被拒不删（验收 #7——Q2/裁决 8 口径，真实注
     })
     await flush()
     expect(stubApi.workspaces.create, 'create 已成功（本来无删除路径）').toHaveBeenCalledWith({ name: '课题丙' })
+    expect(stubApi.workspaces.list, '创建后清单重拉恰一次（刷新后才带丙）').toHaveBeenCalledTimes(1)
     expect(stubApi.workspaces.folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
     expect(confirmSpy, '门拦时不询问切换').not.toHaveBeenCalled()
     expect(prepare, '门拦时不启动全量保存').not.toHaveBeenCalled()
     expect(stubApi.workspaces.switch, '门拦=零切换 IPC（不删除新课题）').not.toHaveBeenCalled()
     expect(reloadSpy, '门拦=零 reload').not.toHaveBeenCalled()
-    expect(cardNames(), '创建成功仍保留新卡（刷新后有卡）').toContain('课题丙')
+    expect(topicNames(), '创建成功仍保留新课题行（刷新后在场）').toContain('课题丙')
     expect(input.value, '门拒完成本轮后才清输入').toBe('')
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
   })
 })
 
 describe('W6c 来源净放行全链（验收 #5——真实门+afterSwitch 透传）', () => {
-  it('来源净（参与者在场零真实工作）→点卡放行：confirm→可计数 prepare→switch→afterSwitch 清史先于 reload', async () => {
+  it('来源净（参与者在场零真实工作）→点异课题放行：confirm→可计数 prepare→switch→afterSwitch 清史先于 reload', async () => {
     // 工作前提：beforeEach 参与者 tab 零真实待写、folderWork 桥洁净——真实门放行
     // （仅凭参与者非空/旧凭证不等于真实导航有工作——放行即其负对照）
     stubApi.workspaces.switch.mockImplementation(async () => {
-      // switch 成功时刻 reader order 仍在（清史尚未执行——release 现位、清史后移）
+      // switch 成功时刻 reader order 仍在（清史尚未执行——release 现位、清史后移形态 A）
       expect(useReaderStore.getState().order, 'switch 前 afterSwitch 未跑（清史后移形态 A）').toEqual(['p-wsp-blk'])
       return { ok: true as const, data: { ok: true } }
     })
@@ -325,9 +340,8 @@ describe('W6c 来源净放行全链（验收 #5——真实门+afterSwitch 透�
     mountRealChain(prepare)
     await flush()
     const confirmSpy = vi.spyOn(window, 'confirm')
-    const cards = document.querySelectorAll('.ws-card')
     await act(async () => {
-      cards[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      topicRow(0).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
     expect(toastStoreSpy, '净来源零拦截 toast').not.toHaveBeenCalled()
@@ -340,8 +354,8 @@ describe('W6c 来源净放行全链（验收 #5——真实门+afterSwitch 透�
   })
 })
 
-describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与真实 flight 在途的点击证据）', () => {
-  it('W5 failed 终态后点异卡仍拦：真实写一次被拒（真实终态回执）→失败残留待写→点击→提示恰一次+零确认/准备/切换/重载（失败不续切、留旧课题）', async () => {
+describe('W6c/F4 课题目录真实用户路径（审核 F4——failed 终态与真实 flight 在途的点击证据）', () => {
+  it('W5 failed 终态后点异课题仍拦：真实写一次被拒（真实终态回执）→失败残留待写→点击→提示恰一次+零确认/准备/切换/重载（失败不续切、留旧课题）', async () => {
     // 真实失败路径：读者 tab 在场→失败注入→定稿 failed 终态（凭证不建档）
     await finalizeFailed()
     installDefaultWorldContext()
@@ -351,10 +365,9 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
     mountRealChain(prepare)
     await flush()
     const confirmSpy = vi.spyOn(window, 'confirm')
-    const cards = document.querySelectorAll('.ws-card')
-    expect(cards[1]?.classList.contains('on'), '前提：当前卡=default').toBe(false)
+    expect(topicRow(1).classList.contains('on'), '前提：当前课题=default').toBe(false)
     await act(async () => {
-      cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      topicRow(1).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
     expect(stubApi.workspaces.folderWork, '本地在途即判：零来源查询').not.toHaveBeenCalled()
@@ -367,7 +380,7 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
     expect(useWorkspaceStore.getState().currentId, '留旧课题').toBe('default')
   })
 
-  it('真实 flight 在途（真实写 IO 扣交付）点异卡→busy 优先（零工作查询）；释放定稿成功后重新点击放行全链（不重装 C；成功才清内存先于 reload）', async () => {
+  it('真实 flight 在途（真实写 IO 扣交付）点异课题→busy 优先（零工作查询）；释放定稿成功后重新点击放行全链（不重装 C；成功才清内存先于 reload）', async () => {
     // [W11-T 回炉 B1] 真实 coordinator＋SQLite 世界固定 default：写目标=真实库行种子，
     // 门扣在委托之前（release 后真实提交）
     const world = setupFinalizeIoWorld()
@@ -383,9 +396,8 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
     const confirmSpy = vi.spyOn(window, 'confirm')
     mountRealChain(prepare)
     await flush()
-    let cards = document.querySelectorAll('.ws-card')
     await act(async () => {
-      cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      topicRow(1).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
     try {
@@ -404,9 +416,8 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
     expect(gate.returnedAsDelegated(), 'D 原样放回（字节对比）').toBe(true)
     // 释放后重新点击：不重装 C——同一已检身份通过真实门（CAS 按原 C 放行即证）。
     // 计数全程累计（无 mockClear）：确认/准备/切换/重载仅在重选后恰一次
-    cards = document.querySelectorAll('.ws-card')
     await act(async () => {
-      cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      topicRow(1).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush(20)
     expect(useLibraryStore.getState().ctx?.generation, '不在放行前重装 C：已检身份未变').toBe(ctx.generation)
@@ -424,8 +435,8 @@ describe('W6c/F4 课题页真实用户路径（审核 F4——failed 终态与�
   })
 })
 
-describe('W6c ViewHost 组合根注入验证（C4——view=workspaces 真实接线；T6.2 §6 真进入门）', () => {
-  it('ViewHost 注入的真进入门生效：按实际课题补已核 C、来源报真实 hasHistory→点卡拦在确认与切换之前（拒绝零副作用+W6a/W6c 文案恰一次）', async () => {
+describe('W6c ViewHost 组合根注入验证（C4——view=library 真实接线；T6.2 §6 真进入门）', () => {
+  it('ViewHost 注入的真进入门生效：按实际课题补已核 C、来源报真实 hasHistory→点异课题行拦在确认与切换之前（拒绝零副作用+W6a/W6c 文案恰一次）', async () => {
     // [T6.2 §6] 独立挂载宿主显式装配：已核 C 经生产换装唯一通道安装，folderWork
     // 严格 CAS 桥按同源 C 报真实 hasHistory——拦截来自来源工作事实，非未核夹。
     useLibraryStore.setState(createLibraryStoreInitialState())
@@ -433,12 +444,12 @@ describe('W6c ViewHost 组合根注入验证（C4——view=workspaces 真实接
     stubApi.workspaces.folderWork.mockImplementation(
       makeFolderWorkBridge(VIEWHOST_C_SEED, { hasHistory: true, hasRecoverableRemount: false, hasInFlight: false })
     )
-    mount(<ViewHost view="workspaces" changeView={() => undefined} quitDirty={false} guideHidden={false} />)
+    mount(<ViewHost view="library" changeView={() => undefined} quitDirty={false} guideHidden={false} />)
     await flush()
-    const cards = document.querySelectorAll('.ws-card')
-    expect(cards.length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.ws-tree-topic').length).toBeGreaterThan(0)
+    expect(topicRow(1).getAttribute('aria-current'), '库页真实夹行挂当前课题子树').toBe('location')
     await act(async () => {
-      cards[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      topicRow(0).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flush()
     expect(stubApi.workspaces.folderWork, '已核 C 才查来源：恰一次严格 CAS 查询').toHaveBeenCalledTimes(1)

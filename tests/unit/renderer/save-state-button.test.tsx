@@ -11,10 +11,12 @@
  *   可见性〔A4〕、spinner、title/aria-label/aria-live=polite）+ disabled
  *   不可操作（.click() 对 disabled 控件零派发=HTML 激活行为面）+ type=button
  *   （Tab 聚焦/Enter/Space 触发=原生 button 语义）；
- * - ③ AnnotationEditor 集成：B6 后局部保存钮退役，A5 只保留撤销/重做/删除/
- *   取消单行；A1 闸（flush 失败→failed 标记可见→Escape 再 flush 重试——禁只接
- *   成功路径）/ A4（saved·failed 标记 icon+sr-only 零可见字样）/ busy 互斥
- *   （删除/取消禁用）；
+ * - ③ AnnotationEditor 集成：B6 后局部保存钮退役，A5 动作行=撤销/重做/删除/
+ *   取消同一工具行（行内无其他动作）；[RW6.2-3 UI05] 公式工具组独立成组
+ *   （唯一 role=group/aria-label=公式工具，三插入+两复制五个按钮），编辑器内
+ *   按钮只有这两处；A1 闸（flush 失败→failed 标记可见→Escape 再 flush 重试
+ *   ——禁只接成功路径）/ A4（正常保存静默、failed 标记 icon+sr-only）/ busy
+ *   互斥（删除/取消禁用）；
  * - ④ P2 闸 N-1 failed 逃生径两径：删除钮逃生（popups 级 api 派发+收层+
  *   草稿零复活）+切目标 fire-first 注册表承接（AnnotationLayer 级立存第二发）。
  * 模块态隔离：批注用互异 id（f13-*，12 号件先例）；api/Toast/store 桩=
@@ -246,15 +248,15 @@ describe('F-VISFB-13 ① save-status 纯函数 —— 四态推导单源', () =>
     expect(v.title).toBe('保存中')
   })
 
-  it('deriveSaveButtonView saved 格：灰色禁用+check 图标+sr-only 态语（A4 删可见字样）', () => {
+  it('deriveSaveButtonView saved 格：灰色禁用+软盘图标+sr-only 命令名', () => {
     const v = deriveSaveButtonView('saved')
     expect(v.variant).toBe('secondary')
     expect(v.disabled).toBe(true)
     expect(v.spinner).toBe(false)
-    expect(v.icon).toBe('check')
-    expect(v.text).toBe('已保存')
+    expect(v.icon).toBe('save')
+    expect(v.text).toBe('保存')
     expect(v.visibleText).toBe(false)
-    expect(v.title).toBe('已保存')
+    expect(v.title).toBe('保存')
   })
 
   it('deriveSaveButtonView failed 格：红+短文本「重试」可点+显式无障碍名', () => {
@@ -290,14 +292,14 @@ describe('F-VISFB-13 ② SaveStateButton 组件 —— 四态图标与 disabled 
     expect(btn.getAttribute('title')).toBe('保存中')
   })
 
-  it('saved 格：disabled+check 图标在场+态语 sr-only（无可见「已保存」字样）', () => {
+  it('saved 格：disabled+软盘图标在场+命令名 sr-only', () => {
     const btn = mountButton('saved', () => undefined)
     expect(btn.disabled).toBe(true)
     expect(btn.querySelector('svg')).not.toBeNull()
-    expect(stateTextSpan(btn, '已保存').classList.contains('sr-only')).toBe(true)
-    expect(btn.textContent).toBe('已保存')
-    expect(btn.getAttribute('title')).toBe('已保存')
-    expect(btn.getAttribute('aria-label')).toBe('已保存')
+    expect(stateTextSpan(btn, '保存').classList.contains('sr-only')).toBe(true)
+    expect(btn.textContent).toBe('保存')
+    expect(btn.getAttribute('title')).toBe('保存')
+    expect(btn.getAttribute('aria-label')).toBe('保存')
   })
 
   it('failed 格：可点+retry 图标在场+可见短文本「重试」（态语 span 无 sr-only）+danger 皮肤', () => {
@@ -360,35 +362,42 @@ describe('F-VISFB-13 ② SaveStateButton 组件 —— 四态图标与 disabled 
 })
 
 describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy', () => {
-  it('A5 单行重排：保存/删除/取消与撤销/重做同工具行（取消上移、无第二按钮行）', () => {
+  it('A5 单行重排：撤销/重做/删除/取消同工具行，公式工具独立成组，编辑器内没有其他按钮', () => {
     renderEditor(annoOf('f13-a5'))
-    const undoRow = host!.querySelector('[data-testid="annotation-editor-undo"]')!.closest('div')
     expect(host!.querySelector('[data-testid="annotation-editor-save"]')).toBeNull()
-    expect(buttonByLabel('删除').closest('div')).toBe(undoRow)
-    expect(buttonByLabel('取消').closest('div')).toBe(undoRow)
-    expect(host!.querySelectorAll('[data-testid="annotation-editor"] button').length).toBe(4)
+    const editor = host!.querySelector('[data-testid="annotation-editor"]')!
+    const undoRow = editor.querySelector('[data-testid="annotation-editor-undo"]')!.closest('div')!
+    // 动作钮名称精确；最近的 div 都是工具行——被另包一层即判不在行上
+    const actionNames = ['撤销', '重做', '删除', '取消']
+    expect([...undoRow.querySelectorAll('button')].map((b) => b.textContent)).toEqual(actionNames)
+    for (const name of actionNames) {
+      const btn = [...editor.querySelectorAll('button')].find((b) => b.textContent === name)
+      expect(btn?.closest('div') === undoRow, name).toBe(true)
+    }
+    // 公式工具组唯一，五钮按真实中文名称
+    const groups = [...editor.querySelectorAll('[role="group"][aria-label="公式工具"]')]
+    expect(groups.length).toBe(1)
+    const tools = groups[0]!
+    expect([...tools.querySelectorAll('button')].map((b) => b.textContent))
+      .toEqual(['插入行内公式', '插入独立公式', '插入分式', '复制公式', '复制全文'])
+    // 工具行与公式组之外没有其他按钮
+    const all = [...editor.querySelectorAll('button')]
+    expect(all.filter((b) => !undoRow.contains(b) && !tools.contains(b)).length).toBe(0)
   })
 
 
 
-  it('A4 saved 标记：图标在场+「已保存」sr-only（零可见字样、textContent 锚保活）', async () => {
+  it('R21 保存前后同一批注保留命令，不用正常写入标记顶替失败反馈', async () => {
     const onAutosave = vi.fn(() => Promise.resolve(true))
     renderEditor(annoOf('f13-a3'), { onAutosave })
     typeInto(textarea(), 's')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    const flag = savedFlag()
-    expect(flag).not.toBeNull()
-    expect(flag!.textContent).toBe('已保存')
-    expect(flag!.querySelector('svg')).not.toBeNull()
-    expect(stateTextSpan(flag!, '已保存').classList.contains('sr-only')).toBe(true)
-    // [主控集成窗增锚] viewBox svg 无固有尺寸/描边——可见性靠语境类承载
-    //（e2e 真机拦截零盒隐藏实录；jsdom 存在性断言盲区）
-    expect(flag!.classList.contains('syn-status-icon')).toBe(true)
-    const css = readFileSync(join(process.cwd(), 'src/renderer/shared/theme-buttons.css'), 'utf8')
-    expect(css).toMatch(/\.syn-status-icon svg\s*\{[^}]*width:\s*16px/)
-    expect(css).toMatch(/\.syn-status-icon svg\s*\{[^}]*stroke:\s*currentColor/)
+    expect(onAutosave).toHaveBeenCalledTimes(1)
+    expect(savedFlag() === null).toBe(true)
+    expect(buttonByLabel('删除').disabled).toBe(false)
+    expect(buttonByLabel('取消').disabled).toBe(false)
   })
 
   it('A4 failed 标记：图标在场+「保存失败」sr-only（零可见字样）', async () => {
@@ -400,6 +409,12 @@ describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy
     })
     const flag = savedFlag()
     expect(flag).not.toBeNull()
+    // [主控集成窗增锚] viewBox svg 无固有尺寸/描边——可见性靠语境类承载
+    //（e2e 真机拦截零盒隐藏实录；jsdom 存在性断言盲区）。R21 保留在失败图标上。
+    expect(flag!.classList.contains('syn-status-icon')).toBe(true)
+    const css = readFileSync(join(process.cwd(), 'src/renderer/shared/theme-buttons.css'), 'utf8')
+    expect(css).toMatch(/\.syn-status-icon svg\s*\{[^}]*width:\s*16px/)
+    expect(css).toMatch(/\.syn-status-icon svg\s*\{[^}]*stroke:\s*currentColor/)
     expect(flag!.textContent).toBe('保存失败')
     expect(flag!.querySelector('svg')).not.toBeNull()
     expect(stateTextSpan(flag!, '保存失败').classList.contains('sr-only')).toBe(true)
@@ -410,4 +425,28 @@ describe('F-VISFB-13 ③ AnnotationEditor —— A5 重排/A1 闸/A4 标记/busy
     expect(buttonByLabel('删除').disabled).toBe(true)
     expect(buttonByLabel('取消').disabled).toBe(true)
   })
+})
+
+it('R21 保存结束后只有原命令名和禁用态，不在标题或读屏文本播报成功', () => {
+  for (const label of [undefined, '保存本篇']) {
+    const btn = mountButton('saved', () => undefined, label)
+    const command = label ?? '保存'
+    expect([btn.title, btn.getAttribute('aria-label'), btn.textContent]).toEqual([command, command, command])
+    expect(btn.disabled).toBe(true)
+    expect(btn.querySelector('svg') !== null).toBe(true)
+    expect(deriveSaveButtonView('saved').icon).toBe('save')
+  }
+})
+
+it('R21 批注保留原文字，成功后不显示勾或读屏成功提示', async () => {
+  const onAutosave = vi.fn(() => Promise.resolve(true))
+  renderEditor(annoOf('r21'), { onAutosave })
+  const comment = '已保存是原文的一部分'
+  typeInto(textarea(), comment)
+  await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS) })
+  expect(onAutosave).toHaveBeenCalledTimes(1)
+  expect(textarea().value).toBe(comment)
+  expect(savedFlag() === null).toBe(true)
+  expect(host!.querySelector('[data-testid="annotation-editor"]')?.getAttribute('data-save-state')).toBe('saved')
+  expect(host!.querySelectorAll('.syn-status-icon').length).toBe(0)
 })

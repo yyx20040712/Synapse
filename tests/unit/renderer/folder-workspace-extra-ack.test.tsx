@@ -4,6 +4,10 @@
  * （folder-workspace-extra 族第二件；前件 folder-workspace-extra.test.tsx 锁
  * 前门处置与普通失败不放行，本件锁补确认单源在回选链上的真实执行）。
  *
+ * [UI01] 独立管理页与 Rail 课题钮已撤：切换从文献库目录发起；装配核不清后业务
+ * 卸载，回选原库从故障面目录（App 组合根 workspace-boot 内的只读目录）发起。切换
+ * 在途、补 ACK/只读 start、全量准备与「清史先于 reload」的次序和全部负例不变。
+ *
  * 真：App、真实总评写链（notes→note-topic 桥→history isolation 提交）、
  * blockWorkspaceEntry/recheckWorkspaceEntry、prepareWorkspaceSwitch、
  * confirmSwitchWriteConfirmations 补 ACK+只读 start。
@@ -24,10 +28,12 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 import { seedDirtyNote, setupAckWorld, world, expectConfirmedThrough, expectNotConfirmedThrough } from './workspace-switch-ack-world'
-import { button, clickCard, gotoWorkspaces, reload, stubReload, switchWorkspace } from './folder-workspace-extra-world'
 import {
-  api, fail, folderContext, GEN, host, installWorld, MAIN, mountApp, ok, releaseAllGates,
-  stubAppGlobals, unmountApp, waitFor, WS_ID
+  clickRefreshList, clickRecoveryTopic, clickTopic, readyDirectory, reload, stubReload, switchWorkspace, TOPIC_TARGET
+} from './folder-workspace-extra-world'
+import {
+  api, fail, folderContext, GEN, installWorld, MAIN, mountApp, ok, releaseAllGates,
+  stubAppGlobals, unmountApp, WS_ID
 } from './active-folder-world'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -75,11 +81,8 @@ beforeEach(async () => {
   useLibraryStore.setState(createLibraryStoreInitialState())
   readerOrderAtReload = null
   await mountApp()
-  expect(
-    await waitFor(() => host.querySelector<HTMLButtonElement>('nav.rail button[aria-label="课题"]')?.disabled === false),
-    '课题钮未解锁：清单或首核未就绪'
-  ).toBe(true)
-  await gotoWorkspaces()
+  // 切换从文献库目录发起：等清单与首核就绪、已核实的当前课题行在场
+  await readyDirectory()
 })
 
 afterEach(async () => {
@@ -108,13 +111,11 @@ async function switchFailIntoErrorState(): Promise<void> {
   expect(world.submitRequestIds, '前提：第一笔真实总评写已提交').toEqual([1])
   folderContext.mockResolvedValueOnce(fail('课题库尚未就绪'))
   switchWorkspace.mockResolvedValueOnce(fail('新课题库装配失败'))
-  await clickCard('.ws-card:not(.on)')
+  await clickTopic(TOPIC_TARGET)
   expect(switchWorkspace.mock.calls, '前提：切换已实际发出后失败').toEqual([[{ id: 'ws-yi' }]])
   expect(useLibraryStore.getState().ctxState, '前提：装配核不清=error 态').toBe('error')
   api.workspaces.list.mockResolvedValue(ok({ currentId: 'ws-yi', items: ITEMS() }))
-  await act(async () => {
-    button('.ws-error button').click()
-  })
+  await clickRefreshList()
   world.ackScript = ['fail']
   useNotesStore.getState().edit('p-a', { contentMd: '救援前第二笔' })
   await useNotesStore.getState().flushAllNow()
@@ -125,7 +126,7 @@ it('装配核不清后仅原库回选仍走全量与补确认：恰一补 ACK+�
   await switchFailIntoErrorState()
   const folderWorkBefore = api.workspaces.folderWork.mock.calls.length
   const prepare = vi.spyOn(useNotesStore.getState(), 'flushAllNow')
-  await clickCard('.ws-card:not(.on)')
+  await clickRecoveryTopic(WS_ID)
   expect(toastStoreSpy).toHaveBeenCalledWith(CONFIRMED, 'info')
   expect(world.ackCalls, '恰一补 ACK(2)（两笔写各一次 ACK 在前）').toEqual([1, 2, 2])
   expect(world.startCalls, '恰一补核只读 start（另一次=首次绑定）').toBe(2)
@@ -135,7 +136,7 @@ it('装配核不清后仅原库回选仍走全量与补确认：恰一补 ACK+�
   expect(api.workspaces.folderWork.mock.calls.length, 'error 态回选不伪造来源查询').toBe(folderWorkBefore)
   expect(prepare.mock.calls.length, '回选仍走全量准备').toBeGreaterThan(0)
   prepare.mockClear()
-  await clickCard('.ws-card:not(.on)')
+  await clickRecoveryTopic(WS_ID)
   expect(switchWorkspace.mock.calls, '水位已推进：再次回选实际切换').toEqual([[{ id: 'ws-yi' }], [{ id: WS_ID }]])
   expect(reload, '回选成功才重载').toHaveBeenCalledTimes(1)
   expect(api.workspaces.folderWork.mock.calls.length).toBe(folderWorkBefore)
@@ -146,7 +147,7 @@ it('装配核不清后仅原库回选仍走全量与补确认：恰一补 ACK+�
 it('回选时补确认失败仍不放行：提示可重试、零切换零 reload、水位不推进；确认恢复后同门补核成功仍不续切', async () => {
   await switchFailIntoErrorState()
   world.ackDefault = 'fail'
-  await clickCard('.ws-card:not(.on)')
+  await clickRecoveryTopic(WS_ID)
   expect(toastStoreSpy).toHaveBeenCalledWith(CONFIRM_FAILED, 'error')
   expect(world.ackCalls, '补核 ACK 已尝试（第 2 号）').toEqual([1, 2, 2])
   expect(world.startCalls, 'ACK 未过不读 start').toBe(1)
@@ -154,13 +155,13 @@ it('回选时补确认失败仍不放行：提示可重试、零切换零 reload
   expect(switchWorkspace.mock.calls, '补核失败不放行').toEqual([[{ id: 'ws-yi' }]])
   expect(reload).not.toHaveBeenCalled()
   world.ackDefault = 'ok'
-  await clickCard('.ws-card:not(.on)')
+  await clickRecoveryTopic(WS_ID)
   expect(toastStoreSpy).toHaveBeenCalledWith(CONFIRMED, 'info')
   expect(world.ackCalls).toEqual([1, 2, 2, 2])
   expect(world.startCalls).toBe(2)
   expectConfirmedThrough(2)
   expect(switchWorkspace.mock.calls, '补核成功也不自动续切').toEqual([[{ id: 'ws-yi' }]])
-  await clickCard('.ws-card:not(.on)')
+  await clickRecoveryTopic(WS_ID)
   expect(switchWorkspace.mock.calls, '原库回选实际切换').toEqual([[{ id: 'ws-yi' }], [{ id: WS_ID }]])
   expect(reload).toHaveBeenCalledTimes(1)
 })

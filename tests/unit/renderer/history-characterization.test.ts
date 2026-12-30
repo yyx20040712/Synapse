@@ -137,7 +137,7 @@ beforeEach(() => {
     editRevision: 0,
     folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
 })
 
 afterEach(() => {

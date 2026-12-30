@@ -10,9 +10,9 @@
  *   用户命令入口（quit flush ② 经 draft.flush→onAutosave 消费——闸则自锁，
  *   回炉申报依据）；
  * - lineage undo/redo 逆写闸；
- * - noteDraft 置真向拒绝；
  * - 悬浮笔记草稿内容写入口（W2）：LineageFloatingNotes textarea onChange
- *   （组件本地态先行于 pending 置真——内容写入口补挂）。
+ *   （组件本地态先行于草稿快照置位——内容写入口补挂）。草稿注册族没有独立的布尔
+ *   写入入口，冻结期新草稿立不起来只经此入口判定。
  * [轮2] 增：②句柄 flush 全链性质锁（B-r1-01②——闸点引入②链即红）。
  * [门二 P0-2 拆件] ②.5 真实链判别对/全链+SelectionLayer create 链+批注值入口
  * （门二 P0-1）迁 tests/unit/renderer/quit-gate-realchain.test.ts（≤500 红线）。
@@ -53,7 +53,7 @@ import { switchTabFlushFirst } from '../../../src/renderer/features/reader/state
 import { requestCloseTab } from '../../../src/renderer/features/reader/state/reader-close-tab'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { noteDraftPending, setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { noteDraftPending, setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import {
   hasPendingAnnotationDrafts,
   registerDraftFlush,
@@ -151,8 +151,8 @@ beforeEach(() => {
     undoStack: [],
     redoStack: []
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
-  setNoteDraftPending(false)
+  useLineageViewStore.setState({ tool: 'select' })
+  setNoteDraftSnapshot(null)
 })
 
 afterEach(() => {
@@ -166,7 +166,7 @@ afterEach(() => {
   confirmSpy?.mockRestore()
   confirmSpy = null
   setQuitClosing(false)
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
 })
 
 describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7）', () => {
@@ -241,7 +241,7 @@ describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7�
       order: ['paper-1'],
       activeId: 'paper-1'
     })
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     setQuitClosing(true)
     await actions.deleteAnnotation(anno)
     expect(window.confirm).not.toHaveBeenCalled()
@@ -251,6 +251,7 @@ describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7�
     await actions.deleteAnnotation(anno)
     await drain()
     // 删除=恰一 annotation-delete topic 提交落库（旧 deleteAnnotation 零调用哨兵）
+    expect(window.confirm).not.toHaveBeenCalled()
     expect(mocks.annoDelete).not.toHaveBeenCalled()
     expect(knobs?.submitCallsArr).toHaveLength(1)
     expect(knobs?.submitCommandsArr).toContain('annotation-delete')
@@ -325,15 +326,6 @@ describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7�
     setQuitClosing(false)
     await expect(useLineageStore.getState().redo()).resolves.toBe(true)
     expect(useLineageStore.getState().redoStack.length).toBe(0)
-  })
-
-  it('noteDraft 置真向：冻结期拒绝（pending 不立起）；closing 外置真', () => {
-    setQuitClosing(true)
-    setNoteDraftPending(true)
-    expect(noteDraftPending()).toBe(false)
-    setQuitClosing(false)
-    setNoteDraftPending(true)
-    expect(noteDraftPending()).toBe(true)
   })
 
   it('悬浮笔记草稿内容写入口（W2）：冻结期 textarea 输入被拒（draft 不变→pending 不立起）；closing 外置真', () => {

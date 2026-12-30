@@ -6,6 +6,7 @@ import { arrangeDialogs } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import type { SnapshotImportRes } from '../../src/shared/ipc/schemas'
 import { bootstrapMigrations, launch, liveDbScript, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 
 /**
  * [W10-MH，R03] 甲图显示时不能直接修改乙夹文献。用两个临时课题库验证
@@ -54,11 +55,6 @@ interface SourceWitness {
 
 const cardOf = (win: Page, title: string) => win.locator('.tl-card[data-node-id]').filter({ hasText: title })
 
-async function pickGraph(win: Page, name: string): Promise<void> {
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name, exact: true }).click()
-}
-
 /** 活库整行实读（papers——题名/归属/年/时戳；SQL 参数绑定） */
 async function readPaper(db: string, id: string): Promise<PaperRowView> {
   return (await liveDbScript(db, 'get', 'SELECT id, title, year, folder_id, updated_at FROM papers WHERE id = ?', [
@@ -105,12 +101,10 @@ async function buildSourceVolume(nodeId: string): Promise<SourceWitness> {
     const attemptDir = currentAttemptDirIfLinux()
     const win = await app.firstWindow()
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-    // 源端真实选择乙夹：挂载按库 scope 入主图（前提自证），picker 换图=主端已安装
-    // 范围随图交换——updateMeta 归属闸放行前提
+    // 源端从主图经目录进入乙图，按已核实的乙夹更新元数据。
     await win.getByRole('button', { name: '脉络', exact: true }).click()
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText(MAIN, { timeout: 15_000 })
-    await pickGraph(win, FB)
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText(FB)
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText(MAIN, { timeout: 15_000 })
+    await switchGraphViaDirectory(win, 'f-b', FB)
     await expect(cardOf(win, NODE_B)).toBeVisible({ timeout: 15_000 })
     await expect(win.locator('.tl-year-num'), '种子旧年月在场——新值未经预写').toHaveText(['2023'])
     // 合法调用原 IPC：乙夹在选、P2 归属一致
@@ -190,17 +184,14 @@ test('挂起图恢复：异夹直写被拒；对端修改乙篇年月后导入�
     await expect(cardOf(win, NODE_A)).toBeVisible({ timeout: 15_000 }) // 主图首拉（A 会话 ready）
     await expect(win.locator('.tl-year-num')).toHaveText(['2021'])
     await expect(cardOf(win, NODE_A).locator('.c-no')).toHaveText('·001') // 2021 早于 2023：甲 ·001
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText(MAIN)
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText(MAIN)
     await expect(cardOf(win, NODE_B)).toHaveCount(0)
-    await pickGraph(win, FB)
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText(FB)
-    await expect(win.getByTestId('lineage-nav-graph-menu')).toHaveCount(0)
+    await switchGraphViaDirectory(win, 'f-b', FB)
     await expect(cardOf(win, NODE_A)).toHaveCount(0)
     await expect(cardOf(win, NODE_B)).toBeVisible({ timeout: 15_000 })
     await expect(win.locator('.tl-year-num')).toHaveText(['2023'])
     await expect(cardOf(win, NODE_B).locator('.c-no')).toHaveText('·002')
-    await pickGraph(win, MAIN)
-    await expect(win.getByTestId('lineage-nav-graph')).toContainText(MAIN)
+    await switchGraphViaDirectory(win, '__main__', MAIN)
     await expect(cardOf(win, NODE_B)).toHaveCount(0)
     await expect(cardOf(win, NODE_A)).toBeVisible({ timeout: 15_000 })
     await expect(cardOf(win, NODE_A).locator('.c-no')).toHaveText('·001')
@@ -261,7 +252,7 @@ test('挂起图恢复：异夹直写被拒；对端修改乙篇年月后导入�
     expect(await readNode(userData, P1.id), '甲节点零触碰').toEqual(preNodeA)
 
     // ── 返回乙夹核实更新后的年月、编号与独立题名 ──
-    await pickGraph(win, FB)
+    await switchGraphViaDirectory(win, 'f-b', FB)
     await expect(cardOf(win, NODE_B)).toBeVisible({ timeout: 15_000 })
     await expect(win.locator('.tl-year-num')).toHaveText(['2019'])
     await expect(win.locator('[data-year="2019"] .month-tag')).toHaveText('5 月 · 1 篇')
@@ -294,7 +285,7 @@ test('挂起图恢复：异夹直写被拒；对端修改乙篇年月后导入�
     expect(nodeA, 'A 节点零触碰').toEqual({ title: NODE_A, year: P1.year, month: 3, slot: 1 })
 
     // ── ⑤ 回 A：编号重排保持（B 往返不扰动 A 的和解结果） ──
-    await pickGraph(win, MAIN)
+    await switchGraphViaDirectory(win, '__main__', MAIN)
     await expect(cardOf(win, NODE_A)).toBeVisible({ timeout: 15_000 })
     await expect(cardOf(win, NODE_A).locator('.c-no')).toHaveText('·002')
     await expect(cardOf(win, NODE_A).locator('.c-title')).toHaveText(NODE_A)

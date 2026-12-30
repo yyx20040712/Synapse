@@ -14,7 +14,7 @@ import {
   resetNoteAuthorityForTests
 } from './notes-authority'
 import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history-backend'
-import { useNotesStore, type NoteDraft } from './notes.store'
+import { useNotesStore, type NoteDraftPatch } from './notes.store'
 
 export type NoteAuthorityUnsettled = 'reading' | 'failed' | 'released'
 
@@ -58,10 +58,12 @@ const sequences = new Map<string, number>()
 const inflight = new Map<string, Promise<void>>()
 const dirty = new Set<string>()
 
-function setDraft(paperId: string, patch: Partial<NoteDraft>): void {
+// [SA2] 权威读只按回读时当前稿 pending 分支保留/采纳，不改待写资格：patch 排除
+// pending，发布保留条目现行值（缺行默认 false）
+function setDraft(paperId: string, patch: NoteDraftPatch): void {
   const store = useNotesStore.getState()
   const current = store.noteByPaper[paperId] ?? { contentMd: '', saving: false, savedAt: null, pending: false, saveFailed: false }
-  useNotesStore.setState({ noteByPaper: { ...store.noteByPaper, [paperId]: { ...current, ...patch } } })
+  useNotesStore.setState({ noteByPaper: { ...store.noteByPaper, [paperId]: { ...current, ...patch, pending: current.pending } } })
 }
 
 async function readOne(paperId: string): Promise<void> {
@@ -81,14 +83,14 @@ async function readOne(paperId: string): Promise<void> {
     useNotesStore.getState().markAuthoritativeLoaded(paperId)
     const conflicted = useNotesStore.getState().noteByPaper[paperId]?.pending === true
     if (conflicted) {
-      setDraft(paperId, { saving: false, savedAt: baseline, pending: true, saveFailed: true, structureConflict: true })
+      // 本地待写稿保留：pending 由现行条目投影保持 true（分支条件已按当前稿判定）
+      setDraft(paperId, { saving: false, savedAt: baseline, saveFailed: true, structureConflict: true })
       return
     }
     setDraft(paperId, {
       contentMd: note?.contentMd ?? '',
       saving: false,
       savedAt: baseline,
-      pending: false,
       saveFailed: false,
       structureConflict: false
     })

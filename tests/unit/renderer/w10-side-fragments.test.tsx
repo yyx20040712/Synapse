@@ -4,12 +4,13 @@
  * （桥桩=w4-isolation-fixture，读桩/新增口单源=w10-projection-fixture；保存/删除=
  * 真实 dispatchCommentSave/deleteAnnotationFlow，B8/W8 反向=真实 undo 入口）。
  * 红证=片段节仍旧（规划探针 projections-before-all.log:7-36 八业务红同源）。验：
- * ID/quote/comment/页号/文档序/双击实际锚与 DB 独立实读一致、W9 重建新 UUID、
+ * ID/quote/comment/页号/文档序/Ctrl＋左键实际锚与 DB 独立实读一致、W9 重建新 UUID、
  * B8/W8 数组替换触发、重读零业务记录（两次取样）、换篇/他篇/未落库输入零跨键、
  * 无监听零读、在飞二次失效读号、离场在途写/关旧 tab 回显无处落仍按冻结篇补失效。 */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { replaceStoredAnchor } from '../../utils/annotation-parts'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
 
 import { makeTab } from '../../utils/factories'
@@ -57,10 +58,10 @@ let submitGate: W4SubmitGate | null = null
 let failRequestIds: Set<number> = new Set()
 let host: HTMLElement
 let root: Root
-const dblClick = vi.fn()
+const locate = vi.fn()
 
 const mountAt = async (id: string): Promise<void> => {
-  await act(async () => { root.render(<LineageSideFragments paperId={id} onFragmentDblClick={dblClick} />) })
+  await act(async () => { root.render(<LineageSideFragments paperId={id} onLocate={locate} />) })
 }
 const settle = async (): Promise<void> => {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -70,16 +71,14 @@ const rows = (): Array<{ id: string; text: string }> =>
     id: e.getAttribute('data-fragment-id') ?? '',
     text: e.textContent ?? ''
   }))
-const dblclickRow = async (id: string): Promise<void> => {
+const locateRow = async (id: string): Promise<void> => {
   const btn = host.querySelector(`li[data-fragment-id="${id}"] button`)
-  await act(async () => { btn?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
+  await act(async () => { btn?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })) })
 }
 async function menuDelete(row: Annotation): Promise<void> {
-  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
   await act(async () => {
     await deleteAnnotationFlow({ annotation: row, busy: false, setBusy: () => undefined, closeEditing: () => undefined, closeMenu: () => undefined, onChanged: () => undefined })
   })
-  confirmSpy.mockRestore()
 }
 /** 冻结后真库改锚（与冻结载荷逐项可区分——w9② 同型） */
 function reanchor(row: Annotation): Annotation {
@@ -97,7 +96,7 @@ beforeEach(() => {
   submitCalls = []
   submitGate = null
   failRequestIds = new Set()
-  dblClick.mockReset()
+  locate.mockReset()
   setupW4IsolationFixture({
     bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
@@ -126,7 +125,7 @@ afterEach(async () => {
 })
 
 describe('W10-F 侧板片段目标重读', () => {
-  it('同篇真实新增后原分节显示新条目：ID/引文/评论/页号/文档序/双击实际锚', async () => {
+  it('同篇真实新增后原分节显示新条目：ID/引文/评论/页号/文档序/Ctrl＋左键实际锚', async () => {
     const existing = repos.annotations.insert(paperId, {
       page: 5, kind: 'note', color: 'green', quoteText: '页六引文', prefixText: '', suffixText: '', startOffset: 0, endOffset: 4, rects: [{ page: 5, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment: '已有评论'
     })
@@ -143,9 +142,9 @@ describe('W10-F 侧板片段目标重读', () => {
     expect(rows()[0]?.text).toContain('甲评论')
     expect(rows()[1]?.text).toContain('p.3')
     expect(rows()[2]?.text).toContain('p.6')
-    await dblclickRow(later.id)
-    expect(dblClick).toHaveBeenCalledTimes(1)
-    expect(dblClick.mock.calls[0]?.[0]).toMatchObject({ id: later.id, page: 2, quoteText: '乙引文', comment: '乙评论', startOffset: 5, endOffset: 8 })
+    await locateRow(later.id)
+    expect(locate).toHaveBeenCalledTimes(1)
+    expect(locate.mock.calls[0]?.[0]).toMatchObject({ id: later.id, page: 2, quoteText: '乙引文', comment: '乙评论', startOffset: 5, endOffset: 8 })
   })
 
   it('同篇改正文且变锚（真实隔离写链）后分节跟随落库行；重读零业务记录', async () => {
@@ -158,7 +157,7 @@ describe('W10-F 侧板片段目标重读', () => {
     armGate(1)
     const flight = dispatchCommentSave({ annotation: row, comment: 'B', isGenerationCurrent: () => true })
     await vi.waitFor(() => expect(submitGate?.armed).toBe(true))
-    repos.annotations.update(reanchor(row))
+    replaceStoredAnchor(db, reanchor(row))
     submitGate?.release()
     expect(writeOk(await flight)).toBe(true)
     expect(dbRow(row.id)).toMatchObject({ comment: 'B', page: 5, quoteText: '改锚引文' })
@@ -171,8 +170,8 @@ describe('W10-F 侧板片段目标重读', () => {
     expect(rows()[0]?.text).toContain('B')
     expect(rows()[0]?.text).toContain('改锚引文')
     expect(rows()[0]?.text).toContain('p.6')
-    await dblclickRow(row.id)
-    expect(dblClick.mock.calls[0]?.[0]).toMatchObject({ id: row.id, page: 5, quoteText: '改锚引文', rects: [{ page: 5, x: 0.4, y: 0.5, w: 0.2, h: 0.02 }] })
+    await locateRow(row.id)
+    expect(locate.mock.calls[0]?.[0]).toMatchObject({ id: row.id, page: 5, quoteText: '改锚引文', rects: [{ page: 5, x: 0.4, y: 0.5, w: 0.2, h: 0.02 }] })
     expect(pastCommands()).toBe(unitsAfterWrite)
     expect(historyVersion()).toBe(versionBefore + 1)
   })
@@ -192,9 +191,9 @@ describe('W10-F 侧板片段目标重读', () => {
     expect(rebuilt[0]!.id).not.toBe(row.id)
     await settle()
     expect(rows().map((r) => r.id)).toEqual([rebuilt[0]!.id])
-    await dblclickRow(rebuilt[0]!.id)
-    expect(dblClick).toHaveBeenCalledTimes(1)
-    expect(dblClick.mock.calls[0]?.[0]).toMatchObject({ id: rebuilt[0]!.id, comment: '甲评论', quoteText: 'W4 引文' })
+    await locateRow(rebuilt[0]!.id)
+    expect(locate).toHaveBeenCalledTimes(1)
+    expect(locate.mock.calls[0]?.[0]).toMatchObject({ id: rebuilt[0]!.id, comment: '甲评论', quoteText: 'W4 引文' })
   })
 
   it('B8 反向直接替换数组同样触发：create 单元 undo 后条目移除', async () => {
@@ -313,13 +312,11 @@ describe('W10-F 侧板片段目标重读', () => {
       tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: 'tab-w4-late', annotations: [dbRow(row.id)] }) }, activeId: paperId
     })
     armGate(2)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const flow = deleteAnnotationFlow({ annotation: row, busy: false, setBusy: () => undefined, closeEditing: () => undefined, closeMenu: () => undefined, onChanged: () => undefined })
     await vi.waitFor(() => expect(submitGate?.armed).toBe(true))
     useReaderStore.setState({ tabs: {}, activeId: null })
     submitGate?.release()
     await act(async () => { await flow })
-    confirmSpy.mockRestore()
     expect(repos.annotations.findById(row.id)).toBeNull()
     await settle()
     expect(rows()).toHaveLength(0)

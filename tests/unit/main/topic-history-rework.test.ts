@@ -8,6 +8,7 @@ import {
   makeHarness,
   makeUnit,
   newSession,
+  probeSettledUnit,
   redoRequest,
   requestOf,
   setTopicHistoryFixtureDb,
@@ -40,8 +41,7 @@ describe('W1 实现评审回归', () => {
   it('已写 SQL 后返回非提交结果仍由外层事务回滚', async () => {
     const { coordinator, generation } = start({
       admit: async () => undefined,
-      // W7 返工 F6：合成测试夹具豁免口（手工造单元不硬迁可信 deps 契约）
-      trustedDepsExempt: true as const,
+      // 失败结果没有结算单元——不构造可信 deps（完整性检只对 committed 结算生效）
       execute: () => {
         db.prepare('INSERT INTO history_probe VALUES (?, ?)').run('a', 'A')
         return { kind: 'failed', reason: 'adapter-failure', message: '失败', rolledBack: false }
@@ -55,8 +55,6 @@ describe('W1 实现评审回归', () => {
   it('逆写返回的实际端态用于重做准入', async () => {
     const { coordinator, generation } = start({
       admit: async () => undefined,
-      // W7 返工 F6：合成测试夹具豁免口（手工造单元不硬迁可信 deps 契约）
-      trustedDepsExempt: true as const,
       execute: ({ direction, selectedUnit }) => {
         if (!selectedUnit) throw new Error('缺少历史单元')
         const undo = direction === 'undo'
@@ -72,9 +70,10 @@ describe('W1 实现评审回归', () => {
           kind: 'committed',
           committedWrite: {
             actualWrite: { unitId: 'a', domain: 'reader', change: { value } },
-            settlementUnit: undo
+            // 结算单元＝含实际回显（value）的单元；可信 deps 在事务内经 probeSettledUnit 重建
+            settlementUnit: probeSettledUnit(undo
               ? { ...selectedUnit, inverse: { ...selectedUnit.inverse, redo: { expectedValue: value } } }
-              : selectedUnit
+              : selectedUnit)
           }
         }
       }
@@ -133,8 +132,8 @@ describe('W1 实现评审回归', () => {
   it('领域准入晚失败时保持已登记取消终态', async () => {
     let failAdmission!: (error: Error) => void
     const { coordinator, generation } = start({
+      // execute 从未被到达（准入晚失败＋已登记取消）；无结算单元，不涉可信 deps
       admit: () => new Promise((_resolve, reject) => { failAdmission = reject }),
-      trustedDepsExempt: true as const,
       execute: () => { throw new Error('已取消的写入不得进入事务') }
     })
     const request = requestOf(1, makeUnit('a', 'A'))

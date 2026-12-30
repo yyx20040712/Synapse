@@ -23,7 +23,10 @@
  * - 闸④b：sha256(plaintext)≠body.payload_sha256→hash_mismatch；canonicalJson(JSON
  *   .parse(plaintext))!==plaintext→struct_invalid（重复键/非 canonical=重序列化
  *   对账不符即拒收——§13.6）；逐表逐行键集校验（行 sorted 键集==TABLE_SPECS
- *   sorted 列集）→struct_invalid；table_counts vs 实载行数→counts_mismatch；
+ *   sorted 列集）→struct_invalid；[RW2] annotations 多段行（multi_anchor_json 非
+ *   NULL）逐行严格校验（分段结构与同行顶层字段、页码、矩形一致——shared
+ *   annotationInputSchema 单源）→不符 struct_invalid；table_counts vs 实载行数→
+ *   counts_mismatch；
  *   deletions 身份形态校验（[回炉 R7] paper_tags id 恰一竖线+两分量非空、他表
  *   id 非空——畸形→struct_invalid 整卷拒收）。
  * - 闸⑤⑥（单事务 repos.withTransaction）：setGuardStop(1)→先 upsert 后删除（§13.1
@@ -53,7 +56,8 @@
  *   域模块保持纯薄分发。测试=tests/unit/services/import-snapshot-events.test.ts
  *   （服务级）与 import-snapshot-wiring.test.ts（生产装配）。
  * - 纯校验助手（sameKeySet 表集/行键集同集判定、contentEqual 闸④b 整行内容全等、
- *   envelopeShapeOk 闸①a 明文预检）位于同目录 import-snapshot.guards——本件补结构
+ *   envelopeShapeOk 闸①a 明文预检、annotationAnchorValid 闸④b annotations 行锚校验）
+ *   位于同目录 import-snapshot.guards——本件补结构
  *   事件双播后超出 §11.2 行数预算，按预算纪律拆件迁出（闸位对应见该件头注）。
  */
 import { createHash } from 'node:crypto'
@@ -62,7 +66,7 @@ import type { Repos } from '../../db/repos'
 import { TABLE_SPECS } from '../../db/repos/snapshot.repo'
 import { IMPORT_TABLE_ORDER, identityOf, type ImportTable } from '../../db/repos/import-snapshot.repo'
 import { canonicalJson, decodeEnvelope } from './envelope.codec'
-import { contentEqual, envelopeShapeOk, sameKeySet } from './import-snapshot.guards'
+import { annotationAnchorValid, contentEqual, envelopeShapeOk, sameKeySet } from './import-snapshot.guards'
 import { lineTypeNamesKey } from '../../db/repos/lineage.repo'
 
 /** 无 updated_at 三表（001 实照——R-C 纯键等三分支） */
@@ -156,6 +160,10 @@ export function createImportSnapshotService(deps: {
       for (const row of rows) {
         if (row === null || typeof row !== 'object' || Array.isArray(row)) return 'struct_invalid'
         if (!sameKeySet(Object.keys(row as Record<string, unknown>), cols)) {
+          return 'struct_invalid'
+        }
+        // [RW2] 多段引文行在业务写之前严格校验（迁移 030 multi_anchor_json）
+        if (table === 'annotations' && !annotationAnchorValid(row)) {
           return 'struct_invalid'
         }
       }

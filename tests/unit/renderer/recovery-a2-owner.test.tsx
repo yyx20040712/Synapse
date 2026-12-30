@@ -17,11 +17,12 @@
  * 返回 A 后，原回滚命令仍属进入 B 之前的来源，不能借新序号重写或清掉 B 的历史。
  * 普通队列不经课题历史，保留原有门后重试对照，不据此推断允许跨夹编辑。
  *
- * 面划分（约束取舍）：真实图切换走选夹链统一入口（requestFolderNavigation
- * kind='picker'——nav-graph-picker 同型 reselect），按真实工作事实判定。A 未解决
- * 时的拦截前提=真实本地在途（两形失败残留：失败稿占用原图命令槽/队首失败写），
- * 洁净 folderWork 桥在装仍拦且零来源查询、零 select 提交——本地待写拦在来源
- * 检查之前。原错误与活动夹不变，后段人工切 B 隔离重试照旧。
+ * 面划分（约束取舍）：真实进图走选夹链统一入口（requestFolderNavigation
+ * kind='lineage'——目录右键「在脉络图中打开」发出的进图请求；[UI01] 图页文件夹
+ * 选择器已退役），按真实工作事实判定。A 未解决时的拦截前提=真实本地在途（两形
+ * 失败残留：失败稿占用原图命令槽/队首失败写），洁净 folderWork 桥在装仍拦且零来源
+ * 查询、零 select 提交——本地待写拦在来源检查之前。原错误与活动夹不变，后段人工
+ * 切 B 隔离重试照旧。
  * topicSwitchGateVerdict 保留断言——结构写仍真实消费。
  *
  * A 的两种未解决态：
@@ -70,7 +71,7 @@ const folderWork = vi.fn(makeFolderWorkBridge(currentFixtureFolder, CLEAN_FOLDER
 const folderContext = vi.fn()
 makeApiStub({ workspaces: { folderWork, folderContext } })
 
-import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, topicSwitchGateVerdict } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED, topicSwitchGateVerdict } from '../../../src/renderer/app/topic-finalize/switch-gate'
 import { requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
 import { dismissFolderNotice } from '../../../src/renderer/app/FolderNavigationNotice'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
@@ -217,16 +218,16 @@ async function blockDeparture(flavor: Flavor, mode: 'stay' | 'isolate'): Promise
     expect(entryData(FOLDER).saveStatus).toBe('error')
     expect(dbNote(NOTE_A)?.content, 'A 的正文没有落库').toBe('甲旧')
     expect(errorText()?.startsWith('保存失败：'), 'A 活动时写失败告警在场').toBe(true)
-    // 门：脉络页挂载效应与图选择器共用的守卫拦下用户切图——真实图选择器入口
-    // （requestFolderNavigation kind='picker'，reselect 同 nav-graph-picker 原型）
-    // 按真实工作事实判定：本地在途先判，洁净桥在装仍拦且零来源查询、零 select。
+    // 门：选夹链统一入口拦下进图请求——目录右键「在脉络图中打开」发出的公共请求
+    // （requestFolderNavigation kind='lineage'，测试直调、不经菜单）按真实工作事实
+    // 判定：本地在途先判，洁净桥在装仍拦且零来源查询、零 select。
     // 下面的 setFolder 是测试直调，不是用户可达的入口
     expect(topicSwitchGateVerdict()).toBe('blocked')
     folderWork.mockClear()
     folderContext.mockClear()
     toastStoreSpy.mockClear()
     expect(
-      await requestFolderNavigation({ kind: 'picker', targetFolderId: FOLDER_B, reselect: () => state().setFolder(FOLDER_B) }),
+      await requestFolderNavigation({ kind: 'lineage', targetFolderId: FOLDER_B }),
       '真实图入口拦截（洁净桥仍拦——本地待写先于来源检查）'
     ).toBe('blocked')
     expect(folderWork, '零 folderWork：本地在途即判不查来源').not.toHaveBeenCalled()
@@ -234,7 +235,7 @@ async function blockDeparture(flavor: Flavor, mode: 'stay' | 'isolate'): Promise
     expect(state().folderId, '活动图投影不变').toBe(FOLDER)
     expect(lineageRegistry.activeFolder(), '门拦下切换').toBe(FOLDER)
     expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
     expect(snap().past).toHaveLength(0)
     expect(snap().future).toHaveLength(0)
     if (mode === 'stay') return
@@ -304,7 +305,7 @@ beforeEach(async () => {
     error: null
   })
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+  useLineageViewStore.setState({ tool: 'select' })
   host = document.createElement('div')
   host.className = 'tl-content'
   document.body.appendChild(host)

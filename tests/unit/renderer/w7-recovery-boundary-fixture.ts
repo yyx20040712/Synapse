@@ -185,7 +185,7 @@ export async function setupRecoveryBoundaryHarness(): Promise<RecoveryBoundaryHa
     folderId: MAIN, status: 'ready', error: null, queue: [], inflight: null, flushing: false,
     undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, needsReload: false, saveStatus: 'clean', lastWriteError: null
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
   // W2 reader 单元（同夹域限定保留面——真实 reader 适配器实写；sourceInstance=
   // tab-recovery-probe，供 reader 关页真边界清除）
   const readerPrepared = await prepareTopicAnnotationCreate({ workspaceId: WS, paperId: 'p-reader', originInstance: 'tab-recovery-probe', annotation: annInput })

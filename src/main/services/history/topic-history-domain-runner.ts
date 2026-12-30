@@ -28,7 +28,7 @@ import { topicUnitRejectionReason } from './topic-history-eviction'
 import { finishRecord, publishSession } from './topic-history-coordinator-internals'
 import {
   admissionUnitOf,
-  missingTrustedDepsUnits,
+  hasTrustedDeps,
   queueEntryRejection,
   relatedUnitsFor,
   reverseCursorConflict,
@@ -165,13 +165,12 @@ export function runTopicDomain(deps: {
         }
         const result = adapter.execute(domainInput)
         if (result.kind !== 'committed') throw new TopicTransactionAbort(result)
-        // W7d/R3-补编＋W7 返工 F4（盖章）与 F6（可信 deps 完整性 fail-closed，
-        // 豁免口=adapter.trustedDepsExempt——合成测试夹具显式标记）。
+        // W7d/R3、F4、F6：来源实例取已核实的请求；结算或替换单元缺实体依赖则回滚。
         if (isForwardRequest(request)) {
           if (request.originInstance !== undefined) {
             result.committedWrite = withStampedOrigin(result.committedWrite, request.originInstance)
           }
-          if (adapter.trustedDepsExempt !== true && missingTrustedDepsUnits(result.committedWrite).length > 0) {
+          if (!hasTrustedDeps(result.committedWrite)) {
             throw new TopicTransactionAbort({ kind: 'rejected', reason: 'trusted-deps-missing' })
           }
         }

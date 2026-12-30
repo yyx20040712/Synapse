@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 /**
+ * [UI01] 独立管理页与 Rail 课题钮已撤：课题切换从文献库目录的课题行
+ * （li[data-workspace-id] 内的 .ws-tree-topic 按钮）发起；被拦或失败后留在文献库，
+ * 目录课题行仍可重试。F6 前后分离不变：前段走真门，仅后段用人工门后夹具。
+ *
  * [回炉 W-D1·T-B02 / 设计稿 §12.2 app-shell 行「全量 flush 后才 switch、失败不 switch」、
  * §2.5 #38、plan §6.2.13] App 组合根的课题切换全量 flush 全链。
  *
- * [T6.2 §6 人工门后夹具 F6 单独裁决——前后分离] App 真实链：`<App />`→Rail「课题」→
- * WorkspacesPage 点目标卡→blockWorkspaceEntry 前门→window.confirm（SWITCH_DIRTY_TEXT）→
+ * [T6.2 §6 人工门后夹具 F6 单独裁决——前后分离] App 真实链：`<App />`→文献库目录
+ * 课题行→blockWorkspaceEntry 前门→window.confirm（SWITCH_DIRTY_TEXT）→
  * ViewHost 注入的 prepareWorkspaceSwitch（全 registry flush——[W12-E2 02d] 不清史）→
  * recheckWorkspaceEntry 终检→api.workspaces.switch→afterSwitch 清史→location.reload。
  * - F6 前段走真门（应用注入端口的真实现）：来源 C 与实际装配严格同源
@@ -124,6 +128,9 @@ async function establishCredential(): Promise<void> {
 
 const MAIN = '__main__'
 const SUSPENDED = 'f-b'
+/** 文献库目录课题行：main 内按 li[data-workspace-id] 定位到 .ws-tree-topic 按钮 */
+const TOPIC_ROWS = 'main li[data-workspace-id] .ws-tree-topic'
+const TARGET_ROW = 'main li[data-workspace-id="w2"] .ws-tree-topic'
 
 function node(id: string, folderId: string): LineageNode {
   return { id, paperId: `paper-${id}`, title: `节点${id}`, year: 2022, x: 1, y: 1, month: 9, slot: 0, folderId, createdAt: 't', updatedAt: 't' }
@@ -153,23 +160,12 @@ const flush = async (turns = 8): Promise<void> => {
   }
 }
 
-/** rail 内按 aria-label 取按钮（app-shell.test 同式） */
-function railButton(label: string): HTMLButtonElement {
-  const rail = document.querySelector('nav.rail')
-  const btn = Array.from(rail?.querySelectorAll('button') ?? []).find((b) => b.getAttribute('aria-label') === label)
-  if (btn === undefined) throw new Error(`rail 应含 aria-label「${label}」的 button`)
-  return btn
-}
-
-/** 进入课题管理页并点击目标课题卡 w2（确认框按 confirmSpy 返回） */
+/** 在文献库目录点击目标课题 w2 的课题行（确认框按 confirmSpy 返回） */
 async function pickWorkspace(): Promise<void> {
-  act(() => {
-    railButton('课题').click()
-  })
-  const cards = document.querySelectorAll('main .ws-card')
-  expect(cards.length).toBe(2)
+  const topics = document.querySelectorAll<HTMLElement>(TOPIC_ROWS)
+  expect(topics.length).toBe(2)
   await act(async () => {
-    cards[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    topics[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
   await flush(20)
 }
@@ -285,7 +281,8 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
   it('F6 前段·真门：两图真实在途在已核 C 上先拦——零来源查询/零确认/零写/零切换（等待提示恰一次）；取消后再选重新判仍拦；旧凭证（真实定稿收口）后手注新在途仍拦', async () => {
     mount(<App />)
     await flush()
-    expect(document.querySelector('main .ws-page')).toBeNull()
+    // 起始态即文献库：目录课题行在场（两课题两行）
+    expect(document.querySelectorAll(TOPIC_ROWS).length).toBe(2)
     // ── 真门负格：本地在途即判（已核 C 在场——settle 提示面=未核夹不会出的提示）──
     toastStoreSpy.mockClear()
     await pickWorkspace()
@@ -297,7 +294,7 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     expect(patchIds(), '门拦=零写').toEqual([])
     expect(toastStoreSpy, '门提示恰一次（W6a）').toHaveBeenCalledTimes(1)
     expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
-    expect(document.querySelector('main .ws-page'), '拦后留课题页可重试').not.toBeNull()
+    expect(document.querySelector(TARGET_ROW), '拦后留文献库目录可重试').not.toBeNull()
     // ── 取消后不自动重试；再次选择=新请求重新判（仍拦，恰再一次提示）──
     await clickNoticeCancel()
     expect(noticeText(), '取消后提示离场').toBeNull()
@@ -411,7 +408,7 @@ describe('App 组合根：课题切换全量 flush 全链（[回炉 W-D1] §2.5 
     ])
     expect(lineageRegistry.entry(SUSPENDED)!.data.lastWriteError).toBe('挂起会话写失败')
     expect(useWorkspaceStore.getState().currentId, '留旧课题').toBe('w1')
-    expect(document.querySelector('main .ws-page'), '留在课题页可重试').not.toBeNull()
+    expect(document.querySelector(TARGET_ROW), '留在文献库目录可重试').not.toBeNull()
     expect(patchIds(), '挂起图的写确曾发出').toEqual(['B1'])
     // 写面恢复→同链重试成功（失败零副作用：历史未丢、未 discard）
     stubApi.lineage.patchNode.mockImplementation(okImpl)

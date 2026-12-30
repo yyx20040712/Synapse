@@ -188,7 +188,7 @@ beforeEach(() => {
     lastWriteError: null, queue: [], flushing: false, inflight: null, needsReload: false,
     undoStack: [], redoStack: [], unfinalized: false, folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', focusSet: [], paletteFor: null })
+  useLineageViewStore.setState({ tool: 'select', focusSet: [], paletteFor: null })
 })
 
 afterEach(async () => {
@@ -263,7 +263,6 @@ describe('内存残稿再挂＋普通 Q＋SQLite（[Task 4 T6] 原恢复重放�
       floatingNotes: [{ id: OTHER_NOTE_ID, folderId: OTHER, x: 30, y: 40, content: OTHER_NOTE_TEXT, createdAt: 't', updatedAt: BASE }],
       status: 'ready'
     })
-    useLineageViewStore.setState({ mode: 'focus' })
     act(() => {
       state().setFolder(OTHER)
     })
@@ -294,7 +293,7 @@ describe('内存残稿再挂＋普通 Q＋SQLite（[Task 4 T6] 原恢复重放�
     stubApi.lineage.patchNode.mockClear()
 
     // 主图内存残稿再挂→普通 Q→落库（组件编辑面）
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+    useLineageViewStore.setState({ tool: 'select' })
     setNoteDraftSnapshot({ noteId: RESIDUE_ID, text: RESIDUE_TEXT })
     await mountNotes()
     const created = state().floatingNotes.find((n) => n.content === RESIDUE_TEXT)!

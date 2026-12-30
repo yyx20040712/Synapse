@@ -166,9 +166,11 @@ export async function installTopicGate(app: ElectronApplication, plan: TopicGate
           unitId?: string; command?: string; scopeId?: string[]
           forward?: { annotationId?: unknown; before?: { comment?: unknown }; after?: { comment?: unknown } }
         } | undefined
+        const finalize = req.finalize as { kind?: string; expectedHistoryVersion?: number } | null | undefined
+        const expected = finalize?.expectedHistoryVersion ?? req.expectedHistoryVersion
         const op = name === 'scope-boundary'
           ? `scope-boundary:${String(req.domain ?? '?')}`
-          : String(unitObj?.command ?? req.direction ?? (req.finalize !== undefined ? (req.finalize as { kind?: string } | null)?.kind ?? 'finalize-invalid' : Object.keys(req)[0] ?? ''))
+          : String(unitObj?.command ?? req.direction ?? (finalize !== undefined ? finalize?.kind ?? 'finalize-invalid' : Object.keys(req)[0] ?? ''))
         const commentBefore = typeof unitObj?.forward?.before?.comment === 'string' ? unitObj.forward.before.comment : undefined
         const commentAfter = typeof unitObj?.forward?.after?.comment === 'string' ? unitObj.forward.after.comment : undefined
         const info: Omit<TopicGateEvent, 'n' | 'where'> = {
@@ -180,7 +182,7 @@ export async function installTopicGate(app: ElectronApplication, plan: TopicGate
           ...(typeof req.originInstance === 'string' ? { origin: req.originInstance } : {}),
           ...(unitObj?.unitId !== undefined ? { unit: unitObj.unitId } : {}),
           ...((req.expectedUnitId as string | undefined) !== undefined ? { expectedUnit: req.expectedUnitId as string } : {}),
-          ...((req.expectedHistoryVersion as number | undefined) !== undefined ? { expected: req.expectedHistoryVersion as number } : {}),
+          ...(typeof expected === 'number' ? { expected } : {}),
           ...(Array.isArray(unitObj?.scopeId) && typeof unitObj.scopeId[0] === 'string' ? { paper: unitObj.scopeId[0] } : {}),
           ...(typeof unitObj?.forward?.annotationId === 'string' ? { annotation: unitObj.forward.annotationId } : {}),
           ...(commentBefore !== undefined ? { commentBefore } : {}),

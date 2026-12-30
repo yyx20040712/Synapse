@@ -1,3 +1,4 @@
+import { currentTopic, openTopicCreate, topicRow, workspaceName } from './helpers/workspace-directory'
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import {
   PAPER_A, TITLE_A, PDF_TEXT_A, closeScopeCase, closeTab, dirtyDot, noteBody,
   openFromLibrary, openNotesPanel, readNoteRow, tabOf
 } from './helpers/reader-scope-fixture'
+import { expectNoteSaved } from './helpers/save-feedback'
 import { installTopicGate, topicGateTrace, waitForTopicGateEvent } from './helpers/topic-submit-gate'
 
 // [F-FOLDERFLOW-01] 真关唯一一篇会移走历史，但不代表主进程已回收该次保存的请求号。
@@ -89,15 +91,17 @@ async function seed(loss: Loss): Promise<string> {
 
 async function saveAndClose(app: ElectronApplication, win: Page, userData: string, loss: Loss) {
   await win.setViewportSize({ width: 1024, height: 768 })
-  await expect(win.locator('.rail-ws .lb')).toHaveText('默认课题', { timeout: 20_000 })
+  await expect(workspaceName(win)).toHaveText('默认课题', { timeout: 20_000 })
   await interceptFirstAck(app, loss)
   await openFromLibrary(win, TITLE_A, PDF_TEXT_A)
-  const panel = await openNotesPanel(win)
+  // [UX6-A/R21] 首读完成=IO 位 saved 且静默＋「笔记正文」可编辑、原文为空
+  const panel = await openNotesPanel(win, '')
   await noteBody(win).fill(SAVED)
   await expect(dirtyDot(win, TITLE_A)).toHaveCount(1)
   await noteBody(win).press('Control+s')
   await expect(dirtyDot(win, TITLE_A)).toHaveCount(0)
-  await expect(panel.getByText('已保存', { exact: true })).toBeVisible()
+  // [UX6-A/R21] 成功无文字：落定=IO 位 saved 且静默；真实写由下按篇读回
+  await expectNoteSaved(panel, 10_000)
   const first = await waitForTopicGateEvent(app, 'return', 'paper-note-save')
   expect(first.id).toBe(1)
   expect(first.status).toBe('committed')
@@ -111,8 +115,8 @@ async function saveAndClose(app: ElectronApplication, win: Page, userData: strin
   expect(closed.h).toBe(loss === 'request' ? 0 : 1)
   expect(closed.future).toBe(0)
   expect(await acknowledgements(app)).toEqual([1])
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await expect(win.locator('.ws-card.on')).toContainText('默认课题')
+  await win.getByRole('button', { name: '文献库', exact: true }).click()
+  await expect(currentTopic(win).locator('.ws-tree-name')).toHaveText('默认课题')
   return closed.generation
 }
 
@@ -123,7 +127,7 @@ async function expectStayed(app: ElectronApplication, win: Page, generation: str
   ).toBe(true)
   expect(await countCalls(app, SWITCH)).toBe(0)
   await expect(win.getByText(RETRY, { exact: true })).toBeVisible()
-  await expect(win.locator('.ws-card.on')).toContainText('默认课题')
+  await expect(currentTopic(win).locator('.ws-tree-name')).toHaveText('默认课题')
   expect(await acknowledgements(app)).toEqual([1, 1])
   expect(await readSession(win)).toEqual({ generation, h: 1, version: 2, past: 0, future: 0 })
   expect(await countCalls(app, 'submit')).toBe(1)
@@ -136,22 +140,30 @@ test('确认未送达：先留页补确认，切坏库失败后同代回选原�
     const win = await app.firstWindow()
     const generation = await saveAndClose(app, win, userData, 'request')
     const originalPage = await win.evaluate(() => performance.timeOrigin)
-    const bad = win.locator('.ws-card', { hasText: BAD })
+    const bad = topicRow(win, BAD)
     await bad.scrollIntoViewIfNeeded()
     await bad.click()
     await expectStayed(app, win, generation)
     await bad.click()
     await expect(win.getByText('发生未预期的内部错误', { exact: true })).toBeVisible()
-    await expect(win.locator('.ws-card.on')).toContainText('默认课题')
-    await win.getByRole('button', { name: '设置', exact: true }).click()
-    await expect(win.locator('.ws-page')).toHaveCount(0)
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-card.on')).toContainText(BAD)
-    const source = win.locator('.ws-card', { hasText: '默认课题' })
+    // 清单刷新前后都没有已核实的正文归属。只允许回选原库，旧历史不能改签给坏库。
+    const source = topicRow(win, '默认课题')
+    const record = win.locator('.workspace-boot .ws-tree-record')
+    await expect(record).toHaveText('清单记录：默认课题（未核实）')
+    await expect(source).toBeDisabled()
+    await expect(win.locator('.lib-row, .lib-fn-row, .workspace-path')).toHaveCount(0)
+    await expect(currentTopic(win)).toHaveCount(0)
+    await win.getByRole('button', { name: '刷新课题清单' }).click()
+    await expect(record).toHaveText(`清单记录：${BAD}（未核实）`)
+    await expect(bad).toBeDisabled()
+    await expect(source).toBeEnabled()
+    await expect(win.locator('.lib-row, .lib-fn-row, .workspace-path')).toHaveCount(0)
+    await expect(currentTopic(win)).toHaveCount(0)
+    expect(await countCalls(app, SWITCH)).toBe(1)
     await source.scrollIntoViewIfNeeded()
     await source.click()
     await expect(win.locator('.lib-r-title', { hasText: TITLE_A })).toBeVisible({ timeout: 15_000 })
-    await expect(win.locator('.rail-ws .lb')).toHaveText('默认课题')
+    await expect(workspaceName(win)).toHaveText('默认课题')
     expect(await win.evaluate(() => performance.timeOrigin)).toBeGreaterThan(originalPage)
     expect(await readSession(win)).toEqual({ generation, h: 1, version: 2, past: 0, future: 0 })
     expect(await countCalls(app, SWITCH)).toBe(2)
@@ -162,7 +174,7 @@ test('确认未送达：先留页补确认，切坏库失败后同代回选原�
     await expect(dirtyDot(win, TITLE_A)).toHaveCount(1)
     await noteBody(win).press('Control+s')
     await expect(dirtyDot(win, TITLE_A)).toHaveCount(0)
-    await expect(panel.getByText('已保存', { exact: true })).toBeVisible()
+    await expectNoteSaved(panel, 10_000)
     expect((await readNoteRow(userData, PAPER_A))?.contentMd).toBe(NEXT)
     const writes = (await topicGateTrace(app)).filter(e => e.ch === 'submit' && e.where === 'result')
     expect(writes.map(e => [e.gen, e.id, e.status])).toEqual([[generation, 1, 'committed'], [generation, 2, 'committed']])
@@ -171,25 +183,26 @@ test('确认未送达：先留页补确认，切坏库失败后同代回选原�
   } finally { await closeScopeCase(app) }
 })
 
-test('确认回执丢失：创建成功后补核不续切，已有课题只需选卡一次', async () => {
+test('确认回执丢失：创建成功后补核不续切，已有课题只需手动重选一次', async () => {
   const userData = await seed('reply')
   const app = await launch(userData)
   try {
     const win = await app.firstWindow()
     const generation = await saveAndClose(app, win, userData, 'reply')
+    await openTopicCreate(win)
     await win.getByLabel('新课题名称').fill(CREATED)
     const create = win.getByRole('button', { name: '创建并切换' })
     await create.scrollIntoViewIfNeeded()
     await create.click()
     await expectStayed(app, win, generation)
     await expect(win.getByLabel('新课题名称')).toHaveValue('')
-    const card = win.locator('.ws-card', { hasText: CREATED })
-    await expect(card).toHaveCount(1)
+    const created = topicRow(win, CREATED)
+    await expect(created).toHaveCount(1)
     expect(await countCalls(app, CREATE)).toBe(1)
     expect((await readNoteRow(userData, PAPER_A))?.contentMd).toBe(SAVED)
-    await card.scrollIntoViewIfNeeded()
-    await card.click()
-    await expect(win.locator('.rail-ws .lb')).toHaveText(CREATED, { timeout: 15_000 })
+    await created.scrollIntoViewIfNeeded()
+    await created.click()
+    await expect(workspaceName(win)).toHaveText(CREATED, { timeout: 15_000 })
     expect(await countCalls(app, CREATE)).toBe(1)
     expect(await countCalls(app, SWITCH)).toBe(1)
     expect(await acknowledgements(app)).toEqual([1, 1])

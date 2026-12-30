@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript, seedAnnotation } from './e2e-env'
 import { launchIsolation, seedPaperPdf, setupStage } from './w7-lifecycle-env'
+import { expectAnnotationSaved } from './helpers/save-feedback'
 
 const PAPER = 'w7b-paper'
 const TITLE = 'W7B 快照文献'
@@ -100,13 +101,15 @@ async function dbComment(userData: string, annoId: string): Promise<string> {
   return row?.comment ?? ''
 }
 
-/** 真实 UI：打开篇→按 rect 序位打开批注编辑正文→等已保存→Escape。 */
+/** 真实 UI：打开篇→按 rect 序位打开批注编辑正文→等落定→Escape。[UX6-A/R21] 成功无
+ *  标记（旧锚=saved-flag 含「已保存」）：落定=编辑器自身 data-save-state=saved 且
+ *  annotation-saved-flag 不在场；真实写由调用方按标注 ID 读库核（dbComment）。 */
 async function editComment(win: Page, rectIndex: number, comment: string): Promise<void> {
   await win.getByTestId('annotation-rect').nth(rectIndex).click()
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   const editor = win.getByTestId('annotation-editor')
   await editor.getByRole('textbox', { name: '批注内容' }).fill(comment)
-  await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 15_000 })
+  await expectAnnotationSaved(editor, 15_000)
   await editor.getByRole('textbox', { name: '批注内容' }).press('Escape')
   await expect(editor).toHaveCount(0)
 }
@@ -272,6 +275,8 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
   await editComment(win, 1, 'B2值')
   await editComment(win, 0, 'B1值')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('B1值')
+  // [UX6-A/R21] K→B2 这一笔同按标注 ID 直读库值（旧成功旗标退役后该写的直接正证）
+  await expect.poll(() => dbComment(userData, ANNO_KEEP), { timeout: 10_000 }).toBe('B2值')
   // 包装原 submit handler：扣住下一号（=触及单元的 undo 回执）
   await installSubmitHold(app, 3)
   // [W11-T] 迟到 U 经真实 U钮发出（不把 click 当业务结束——测试进程等原号

@@ -43,7 +43,7 @@ import { useLineageViewStore } from '../../../src/renderer/features/lineage/line
 import {
   fireLineageNoteCommit,
   noteDraftPending,
-  setNoteDraftPending
+  setNoteDraftSnapshot
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { SelectionLayer } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { useAnnotationDraft } from '../../../src/renderer/features/reader/interact/use-annotation-draft'
@@ -112,8 +112,8 @@ beforeEach(() => {
     undoStack: [],
     redoStack: []
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
-  setNoteDraftPending(false)
+  useLineageViewStore.setState({ tool: 'select' })
+  setNoteDraftSnapshot(null)
 })
 
 afterEach(() => {
@@ -127,7 +127,7 @@ afterEach(() => {
   root = null
   host = null
   setQuitClosing(false)
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
 })
 
 describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64）', () => {
@@ -168,7 +168,7 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
     } finally {
       lineagePageUnmounted()
       setQuitClosing(false)
-      setNoteDraftPending(false)
+      setNoteDraftSnapshot(null)
       contentEl.remove()
     }
   })
@@ -201,7 +201,7 @@ describe('quit-gate-realchain —— closing gate 真实链判别（F-VISFB-64�
       expect(dbNote(NOTE.id)?.content).toBe('轮2 全链输入')
     } finally {
       setQuitClosing(false)
-      setNoteDraftPending(false)
+      setNoteDraftSnapshot(null)
       contentEl.remove()
     }
   })

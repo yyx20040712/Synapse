@@ -129,7 +129,7 @@ describe('L3b 同轮失败判定', () => {
     world.saveClick()
     await settleAfterClick(world)
     const saved = world.sample(paperId)
-    expect(saved.display).toBe('已保存')
+    expect([saved.writeState, saved.display]).toEqual(['saved', ''])
     expect(saved.pending).toBe(false)
     expect(saved.unfinalized).toBe(false)
     expect(saved.writes).toBe(1)

@@ -5,9 +5,7 @@
  * always-active（不经 guardedDescribe）。
  *
  * 覆盖：
- * - 切图打断（nav-graph-picker folder onClick fire 前置——62 号 R2③ 族）：
- *   草稿入队+dirty 确认分支挂起（取消=草稿保留）；R6②「放弃修改」确认分支
- *   （草稿随队列全弃：queue 空+clean+图切换生效）；
+ * - R6② 离开图页时交付定稿后的新输入；回库不弃稿、被拒不代定稿，用户重选才进图；
  * - R1 folders.changed→load 卸载丢稿链（门一双源 B/W）：重取分支+S4 回退
  *   分支均「发起重载前收口+dirty 跳过」——status 不翻 loading（LineagePage
  *   loading 帧卸载子树=组件态消亡，互锁只护 store 数据不护组件态）；
@@ -35,18 +33,15 @@ import {
   show,
   teardownEdgeScope
 } from './w9-edge-scope-fixture'
-// [T6.1 局部夹具] 直接 picker 真实宿主+本地多夹严格 CAS 桥：生产投影 hook 宿主
-// 单装、已核 C 只经真实 resolve 回执安装（lineage-picker-host 头注；代=w9 世界
-// 当前实际会话代——经桥回包与已绑定历史核对同源）
+// [T6.1] 已核夹和工作事实的来源与 w9 桥世界同代。
 import {
   bindFolderWorkBridge,
-  bindPickerHostBridge,
-  confirmPickerFolderGone,
-  pickerResolveCount,
-  verifyPickerHostFolder,
-  waitForActiveGraph
-} from './lineage-picker-host'
-import { host, mountPickerWithNotes, mountPicker, mountNotes, editDraft, noteElOf, openPickerMenu, pickFolder, unmountNotes } from './lineage-note-draft-host'
+  bindGraphFolderBridge,
+  confirmGraphFolderGone,
+  graphResolveCount,
+  verifyGraphFolder
+} from './lineage-folder-bridge'
+import { host, mountGraphWithNotes, mountGraphTitle, mountNotes, editDraft, noteElOf, unmountNotes } from './lineage-note-draft-host'
 
 const stubApi = makeApiStub({
   folders: { list: vi.fn() }
@@ -71,23 +66,20 @@ import { useLineageViewStore } from '../../../src/renderer/features/lineage/line
 import {
   noteDraftPending,
   registerNoteDraftFlush,
-  setNoteDraftPending,
+  setNoteDraftSnapshot,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
-import { TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import {
   isCurrentFinalized,
   runTopicGlobalFinalize
 } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { toastStoreSpy } from '../../utils/api-client-mock'
 
-/** [W12-E3 批01b·D1=A 门族] 凭证建立（本件=w9 桥世界——真桥已装）：目标图先物化
- *  （捕获集内——01a §7.2 边界）→runTopicGlobalFinalize 终态成功且 isCurrentFinalized()
- *  真（分层验证锁进本格）。凭证后重开的草稿虽未推进 entry 修订，仍使旧凭证不可用；
- *  重新显式定稿并核实原图正文后，用户重新发起切换。 */
-async function establishCredential(): Promise<void> {
-  lineageRegistry.ensure('f-2')
+async function finalizeSource(): Promise<void> {
   const outcome = await runTopicGlobalFinalize()
   expect(outcome.outcome, '前提：真实定稿终态成功').toBe('success')
   expect(isCurrentFinalized(), '分层验证：封口回显后凭证谓词为真').toBe(true)
@@ -95,7 +87,9 @@ async function establishCredential(): Promise<void> {
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-const MAIN = FOLDER // 桥世界夹具图（会话与投影的图域——picker 字面 '__main__' 键保留）
+const MAIN = FOLDER // 桥世界夹具图，与字面主图键分开
+/** [R3/R4/S2] 直写注册族的未收口草稿快照（本组不挂编辑器）：原行不在任何会话，残稿出口无从交接 */
+const RESIDUE = { noteId: 'fn-residue', text: '未收口草稿' }
 
 /** 真库种子+读图投影重植（act 包裹——组件订阅面同帧重渲染） */
 async function seedAndShow(id: string, content: string, folderId = MAIN): Promise<void> {
@@ -131,7 +125,7 @@ beforeEach(async () => {
     data: [
       { id: '__main__', name: '主图', position: 0, paperCount: 0 },
       { id: 'f-2', name: '切换目标图', position: 1, paperCount: 0 },
-      // [T6.1 局部夹具] 已核 C 在册（清单含当前夹——picker 清单落定判据=已核 C；
+      // [T6.1 局部夹具] 已核 C 在册（清单含当前夹——图页清单落定判据=已核 C；
       // 缺失=过期清单沿只触发重核，S4 的 #42/#40 处置沿需要活夹清单含 FOLDER）
       { id: FOLDER, name: '边族图', position: 2, paperCount: 0 }
     ]
@@ -150,15 +144,12 @@ beforeEach(async () => {
     }
   }))
   show()
-  // [T6.1 局部夹具] 已核夹只经真实首核回执安装：C.folderId=FOLDER 与 w9 桥世界
-  // 会话/笔记实际归属完全一致（picker 清单桩已含 FOLDER——清单缺当前夹沿=只触发
-  // 重核，不处置会话）；桥回包代=w9 世界当前实际会话代（与已绑定历史一致）。
-  // 安装后 picker 切图点击走真实选夹链 W6b 拦截（无凭证 toast 负例照旧成立）
-  bindPickerHostBridge({ folders: ['__main__', 'f-2', FOLDER], folderId: FOLDER, generation: snap().currentGeneration })
-  await verifyPickerHostFolder(FOLDER)
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  // [T6.1] 已核夹只经真实首核回执安装，代与 w9 当前历史同源。
+  bindGraphFolderBridge({ folders: ['__main__', 'f-2', FOLDER], folderId: FOLDER, generation: snap().currentGeneration })
+  await verifyGraphFolder(FOLDER)
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
   unregisterNoteDraftFlush()
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
   foldersChangedCb = null
   document.documentElement.style.removeProperty('--ui-scale')
 })
@@ -166,107 +157,65 @@ beforeEach(async () => {
 afterEach(async () => {
   await unmountNotes()
   unregisterNoteDraftFlush()
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
   teardownEdgeScope()
 })
 
-describe('切图打断（[B4 L2 §2.5 #32] 切换=flush-first 挂起——弃改确认框退役）', () => {
-  it('folder 点击（D1=A 门族）：无凭证先拦未授权切图（保稿/保原会话/零提交/零目标读）；真凭证后重点——草稿提交（fire-first 课题链）+activeFolder 即切；原会话提交落库（草稿不弃）', async () => {
-    mountPickerWithNotes()
-    await settle()
-    await seedAndShow('fn-p', '基线') // picker 挂载把活动投影重植回主图——种子/投影后置
-    await settle()
-    // ── 无凭证负格：拦未授权切图，核稿与原会话 ──
-    // 这一步尚无草稿。独立的已有历史是拒绝原因，不能把存量正文当成编辑。
-    bindFolderWorkBridge({ hasHistory: true })
-    openPickerMenu()
-    pickFolder('f-2')
-    await settle()
-    expect(state().folderId, '门拦：activeFolder 不变').toBe(MAIN)
-    expect(dbNote('fn-p'), '原会话草稿行原样').toMatchObject({ content: '基线' })
-    expect(upsQueue(), '拦截面零提交').toHaveLength(0)
-    expect((api.lineage.graph as ReturnType<typeof vi.fn>).mock.calls.filter((c) => (c[0] as { folderId: string }).folderId === 'f-2'), '零目标图读').toEqual([])
-    expect(toastStoreSpy).toHaveBeenCalledTimes(1)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    // ── 真凭证正格：重新操作 ──
-    await act(async () => { await establishCredential() })
-    toastStoreSpy.mockClear()
-    editDraft('fn-p', '打断草稿')
-    openPickerMenu()
-    pickFolder('f-2')
-    await settle()
-    expect(state().folderId).toBe(MAIN)
-    expect(noteDraftPending()).toBe(true)
-    expect(upsQueue()).toHaveLength(0)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    await act(establishCredential)
-    // 真定稿回执已到，原稿与双侧都核实后，重选仍须经过真实进入判定。
-    expect(noteDraftPending()).toBe(false)
-    expect([snap().past.length, snap().future.length]).toEqual([0, 0])
-    bindFolderWorkBridge({ hasHistory: false, hasRecoverableRemount: false, hasInFlight: false })
-    expect(state().folderId).toBe(MAIN) // 不自动续办
-    openPickerMenu()
-    pickFolder('f-2')
-    await act(async () => { await waitForActiveGraph('f-2') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
-    await settle()
-    // 原会话课题链提交一次，载荷=草稿真值。
-    expect(upsQueue()).toHaveLength(1)
-    const f = upsQueue()[0]!.forward as { noteId: string; content: string }
-    expect(f.noteId).toBe('fn-p')
-    expect(f.content).toBe('打断草稿')
-    expect(host!.querySelector('[role="dialog"]')).toBeNull() // 弃改框退役
-    expect(state().folderId).toBe('f-2') // 等回执后生产投影激活（草稿提交不弃）
-    await settle()
-    expect(dbNote('fn-p')).toMatchObject({ content: '打断草稿' }) // 提交落库原会话（真库）
-    expect(state().queue).toHaveLength(0) // 新会话自身队列空
-    expect(state().saveStatus).toBe('clean')
-    // 返回原图（MAIN=夹具种子图——旧字面 '__main__' 为另一空会话键，基线未达此行）
-    useLineageStore.getState().setFolder(MAIN)
-    await settle()
-    expect(state().floatingNotes[0]!.content).toBe('打断草稿')
-  })
+it('[R6②] 定稿后重编原行：离图只交一次终稿，目录拒绝不代定稿；手动重选后往返不弃稿', async () => {
+  mountGraphWithNotes()
+  await settle()
+  await seedAndShow('fn-d', '基线')
+  editDraft('fn-d', '第一稿')
+  expect(noteDraftPending()).toBe(true)
+  expect(upsQueue()).toHaveLength(0)
+  await act(finalizeSource)
+  expect(noteDraftPending()).toBe(false)
+  expect(dbNote('fn-d')?.content).toBe('第一稿')
+  expect(upsQueue()).toHaveLength(1)
+  expect([snap().past.length, snap().future.length]).toEqual([0, 0])
+  editDraft('fn-d', '离图终稿')
+  expect(noteDraftPending()).toBe(true)
+  expect(dbNote('fn-d')?.content).toBe('第一稿')
+  const leave = vi.fn()
+  await act(async () => { switchViewWithFlush('lineage', 'library', leave) })
+  expect(leave).toHaveBeenCalledWith('library')
+  expect(host!.querySelector('[role="dialog"]') === null).toBe(true)
+  await unmountNotes()
+  await settle()
+  expect(upsQueue().map((c) => c.forward)).toMatchObject([
+    { noteId: 'fn-d', content: '第一稿' }, { noteId: 'fn-d', content: '离图终稿' }
+  ])
+  expect(dbNote('fn-d')?.content).toBe('离图终稿')
+  expect(noteDraftPending()).toBe(false)
+  expect([snap().past.length, snap().future.length]).toEqual([1, 0])
 
-  it('[R6②→B4 L2·D1=A 门族] 原「放弃修改」确认分支退役：无凭证先拦（弃改钮负锚在拦截面成立）；真凭证后 dirty 切图=保留提交并落库（弃改钮负锚）', async () => {
-    mountPickerWithNotes()
-    await settle()
-    await seedAndShow('fn-d', '基线')
-    await settle()
-    editDraft('fn-d', '待落草稿')
-    // ── 无凭证负格：拦截面负锚（弹层零驻留）+保稿 ──
-    openPickerMenu()
-    pickFolder('f-2')
-    expect(host!.querySelector('[data-testid="nav-graph-discard-confirm"]')).toBeNull() // 弃改钮退役负锚
-    expect(host!.querySelector('[role="dialog"]')).toBeNull()
-    await settle()
-    expect(state().folderId, '门拦：留守原图').toBe(MAIN)
-    expect(noteDraftPending(), '草稿保真').toBe(true)
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    // ── 真凭证正格：重新操作（重开草稿——真实用户路径） ──
-    await act(async () => { await establishCredential() })
-    toastStoreSpy.mockClear()
-    editDraft('fn-d', 'R6② 终稿')
-    openPickerMenu()
-    pickFolder('f-2')
-    expect(host!.querySelector('[data-testid="nav-graph-discard-confirm"]')).toBeNull() // 弃改钮退役负锚
-    expect(host!.querySelector('[role="dialog"]')).toBeNull()
-    await settle()
-    expect(state().folderId).toBe(MAIN)
-    expect(noteDraftPending()).toBe(true)
-    expect(dbNote('fn-d')).toMatchObject({ content: '待落草稿' })
-    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH, 'info')
-    await act(establishCredential)
-    // 真定稿回执已到，原稿与双侧都核实后，重选仍须经过真实进入判定。
-    expect(noteDraftPending()).toBe(false)
-    expect([snap().past.length, snap().future.length]).toEqual([0, 0])
-    bindFolderWorkBridge({ hasHistory: false, hasRecoverableRemount: false, hasInFlight: false })
-    expect(state().folderId).toBe(MAIN)
-    openPickerMenu()
-    pickFolder('f-2')
-    await act(async () => { await waitForActiveGraph('f-2') }) // [T6.1 局部夹具] 等回执后立刻激活（生产投影沿）
-    await settle()
-    expect(state().folderId).toBe('f-2')
-    expect(dbNote('fn-d')).toMatchObject({ content: 'R6② 终稿' }) // 提交落库（非弃置）
-  })
+  const enter = (targetFolderId: string) => requestFolderNavigation({ kind: 'lineage', targetFolderId })
+  bindFolderWorkBridge({ hasHistory: true })
+  expect(await enter('f-2')).toBe('blocked')
+  expect(toastStoreSpy).toHaveBeenCalledTimes(1)
+  expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+  expect(useLibraryStore.getState().ctx?.folderId).toBe(MAIN)
+  expect(api.lineage.graph).not.toHaveBeenCalledWith({ folderId: 'f-2' })
+  expect([snap().past.length, snap().future.length]).toEqual([1, 0])
+  await act(finalizeSource)
+  expect([snap().past.length, snap().future.length]).toEqual([0, 0])
+  expect(useLibraryStore.getState().ctx?.folderId).toBe(MAIN)
+  bindFolderWorkBridge()
+  expect(await enter('f-2')).toBe('entered')
+  mountGraphWithNotes()
+  await settle()
+  expect(state().folderId).toBe('f-2')
+  expect(state().queue).toHaveLength(0)
+  expect(state().saveStatus).toBe('clean')
+  expect(state().floatingNotes).toHaveLength(0)
+  await unmountNotes()
+  expect(await enter(MAIN)).toBe('entered')
+  mountGraphWithNotes()
+  await settle()
+  expect(state().folderId).toBe(MAIN)
+  expect(noteElOf('fn-d')?.textContent).toContain('离图终稿')
+  expect(dbNote('fn-d')?.content).toBe('离图终稿')
+  expect(upsQueue()).toHaveLength(2)
 })
 
 describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirty 跳过）', () => {
@@ -281,7 +230,7 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
         { id: 'f-2', name: '切换目标图改' }
       ]
     )
-    mountPickerWithNotes()
+    mountGraphWithNotes()
     await settle()
     await seedAndShow('fn-c1', '基线')
     await settle()
@@ -318,7 +267,7 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
       ]
     )
     seedFolderRow('f-gone', '将删图')
-    mountPickerWithNotes()
+    mountGraphWithNotes()
     await settle()
     await seedAndShow('fn-c2', '基线', 'f-gone')
     act(() => { useLineageStore.getState().setFolder('f-gone') })
@@ -353,17 +302,17 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
     seedNote('fn-c2', '基线', 100, 100, 'f-gone')
     const main = { id: '__main__', name: '主图' }
     seedFoldersTwoPulls([main, { id: 'f-gone', name: '将删图' }], [main])
-    bindPickerHostBridge({ folders: ['__main__', 'f-gone'], folderId: 'f-gone', generation: snap().currentGeneration })
-    await verifyPickerHostFolder('f-gone')
-    mountPickerWithNotes()
+    bindGraphFolderBridge({ folders: ['__main__', 'f-gone'], folderId: 'f-gone', generation: snap().currentGeneration })
+    await verifyGraphFolder('f-gone')
+    mountGraphWithNotes()
     await settle()
     const source = currentFixtureFolder()
     const reads = api.lineage.graph.mock.calls.length
-    const resolves = pickerResolveCount()
+    const resolves = graphResolveCount()
     editDraft('fn-c2', 'S4 草稿')
     act(() => { foldersChangedCb!() })
     await settle()
-    expect(pickerResolveCount()).toBe(resolves + 1)
+    expect(graphResolveCount()).toBe(resolves + 1)
     expect(currentFixtureFolder()).toEqual(source)
     expect(state().folderId).toBe('f-gone')
     expect(state().status).toBe('ready')
@@ -381,12 +330,12 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
     await settle()
     expect(state().saveStatus).toBe('clean')
     expect(lineageRegistry.entry('f-gone') !== undefined).toBe(true)
-    confirmPickerFolderGone('f-gone')
+    confirmGraphFolderGone('f-gone')
     act(() => {
       foldersChangedCb!()
     })
     await settle()
-    expect(pickerResolveCount()).toBe(resolves + 2)
+    expect(graphResolveCount()).toBe(resolves + 2)
     expect(currentFixtureFolder()).toEqual({ ...source, folderId: '__main__', folderEpoch: 1 })
     expect(state().folderId).toBe('__main__')
     expect(lineageRegistry.entry('f-gone') === undefined).toBe(true)
@@ -404,7 +353,7 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
       ]
     )
     useLineageStore.setState({ queue: [{ kind: 'remove-edge', id: 'e-x' }], saveStatus: 'dirty' })
-    mountPickerWithNotes()
+    mountGraphWithNotes()
     await settle()
     act(() => {
       foldersChangedCb!()
@@ -419,7 +368,7 @@ describe('回炉轮 1 —— folders.changed×草稿（R1：重载前收口+dirt
 
 describe('回炉轮 1 —— R3/R4/R6（④ 独立锚/fire 吞 throw/saving→clean→fire）', () => {
   it('[R3] ④ 独立锚：pending 真无挂载句柄+store clean → stillDirty=true（fire 无句柄不清 pending）', async () => {
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot(RESIDUE) // 有内容、无挂载句柄、原行不在场：fire 无句柄、残稿 settle 无原行，均不交接
     let stillDirty = false
     await act(async () => {
       stillDirty = await runQuitFlush()
@@ -432,7 +381,7 @@ describe('回炉轮 1 —— R3/R4/R6（④ 独立锚/fire 吞 throw/saving→cl
     registerNoteDraftFlush(() => {
       throw new Error('收口链炸')
     })
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot(RESIDUE)
     const setView = vi.fn()
     expect(() =>
       act(() => {
@@ -467,15 +416,15 @@ describe('回炉轮 1 —— R3/R4/R6（④ 独立锚/fire 吞 throw/saving→cl
     expect(noteDraftPending()).toBe(false)
   })
 
-  it('[S2] fire throw 后 pending 保真×picker 守卫：folders.changed 不发起 load+pending 仍真+组件未卸载', async () => {
+  it('[S2] fire throw 后 pending 保真×图页清单：folders.changed 不发起 load+pending 仍真+组件未卸载', async () => {
     // view-flush 路径 throw 残余=声明边界：unmount 后 cleanup 清 pending——
     // 现网无可达 throw 源（commitRef 链同步 store 写），防御纵深
     seedFoldersTwoPulls([{ id: '__main__', name: '主图' }], [{ id: '__main__', name: '主图改' }])
     registerNoteDraftFlush(() => {
       throw new Error('收口链炸')
     })
-    setNoteDraftPending(true)
-    mountPicker()
+    setNoteDraftSnapshot(RESIDUE)
+    mountGraphTitle()
     await settle()
     const graphCallsAtChange = (api.lineage.graph as ReturnType<typeof vi.fn>).mock.calls.length
     act(() => {
@@ -485,6 +434,7 @@ describe('回炉轮 1 —— R3/R4/R6（④ 独立锚/fire 吞 throw/saving→cl
     expect(api.lineage.graph).toHaveBeenCalledTimes(graphCallsAtChange)
     expect(state().status).toBe('ready')
     expect(noteDraftPending()).toBe(true)
-    expect(host!.querySelector('[data-testid="lineage-nav-graph"]')).not.toBeNull()
+    expect(stubApi.folders.list).toHaveBeenCalledTimes(2)
+    expect(host?.textContent?.length).toBeGreaterThan(0)
   })
 })

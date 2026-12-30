@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bootstrapMigrations, launch, seedLineageGraph } from './e2e-env'
+import { libraryTools } from './helpers/workspace-directory'
 import {
   clickTab, closeScopeCase, DIRTY_DOT_HINT, dirtyDot, noteBody, openFromLibrary, openNotesPanel,
   openScopeCase, PAPER_A, PAPER_B, PDF_TEXT_A, PDF_TEXT_B, readNoteRow, TITLE_A, TITLE_B
@@ -62,8 +63,9 @@ test('V08 阅读器：前后台标签灰点只随确认清除，保存本篇不�
     await body.fill('甲篇保留撤销记录')
     await expect(bar(win)).toContainText('待保存')
     await expect(dot).toHaveAttribute('aria-label', DIRTY_DOT_HINT)
-    await expect(panel.getByText('已保存', { exact: true })).toBeVisible({ timeout: 10_000 })
-    await expect(bar(win)).toContainText('已保存')
+    await expect.poll(async () => (await readNoteRow(userData, PAPER_A))?.contentMd).toBe('甲篇保留撤销记录')
+    await expect(panel.locator('[aria-live="polite"]')).toHaveAttribute('data-save-state', 'saved', { timeout: 10_000 })
+    await expect(bar(win).locator('.workspace-progress')).toHaveAttribute('data-save-state', 'saved')
     await expect(bar(win)).toContainText('未定稿')
     await hint(win, dot, DIRTY_DOT_HINT)
     await openFromLibrary(win, TITLE_B, PDF_TEXT_B)
@@ -144,9 +146,9 @@ test('V08 文献库：异夹检索只定位，键盘定稿仍归当前夹且不�
     const win = await app.firstWindow()
     await win.setViewportSize({ width: 1024, height: 768 })
     await expect(win.locator('.lib-row', { hasText: TITLE_A })).toBeVisible({ timeout: 20_000 })
-    await readable(bar(win), '默认课题')
-    await readable(bar(win), '主图')
-    await expect(bar(win).getByRole('combobox')).toHaveCount(0)
+    await readable(libraryTools(win), '默认课题')
+    await readable(libraryTools(win), '主图')
+    await expect(libraryTools(win).getByRole('combobox')).toHaveCount(0)
     await expect(win.getByTestId('workspace-undo')).toBeDisabled()
     await highlightOnce(win, TITLE_A, PDF_TEXT_A)
     await expect(win.getByTestId('reader-toolbar-undo')).toBeEnabled()
@@ -165,7 +167,7 @@ test('V08 文献库：异夹检索只定位，键盘定稿仍归当前夹且不�
     const other = win.getByRole('option').filter({ hasText: TITLE_B })
     await other.click()
     await expect(other).toContainText('另一工作夹')
-    await expect(bar(win)).not.toContainText('另一工作夹')
+    await expect(libraryTools(win)).not.toContainText('另一工作夹')
     await other.press('Enter')
     await expect(win.getByTestId('folder-navigation-notice')).toContainText('撤销')
     await expect(win.getByText('请先在文献库、阅读器或脉络图定稿当前文件夹，再切换', { exact: true })).toBeVisible()
@@ -179,7 +181,7 @@ test('V08 文献库：异夹检索只定位，键盘定稿仍归当前夹且不�
     expect(receipt.status).toBe('committed')
     expect(receipt.source?.folderId).toBe('__main__')
     await expect(win.getByTestId('folder-navigation-notice')).toHaveCount(0)
-    await expect(bar(win)).toContainText('已定稿')
+    await expect(libraryTools(win)).toContainText('已定稿')
     await expect(input).toHaveValue(TITLE_B)
     await expect(other).toHaveAttribute('aria-selected', 'true')
     await expect(win.getByTestId('workspace-undo')).toBeDisabled()
@@ -192,11 +194,17 @@ test('V08 文献库：异夹检索只定位，键盘定稿仍归当前夹且不�
   }
 })
 
-test('V08 库页空工作定稿：不可切入阅读器或图页，仍可查看设置，结算不重放导航', async () => {
+test('V08 库页有历史但无普通写时定稿：不可切入阅读器或图页，仍可查看设置，结算不重放导航', async () => {
   const { app, win } = await openScopeCase()
   try {
-    await expect(bar(win)).toContainText('无需定稿')
-    await installTopicGate(app, { holdReplyOps: ['finalize-folder'] })
+    await expect(libraryTools(win)).toContainText('无需定稿')
+    await expect(finalize(win)).toBeDisabled()
+    await highlightOnce(win, TITLE_A, PDF_TEXT_A)
+    await expect(win.getByTestId('reader-toolbar-undo')).toBeEnabled()
+    await named(win, '文献库').click()
+    await expect(libraryTools(win).locator('.workspace-progress')).toHaveAttribute('data-save-state', 'saved')
+    const before = await installTopicGate(app, { holdReplyOps: ['finalize-folder'] })
+    expect(before.p.map(([, cmd]) => cmd)).toEqual(['annotation-create'])
     await finalize(win).click()
     await waitForTopicGateEvent(app, 'hold-reply', 'finalize-folder')
     await named(win, '阅读器').click()
@@ -214,19 +222,25 @@ test('V08 库页空工作定稿：不可切入阅读器或图页，仍可查看�
   }
 })
 
-test('V08 脉络图：创建回执不明时实字提示原操作核对，不把未知写成回滚，三个模式共用定稿', async () => {
+test('V08 脉络图：创建回执不明时实字提示原操作核对，不把未知写成回滚，选择、实线和虚线共用定稿', async () => {
   const { app, win } = await openScopeCase()
   try {
     await named(win, '脉络').click()
     await expect(win.locator('.tl-card').first()).toBeVisible({ timeout: 15_000 })
-    for (const mode of ['browse', 'focus', 'edit']) {
-      await win.getByTestId(`lineage-mode-${mode}`).click()
-      await expect(finalize(win)).toHaveCount(1)
-      await expect(finalize(win)).toBeEnabled()
+    // [UI02] 三模式退役：定稿与画布工具态互不替代——原三模式矩阵改三种真实工具态
+    // （实线、虚线、选择）。只读与有工作各走一遍，末态回到选择供下方建笔记。
+    const checkTools = async (hasWork: boolean) => {
+      for (const id of ['lineage-tool-solid', 'lineage-tool-dashed', 'lineage-tool-select']) {
+        await win.getByTestId(id).click()
+        await expect(win.getByTestId(id)).toHaveAttribute('aria-pressed', 'true')
+        await expect(finalize(win)).toHaveCount(1)
+        if (hasWork) await expect(finalize(win)).toBeEnabled()
+        else await expect(finalize(win)).toBeDisabled()
+      }
     }
+    await checkTools(false)
     await hint(win, finalize(win), '定稿当前文件夹', 'Ctrl+S')
     await installNoteWriteGate(app, { mode: 'fail-first', message: '本次创建未收到回执' })
-    await win.getByTestId('lineage-tool-select').click()
     const content = win.locator('.tl-content')
     const box = await content.boundingBox()
     if (!box) throw new Error('脉络图尚未显示')
@@ -240,7 +254,7 @@ test('V08 脉络图：创建回执不明时实字提示原操作核对，不把�
     await unobscured(bar(win).getByText('本地结果待确认', { exact: true }))
     await screenshot(win, 'graph-unknown.png')
     await named(win, '文献库').click()
-    const problem = bar(win).getByRole('alert')
+    const problem = libraryTools(win).getByRole('alert')
     await readable(problem, '脉络图「主图」')
     await expect(problem).toContainText('本次创建未收到回执')
     await problem.getByRole('button', { name: '返回原图处理' }).click()
@@ -252,8 +266,11 @@ test('V08 脉络图：创建回执不明时实字提示原操作核对，不把�
     await expect.poll(async () => (await readHeldNoteRequests(app)).length).toBe(1)
     await expect(bar(win)).toContainText('保存中')
     await releaseNoteWrite(app)
-    await expect(bar(win)).toContainText('已保存')
+    await expect(bar(win).locator('.workspace-progress')).toHaveAttribute('data-save-state', 'saved')
+    expect((await topicSnapshot(win)).past.map((unit) => unit.command)).toEqual(['floating-note-add'])
+    await expect(row).toHaveCount(0)
     await expect(bar(win)).toContainText('未定稿')
+    await checkTools(true)
     await win.keyboard.press('Control+s')
     await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿')
   } finally {

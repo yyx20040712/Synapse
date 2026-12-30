@@ -9,6 +9,7 @@
  * - quitWriteBlocked：退出收口中。
  * - composingInput：任一编辑宿主正在组词。
  * - topicFinalizeBusy：已有定稿在途（单飞，不排队不重跑）。
+ * - [RW4] 当前夹无工作、资格尚未核实且没有原号核账或同来源重试义务。
  * 全部通过＝接受：先收起「尚未切换」通知（用户已用定稿回应它），再交
  * runTopicGlobalFinalize。被拒的切换目标不在这里保存，定稿后不重提；悬浮笔记
  * 草稿由定稿协调器的参与者统一收口，本入口不预提交。
@@ -24,10 +25,13 @@ import { folderCommandsBlocked } from '../folder-command-state'
 import { dismissFolderNotice } from '../FolderNavigationNotice'
 import { quitWriteBlocked } from '../quit-closing-gate'
 import { composingInput } from '../../shared/navigation-input'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
+import { canRequestFinalize, folderFinalizeState } from './folder-finalize-state'
 import { runTopicGlobalFinalize, topicFinalizeBusy } from './finalize-coordinator'
 
 export function requestFolderFinalize(): boolean {
   if (folderCommandsBlocked() || quitWriteBlocked() || composingInput() || topicFinalizeBusy()) return false
+  if (!canRequestFinalize(folderFinalizeState(currentRendererHistorySource()))) return false
   dismissFolderNotice()
   void runTopicGlobalFinalize()
   return true

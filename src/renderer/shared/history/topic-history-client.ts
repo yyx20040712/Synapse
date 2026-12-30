@@ -230,6 +230,23 @@ export async function acknowledgeReady(session: ClientState): Promise<boolean> {
   return session.projection.acknowledgeThrough(requestId)
 }
 
+// ── [SA3] 普通回执共用后缀（总评/批注/图正向写共用）：两个等待点=响应观察与
+// 连续确认，调用方在原位置 await，不提前发确认。响应当前代≠本会话代返回
+// null（非数据库回滚，调用方按各自 stale 表示落定）；确认失败折叠 false
+// （非业务失败，不得当作已确认——严格定稿仍须检查连续水位，不以本返回值
+// 代替核实）。
+
+/** [SA3] 普通回执观察：observeAndRefresh，刷新失败不反改业务终态。 */
+export function observeOrdinaryReply(session: ClientState, response: SubmitResponse): Promise<void> {
+  return observeAndRefresh(session, response).catch(() => undefined)
+}
+
+/** [SA3] 普通回执连续确认：同代才发送 ACK。 */
+export function confirmOrdinaryReply(session: ClientState, response: SubmitResponse): Promise<boolean> | null {
+  if (response.currentGeneration !== session.generation) return null
+  return acknowledgeReady(session).catch(() => false)
+}
+
 // ── [F-FOLDERFLOW-01] 切换前确认水位补核（同源确认逻辑；调用面=app/workspace-switch-ack）──
 
 /** 补确认有界等待（ms）：ACK 与只读 start 核实共用同一时限，过期按未完成处理。 */

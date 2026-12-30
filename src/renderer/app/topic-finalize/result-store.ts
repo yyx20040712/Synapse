@@ -4,13 +4,20 @@
  * lineage store 三字段、零 retrySave 复用。既有 per-surface 错误与 toast 保留。
  */
 import { useSyncExternalStore } from 'react'
+import type { FolderContext } from '@shared/history/folder-context'
+
+/** 仅协调器产生的本轮失败可重试；错误文字本身不授予定稿资格。 */
+interface FinalizeRetry {
+  source: FolderContext
+  version: number
+}
 
 export type TopicFinalizeView =
   | { kind: 'idle' }
   | { kind: 'busy' }
   | { kind: 'success'; message: string }
-  | { kind: 'failed'; message: string }
-  | { kind: 'partial'; message: string }
+  | { kind: 'failed'; message: string; retry?: FinalizeRetry }
+  | { kind: 'partial'; message: string; retry?: FinalizeRetry }
   | { kind: 'changed'; message: string }
   | { kind: 'cancelled'; message: string }
   | { kind: 'unknown'; message: string }

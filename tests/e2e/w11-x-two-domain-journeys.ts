@@ -15,8 +15,9 @@ import {
 } from './helpers/w11-x-order-transport'
 import {
   addViaByDoubleClick, annotationRows, clickHighlight, deletionCount, dragCardToSlot,
-  drawEdgeGesture, edgeViaRaw, finalizeGraph, frameTitles, openGraphEdit, slotRows
+  drawEdgeGesture, edgeIdOf, edgeViaRaw, finalizeGraph, frameTitles, openGraphEdit, slotRows
 } from './helpers/w11-x-history-ui'
+import { expectStoredVia, expectSwappedEdge } from './helpers/history-slot-via'
 
 export type OrderMode = 'seen' | 'unseen' | 'late'
 
@@ -40,8 +41,7 @@ export async function runTwoDomainJourney(app: ElectronApplication, win: Page, u
   // ── 基线：真画线→双击 via→图主定稿（空栈；定稿前两动作=隔离域真实入链） ──
   await openGraphEdit(win)
   await drawEdgeGesture(win, t0, t1)
-  // 画线后仍在画线工具态——双击加点前先切选择工具（probe-order 先例：draw 后 tool.click()
-  // 再 dblclick；画线工具态下首拍被画线会话吞没，零反应）
+  // [UI02] 两域顺序例沿用选择工具下双击加点的基线；保留线型直接调线由 UI02 专项验证。
   await win.getByTestId('lineage-tool-select').click()
   await addViaByDoubleClick(win, async () => (await edgeViaRaw(userData)) !== null)
   await finalizeGraph(win)
@@ -54,6 +54,8 @@ export async function runTwoDomainJourney(app: ElectronApplication, win: Page, u
   expect(base.f).toEqual([])
   expect(base.v).toBeGreaterThan(0)
   const original = await slotRows(userData) // 原槽序/原 x/y（终态对照）
+  const edgeId = await edgeIdOf(userData)
+  expect(edgeId).not.toBeNull()
   const viaBefore = await edgeViaRaw(userData)
   try {
     // ── A：真实高亮（点击与回显分离——等待由传输门事件承载） ──
@@ -108,7 +110,8 @@ export async function runTwoDomainJourney(app: ElectronApplication, win: Page, u
     const moved = await slotRows(userData)
     expect(moved.map((r) => r.title)).toEqual([t1, t0]) // 实际卡序颠倒
     expect(moved.map((r) => r.slot)).toEqual([0, 1])
-    expect(await edgeViaRaw(userData)).toBe(null) // 非空→空 via 一起变
+    const viaAfter = await edgeViaRaw(userData)
+    await expectSwappedEdge(win, edgeId!, titles, viaBefore, viaAfter)
     expect(moved.map((r) => [r.x, r.y])).toEqual(original.map((r) => [r.x, r.y])) // x/y 保存原值
     await expect.poll(() => frameTitles(win, titles), { timeout: 10_000 }).toEqual([t1, t0])
     if (mode === 'unseen') {
@@ -135,7 +138,7 @@ export async function runTwoDomainJourney(app: ElectronApplication, win: Page, u
       expect(await annotationRows(userData)).toEqual(aRows) // A 内容/行原样
       expect(await deletionCount(userData, 'annotations', aRows[0]!.id)).toBe(delBefore) // 删除事件增量 0
       expect(await slotRows(userData)).toEqual(moved) // B 槽位原样
-      expect(await edgeViaRaw(userData)).toBe(null)
+      expectStoredVia(await edgeViaRaw(userData), viaAfter, '旧撤销被拒后仍是换槽后的线')
       expect((await orderTrace(app)).filter((e) => e.op === 'undo' && e.where === 'receive')).toHaveLength(1) // 仅一旧号/一原载荷——无自动补撤
       return
     }
@@ -148,7 +151,7 @@ export async function runTwoDomainJourney(app: ElectronApplication, win: Page, u
     const bRequest = forwards.filter((e) => e.where === 'result').at(-1)!.id!
     expect((await orderTrace(app)).some((e) => e.name === 'acknowledge' && e.where === 'return' && (e.id ?? 0) >= bRequest)).toBe(true)
     // ── ② 迟到 A 的可见回显：普通导航阅读器核真实标注文本/计数（计划 §3 ②行——
-    // 不关 tab、不重开文献、不换图、不定稿），再回同一脉络进编辑模式 ──
+    // 不关 tab、不重开文献、不换图、不定稿），再回同一脉络 ──
     await win.getByRole('button', { name: '阅读器', exact: true }).click()
     await expect(win.locator('.textLayer span').filter({ hasText: `${PDF_KNOWN_TEXT} O0` }).first()).toBeVisible({ timeout: 20_000 })
     await expect(win.getByText(/标注 1 条/)).toBeVisible()
@@ -182,7 +185,7 @@ export async function runTwoDomainJourney(app: ElectronApplication, win: Page, u
     await win.keyboard.press('Control+y') // 重做 B
     await historyIs(app, [[aId, 'annotation-create'], [bId, 'slot-reroute']], [], sB.v + 4)
     await expect.poll(async () => await slotRows(userData), { timeout: 10_000 }).toEqual(moved) // 新槽序
-    expect(await edgeViaRaw(userData)).toBe(null) // via 再清
+    expectStoredVia(await edgeViaRaw(userData), viaAfter, '重做 B 恢复换槽时写入的折点')
     await expect.poll(() => frameTitles(win, titles), { timeout: 10_000 }).toEqual([t1, t0])
     expect(await annotationRows(userData)).toEqual(rebuilt) // A 新行留存
     const steps = (await orderTrace(app)).filter((e) => e.name === 'submit' && e.where === 'result' && (e.op === 'undo' || e.op === 'redo'))

@@ -44,7 +44,7 @@ export async function runQuitFlush(): Promise<boolean> {
   // ——textarea 卸载无 blur 同链〔62 号 d1 定谳〕，入队后由 ③ save 正道落库；
   // flushing 窗 fire no-op：pending 保真由末查承接=main confirm 降级不静默丢）。
   // [F-VISFB-64·回炉 B1] 同步豁免域就地包裹：fire→handle→closeEdit→
-  // updateFloatingNote（beginUnitGated 闸点）+setNoteDraftPending(假向) 全同步
+  // updateFloatingNote（beginUnitGated 闸点）+草稿快照清空（syncNoteDraftSnapshot(null)）全同步
   runQuitInternal(fireLineageNoteCommit)
   // ②.5–③.5 共享等待段：逐步 await 原 Promise（等待名单与顺序、settle 交接、
   // drain 判据注释单源驻 pending-writes.ts——拒绝不吞，不执行后段）

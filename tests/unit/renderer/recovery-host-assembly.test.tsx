@@ -7,7 +7,7 @@
  * 原件渲染生产 RecoveryBarHost，经恢复条的落定步驱动 B-2 四条件：①queue 非空守卫→先落定后确认
  * ②草稿在守卫→既有 commit 入口收口 ③flushing 守卫→停条可重试 ④预检读面 reject=阻断。其中只有
  * ①–③ 的「落定」是运行期义务，现由课题切换准备段（prepareWorkspaceSwitch——ViewHost 注入
- * WorkspacesPage 的 prepare）与退出收口（runQuitFlush——退出握手桥调用）承担；本件把同一组真实
+ * WorkspaceDirectory 的 prepare）与退出收口（runQuitFlush——退出握手桥调用）承担；本件把同一组真实
  * 输入（真 store+真 registry 写链+可控 IPC 桩）改从这两个出口逐一触发。④ 与替换确认框只属恢复
  * 流程，随副本退役，无替代格。always-active。
  */
@@ -63,7 +63,7 @@ function note(id: string, content: string): FloatingNote {
 
 /**
  * 两个生产出口（归一为「放行」布尔：true=未落定写已落定且收口干净）：
- * - 课题切换=prepareWorkspaceSwitch（ViewHost 注入 WorkspacesPage 的 prepare；true=可以 switch）；
+ * - 课题切换=prepareWorkspaceSwitch（ViewHost 注入 WorkspaceDirectory 的 prepare；true=可以 switch）；
  * - 退出=runQuitFlush（退出握手桥在置 closing 门后调用；返回 stillDirty，取反=clean 回执）。
  *   握手桥对 closing 门的置位/解除在此同形复位（帧到达置位；按脏收口或 abort 解除）。
  */

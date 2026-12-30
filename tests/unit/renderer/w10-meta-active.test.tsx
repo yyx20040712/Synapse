@@ -36,6 +36,7 @@ import { makeFolderContext } from './folder-scope-fixture'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { makeTab } from '../../utils/factories'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
+import { folderRowsOnly } from './library-directory-fixture'
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
@@ -105,7 +106,7 @@ async function mountSurface(surface: 'library' | 'lineage'): Promise<void> {
   root = createRoot(host)
   const library = (
     <>
-      <FolderNav query={QUERY} onMutated={() => { void useLibraryStore.getState().load() }} />
+      <FolderNav query={QUERY} onMutated={() => { void useLibraryStore.getState().load() }} renderDirectory={folderRowsOnly} />
       <ListProbe />
       <PaperDetailPanel paperId={PID} />
     </>

@@ -4,11 +4,12 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, FOLDER, graphPayload, setupEdgeScope, show, snap, teardownEdgeScope } from './w9-edge-scope-fixture'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
-import { bindPickerHostBridge, verifyPickerHostFolder } from './lineage-picker-host'
+import { bindGraphFolderBridge, verifyGraphFolder } from './lineage-folder-bridge'
 import { ViewHost } from '../../../src/renderer/app/ViewHost'
 import { resetTopicFinalizeCoordinatorForTests, topicFinalizeBusy } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
 import { getTopicFinalizeView, resetTopicFinalizeViewForTests, setTopicFinalizeView } from '../../../src/renderer/app/topic-finalize/result-store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { writeFailure } from '../../../src/renderer/features/lineage/lineage-write-failure'
 
 const folder = { id: FOLDER, name: '主图', position: 0, paperCount: 0 }
@@ -25,8 +26,8 @@ it('图页成功全文只占上沿夹状态，改稿当帧撤下；定稿拒绝�
   await setupEdgeScope()
   show()
   api.lineage.graph.mockResolvedValue({ ok: true, data: graphPayload() })
-  bindPickerHostBridge({ folders: [FOLDER], folderId: FOLDER, generation: snap().currentGeneration })
-  await verifyPickerHostFolder(FOLDER)
+  bindGraphFolderBridge({ folders: [FOLDER], folderId: FOLDER, generation: snap().currentGeneration })
+  await verifyGraphFolder(FOLDER)
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -44,6 +45,15 @@ it('图页成功全文只占上沿夹状态，改稿当帧撤下；定稿拒绝�
       </Profiler>
     ))
     expect(count()).toBe(0)
+    // [RW4/V08h] 初空原生禁用：点击前经真实入口造普通写在途工作（moveNode 入队+U），
+    // 主钮可用、点击才达定稿协调器；成功收口清队列与 U，回执断言不受影响。
+    const card = useLineageStore.getState().nodes.find((n) => n.id === 'n-a')
+    if (card === undefined) throw new Error('造工作前提失败：图卡 n-a 不在场')
+    api.lineage.patchNode.mockResolvedValue({ ok: true, data: { ...card, x: 2, y: 3 } })
+    act(() => {
+      useLineageStore.getState().moveNode('n-a', 2, 3)
+    })
+    expect(useLineageStore.getState().queue, '前提生效：普通写在途').toHaveLength(1)
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')!.click())
     expect(topicFinalizeBusy()).toBe(true)
     expect(count()).toBe(0)

@@ -8,6 +8,7 @@
  * 态。R10：每个 test 函数体首条可执行语句=启用守卫；一切 mkdtemp/launch 只在
  * 守卫后经夹具执行（无 suite 级钩子）。
  */
+import { openTopicCreate } from './helpers/workspace-directory'
 import { test, expect } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
@@ -16,7 +17,7 @@ import {
   annotationRowsOf, highlightOnce, nodeRows, saveComment,
   seedGraph, seedPaperPdf, setupStage, topicSnapshot
 } from './helpers/w8-history-fixture'
-import { dragCardOntoCard, ensureEditMode, exitToBrowse } from './helpers/w8-graph-gestures'
+import { dragCardOntoCard } from './helpers/w8-graph-gestures'
 
 const PAPER_ID = 'w8-global-paper'
 const PAPER_TITLE = 'W8 全局文献'
@@ -58,10 +59,8 @@ test('W8 场景1 图域真实键撤/重做拖卡重排，撤至 reader 顶从图
     // [W12-E1① 批三] 图 B 受控正向位移→真实拖卡（全局图卡→全局图卡二右半，
     // node-move 退役后由 slot-reroute 承载；x/y 断言换槽位断言——等强换面）；
     // 此后焦点留画布，全部真实键
-    await ensureEditMode(win)
     await dragCardOntoCard(win, NODE_TITLE, NODE_TITLE_2, 0.75)
     await expect.poll(async () => (await nodeRows(userData, NODE_TITLE))[0]?.slot, { timeout: 10_000 }).toBe(1)
-    await exitToBrowse(win)
     const snap2 = await topicSnapshot(win)
     expect(snap2).toMatchObject({ version: 2, future: [] })
     expect(snap2.past.map((unit) => `${unit.domain}/${unit.command}`))
@@ -216,8 +215,8 @@ test('W8 场景2 批注框局部历史只改文字＋IME 组合期三键零派�
     expect(restored.future.map((u) => u.command)).toEqual(['annotation-create'])
 
     // 原生输入框默认撤销不受影响（workspaces 新课题名称输入框逐字原生撤销）
-    await win.getByRole('button', { name: '课题', exact: true }).click()
-    await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
+    await win.getByRole('button', { name: '文献库', exact: true }).click()
+    await openTopicCreate(win)
     const input = win.locator('input[aria-label="新课题名称"]')
     await input.pressSequentially('W8X')
     await expect(input).toHaveValue('W8X')
@@ -243,8 +242,9 @@ test('W8 场景5 R11 零写 committed 零定位与实际 UPDATE 定位分断（�
   })
   try {
     await highlightOnce(win, PAPER_TITLE)
-    await saveComment(win, '甲')
-    await saveComment(win, '乙')
+    // [UX6-A/R21] 成功无标记：两笔各在编辑器落定后按标注 ID 读回实际正文
+    await saveComment(win, '甲', PAPER_ID)
+    await saveComment(win, '乙', PAPER_ID)
     expect((await topicSnapshot(win)).version).toBe(3)
     expect((await topicSnapshot(win)).past.map((u) => u.command)).toEqual([
       'annotation-create', 'annotation-comment-save', 'annotation-comment-save'

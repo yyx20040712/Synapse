@@ -3,13 +3,10 @@
  * 运行期义务迁移件。旧件靠预置恢复槽、恢复条、替换确认和旧 IPC 桩驱动；R23/R24 退役磁盘
  * 恢复副本后，本件只保留同时满足两条件的格：与磁盘无关，且未由 lineage-quit-restart.spec.ts
  * （T4C-01…08）或 lineage-disk-free-startup.spec.ts 承接。
- * - A2C-2（原链 2 的可达面）：甲图笔记在途、已落库、写失败三种状态下切乙图都被定稿门拦下
- *   （W6b：文案＋菜单收起＋图名不变），被拦后甲图的错误与实字保留、库不变，乙图卡缺席；
- *   解除故障并定稿后放行。门的判定输入是「任一会话有待写、未定稿标记或图内容」
- *   （topic-work-empty.ts hasNoFinalizableWork）：进入甲图后，甲图的存量卡与物化会话本身已是
- *   可定稿对象，本格只核被拦的结果与状态保留，不断言拦因只归笔记。旧「owner 不覆槽」是磁盘
- *   语义，随副本退役；甲图失败＋乙图独立编辑的双图联验在
- *   tests/unit/renderer/recovery-a2-owner.test.tsx。
+ * - A2C-2（原链 2 的可达面）：[UI01 / R14] 甲图笔记写入未决、已落库但仍有历史、写失败时，
+ *   同夹回库可用，从目录进入乙图均被拒。重回甲图核实正文、错误与数据库，不能自动重试或代定稿。
+ *   显式重试、定稿后手动进入乙图。存量卡片不阻止离夹。旧「owner 不覆槽」随磁盘副本退役；
+ *   甲图失败与乙图独立编辑的隔离对照见 tests/unit/renderer/recovery-a2-owner.test.tsx。
  * - A2C-3（原链 3）：真实正文写在途（库已提交、回执未交付）时关窗，退出握手先等该写落定
  *   再回执，零确认退出；落定的修改重启后仍在库。旧「替换确认」「替换后清史」随恢复流程退役。
  * - A2C-4（原链 3 补）：在途写真实落不了库时关窗，退出握手等到失败结果才回执 dirty；取消后
@@ -35,11 +32,13 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
-import { seedLineageGraph, seedPaperRow, switchLineageGraph } from './e2e-env'
+import { seedLineageGraph, seedPaperRow } from './e2e-env'
+import { expectGraphSwitchBlocked, reopenSourceGraph, switchGraphViaDirectory } from './helpers/directory-graph'
+import { expectEmptyGraph, renameGraphColor } from './helpers/lineage-finalize-s'
 import { clickNoteTextOnce } from './helpers/lineage-note-journey'
 import { expectedCleanExit, openProfile, type ProfileSession } from './helpers/lineage-disk-fixture'
 import { PF1_LEGACY_CHANNELS, expectPf1Committed, finalizePf1S, pf1Mark } from './helpers/lineage-pf1-reload'
-import { installTopicGate, releaseTopicGate, waitForTopicGateEvent, type TopicGatePlan } from './helpers/topic-submit-gate'
+import { installTopicGate, releaseTopicGate, topicGateTrace, waitForTopicGateEvent, type TopicGatePlan } from './helpers/topic-submit-gate'
 import { ROLLBACK_TEXT, armAbortTrigger, armNoteAudit, disarmAbortTrigger, readNoteAudit, readNoteRow } from './helpers/lineage-quit-restart-db'
 import {
   askingLaunch, awaitForwardFailed, blurByBlankClick, cancelDirtyClose, createEmptyNote, expectAnchorVisible,
@@ -50,8 +49,6 @@ import {
 } from './helpers/lineage-quit-restart-observe'
 import { reopenScene, runScene, type Scene } from './helpers/lineage-quit-scene'
 
-/** W6b 定稿门文案（=src/renderer/app/topic-finalize/switch-gate.ts 的 TOPIC_SWITCH_FINALIZE_REQUIRED_GRAPH） */
-const GATE_TEXT = '请先定稿当前文件夹，再切换'
 /** 链 2 的世界（旧件 id 沿用）：主图为空；甲图、乙图各带锚文献卡，乙图另有一张卡 */
 const OWN_A = { id: 'f-own-a', name: '甲图', paperId: 'e2e-own-a', title: '甲图锚文献', year: 2021 } as const
 const OWN_B = { id: 'f-own-b', name: '乙图', paperId: 'e2e-own-b', title: '乙图锚文献', year: 2022 } as const
@@ -61,12 +58,10 @@ const INFLIGHT_TEXT = 'A2C 退出握手等待的在途正文'
 const LEGACY = [...PF1_LEGACY_CHANNELS]
 
 const card = (win: Page, title: string): Locator => win.locator('.tl-card[data-node-id]').filter({ hasText: title })
-const gateToast = (win: Page): Locator => win.getByText(GATE_TEXT)
 
 /**
  * 链 2 的世界种子（旧 seedGhost 同型：幽灵文献行供脉络卡用，不开阅读器）。B 配方首启并真实
- * 退出之后才写根库。主图不种节点：空主图是进入甲图的前置——空课题豁免放行「主图→甲图」；
- * 主图带卡时主图会话已有图内容，同一门会先拦（hasNoFinalizableWork 把 nodes 非空算作可定稿对象）。
+ * 退出之后才写根库。主图留空，甲、乙两图用不同题名区分，便于核对实际进入的图。
  */
 async function primeTwoGraphs(profile: string, launchProfile: Launcher | undefined): Promise<void> {
   const first = await openProfile(profile, launchProfile)
@@ -108,9 +103,8 @@ async function awaitTap(log: TapLog, n: number, from: number, kind: QuitTap['kin
   await expect.poll(count, { timeout: 12_000, message: `记录面出现 ${kind}` }).toBeGreaterThan(0)
 }
 
-/** edit 模式＋select 工具（笔记交互门；重复点击为同值设置） */
+/** 取消线型选择，重复点击保持选择工具 */
 async function editTools(win: Page): Promise<void> {
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
 }
 
@@ -124,20 +118,17 @@ async function openEmptyMainEdit(win: Page): Promise<void> {
 }
 
 /**
- * 甲图点乙图＝被定稿门拦：W6b 文案、菜单收起、图名不变（零 setFolder）、甲图卡仍在、乙图卡缺席。
- * 末行等提示自动消失：同文案提示在场时会折叠，不等则下一腿的「被拦」只是借到旧提示。
+ * [UI01] 甲图→乙图的被拦观察与回源（替代图内下拉）：已派发的笔记写不是定稿忙态，回库合法；
+ * 回库后目录右键乙图进图被定稿门拦（通用定稿提示＋菜单收起＋原夹唯一选中＋未挂图——
+ * directory-graph 先等上一次同文提示消失，不借旧提示）。再点侧栏脉络回甲图，核真实图名、
+ * 两侧卡与原笔记恰一行；错误、正文与库由各腿自核。
  */
-async function expectPickGated(win: Page): Promise<void> {
-  await win.getByTestId('lineage-nav-graph').click()
-  const menu = win.getByTestId('lineage-nav-graph-menu')
-  await expect(menu).toBeVisible({ timeout: 5_000 })
-  await menu.locator(`[data-folder-id="${OWN_B.id}"]`, { hasText: OWN_B.name }).click()
-  await expect(gateToast(win)).toBeVisible()
-  await expect(menu).toHaveCount(0)
-  await expect(win.getByTestId('lineage-nav-graph')).toContainText(OWN_A.name)
+async function expectDirectoryPickGatedThenBack(win: Page): Promise<void> {
+  await expectGraphSwitchBlocked(win, OWN_A.id, OWN_B.id)
+  await reopenSourceGraph(win, OWN_A.name)
   await expect(card(win, OWN_A.title)).toBeVisible()
   for (const title of [OWN_B.title, OWN_B_EXTRA.title]) await expect(card(win, title)).toHaveCount(0)
-  await expect(gateToast(win)).toBeHidden({ timeout: 10_000 })
+  await expect(win.locator('.tl-note'), '回图不增删笔记行').toHaveCount(1)
 }
 
 /** 在已打开的编辑器内键入正文并失焦收口（这一笔 floating-note-edit 由失焦交接派发） */
@@ -147,34 +138,35 @@ async function typeThenBlur(s: ProfileSession, id: string, text: string): Promis
 }
 
 test.describe('A2C 原恢复链的运行期义务（V10；无磁盘副本）', () => {
-  test('A2C-2（原 A2 链2）甲图笔记在途、已落库、写失败时切乙图都被定稿门拦下：甲图错误与实字保留、库不变、乙图卡缺席；解除并定稿后放行', async () => {
+  test('A2C-2（原 A2 链2）甲图笔记在途、已落库、写失败时经目录切乙图都被定稿门拦下：甲图错误与实字保留、库不变、乙图卡缺席；解除并定稿后放行', async () => {
     test.slow()
     await runScene(undefined, async (scene) => {
       const { guard, log } = scene
       const { s, n } = await openGuarded(scene, { holdReplyOps: ['floating-note-edit'], legacyChannels: LEGACY })
       await openEmptyMainEdit(s.win)
-      await switchLineageGraph(s.win, OWN_A.id, OWN_A.name) // 空课题豁免：主图→甲图放行，甲图会话物化
+      await switchGraphViaDirectory(s.win, OWN_A.id, OWN_A.name) // 只浏览过主图，无需定稿
       await expect(card(s.win, OWN_A.title)).toBeVisible({ timeout: 10_000 })
       await editTools(s.win)
       const add = await pf1Mark(s.app)
       const id = await createEmptyNote(s.win)
       await expectPf1Committed(s.app, add, 'floating-note-add', { noteId: id, content: '' })
       expect((await readNoteRow(guard.profile, id)).folder_id, '笔记属甲图').toBe(OWN_A.id)
-      // 腿一：在途（库已提交、committed 回执被扣）——切乙图被拦，库不变
+      // 腿一：在途（库已提交、committed 回执被扣）——经目录切乙图被拦；回甲图正文保留，库不变
       const edit = await pf1Mark(s.app)
       await typeThenBlur(s, id, NOTE_A)
       const held = await waitForTopicGateEvent(s.app, 'hold-reply', 'floating-note-edit')
       expect(held, '停点：真实提交已落库、committed 回执未交付').toMatchObject({ status: 'committed', fwd: { noteId: id, content: NOTE_A } })
       const landed = await readNoteRow(guard.profile, id)
       expect(landed.content, '在途写的正文已在库').toBe(NOTE_A)
-      await expectPickGated(s.win)
+      await expectDirectoryPickGatedThenBack(s.win)
+      await expect(noteText(s.win, id), '在途回执未交付：回图后甲图正文保留').toHaveText(NOTE_A)
       expect(await readNoteRow(guard.profile, id), '被拦不改库').toEqual(landed)
       await releaseTopicGate(s.app, 'reply:floating-note-edit')
       await expectPf1Committed(s.app, edit, 'floating-note-edit', { noteId: id, content: NOTE_A })
-      // 腿二：已落库实字——切乙图被拦，甲图正文保留、库不变
+      // 腿二：已落库实字——经目录切乙图被拦，甲图正文保留、库不变
       await blurByBlankClick(s.win)
       await expect(noteText(s.win, id)).toHaveText(NOTE_A)
-      await expectPickGated(s.win)
+      await expectDirectoryPickGatedThenBack(s.win)
       await expect(noteText(s.win, id), '被拦后甲图正文保留').toHaveText(NOTE_A)
       expect(await readNoteRow(guard.profile, id), '被拦不改库').toEqual(landed)
       // 腿三：真实写失败——甲图错误与失败正文在场时仍被拦，库不被误写
@@ -186,10 +178,14 @@ test.describe('A2C 原恢复链的运行期义务（V10；无磁盘副本）', (
       expect((await awaitForwardFailed(s.app, fail, 'floating-note-edit')).reason, '触发器中止=真实回滚').toBe('rolled-back')
       await expectFailedDraft(s.win, id, ROLLBACK_TEXT, '重试保存')
       expect(await readNoteRow(guard.profile, id), '失败不误写').toEqual(landed)
-      await expectPickGated(s.win)
+      await expectDirectoryPickGatedThenBack(s.win)
       await expectFailedDraft(s.win, id, ROLLBACK_TEXT, '重试保存') // 被拦后甲图错误与失败正文保留
       expect(await readNoteRow(guard.profile, id), '被拦不改库').toEqual(landed)
-      // 解除故障→显式重试落库→甲图定稿→切乙图放行
+      // 三次被拦与回图都不代用户重试或定稿：正文写仍只有「在途一笔＋失败一笔」，零 finalize-folder
+      const received = (await topicGateTrace(s.app)).filter((e) => e.ch === 'submit' && e.where === 'receive')
+      expect(received.filter((e) => e.op === 'floating-note-edit'), '被拦不自动重试').toHaveLength(2)
+      expect(received.filter((e) => e.op === 'finalize-folder'), '被拦不代定稿').toEqual([])
+      // 解除故障→显式重试落库→甲图定稿→经目录切乙图放行
       await disarmAbortTrigger(guard)
       const retry = await pf1Mark(s.app)
       await s.win.getByTestId('lineage-save-retry').click()
@@ -197,7 +193,7 @@ test.describe('A2C 原恢复链的运行期义务（V10；无磁盘副本）', (
       await expect(s.win.getByTestId('lineage-save-error')).toHaveCount(0)
       await expect(noteText(s.win, id)).toHaveText(ROLLBACK_TEXT)
       await finalizePf1S(s.app, s.win)
-      await switchLineageGraph(s.win, OWN_B.id, OWN_B.name)
+      await switchGraphViaDirectory(s.win, OWN_B.id, OWN_B.name)
       await expect(card(s.win, OWN_B.title)).toBeVisible({ timeout: 10_000 })
       await expect(card(s.win, OWN_B_EXTRA.title)).toBeVisible()
       await expect(card(s.win, OWN_A.title)).toHaveCount(0)
@@ -260,6 +256,9 @@ test.describe('A2C 原恢复链的运行期义务（V10；无磁盘副本）', (
       expect(await readNoteRow(guard.profile, id), '启动不重写、不重交（变更基准不变）').toEqual(committed)
       await expectQuietRestart(log, m, again)
       expect(await readNoteAudit(guard.profile), '静默一个完整 idle 周期与重挂：零库写').toEqual(audit)
+      await expectEmptyGraph(again.win)
+      expect(tapsOf(log.read(m), 'submit'), '静默重挂后图页快捷键不发空定稿').toEqual([])
+      await renameGraphColor(again.win)
       await finalizePf1S(again.app, again.win) // 显式定稿：落定的修改随权威图保留
       await expect(noteText(again.win, id)).toHaveText(INFLIGHT_TEXT)
       await expectAnchorVisible(again.win)

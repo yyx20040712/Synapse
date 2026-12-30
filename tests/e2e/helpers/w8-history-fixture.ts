@@ -18,6 +18,7 @@ import { launchSynapse } from '../../utils/e2e-launch'
 import { historyActiveRuntime } from '../../utils/history-e2e-case'
 import type { FolderContext } from '../../../src/shared/history/folder-context'
 import type { LineageEdgeState } from '../../../src/shared/history/lineage-edge-contract'
+import { annotationCommentOf, expectAnnotationSaved, firstAnnotationId } from './save-feedback'
 
 export async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
@@ -77,8 +78,12 @@ export async function highlightOnce(win: Page, title: string, pdfText = PDF_KNOW
   await expect(win.getByText(/标注 \d+ 条/)).toBeVisible({ timeout: 10_000 })
 }
 
-/** 真实批注文字保存（W4 链：菜单添加笔记→editor fill→blur→saved-flag→Escape）。 */
-export async function saveComment(win: Page, comment: string): Promise<void> {
+/** 真实批注文字保存（W4 链：菜单添加笔记→editor fill→blur→落定→Escape）。
+ *  R21 后成功无标记（原锚=saved-flag 可见）：落定正证=编辑器自身 data-save-state=
+ *  saved 且 annotation-saved-flag 不在场，不以标记消失为据。给 paperId 时在 Escape
+ *  前按标注 ID 读回 reader.listAnnotations 实际正文（静默不是成功凭据）；缺省不读回
+ *  ——调用方同案自读，签名向后兼容。 */
+export async function saveComment(win: Page, comment: string, paperId?: string): Promise<void> {
   await win.getByTestId('annotation-rect').first().click()
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   const editor = win.getByTestId('annotation-editor')
@@ -86,7 +91,11 @@ export async function saveComment(win: Page, comment: string): Promise<void> {
   const ta = editor.getByRole('textbox', { name: '批注内容' })
   await ta.fill(comment)
   await ta.blur()
-  await expect(editor.getByTestId('annotation-saved-flag')).toBeVisible({ timeout: 10_000 })
+  await expectAnnotationSaved(editor, 10_000)
+  if (paperId !== undefined) {
+    const annotationId = await firstAnnotationId(win)
+    await expect.poll(() => annotationCommentOf(win, paperId, annotationId), { timeout: 10_000 }).toBe(comment)
+  }
   await ta.press('Escape')
   await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
 }

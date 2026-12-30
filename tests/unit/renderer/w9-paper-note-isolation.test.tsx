@@ -246,7 +246,7 @@ describe('W9① 总评隔离真入口', () => {
     expect(entryOf()?.contentMd).toBe('A')
   })
 
-  it('空定稿/重读零造行零项：缺行空文=零业务写确认，保后来 P', async () => {
+  it('空定稿/重读零造行零项：确认缺行空文后清本修订待写', async () => {
     await driveLoad()
     store().edit(paperId, { contentMd: 'A' })
     store().edit(paperId, { contentMd: '' })
@@ -254,7 +254,7 @@ describe('W9① 总评隔离真入口', () => {
     expect(submitCommands).toEqual(['paper-note-save'])
     expect(pastCommands()).toEqual([])
     expect(noteRow()).toBeNull()
-    expect(entryOf()).toMatchObject({ pending: true, saving: false, saveFailed: false })
+    expect(entryOf()).toMatchObject({ pending: false, saving: false, saveFailed: false })
     // 纯重读零写零项
     await store().load(paperId)
     expect(submitCommands).toEqual(['paper-note-save'])

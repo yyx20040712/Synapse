@@ -22,7 +22,7 @@ import {
   holdMain, releaseMain, storeNotes, teardownEdgeScope
 } from './w9-edge-scope-fixture'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
-import { bindFolderWorkBridge, bindPickerHostBridge, verifyPickerHostFolder } from './lineage-picker-host'
+import { bindFolderWorkBridge, bindGraphFolderBridge, verifyGraphFolder } from './lineage-folder-bridge'
 import { cancelFolderNavigation, requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
 import {
   resetTopicFinalizeCoordinatorForTests, topicFinalizeBusy
@@ -207,15 +207,15 @@ beforeEach(async () => {
   graphApi.lineage.graph.mockResolvedValue({ ok: true, data: {
     nodes: [], edges: [], floatingNotes: [], paperMetrics: {}, pubNos: {}, tagNames: {}, lineTypeNames: []
   } })
-  bindPickerHostBridge({ folders: [FOLDER, FOLDER_B], folderId: FOLDER, generation: GEN })
-  await verifyPickerHostFolder(FOLDER)
+  bindGraphFolderBridge({ folders: [FOLDER, FOLDER_B], folderId: FOLDER, generation: GEN })
+  await verifyGraphFolder(FOLDER)
   resetTopicFinalizeCoordinatorForTests()
   resetTopicFinalizeViewForTests()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   await act(async () => {
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select', navCollapsed: false })
+    useLineageViewStore.setState({ tool: 'select', navCollapsed: false })
     root?.render(<LineagePage />)
   })
   await act(async () => {

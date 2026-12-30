@@ -76,10 +76,11 @@ describe('W7b 快照×W1 横切格', () => {
     const row = insertAnnotation(target, 'p-cross-c', 'anno-cc', '原始值')
     insertAnnotation(source, 'p-cross-c', 'anno-cc', '导入第三值', VOL_AT)
     const baseAdapter = createReaderTopicAdapter({ repos: target.repos, currentWorkspaceId: () => WS })
-    /** 真实 adapter 的 admit 闸（topic-history-coordinator.test:127 同法）——挂起逆向 */
+    /** 真实 adapter 的 admit 闸（topic-history-coordinator.test:127 同法）——挂起逆向。
+     *  包装层只挂 admit 闸；结算单元（含真实 adapter 事务内重建的可信 deps）原样取自
+     *  baseAdapter.execute，不需要也不设夹具豁免。 */
     const heldAdmits: Array<() => void> = []
     const gatedAdapter: TopicHistoryDomainAdapter = {
-      trustedDepsExempt: true as const,
       admit: async (request) => {
         if (!('unit' in request)) {
           await new Promise<void>((resolve) => { heldAdmits.push(resolve) })

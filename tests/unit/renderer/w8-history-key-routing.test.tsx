@@ -233,6 +233,9 @@ it('(2) 组词期零派发零拦截；结束后一次真实按键恢复=1', asyn
 })
 
 it('(3) 隔离档 Ctrl+S 框内外均为课题定稿；B8 动作直点可用', async () => {
+  // [RW4] 定稿正控前提：publishedReaderTop 造课题真实历史顶（有工作才发令），
+  // 同 fixture 既有入口——不模拟产品许可。
+  await publishedReaderTop()
   const spies = spyLineageHistory()
   const unmount = mountHooks(['app', 'lineage'])
   try {
@@ -251,6 +254,7 @@ it('(3) 隔离档 Ctrl+S 框内外均为课题定稿；B8 动作直点可用', a
 })
 
 it('(3) lineage Ctrl+S 唯一语义（无档位分派）：课题定稿单飞、零预提交零本图保存', async () => {
+  await publishedReaderTop() // [RW4] 课题真实历史顶=定稿正控前提（有工作才发令）
   const spies = spyLineageHistory()
   const unmount = mountHooks(['lineage'])
   try {

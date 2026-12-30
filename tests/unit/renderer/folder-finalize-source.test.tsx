@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { makeTab } from '../../utils/factories'
-import { installFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { currentFixtureFolder, installFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { closeFinalizeIoWorlds, setupFinalizeIoWorld } from '../../utils/w11-t-finalize-io'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
+import { hasPendingWrites } from '../../../src/renderer/app/pending-writes'
+import { folderFinalizeState } from '../../../src/renderer/app/topic-finalize/folder-finalize-state'
+import { captureParticipants, captureRoundIdentities } from '../../../src/renderer/app/topic-finalize/participants'
+import { hasNoFinalizableWork } from '../../../src/renderer/app/topic-finalize/topic-work-empty'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { ensureTopicHistorySession, resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
 import {
@@ -30,6 +35,29 @@ afterEach(() => {
   resetTopicFinalizeCoordinatorForTests()
   resetTopicFinalizeViewForTests()
   delete window.apiHistoryIsolation
+})
+
+// 只核应用层对同一份离体草稿快照的判定，不从快照发起写入。
+it.each([
+  { state: '待写', pending: true, saving: false, saveFailed: false, dirty: true, ids: ['detached'], folder: 'work' },
+  { state: '保存失败', pending: false, saving: false, saveFailed: true, dirty: true, ids: ['detached'], folder: 'work' },
+  { state: '只剩在途', pending: false, saving: true, saveFailed: false, dirty: false, ids: ['detached'], folder: 'work' },
+  { state: '已落库', pending: false, saving: false, saveFailed: false, dirty: false, ids: [], folder: 'empty' }
+])('没有打开标签的总评：$state 时分别核对残稿和定稿参与者', async ({ pending, saving, saveFailed, dirty, ids, folder }) => {
+  const session = await ensureTopicHistorySession()
+  const source = currentFixtureFolder()
+  const original = useNotesStore.getState().noteByPaper
+  try {
+    useNotesStore.setState({ noteByPaper: { detached: { contentMd: '正文', savedAt: null, pending, saving, saveFailed } } })
+    const captured = captureParticipants(session.workspaceId, session.generation)
+    expect(captureRoundIdentities(captured).map(identity => identity.paperId)).toEqual(ids)
+    expect(folderFinalizeState(source)).toBe(folder)
+    expect(hasPendingWrites()).toBe(dirty)
+    expect(hasNoFinalizableWork()).toBe(!dirty)
+    expect(world.submits()).toHaveLength(0)
+  } finally {
+    useNotesStore.setState({ noteByPaper: original })
+  }
 })
 
 it('旁夹只读标签和图上的旧标记不拦当前夹定稿，也不能被它清掉', async () => {

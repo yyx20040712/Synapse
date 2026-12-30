@@ -78,7 +78,7 @@ import {
 } from '../../shared/history/write-round'
 import type { HistoryScope } from '../../shared/history/history-types'
 import type { RawWriteStartTicket, TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
-import { recordTextOrdinaryEcho, recordTextReverseEcho } from '../../shared/history/text-history-echo'
+import { recordEmptyNoteConfirmation, recordTextOrdinaryEcho, recordTextReverseEcho } from '../../shared/history/text-history-echo'
 
 /** 派发上下文（宿主在派发时捕获的快照——编辑序号守卫判定输入） */
 export interface NotesDispatchCtx {
@@ -116,6 +116,8 @@ export interface NotesPersistPorts {
   /** 保存成功回喂（宿主按代际守卫清/保 pending 镜像；[F-NOTESRAW-01] ctx.rawStart
    *  在场=裸预写——按起步凭据结算而非派发序号） */
   onSettled(paperId: string, saved: Note, ctx: NotesDispatchCtx): void
+  /** V02a：缺行空文已核实，无物理行和保存时间。 */
+  onEmptyConfirmed?(paperId: string, ctx: NotesDispatchCtx): void
   /** [L3b-r3] 已结算前驱的回显回喂：本次后继写已在途（同一写体内紧随其后）——
    *  草稿仍含后继编辑时只保未保存标记，不另启防抖；落库由后继写的
    *  onSettled/onFailed 承接。 */
@@ -207,11 +209,15 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
           ports.onSettledPrior?.(paperId, row)
         }
       })
-      if (saved === null) { ports.onStaleSettled?.(paperId, ctx); return { ok: true, content, row: null, echoUnits: [] } }
       if (currentReaderAuthorityEpoch() !== ctx.authorityEpochAtDispatch) {
         // [回炉 B2] 过期回执：错误/P/savedAt/视图不动（in-flight 复位在本笔落定钩子）
         ports.onFailed(paperId, ctx)
         return FAILED_RESULT(content)
+      }
+      if (saved === null) {
+        if (ctx.historyScope && ctx.unitIds) recordEmptyNoteConfirmation(ctx.historyScope, ctx.unitIds)
+        ports.onEmptyConfirmed?.(paperId, ctx)
+        return { ok: true, content, row: null, echoUnits: [] }
       }
       recordNoteAuthorityEcho(saved, 'ordinary')
       lastEchoRow.set(paperId, saved)
@@ -355,7 +361,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     const flight = write(paperId, content, ctx, {
       workspaceId: expected.workspaceId,
       identity,
-      revision: ctx.seqAtDispatch,
+      revision: rawStart?.seqAtStart ?? ctx.seqAtDispatch,
       expectedRow: baselineOf(paperId, expected.row)
     })
     // [回炉 B2] 裸写过期回执落定且无其余在途：仅复位 in-flight 旗标（不入在途表——

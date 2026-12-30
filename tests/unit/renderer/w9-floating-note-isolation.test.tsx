@@ -49,7 +49,7 @@ beforeEach(async () => {
   root = createRoot(host)
   await act(async () => {
     root.render(<LineageFloatingNotes contentRef={contentRef} />)
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+    useLineageViewStore.setState({ tool: 'select' })
   })
 })
 
@@ -254,7 +254,7 @@ it('来源区分：纯 refresh 零业务项；活草稿卸载残稿按原代结�
   root = createRoot(host) // ② 已 unmount——③ 用新宿主/新 root 重挂（React root 不可复用）
   await act(async () => {
     root.render(<LineageFloatingNotes contentRef={contentRef} />)
-    useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
+    useLineageViewStore.setState({ tool: 'select' })
   })
   await vi.waitFor(() => expect(useLineageStore.getState().queue).toHaveLength(1)) // 原队列恰一（时间锚——防提前断言）
   const replayId = storeNotes().at(-1)!.id // 乐观笔记随接纳在场

@@ -1,7 +1,7 @@
 /**
  * [W11-G] 换端（edge-reconnect）真实旅程（兄弟 helper——不注册 test、不 import
  * .spec.ts；由登记 spec tests/e2e/w3-lineage-isolation.spec.ts 发起，w9-remove-
- * node-journey 同型）。真实指针链：编辑模式左键选边→双击加点（真实 via 手势
+ * node-journey 同型）。真实指针链：左键选边→双击加点（真实 via 手势
  * ——不直写 via 坐标，直写造 blocked 路由无命中层）→端点圆柄按下→拖到第三卡
  * 左中锚→松手=换端（use-edge-edit onEndDown 同径）；断言隔离链恰一条
  * edge-reconnect 单元＋SQLite 双锚/via/label 端态同步（被抓端新锚、固定端保持、
@@ -10,7 +10,8 @@
  * poll 成立、poll 断言全 await、键间留 settle 拍（⑦续派修复同款防御垫）。
  */
 import { expect, type Page } from '@playwright/test'
-import { liveDbScript, switchLineageGraph } from './e2e-env'
+import { liveDbScript } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 import { nodeRows, topicSnapshot } from './helpers/w8-history-fixture'
 
 export const RC_FOLDER = 'w9-folder-rc'
@@ -37,9 +38,8 @@ const edgeRowByLabel = async (userData: string): Promise<EdgeRow> =>
 export async function runEdgeReconnectJourney(win: Page, userData: string, titles: [string, string, string]): Promise<void> {
   const [titleA, , titleC] = titles // 乙卡身份只经 DB 行比对（before.to_node），无 DOM 断言需求
   await gotoLineage(win)
-  await switchLineageGraph(win, RC_FOLDER, 'W11 换端图')
+  await switchGraphViaDirectory(win, RC_FOLDER, 'W11 换端图')
   await expect(card(win, titleA!)).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   // 种子自检：边行在、三卡行在（via 尚空——旅程内真实双击落点）
   await expect.poll(async () => (await edgeRowByLabel(userData))?.id ?? null, { timeout: 10_000 }).not.toBeNull()
   await expect.poll(async () => (await nodeRows(userData, titleA!)).length, { timeout: 10_000 }).toBe(1)

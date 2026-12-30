@@ -2,32 +2,38 @@
 /**
  * W9⑦ 拖放重排隔离合约（矩阵⑦行·R 件；夹具=w9-edge-scope-fixture 追加导出
  * ——④⑤⑥消费面零改动，追加申报）。逐项核 w9-impl-plan §4 提交⑦的 renderer 面：
- * 1) 落位接纳：dragEnd 前冻结原 entry 值→接纳段乐观投影（slots+应清 via）→
+ * 1) 落位接纳：dragEnd 前冻结原 entry 值→接纳段乐观投影（slots+受影响的 via）→
  *    恰一条 W1 单元＋B8 零入项（undoStack/queue）＋SQLite slot/via＋回显一次
  *    应用全部 touched（服务器行）且修订不随回执再加一；
  * 2) 同一手势重复 finish 不是第二项：在途共享同一 flight；终态后同 dragId
  *    零派发零写（settled 门闩）；
  * 3) 冻结后改输入数组：数据库必须仍用冻结值（保留意图同载荷落库）、旧队列零融合；
- * 4) A→B→C 同卡连续两个已接纳的不同落位=两项按真实提交顺序分别撤（W8 键盘）；
+ * 4) A→B→C 连续两个已接纳的不同落位=两项按真实提交顺序分别撤（W8 键盘）；
  * 5) 未接纳手势（落位准入失败）明确零写零投影改动、不假成功；
- * 6) W8 键盘 undo/redo：DB 与 UI 同步、via 恢复/复清、同图定位实际拖卡（focusSet）。
+ * 6) W8 键盘 undo/redo：DB 与 UI 同步、via 恢复/重做、同图定位实际拖卡（focusSet）。
  * e2e 真拖放（真实指针链+真卡题）在 w8-graph-scope-isolation.spec.ts 登记 test。
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   api, setupEdgeScope, teardownEdgeScope, dbNode, dbEdge, storeNodes,
-  seedFramePaper, seedFrameNode, seedViaEdge, snap, requestIds, forwardSubmits, reverseSubmits,
+  seedFramePaper, seedFrameNode, seedViaEdge, seedEdgeExact, snap, requestIds, forwardSubmits, reverseSubmits,
   undoStackDepth, holdMain, releaseMain, runKeyboard, show, FOLDER, graphPayload
 } from './w9-edge-scope-fixture'
 import { ApiClientError } from '../../../src/renderer/api/client'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 
+const original = [{ x: 114, y: 208 }, { x: 314, y: 208 }]
+const shifted = [{ x: 314, y: 208 }, { x: 514, y: 208 }]
+const other = [{ x: 5, y: 5 }]
+
 beforeEach(async () => {
   await setupEdgeScope()
   seedFramePaper('pc')
   seedFrameNode('n-c', 'pc', 'C 图卡', 2)
-  seedViaEdge('e-dir', 'n-a', 'n-c', [{ x: 5, y: 5 }])
+  seedEdgeExact('e-dir', 'n-a', 'n-b', '相邻两卡', original,
+    { fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'bottom', slot: 1 } })
+  seedViaEdge('e-other', 'n-a', 'n-c', other)
   show()
 })
 
@@ -40,18 +46,21 @@ const frameSlots = (): string[] =>
 const dbSlots = (): Array<[string, number | null]> =>
   (['n-a', 'n-b', 'n-c'] as const).map((id) => [id, dbNode(id)!.slot])
 const storeViaOf = (id: string): unknown => useLineageStore.getState().edges.find((e) => e.id === id)?.via
-const reorder = (dragId: string, order: string[], nodeId: string, generation?: number): boolean =>
-  useLineageStore.getState().reorderMonthSlots(
-    generation === undefined ? dragTarget(dragId) : { folderId: FOLDER, generation, dragId }, order, nodeId
-  )
+const reorder = (dragId: string, order: string[], nodeId: string, generation?: number): boolean => {
+  const cards = storeNodes().map((n, i) => ({ id: n.id, x: 50 + 200 * i, y: 100, w: 128, h: 72 }))
+  const landing = { width: 528, slot: order.indexOf(nodeId), scene: { cards, labels: [], yearHeads: [], frames: [{ x: 36, y: 60, w: 560, h: 152 }], contentH: 560 } }
+  const target = dragTarget(dragId)
+  return useLineageStore.getState().reorderMonthSlots({ ...target, generation: generation ?? target.generation, landing }, order, nodeId)
+}
 
 it('落位接纳：冻结→乐观投影→恰一条 W1 单元＋B8 零入项；回显服务器行且修订不随回执再加一', async () => {
   expect(frameSlots()).toEqual(['n-a:0', 'n-b:1', 'n-c:2'])
-  expect(storeViaOf('e-dir')).toEqual([{ x: 5, y: 5 }])
+  expect(storeViaOf('e-dir')).toEqual(original)
   const revBefore = useLineageStore.getState().editRevision
   expect(reorder('drag-1', ['n-c', 'n-a', 'n-b'], 'n-c')).toBe(true)
   expect(frameSlots()).toEqual(['n-c:0', 'n-a:1', 'n-b:2']) // 接纳段乐观投影（同步）
-  expect(storeViaOf('e-dir')).toBeUndefined() // 应清 via 乐观清（月域：端点在帧的 manual via 边）
+  expect(storeViaOf('e-dir')).toEqual(shifted)
+  expect(storeViaOf('e-other')).toEqual(other)
   expect(undoStackDepth()).toBe(0) // B8 pushHistory 被替代
   expect(useLineageStore.getState().queue).toHaveLength(0) // 不排旧 patch/edge 串
   expect(useLineageStore.getState().editRevision).toBe(revBefore + 1) // 修订随接纳段前进
@@ -59,7 +68,8 @@ it('落位接纳：冻结→乐观投影→恰一条 W1 单元＋B8 零入项；
   expect(forwardSubmits()).toHaveLength(1)
   expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute', originInstance: String(useLineageStore.getState().sessionGeneration) })
   expect(dbSlots()).toEqual([['n-a', 1], ['n-b', 2], ['n-c', 0]]) // SQLite slot
-  expect(dbEdge('e-dir')!.via).toBeUndefined() // SQLite via 清
+  expect(dbEdge('e-dir')!.via).toEqual(shifted)
+  expect(dbEdge('e-other')!.via).toEqual(other)
   expect(snap()).toMatchObject({ version: 1, past: [{ command: 'slot-reroute' }] })
   // 回显一次应用全部 touched（服务器行整行替换）且修订不再加一
   const serverC = dbNode('n-c')!
@@ -99,7 +109,7 @@ it('冻结后改输入数组：数据库仍用冻结值；旧队列零融合', a
   expect(useLineageStore.getState().queue).toHaveLength(0) // 旧 patch/edge 队列零排入
 })
 
-it('A→B→C 同卡连续两个已接纳的不同落位=两项按真实提交顺序分别撤（W8 键盘）', async () => {
+it('A→B→C 连续两个已接纳的不同落位=两项按真实提交顺序分别撤（W8 键盘）', async () => {
   expect(reorder('drag-a', ['n-c', 'n-a', 'n-b'], 'n-c')).toBe(true)
   await save()
   const stateA = dbSlots()
@@ -151,22 +161,24 @@ it('B2 冲突待重读经链尾和解 applied 后放行：提交照常且回显�
   expect(forwardSubmits()).toHaveLength(1) // 和解 applied→准入/epoch 复核→放行
   expect(forwardSubmits()[0]).toMatchObject({ command: 'slot-reroute' })
   expect(dbSlots()).toEqual([['n-a', 1], ['n-b', 2], ['n-c', 0]]) // 冻结值落库
-  expect(dbEdge('e-dir')!.via).toBeUndefined()
+  expect(dbEdge('e-dir')!.via).toEqual(shifted)
+  expect(dbEdge('e-other')!.via).toEqual(other)
   expect(snap()).toMatchObject({ version: 1, past: [{ command: 'slot-reroute' }] })
   expect(useLineageStore.getState().needsReload).toBe(false) // 权威应用清位
 })
 
-it('W8 键盘 undo/redo：DB 与 UI 同步、via 恢复/复清、同图定位实际拖卡', async () => {
+it('W8 键盘 undo/redo：DB 与 UI 同步、via 恢复/重做、同图定位实际拖卡', async () => {
   expect(reorder('drag-6', ['n-c', 'n-a', 'n-b'], 'n-c')).toBe(true)
   await save()
   expect(await runKeyboard('undo')).toBe(true)
   expect(dbSlots()).toEqual([['n-a', 0], ['n-b', 1], ['n-c', 2]]) // 冻结原 slot
-  expect(dbEdge('e-dir')!.via).toEqual([{ x: 5, y: 5 }]) // 冻结原 via
+  expect(dbEdge('e-dir')!.via).toEqual(original) // 冻结原 via
   expect(frameSlots()).toEqual(['n-a:0', 'n-b:1', 'n-c:2']) // UI 同步
   expect(useLineageViewStore.getState().focusSet).toContain('n-c') // 定位实际拖卡
   expect(await runKeyboard('redo')).toBe(true)
   expect(dbSlots()).toEqual([['n-a', 1], ['n-b', 2], ['n-c', 0]])
-  expect(dbEdge('e-dir')!.via).toBeUndefined()
+  expect(dbEdge('e-dir')!.via).toEqual(shifted)
+  expect(dbEdge('e-other')!.via).toEqual(other)
   expect(frameSlots()).toEqual(['n-c:0', 'n-a:1', 'n-b:2'])
 })
 

@@ -2,10 +2,12 @@
 /**
  * W11 片 F 入口范围路由（W12-E2 02d 起=唯一语义，无档位分域）：图**主保存钮**
  * （LineageSaveButton 槽位）取代 W5 薄钮旁路——title/sr-only/清双侧说明明示
- * 「定稿当前文件夹」全课题范围、无 IO 也可显式定稿（不依赖图 ready/Q/U、不以两侧空
- * 禁用）、busy/quit 冻结禁用、点击恰一次 finalize IPC 且零 saveActiveFolder 落
- * 库；图页 Ctrl+S（含悬浮笔记框内）与主钮同一单飞（已有待写先 drain 成功再恰
- * 一 finalize——成功清双侧/队列/U 按修订，零旧 fireCommit+saveActiveFolder）。
+ * 「定稿当前文件夹」全课题范围；[RW4] 有工作时不依赖图 ready/Q/U、不以两侧空
+ * 追加禁用（正控=按原会话发布的图修改工作；初空原生禁用与核实不授权=
+ * v08h-finalize-toolbar-empty 专测）、busy/quit 冻结禁用、点击恰一次 finalize IPC
+ * 且零 saveActiveFolder 落库；图页 Ctrl+S（含悬浮笔记框内）与主钮同一单飞（已有
+ * 待写先 drain 成功再恰一 finalize——成功清双侧/队列/U 按修订，零旧
+ * fireCommit+saveActiveFolder）。
  * reader「保存本篇」可见实字恒在、命令仍为本篇 finalizeTab；结果行按真实结果
  * 渲染（idle/busy 不渲染）、W5 薄钮退役不渲染。backend off 不再产生旧语义
  * （第二 describe 以 off 世界锁唯一语义）。
@@ -31,6 +33,9 @@ vi.mock('../../../src/renderer/features/lineage/lineage-note-draft', async (impo
 import { makeApiStub } from '../../utils/api-client-mock'
 makeApiStub({ lineage: { patchNode: mocks.patchNode } })
 
+// [RW4] 工作正控夹具须在 makeApiStub 之后 import（其传递依赖会拉入注册表→
+// api/client——先于此处登记 mock 会捕获真 api，注册表写链走不到桩）。
+import { publishGraphWork } from './folder-finalize-work-fixture'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
 import { configureReaderHistoryBackend, resetReaderHistoryBackendForTests, setReaderHistoryWorkspaceId } from '../../../src/renderer/shared/history/reader-history-backend'
 import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
@@ -67,12 +72,13 @@ function installBridge(): void {
     submit: async (req: { request: { requestId: number } }) => {
       submitted.push(req)
       commandOrder.push('finalize')
-      bridgeVersion = Math.max(bridgeVersion, 1)
+      // [RW4] 每次成功封口版本递增：第二发的回包与新投影同版，不落「异版结果未知」
+      bridgeVersion += 1
       return {
         ok: true as const,
         data: topicHistoryResponseSchema.parse({
-          generation, requestId: req.request.requestId, status: 'committed', committedVersion: 1,
-          currentGeneration: generation, currentVersion: 1
+          generation, requestId: req.request.requestId, status: 'committed', committedVersion: bridgeVersion,
+          currentGeneration: generation, currentVersion: bridgeVersion
         })
       }
     },
@@ -143,7 +149,8 @@ async function render(ui: React.ReactElement): Promise<void> {
   })
 }
 
-/** 无 IO 无脏工作态（saved 且图未 ready——常规档必禁用；隔离档仍可显式定稿） */
+/** 无普通写在途（saved 且图未 ready）但按原会话有图修改工作——[RW4] 正控：
+ *  可用性不依赖图 ready/Q/U/普通写队列；每次成功后由用例再造新工作。 */
 function setIdleCleanNotReady(): void {
   act(() => {
     useLineageStore.setState({
@@ -151,6 +158,7 @@ function setIdleCleanNotReady(): void {
       queue: [], inflight: null, unfinalized: false, undoStack: [], redoStack: [], nodes: []
     })
   })
+  publishGraphWork('__main__')
 }
 
 async function mountToolbar(): Promise<void> {
@@ -180,8 +188,8 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
     const descId = button.getAttribute('aria-describedby')
     expect(descId).not.toBeNull()
     expect(document.getElementById(descId!)?.textContent).toContain('清空当前文件夹的撤销和重做')
-    // 无 IO 仍可显式定稿：saved 且 !canSave 不禁用（不依赖图 ready/Q/U/tab）
-    expect(button.disabled, 'saved 且图未 ready 不禁用（显式全局清两侧）').toBe(false)
+    // [RW4] 有图修改工作时无普通写且图未 ready 不禁用（不依赖图 ready/Q/U/tab）
+    expect(button.disabled, 'saved 且图未 ready 不禁用（有图修改工作）').toBe(false)
     // W5 薄钮退役（本片使命——既有存在锁迁主钮后的负锚）
     expect(host!.querySelector('[data-testid="lineage-finalize-btn"]')).toBeNull()
   })
@@ -232,6 +240,7 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
     const sendCtrlS = (target: HTMLElement): void => {
       target.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
     }
+    publishGraphWork('__main__') // [RW4] 真实工作正控：无工作零发令
     await act(async () => {
       sendCtrlS(document.body)
     })
@@ -239,7 +248,8 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
       await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 2000, interval: 10 })
     })
     expect(mocks.fireCommit).not.toHaveBeenCalled()
-    // 悬浮笔记框内同命令（editable 目标不拦 Ctrl+S 的定稿分流）
+    // 悬浮笔记框内同命令（editable 目标不拦 Ctrl+S 的定稿分流）；成功后再造新工作
+    publishGraphWork('__main__')
     await act(async () => {
       sendCtrlS(textarea)
     })
@@ -279,6 +289,8 @@ describe('W11 片 F 隔离档：图主保存钮=全课题定稿入口（取代 W
       saveButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await waitSubmitted(1)
+    // [RW4] 每次成功后造新工作——已消费键的零发令也须在有工作下观察（无工作的零请求不是拦截证据）
+    publishGraphWork('__main__')
     const consumed = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
     consumed.preventDefault()
     await act(async () => {

@@ -91,10 +91,8 @@ export function withStampedOrigin(write: CommittedWrite, originInstance: string)
   return { ...write, settlementUnit: { ...write.settlementUnit, sourceInstance: originInstance } }
 }
 
-/** W7 返工 F6：生产已接命令完整性判定——非豁免适配器的正向结算单元与依赖
- *  替换单元必须携带事务内重建的可信 entityDeps；返回缺失清单（非空=漏清风险
- *  单元不装栈，rejected 零残留回滚）。合成测试夹具经 adapter.trustedDepsExempt
- *  显式豁免（契约注释=豁免口单源）。 */
-export function missingTrustedDepsUnits(write: CommittedWrite): readonly TopicHistoryUnit[] {
-  return [write.settlementUnit, ...(write.dependencyUnits ?? [])].filter((unit) => unit.entityDeps === undefined)
+/** W7 F6：正向结算和原位替换都须有事务内重建的实体依赖，否则删除时会漏清历史。 */
+export function hasTrustedDeps(write: CommittedWrite): boolean {
+  return write.settlementUnit.entityDeps !== undefined &&
+    !write.dependencyUnits?.some((unit) => unit.entityDeps === undefined)
 }

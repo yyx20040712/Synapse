@@ -40,7 +40,7 @@ import {
   fireLineageNoteCommit,
   noteDraftPending,
   registerNoteDraftFlush,
-  setNoteDraftPending,
+  setNoteDraftSnapshot,
   subscribeNoteDraft,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -80,6 +80,8 @@ function mountNotes(): void {
 }
 
 const state = () => useLineageStore.getState()
+/** 注册族单元组的未收口草稿快照（直写注册族——不经组件桥；原行不在会话） */
+const DRAFT = { noteId: 'fn-registry', text: '注册族草稿' }
 const noteElOf = (id: string): HTMLElement | null => document.querySelector(`.tl-note[data-note-id="${id}"]`)
 const pdown = (el: Element, clientX: number, clientY: number): void => {
   el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX, clientY }))
@@ -121,10 +123,10 @@ beforeEach(async () => {
   vi.clearAllMocks()
   await setupEdgeScope()
   show()
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
   // 模块级单例复位（annotation-draft-flush 先例——防跨用例泄漏）
   unregisterNoteDraftFlush()
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
   document.documentElement.style.removeProperty('--ui-scale')
 })
 
@@ -137,7 +139,7 @@ afterEach(async () => {
   host = null
   contentEl = null
   unregisterNoteDraftFlush()
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
   teardownEdgeScope()
 })
 
@@ -148,15 +150,15 @@ describe('注册族单元（模块级单例——set/clear/订阅/等值 no-op/f
       emits += 1
     })
     expect(noteDraftPending()).toBe(false)
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot(DRAFT)
     expect(emits).toBe(1)
     expect(noteDraftPending()).toBe(true)
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot({ ...DRAFT }) // 等值置位：零 emit
     expect(emits).toBe(1)
-    setNoteDraftPending(false)
+    setNoteDraftSnapshot(null)
     expect(emits).toBe(2)
     unsub()
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot(DRAFT)
     expect(emits).toBe(2)
     expect(noteDraftPending()).toBe(true)
   })
@@ -171,7 +173,7 @@ describe('注册族单元（模块级单例——set/clear/订阅/等值 no-op/f
     act(() => {
       useLineageStore.setState({ flushing: true })
     })
-    setNoteDraftPending(true)
+    setNoteDraftSnapshot(DRAFT)
     act(() => {
       fireLineageNoteCommit()
     })

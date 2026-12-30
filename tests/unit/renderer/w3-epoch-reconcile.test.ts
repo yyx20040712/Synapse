@@ -114,7 +114,7 @@ function failDeliveryOnce(requestId: number): number[] {
 function rerouteForward(harness: InterleavingsHarness, dragId: string): void {
   void harness
   const generation = lineageRegistry.entry(MAIN)!.data.sessionGeneration
-  useLineageStore.getState().reorderMonthSlots({ folderId: MAIN, generation, dragId }, [...ORDER], ORDER[0])
+  useLineageStore.getState().reorderMonthSlots({ folderId: MAIN, generation, dragId, landing: { width: 528, slot: 0 } }, [...ORDER], ORDER[0])
 }
 
 /** 导入第三值三面断言：DB／registry 会话／store 投影的 x/y 全等导入行值。

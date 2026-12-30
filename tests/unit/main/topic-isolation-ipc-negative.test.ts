@@ -319,9 +319,10 @@ describe('W12-E2 03：真实 submit handler＋真协调器（适配器/事务触
     touches.admit = 0
     touches.execute = 0
     touches.tx = 0
-    // 豁免口=非产品合成夹具显式 opt-in（契约同款语义；execute 返回 noop——
-    // 本件只证触达计数，不产业务写）。SQL 写触达面=事务端口调用计数：协调器
-    // 的全部领域读写都在 withTransaction 内（无事务触达即无 SQL 写可达）。
+    // 计数适配器的 execute 返回 noop：本件只证触达计数，不产业务写、没有结算单元
+    // （可信 deps 完整性检只对 committed 结算生效，noop 不构造）。SQL 写触达面=
+    // 事务端口调用计数：协调器的全部领域读写都在 withTransaction 内（无事务触达即无
+    // SQL 写可达）。
     const adapter: TopicHistoryDomainAdapter = {
       admit: vi.fn(async () => {
         touches.admit += 1
@@ -329,8 +330,7 @@ describe('W12-E2 03：真实 submit handler＋真协调器（适配器/事务触
       execute: vi.fn(() => {
         touches.execute += 1
         return { kind: 'noop', reason: 'empty' } as const
-      }),
-      trustedDepsExempt: true
+      })
     }
     coordinator = createTopicHistoryCoordinator({
       processEpoch: 'epoch-w12e2-03',

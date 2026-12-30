@@ -261,17 +261,11 @@ export type TopicHistoryDomainResult =
   | { kind: 'rejected'; reason: string }
   | { kind: 'failed'; rolledBack: boolean; reason: string; message: string }
 
-/** admit 等待领域队列；execute 在协调器提供的最外层同步事务中读写。 */
+/** admit 等待领域队列；execute 在协调器提供的最外层同步事务中读写。
+ *  W7 F6：正向结算单元和依赖替换单元都须在事务内重建 entityDeps，缺失则回滚。 */
 export interface TopicHistoryDomainAdapter {
   admit(request: TopicHistoryRequest): Promise<void>
   execute(input: TopicHistoryDomainInput): TopicHistoryDomainResult
-  /**
-   * W7 返工 F6：合成测试夹具豁免口（显式 opt-in——生产 reader/lineage 适配器
-   * 恒不设）。非豁免适配器的正向结算单元/依赖替换单元必须携带事务内重建的
-   * 可信 entityDeps，缺席即 fail-closed 拒绝（trusted-deps-missing，零残留
-   * 回滚）；豁免=既有非产品夹具（手工造单元不硬迁契约）不受此检约束。
-   */
-  trustedDepsExempt?: true
 }
 
 export interface TopicHistoryTransactionPort {

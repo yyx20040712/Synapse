@@ -10,6 +10,7 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
 import { finalizeTopicS } from './helpers/lineage-finalize-s'
 import { installTopicGate, topicGateSnapshot, topicGateTrace } from './helpers/topic-submit-gate'
+import { expectAnnotationSaved } from './helpers/save-feedback'
 
 const PAPER = 'e2e-reader-snapshot-paper'
 const ANNOTATION = 'e2e-reader-snapshot-annotation'
@@ -172,7 +173,7 @@ async function seedImportedPaper(): Promise<{ app: ElectronApplication; win: Pag
   const editor = win.getByTestId('annotation-editor')
   const textarea = editor.getByRole('textbox', { name: '批注内容' })
   await textarea.fill('本地已落库正文')
-  await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 10_000 })
+  await expectAnnotationSaved(editor, 10_000)
   await textarea.press('Escape')
   await expect(editor).toHaveCount(0)
   await expect.poll(() => dbComment(userData), { timeout: 10_000 }).toBe('本地已落库正文')
@@ -266,7 +267,7 @@ test('reader 快照导入后框外键空顶零写＋晚卷未封口真实顶逆�
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   const editor = win.getByTestId('annotation-editor')
   await editor.getByRole('textbox', { name: '批注内容' }).fill('晚卷前新正文')
-  await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 15_000 })
+  await expectAnnotationSaved(editor, 15_000)
   await editor.getByRole('textbox', { name: '批注内容' }).press('Escape')
   await expect(editor).toHaveCount(0)
   await expect.poll(() => dbComment(userData), { timeout: 10_000 }).toBe('晚卷前新正文')

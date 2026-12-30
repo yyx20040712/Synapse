@@ -9,7 +9,7 @@ import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript } from './e2e-env'
 import { seedGraph, seedPaperPdf, setupStage, topicSnapshot, submitForwardEdgeLabelProbe } from './helpers/w8-history-fixture'
-import { ensureEditMode, exitToBrowse, renameEdgeViaMenu } from './helpers/w8-graph-gestures'
+import { renameEdgeViaMenu } from './helpers/w8-graph-gestures'
 import { fullSnapshot, lowNumberUnregistered } from './helpers/w8-topic-bridge-audit'
 import type { LineageEdgeState } from '../../src/shared/history/lineage-edge-contract'
 import { MAIN_GRAPH_ID } from '../../src/shared/models/lineage'
@@ -73,7 +73,7 @@ async function seedWrongGraphs(u: Parameters<typeof seedPaperPdf>[0]): Promise<v
 }
 
 async function expectMainGraph(win: Page): Promise<void> {
-  await expect(win.getByTestId('lineage-nav-graph')).toContainText('主图')
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图')
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_A })).toBeVisible()
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_B })).toHaveCount(0)
   await expect(win.locator('.tl-card.sel')).toHaveCount(0)
@@ -85,7 +85,6 @@ async function checkForeignWrite(direction: 'undo' | 'redo'): Promise<void> {
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.locator('.tl-content')).toBeVisible({ timeout: 10_000 })
     await expectMainGraph(win)
-    await ensureEditMode(win)
     const aEdge = (await edgeRows(userData, EDGE_A))[0]!
     await renameEdgeViaMenu(win, aEdge.id, EDGE_A, EDGE_A_R1)
     await expect.poll(async () => (await edgeRows(userData, EDGE_A_R1))[0]?.id).toBe(aEdge.id)
@@ -93,7 +92,6 @@ async function checkForeignWrite(direction: 'undo' | 'redo'): Promise<void> {
       await renameEdgeViaMenu(win, aEdge.id, EDGE_A_R1, EDGE_A_R2)
       await expect.poll(async () => (await edgeRows(userData, EDGE_A_R2))[0]?.id).toBe(aEdge.id)
     }
-    await exitToBrowse(win)
     if (direction === 'redo') {
       await win.keyboard.press('Control+z')
       await expect.poll(async () => (await edgeRows(userData, EDGE_A_R1))[0]?.id).toBe(aEdge.id)

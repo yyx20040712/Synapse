@@ -22,7 +22,8 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedGraph, seedPaperPdf } from './helpers/w8-history-fixture'
-import { liveDbScript, switchLineageGraph } from './e2e-env'
+import { liveDbScript } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 import {
   armAnnotationWriteRejection,
   annotationIdOf,
@@ -234,12 +235,11 @@ export async function seedFinalizePartialFixture(u: string): Promise<void> {
 }
 
 /**
- * 乙图真实待写（真实手势）：乙图画布编辑态右键空白→新建悬浮笔记→输入→点空白
+ * 乙图真实待写（真实手势）：乙图画布右键空白→新建悬浮笔记→输入→点空白
  * 收口——floating-note-add 已提交、floating-note-edit 回执被 D 门扣住（确定性
  * 在途——不靠点击/收口竞速）。
  */
 async function createSecondGraphNoteWrite(win: Page): Promise<void> {
-  await win.getByTestId('lineage-mode-edit').click()
   await expect(win.getByTestId('lineage-tool-solid')).toBeEnabled({ timeout: 10_000 })
   await win.getByTestId('lineage-tool-select').click()
   const content = win.locator('.tl-content')
@@ -262,7 +262,7 @@ export async function runFinalizePartialJourney(
 ): Promise<void> {
   // ── 课题尚空时切到乙图（零级豁免放行——两图对照的图面就位） ──
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await switchLineageGraph(win, PARTIAL_FOLDER_B, PARTIAL_GRAPH_B_NAME)
+  await switchGraphViaDirectory(win, PARTIAL_FOLDER_B, PARTIAL_GRAPH_B_NAME)
   // D 门武装（只扣 floating-note-edit——乙图在途写确定性）＋乙图真实手势
   await installFinalizeIoGate(app, { holdReplyOp: 'floating-note-edit' })
   await createSecondGraphNoteWrite(win)
@@ -302,40 +302,43 @@ export async function runFinalizePartialJourney(
 
     // ── 回脉络（挂载按已核 C=乙图，失败窗不切图）→主钮收口 ──
     await win.getByRole('button', { name: '脉络', exact: true }).click()
-    await expect(win.getByTestId('lineage-nav-graph'), '仍在乙图（失败窗不切图）').toContainText(PARTIAL_GRAPH_B_NAME, { timeout: 10_000 })
+    await expect(win.getByTestId('lineage-graph-title'), '仍在乙图（失败窗不切图）').toHaveText(PARTIAL_GRAPH_B_NAME, { timeout: 10_000 })
     await win.getByTestId('lineage-save-btn').click()
-    // settle 消费乙图在途悬浮笔记写（lineage 分支实际提交）＋甲篇 reader 失败→partial
+    // 乙图在途笔记真实提交，同夹篇批注失败，定稿只完成一部分。
     await releaseFinalizeGate(app)
     const result = win.getByTestId('lineage-finalize-result')
     await expect(result).toContainText('当前文件夹未定稿', { timeout: 15_000 })
     await expect(result).toContainText('已写入的修改已保留', { timeout: 5_000 })
-    // 失败项归属甲篇（结果行含甲篇 id——不被乙图成功遮蔽）
+    // 结果行明确指出失败的原篇，不能用乙图成功掩盖批注失败。
     await expect(result).toContainText(PARTIAL_PAPER)
     // 乙夹两支写入分别核验：图笔记真实提交，目标篇批注失败留稿。
     expect(
       (await liveDbScript(userData, 'all', 'SELECT content FROM floating_notes WHERE folder_id = ? AND content = ?', [PARTIAL_FOLDER_B, PARTIAL_NOTE])) as unknown[]
     ).toHaveLength(1)
     expect(await commentOf(userData, PARTIAL_PAPER)).toBe('')
-    // 异夹存活：触发器只拒绝乙夹目标行。核甲夹原篇、原节点及图页当前选中。
+    // 触发器只拒绝乙夹目标行。甲夹原篇与节点仍在，失败不会切换当前图。
     expect(
       (await liveDbScript(userData, 'get', 'SELECT COUNT(*) c FROM papers WHERE folder_id = ?', [PARTIAL_FOLDER])) as { c: number }
     ).toEqual({ c: 1 })
     expect(
       (await liveDbScript(userData, 'get', 'SELECT COUNT(*) c FROM lineage_nodes WHERE folder_id = ?', [PARTIAL_FOLDER])) as { c: number }
     ).toEqual({ c: 1 })
-    await win.getByTestId('lineage-nav-graph').click()
-    const picker = win.getByTestId('lineage-nav-graph-menu')
-    await expect(picker.getByRole('option', { selected: true }), '乙夹仍唯一选中').toHaveText(PARTIAL_GRAPH_B_NAME)
-    await expect(picker.getByRole('option', { name: PARTIAL_GRAPH_NAME, exact: true })).toBeVisible()
-    await win.getByTestId('lineage-nav-graph').click()
+    await expect(win.getByTestId('lineage-graph-title')).toHaveText(PARTIAL_GRAPH_B_NAME)
+    await expect(win.locator('.tl-card', { hasText: PARTIAL_TITLE })).toBeVisible()
+    await win.getByRole('button', { name: '文献库', exact: true }).click()
+    const selected = win.locator('.lib-fn-row[aria-current="true"]')
+    await expect(selected, '乙夹仍唯一选中').toHaveAttribute('data-folder-id', PARTIAL_FOLDER_B)
+    await expect(selected.locator('.lib-fn-nm')).toHaveText(PARTIAL_GRAPH_B_NAME)
+    await expect(mainFolderRow.locator('.lib-fn-nm')).toHaveText(PARTIAL_GRAPH_NAME)
+    await expect(mainFolderRow).toBeVisible()
     expect(await finalizeSealEvents(app), 'partial 不发封口').toHaveLength(0)
     const stacks = await snapshot(win)
-    expect(stacks.past, '失败窗双侧保持（乙图悬浮笔记两笔真实正向＋甲篇高亮都在 past——零清史）').toEqual([
+    expect(stacks.past, '乙图笔记两笔和同夹篇高亮仍在 past').toEqual([
       'floating-note-add', 'floating-note-edit', 'annotation-create'
     ])
     expect(stacks.future, '失败窗双侧保持').toHaveLength(0)
     // 失败窗断言完成——解除触发器；武装窗收口归属断言（首发＋产品级自动重试逐笔
-    // 归属甲篇目标行——「未落库值不丢写」合法重试逐笔计数，非放任）
+    // 归属目标篇的失败行——「未落库值不丢写」合法重试逐笔计数，非放任）
     await disarmAnnotationWriteRejection(userData)
     await assertRejectionsAttributed(app, { paperId: PARTIAL_PAPER, annotationId: failureTargetId })
   } finally {

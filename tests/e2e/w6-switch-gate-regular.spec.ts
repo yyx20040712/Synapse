@@ -9,6 +9,7 @@
  * 本夹列表实字；放行段改异值真切（夹 A→夹 B）保持「切前只见来源、切后只见目
  * 标，前后唯一选中互换」。断言一律真实文本。
  */
+import { createWorkspaceAndSwitch, currentTopic, topicRow, workspaceName } from './helpers/workspace-directory'
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase, historyActiveRuntime } from '../utils/history-e2e-case'
 import { mkdtemp } from 'node:fs/promises'
@@ -18,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, seedLineageGraph } from './e2e-env'
+import { expectGraphSwitchBlocked, reopenSourceGraph, switchGraphViaDirectory } from './helpers/directory-graph'
 import { launchSynapse } from '../utils/e2e-launch'
 
 const PAPER_ID = 'w6-regular-paper'
@@ -28,7 +30,6 @@ const FOLDER_ID = 'w6-folder-a'
 const FOLDER_NAME = 'W6 门夹'
 const FOLDER_B_NAME = 'W6 乙夹'
 const GATE_FOLDER_TEXT = '请先在文献库、阅读器或脉络图定稿当前文件夹，再切换'
-const GATE_GRAPH_TEXT = '请先定稿当前文件夹，再切换'
 
 async function launchRegular(userData: string, explicitLineage = false): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
@@ -84,17 +85,11 @@ async function runW6RegularJourney(app: ElectronApplication, win: Page): Promise
   // 不向应用漏旧参数（缺省=env 无 rollout；显式=恰 lineage）
   const envRollout = await app.evaluate(() => process.env.SYNAPSE_UNDO_ROLLOUT)
   expect(envRollout === undefined || envRollout === 'lineage', `rollout env=${String(envRollout)}`).toBe(true)
-  // ── 空课题豁免窗内预物化夹 A 图会话（封口捕获向量=已物化会话集——S 后图域
-  // 放行=已物化会话间的异值切换；未物化图在封口后换图需重新查凭证，属 D1=A
-  // 凭证语义面（01b），本旅程不做新挂载放行）──
+  // [UI01] 先后访问主图与甲图。只有浏览，没有待定稿工作。
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  const prePicker = win.getByTestId('lineage-nav-graph')
-  await expect(prePicker, '挂载按库 scope 入主图（前提自证）').toContainText('主图', { timeout: 10_000 })
-  await prePicker.click()
-  const preItemA = win.locator('[data-testid="lineage-nav-graph-menu"] [data-folder-id]').filter({ hasText: FOLDER_NAME })
-  await expect(preItemA).toBeVisible({ timeout: 5_000 })
-  await preItemA.click()
-  await expect(prePicker, '空课题豁免=换图放行（夹 A 物化）').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('主图', { timeout: 10_000 })
+  await switchGraphViaDirectory(win, FOLDER_ID, FOLDER_NAME)
+  await expect(win.locator('.tl-card', { hasText: TITLE })).toBeVisible()
   await win.getByRole('button', { name: '文献库', exact: true }).click()
   // 非空真实参与者：打开甲篇真实高亮（门前提=真实未定稿参与者）
   await win.getByText(TITLE).first().dblclick()
@@ -124,31 +119,20 @@ async function runW6RegularJourney(app: ElectronApplication, win: Page): Promise
   await folderRowA.scrollIntoViewIfNeeded()
   await folderRowA.click()
   await expect(win.getByText(GATE_FOLDER_TEXT)).not.toBeVisible()
-  // ── 入口二（选图）异值拒绝：脉络按已核 C 挂预物化夹 A 图（图挂载依据=已核
-  // C——原「脏态挂载 target≠current 被拦」随 T6.1-B 改签退役，观察面=图名）
-  // ＋picker 点异夹图（夹 B）被拦（文案＋图名不变＋菜单收起：零 setFolder）──
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  const pickerButton = win.getByTestId('lineage-nav-graph')
-  await expect(pickerButton, '挂载按已核 C=预物化夹 A').toContainText(FOLDER_NAME, { timeout: 10_000 })
-  await pickerButton.click()
-  const item = win.locator('[data-testid="lineage-nav-graph-menu"] [data-folder-id]').filter({ hasText: FOLDER_B_NAME })
-  await expect(item).toBeVisible({ timeout: 5_000 })
-  await item.click()
-  await expect(win.getByText(GATE_GRAPH_TEXT)).toBeVisible()
-  await expect(pickerButton, '当前图名不变（零 setFolder）').toContainText(FOLDER_NAME)
-  await expect(win.locator('[data-testid="lineage-nav-graph-menu"]')).toHaveCount(0)
-  // ── 入口三（课题）异值拒绝：新建即切被拦——卡在清单、留旧课题 ──
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
-  await win.locator('input[aria-label="新课题名称"]').fill('W6 常规乙课题')
-  await win.locator('button.ws-create').click()
+  // 同夹仍能看图；从图回到目录请求乙图被拒，重回甲图仍见原卡。
+  await reopenSourceGraph(win, FOLDER_NAME)
+  await expectGraphSwitchBlocked(win, FOLDER_ID, 'w6-folder-b')
+  await expect(win.getByText(TITLE)).toBeVisible()
+  await reopenSourceGraph(win, FOLDER_NAME)
+  await expect(win.locator('.tl-card', { hasText: TITLE })).toBeVisible()
+  await expect(win.getByText(GATE_FOLDER_TEXT)).toBeHidden({ timeout: 10_000 })
+  // ── 入口三（课题）异值拒绝：新建即切被拦——行在清单、留旧课题 ──
+  await createWorkspaceAndSwitch(win, 'W6 常规乙课题')
   await expect(win.getByText(GATE_FOLDER_TEXT)).toBeVisible()
-  await expect(win.locator('.ws-card', { hasText: 'W6 常规乙课题' }), '新建被拒不删——卡在清单').toBeVisible()
-  await expect(win.locator('.ws-card.on', { hasText: '默认课题' }), '留旧课题').toBeVisible()
-  // ── 真实图主钮 S（清两侧）→ 重新点击放行（封口就在预物化夹 A 图上执行；
-  // 捕获={主图,夹 A}＋甲篇 tab）──
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await expect(win.getByTestId('lineage-nav-graph'), '挂载按已核 C=夹 A').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await expect(topicRow(win, 'W6 常规乙课题'), '新建被拒不删').toBeVisible()
+  await expect(currentTopic(win).locator('.ws-tree-name'), '留旧课题').toHaveText('默认课题')
+  // 在甲图主动定稿，未接纳的切换不应重放。
+  await reopenSourceGraph(win, FOLDER_NAME)
   const graphSave = win.getByTestId('lineage-save-btn')
   await expect(graphSave).toBeVisible({ timeout: 10_000 })
   await graphSave.scrollIntoViewIfNeeded()
@@ -167,35 +151,24 @@ async function runW6RegularJourney(app: ElectronApplication, win: Page): Promise
   await expect(folderRowB).toHaveAttribute('aria-current', 'true')
   await expect(win.getByText(TITLE_B), '切后只见目标篇（列表真实刷新）').toBeVisible()
   await expect(win.getByText(TITLE), '来源篇被过滤').toHaveCount(0)
-  // 放行二（选图）：先从库返回甲夹，再重挂已物化的甲图，异值切到主图。
-  // 这里不新建乙图会话；新会话会改变上一轮定稿时捕获的参与者集合。
+  // 放行二（选图）：从库返回甲夹，再经目录进入主图。
   await folderRowA.click()
   await expect(folderRowA).toHaveAttribute('aria-current', 'true')
   await expect(win.getByText(TITLE)).toBeVisible()
   await expect(win.getByText(TITLE_B)).toHaveCount(0)
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  const picker2 = win.getByTestId('lineage-nav-graph')
-  await expect(picker2, '回甲放行——已物化甲图重挂').toContainText(FOLDER_NAME, { timeout: 10_000 })
+  await reopenSourceGraph(win, FOLDER_NAME)
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE }), '甲卡随甲图重挂真实回挂').toBeVisible({ timeout: 10_000 })
-  await picker2.click()
-  const itemMain = win.locator('[data-testid="lineage-nav-graph-menu"] [data-folder-id]').filter({ hasText: '主图' })
-  await expect(itemMain).toBeVisible({ timeout: 5_000 })
-  await itemMain.click()
-  await expect(picker2, 'S 后异值换图放行——图名跟随主图').toContainText('主图', { timeout: 10_000 })
+  await switchGraphViaDirectory(win, '__main__', '主图')
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE }), '夹 A 图卡片随切消失').toHaveCount(0)
   // 放行三（课题）：新建即切 reload→回切默认课题（reload 后库面随切；新建名与
-  // 拦截段遗留卡可区分）
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
-  await win.locator('input[aria-label="新课题名称"]').fill('W6 常规丙课题')
-  await win.locator('button.ws-create').click()
-  await expect(win.locator('.rail-ws .lb')).toHaveText('W6 常', { timeout: 15_000 })
-  await win.getByRole('button', { name: '课题', exact: true }).click()
-  await expect(win.locator('.ws-page')).toBeVisible({ timeout: 10_000 })
-  const defaultCard = win.locator('.ws-card', { hasText: '默认课题' })
-  await defaultCard.scrollIntoViewIfNeeded()
-  await defaultCard.click()
-  await expect(win.locator('.rail-ws .lb')).toHaveText('默认课题', { timeout: 15_000 })
+  // 拦截段已建课题可区分）
+  await createWorkspaceAndSwitch(win, 'W6 常规丙课题')
+  await expect(workspaceName(win)).toHaveText('W6 常规丙课题', { timeout: 15_000 })
+  await expect(currentTopic(win).locator('.ws-tree-name')).toHaveText('W6 常规丙课题')
+  const defaultTopic = topicRow(win, '默认课题')
+  await defaultTopic.scrollIntoViewIfNeeded()
+  await defaultTopic.click()
+  await expect(workspaceName(win)).toHaveText('默认课题', { timeout: 15_000 })
 }
 
 test('W6 常规默认启动真实窗口：非空参与者三入口异值拦＋同值豁免＋S 后三入口放行', async () => {

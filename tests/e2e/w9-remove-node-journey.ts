@@ -8,7 +8,8 @@
  * 轮——⑦续派修复同款防御垫，非正确性依赖）。
  */
 import { expect, type Page } from '@playwright/test'
-import { liveDbScript, switchLineageGraph } from './e2e-env'
+import { liveDbScript } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 import { nodeRows, scalarQuery, topicSnapshot } from './helpers/w8-history-fixture'
 
 export const RM_FOLDER = 'w9-folder-rm'
@@ -44,9 +45,8 @@ const edgeRowByLabel = async (userData: string, label: string): Promise<{ id: st
 export async function runRemoveNodeJourney(win: Page, userData: string, titles: [string, string, string]): Promise<void> {
   const [titleA, titleB, titleC] = titles
   await gotoLineage(win)
-  await switchLineageGraph(win, RM_FOLDER, 'W9 删除图')
+  await switchGraphViaDirectory(win, RM_FOLDER, 'W9 删除图')
   await expect(card(win, titleA!)).toBeVisible({ timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   // 布防卫：初序=种子序（种子先自检——slice7 §8 教训）
   await expect.poll(async () => await frameTitles(win, titles), { timeout: 10_000 }).toEqual(titles)
   await expect.poll(async () => (await nodeRows(userData, titleA!)).length, { timeout: 10_000 }).toBe(1)

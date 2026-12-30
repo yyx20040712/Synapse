@@ -235,7 +235,7 @@ export async function forwardReroute(folderId: string): Promise<void> {
     useLineageStore.setState({ nodes: [structuredClone(dbNode('n-a')), structuredClone(dbNode('n-a2'))] })
   }
   const generation = lineageRegistry.entry(folderId)!.data.sessionGeneration
-  useLineageStore.getState().reorderMonthSlots({ folderId, generation, dragId: 'w12-reroute' }, ['n-a2', 'n-a'], 'n-a2')
+  useLineageStore.getState().reorderMonthSlots({ folderId, generation, dragId: 'w12-reroute', landing: { width: 528, slot: 0 } }, ['n-a2', 'n-a'], 'n-a2')
   await useLineageStore.getState().save()
 }
 

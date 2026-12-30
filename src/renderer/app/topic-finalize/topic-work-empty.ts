@@ -4,7 +4,10 @@
  *
  * ── 行为层 ──
  * - hasNoFinalizableWork()：当前课题「W5 定稿参与面五类全空 ∧ W1 会话两侧零
- *   有效单元」=true——门在此直接放行（不要求定稿凭证）。五类按 participants.ts
+ *   有效单元」=true——switch-gate verdict 在此免凭证（不代表已核实定稿结果）。
+ *   [RW4/D8 B1] 结构写门（app/structural-write-gate）把本谓词与历史客户端版本合看：
+ *   本页未建历史客户端，或已绑定而确属初始零版，才同步直通；否则仍须本次查询来源
+ *   工作——未绑定不是零版证据。五类按 participants.ts
  *   实际捕获面等价只读判定：①reader 打开 tab（order 全集）；②总评写链
  *   （notes pending/saveFailed）；③活动与挂起脉络会话——按**可定稿内容/待写
  *   承载**判（见下注）；④悬浮笔记草稿（noteDraftPending）；⑤在途历史意图
@@ -27,6 +30,7 @@
  *   放行正例）＋ workspaces-page-switch-gate/e2e 空课题新建放行链。
  */
 import { useNotesStore } from '../../features/notes/notes.store'
+import { hasNoteDraftWork } from '../../features/notes/notes-work'
 import { useReaderStore } from '../../features/reader/state/reader.store'
 import { lineageRegistry } from '../../features/lineage/lineage-session-registry'
 import { noteDraftPending } from '../../features/lineage/lineage-note-draft'
@@ -40,7 +44,7 @@ export function hasNoFinalizableWork(): boolean {
   if (reader.order.length > 0) return false
   // ② 总评写链（notes pending/saveFailed=待写）
   const notes = useNotesStore.getState().noteByPaper
-  if (Object.values(notes).some((d) => d.pending || d.saveFailed)) return false
+  if (Object.values(notes).some(hasNoteDraftWork)) return false
   // ③ 脉络会话按可定稿内容/待写承载判（头注——真机空 __main__ 物化常态不算）
   const contentBearing = lineageRegistry.sessions().some(
     (entry) =>

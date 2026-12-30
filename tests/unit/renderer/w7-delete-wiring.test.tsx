@@ -26,7 +26,7 @@ stubApiEvents({
   onImportProgress: vi.fn(() => () => undefined)
 })
 
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { installTopicLifecycleEvictions, unbindTopicLifecycleEvictions } from '../../../src/renderer/shared/history/topic-lifecycle-client'
 import type { TopicHistoryIsolationApi } from '../../../src/shared/history/topic-isolation-surface'
@@ -156,7 +156,7 @@ describe('W7a 删除入口 renderer 面（缺桥独立失败＋正常装配删�
     const bridge = installFullBridge()
     installTopicLifecycleEvictions()
     expect(bridge.subscribeCount()).toBe(1)
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await act(async () => {
       useLibraryStore.setState({ selectedId: 'p1' })
     })
@@ -181,7 +181,7 @@ describe('W7a 删除入口 renderer 面（缺桥独立失败＋正常装配删�
   it('坏帧/未绑定：事件到达零拉取零写（库面/删除面零额外动作）', async () => {
     const bridge = installFullBridge()
     installTopicLifecycleEvictions()
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     const listCallsBefore = stubApi.library.list.mock.calls.length
     bridge.fireEvicted({ broken: true })
     bridge.fireEvicted({ generation: 'gen-x:1', version: 9 }) // 未绑定会话（无 start）
@@ -194,7 +194,7 @@ describe('W7a 删除入口 renderer 面（缺桥独立失败＋正常装配删�
   it('取消→零 delete 调用+弹窗关闭（删除确认窗不驱动任何失效动作）', async () => {
     installFullBridge()
     installTopicLifecycleEvictions()
-    await page.render(<LibraryPage />)
+    await page.render(<LibraryPageWithFolderRows />)
     await clickDeleteMenu('p1')
     expect(page.host()?.querySelector('[role="dialog"]')).not.toBeNull()
     const listCallsBefore = stubApi.library.list.mock.calls.length

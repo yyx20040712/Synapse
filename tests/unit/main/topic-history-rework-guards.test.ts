@@ -1,9 +1,10 @@
 /**
  * W7 返工防线负控（自 topic-history-eviction-coordinator.test 拆件——该件保留
  * G 协调器集成 describe）。F3 historyFault 锁三面复核＋F3 残留（r2）和解/重挂
- * 队列起步锁守卫、F4 双身份拒绝、F6 可信 deps fail-closed＋合成豁免口、F7 真实
- * reader adapter 滞留 redo 顶复活拒绝（计划 §三.3 变异形态——禁 deletedKeys
- * 匹配器即真实重建一行）。
+ * 队列起步锁守卫、F4 双身份拒绝、F6 事务内检查可信依赖
+ * （实际写后结算单元／替换单元缺 deps 即拒绝、已写 SQL 回滚；全依赖正例同一写入
+ * 提交并替换）、F7 真实 reader adapter 滞留 redo 顶复活拒绝（计划 §三.3 变异
+ * 形态——禁 deletedKeys 匹配器即真实重建一行）。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -36,7 +37,7 @@ import {
   probeFolderPorts,
   probeScopePorts
 } from './topic-probe-source'
-import type { TopicHistoryDomain, TopicHistoryDomainAdapter, TopicHistoryDomainInput, TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
+import type { TopicHistoryDomain, TopicHistoryDomainAdapter, TopicHistoryRequest, TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 
 let rootDir: string
 let db: SqliteDb
@@ -205,46 +206,84 @@ describe('W7 返工防线（F3/F4/F6/F7）', () => {
     expect(harness.coordinator.getSnapshot(generation).past).toHaveLength(0)
   })
 
-  it('F6：生产已接命令正向结算缺可信 deps→fail-closed 拒绝零残留；合成夹具经豁免口不受影响', async () => {
-    // 非豁免适配器（生产形态）：正向结算单元缺 entityDeps=适配器重建缺口
-    const noDepsAdapter: TopicHistoryDomainAdapter = {
-      admit: async () => undefined,
-      execute: (input: TopicHistoryDomainInput) => {
-        const selected = input.selectedUnit as TopicHistoryUnit
-        const settled: TopicHistoryUnit = { ...selected }
-        delete (settled as { entityDeps?: unknown }).entityDeps
+  /** F6 真事务格：gap＝去掉可信 deps 的位置（undefined＝全依赖正例）；三行共用同一适配器与同一写入。 */
+  const trustedDepsGapCases: readonly {
+    title: string; gap: 'settlement' | 'dependency' | undefined; status: 'rejected' | 'committed'
+  }[] = [
+    { title: '实际写后结算单元缺可信 deps', gap: 'settlement', status: 'rejected' },
+    { title: '实际写后替换单元缺可信 deps', gap: 'dependency', status: 'rejected' },
+    { title: '结算单元与替换单元全带可信 deps（正例）', gap: undefined, status: 'committed' }
+  ]
+
+  it.each(trustedDepsGapCases)('F6 真事务：$title→$status', async ({ gap, status }) => {
+    // 局部夹具：base 经现有探针适配器入栈；replace 请求同样由现有探针适配器真实写探针
+    // 行并给出带可信 deps 的结算单元，这里只追加「替换 base」的 dependencyUnits（base 的
+    // 撤销期望端态改指事务内实读的探针行值，deps 沿用栈内可信值），再在 gap 处去掉 deps
+    // ——三行唯一差异＝缺 deps 的位置。
+    const control: ProbeControl = { gates: new Map(), executions: [], transactionErrors: [] }
+    const probe = createProbeAdapter(control)
+    const seen: unknown[] = []
+    const dropDeps = (unit: TopicHistoryUnit, target: 'settlement' | 'dependency'): TopicHistoryUnit => {
+      if (gap !== target) return unit
+      const copy = { ...unit }
+      delete copy.entityDeps
+      return copy
+    }
+    const adapter: TopicHistoryDomainAdapter = {
+      admit: probe.admit,
+      execute: (input) => {
+        const result = probe.execute(input)
+        if (result.kind !== 'committed' || input.command !== 'replace') return result
+        const base = input.relatedUnits[0] as TopicHistoryUnit
+        const actual = (db.prepare('SELECT value FROM history_probe WHERE id = ?').get(base.unitId) as { value: string }).value
+        seen.push(db.prepare('SELECT value FROM history_probe WHERE id = ?').get(input.unitId))
         return {
-          kind: 'committed' as const,
+          ...result,
           committedWrite: {
-            actualWrite: { unitId: selected.unitId, domain: 'reader', change: selected.forward },
-            settlementUnit: settled
+            ...result.committedWrite,
+            settlementUnit: dropDeps(result.committedWrite.settlementUnit, 'settlement'),
+            dependencyUnits: [dropDeps(
+              { ...base, inverse: { ...base.inverse, undo: { ...base.inverse.undo, expectedValue: actual } } },
+              'dependency'
+            )]
           }
         }
       }
     }
     // [T6.3-B] 独立协调器同接来源门（requireCurrent 按本协调器独立取安装）
     const coordinator = createTopicHistoryCoordinator({
-      processEpoch: 'f6-nodeps',
-      domainAdapters: new Map([['reader', noDepsAdapter]]),
+      processEpoch: 'f6-real-tx',
+      domainAdapters: new Map([['reader', adapter]]),
       withTransaction: <T>(fn: () => T): T => db.transaction(fn)(),
       ...probeScopePorts(() => coordinator)
     })
     const generation = installProbeSession(coordinator, 'workspace-1')
-    const response = await coordinator.submit(generation, requestOf(1, depUnit('nodeps', deps(paperP))))
-    expect(response).toMatchObject({ status: 'rejected', reason: 'trusted-deps-missing' })
-    expect(db.prepare('SELECT value FROM history_probe WHERE id = ?').get('nodeps')).toBeUndefined()
-    expect(coordinator.getSnapshot(generation)).toMatchObject({ version: 0, past: [] })
-    // 合成测试夹具豁免口：显式标记的探针适配器不受此检约束（既有族不硬迁）
-    const exemptAdapter: TopicHistoryDomainAdapter = { ...noDepsAdapter, trustedDepsExempt: true }
-    // [T6.3-B] 豁免口只豁免可信 deps 检，来源门照常接线（按本协调器独立取安装）
-    const exemptCoordinator = createTopicHistoryCoordinator({
-      processEpoch: 'f6-exempt',
-      domainAdapters: new Map([['reader', exemptAdapter]]),
-      withTransaction: <T>(fn: () => T): T => db.transaction(fn)(),
-      ...probeScopePorts(() => exemptCoordinator)
-    })
-    const exemptGen = installProbeSession(exemptCoordinator, 'workspace-1')
-    expect((await exemptCoordinator.submit(exemptGen, requestOf(1, depUnit('exempt', deps(paperP))))).status).toBe('committed')
+    expect((await coordinator.submit(generation, requestOf(1, depUnit('base', deps(paperP))))).status).toBe('committed')
+    const before = coordinator.getSnapshot(generation)
+    // 历史之外的端态变化：base 的撤销期望（BASE）不再等于实际行——替换据此改指，替换
+    // 是否生效因此可观察
+    db.prepare('UPDATE history_probe SET value = ? WHERE id = ?').run('BASE-ext', 'base')
+    const response = await coordinator.submit(generation, requestOf(2, { ...depUnit('replace', deps(paperP)), command: 'replace' }))
+    // replace 的探针行在事务内已实际写入并可见（去掉 deps 之前回读）
+    expect(seen).toEqual([{ value: 'REPLACE' }])
+    if (status === 'rejected') {
+      // 拒绝：已写 SQL 随外层事务回滚零残留；历史版本与原单元（base 仍期望 BASE）不变
+      expect(response).toMatchObject({ status, reason: 'trusted-deps-missing' })
+      expect(db.prepare('SELECT id, value FROM history_probe ORDER BY id').all()).toEqual([{ id: 'base', value: 'BASE-ext' }])
+      expect(coordinator.getSnapshot(generation)).toEqual(before)
+      expect(before.past[0]?.inverse.undo).toMatchObject({ expectedValue: 'BASE' })
+      return
+    }
+    // 正例：同一写入提交——SQL 落库、版本推进、base 被改指替换单元原位替换
+    expect(response).toMatchObject({ status, committedVersion: 2 })
+    expect(db.prepare('SELECT id, value FROM history_probe ORDER BY id').all()).toEqual([
+      { id: 'base', value: 'BASE-ext' },
+      { id: 'replace', value: 'REPLACE' }
+    ])
+    const after = coordinator.getSnapshot(generation)
+    expect(after.past.map((unit) => unit.unitId)).toEqual(['base', 'replace'])
+    expect(after.past[0]?.inverse.undo).toMatchObject({ expectedValue: 'BASE-ext' })
+    expect(after.past.map((unit) => unit.entityDeps !== undefined)).toEqual([true, true])
   })
 
   it('F7：真实 reader adapter＋拒绝表已登记＋滞留可匹配 redo 顶——基线零写拒绝（禁 deletedKeys 匹配器即真实重建一行）', async () => {

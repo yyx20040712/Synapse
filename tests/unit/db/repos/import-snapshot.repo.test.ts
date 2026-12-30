@@ -43,7 +43,7 @@ function nodeRow(id: string, over: Record<string, unknown> = {}): Record<string,
     created_at: 't',
     updated_at: 't',
     month: null,
-    slot: null,
+    slot: null, slot_width: null,
     folder_id: '__main__',
     tags: null,
     ...over
@@ -308,7 +308,7 @@ describe('F-DBCAMP-01 DB-3 U3 import-snapshot.repo —— 导入合并写面', (
     repo.upsertRow('lineage_nodes', nodeRow('ln-1', { paper_id: 'p-1' }))
     repo.upsertRow('paper_tags', { paper_id: 'p-1', tag_id: 't-1' })
     repo.upsertRow('notes', { id: 'n-1', paper_id: 'p-1', title: '', content_md: '异源笔记', created_at: 't', updated_at: 't' })
-    repo.upsertRow('annotations', { id: 'a-1', paper_id: 'p-1', page: 0, kind: 'highlight', color: 'yellow', quote_text: '引文', prefix_text: '', suffix_text: '', start_offset: 0, end_offset: 0, rects_json: '[]', sort_key: '0000:01', comment: '', created_at: 't', updated_at: 't' })
+    repo.upsertRow('annotations', { id: 'a-1', paper_id: 'p-1', page: 0, kind: 'highlight', color: 'yellow', quote_text: '引文', prefix_text: '', suffix_text: '', start_offset: 0, end_offset: 0, rects_json: '[]', sort_key: '0000:01', comment: '', created_at: 't', updated_at: 't', multi_anchor_json: null })
     repo.upsertRow('lineage_edges', edgeRow('le-1', 'ln-1', 'ln-1'))
     repo.upsertRow('lineage_graph_meta', { key: 'k-1', value: 'v', updated_at: 't' })
     // [F-VISFB-61] 悬浮笔记行随序落库（FK 父=collections 先行——folder_id 域资产）

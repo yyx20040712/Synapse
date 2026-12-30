@@ -43,7 +43,7 @@ stubApiEvents({
 import { App } from '../../../src/renderer/app/App'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
-import { setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import { useSaveAggregates } from '../../../src/renderer/app/use-save-aggregates'
 import { makeTab } from '../../utils/factories'
 
@@ -93,7 +93,7 @@ beforeEach(() => {
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   useNotesStore.setState({ noteByPaper: {} })
   // [F-VISFB-63 R5] 注册族模块级单例复位（防 pending 跨用例泄漏）
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
 })
 
 afterEach(() => {
@@ -103,7 +103,7 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
 })
 
 describe('App 组合根 —— hook 链稳定性（P7-C 崩溃回归锁）', () => {
@@ -142,14 +142,14 @@ describe('App 组合根 —— hook 链稳定性（P7-C 崩溃回归锁）', () 
     await flush()
     const before = stubApi.system.setQuitDirty.mock.calls.length
     act(() => {
-      setNoteDraftPending(true)
+      setNoteDraftSnapshot({ noteId: 'fn-dirty', text: '未收口草稿' })
     })
     await flush()
     const calls = stubApi.system.setQuitDirty.mock.calls
     expect(calls.length).toBeGreaterThan(before)
     expect(calls[calls.length - 1]?.[0]).toEqual({ dirty: true, lineagePending: false })
     act(() => {
-      setNoteDraftPending(false)
+      setNoteDraftSnapshot(null)
     })
     await flush()
     const calls2 = stubApi.system.setQuitDirty.mock.calls

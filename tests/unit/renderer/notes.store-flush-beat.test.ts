@@ -185,6 +185,22 @@ describe('notes.store 1.5s 节拍与可等待收口面（F-VISFB-11→B4-A R1）
     expect(useNotesStore.getState().noteByPaper[pid]?.pending).toBe(false)
   })
 
+  it('flushAllNow：写入新稿后清待写提示，再次收口不重复提交', async () => {
+    setupWorld(['pending-pair'])
+    const pid = world.pids[0]!
+    const read = () => useNotesStore.getState()
+    await loadBaseline(pid)
+    read().edit(pid, { contentMd: '新稿' })
+    expect(read().noteByPaper[pid]?.pending).toBe(true)
+
+    await read().flushAllNow()
+    expect(read().noteByPaper[pid]?.pending).toBe(false)
+    expect(repos.notes.findByPaper(pid)?.contentMd).toBe('新稿')
+    expect(world.submitCallsArr).toHaveLength(1)
+    await read().flushAllNow()
+    expect(world.submitCallsArr).toHaveLength(1)
+  })
+
   it('flushAll：快照遍历逐篇收口——error 篇立即重试、dirty 篇 timer 通道承接', async () => {
     setupWorld(['p-fb4-a', 'p-fb4-b'])
     const [pa, pb] = world.pids as [string, string]

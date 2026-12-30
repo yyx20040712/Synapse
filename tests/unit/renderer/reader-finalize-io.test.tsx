@@ -266,7 +266,6 @@ describe('finalize drain 后复查 IO（§4.3 #4/§2.5 #23）—— 失败不定
     seedTab(P, [a])
     useReaderStore.getState().markTabUnfinalized(P)
     seedRedo(P)
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const actions = mountActions()
     fioArmGate()
     void actions.deleteAnnotation(a)
@@ -367,7 +366,6 @@ describe('editRevision 只认用户编辑动作（§2.2）—— 落库回显/�
     expect(await actions.autosaveComment(a, '回显值2')).toBe(true)
     expect(useReaderStore.getState().tabs[P]?.editRevision).toBe(1)
     // 删除成功=操作单元提交（§2.5 #2）→ revision=2
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     void actions.deleteAnnotation(a)
     await turns()
     expect(fioSubmitIds.length).toBeGreaterThanOrEqual(3)

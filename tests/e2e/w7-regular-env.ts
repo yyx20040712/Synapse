@@ -371,7 +371,7 @@ export async function regularLegacyRootJourney(app: ElectronApplication, win: Pa
   const legacyTexts = legacyNoteTexts(guard)
   // 主图=旧槽所指的图（旧恢复旅程的替换目标）：保持种子态。种子两卡在甲夹，主图零卡
   await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await expect(win.getByTestId('lineage-nav-graph'), '当前图=主图').toContainText('主图', { timeout: 15_000 })
+  await expect(win.getByTestId('lineage-graph-title'), '当前图=主图').toHaveText('主图', { timeout: 15_000 })
   await expect(win.getByTestId('lineage-timeline')).not.toHaveAttribute('aria-busy', 'true')
   await expect(win.locator('.tl-card[data-node-id]'), '主图零卡——未被旧槽图替换').toHaveCount(0)
   await expect(win.locator('.tl-note-text'), '旧槽正文不上图').toHaveCount(0)
@@ -379,7 +379,6 @@ export async function regularLegacyRootJourney(app: ElectronApplication, win: Pa
   await expectNoRecoveryEntry(win, '进图后')
   expect(await topicSides(win), '两侧零单元——旧件不生成状态（无替换、无伪造单元）').toEqual({ past: [], future: [] })
   // 真实新建悬浮笔记：空行建行（add）＋正文定案（edit）两条真实单元；库恰一行
-  await win.getByTestId('lineage-mode-edit').click()
   await win.getByTestId('lineage-tool-select').click()
   await createNote(win, LEGACY_ROOT_NOTE)
   await expect.poll(() => topicSides(win), { timeout: 10_000 }).toEqual({

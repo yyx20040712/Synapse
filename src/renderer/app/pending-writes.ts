@@ -17,6 +17,7 @@
  * 进入限制另判。
  */
 import { useNotesStore } from '../features/notes/notes.store'
+import { hasNoteDraftWork } from '../features/notes/notes-work'
 import { useReaderStore } from '../features/reader/state/reader.store'
 import { lineageRegistry } from '../features/lineage/lineage-session-registry'
 import { ioUnsettled } from '../features/lineage/lineage-io-phase'
@@ -58,7 +59,7 @@ export function* pendingWriteSteps(): Iterable<Promise<unknown>> {
  */
 export function hasPendingWrites(): boolean {
   const notes = useNotesStore.getState().noteByPaper
-  const notesDirty = Object.values(notes).some((d) => d.pending || d.saveFailed)
+  const notesDirty = Object.values(notes).some(hasNoteDraftWork)
   if (notesDirty) return true
   const reader = useReaderStore.getState()
   if (reader.order.some((id) => reader.tabs[id]?.dirty === true)) return true

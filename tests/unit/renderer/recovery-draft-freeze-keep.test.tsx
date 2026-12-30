@@ -13,7 +13,6 @@ import {
   noteDraftPending,
   noteDraftSnapshot,
   registerNoteDraftFlush,
-  setNoteDraftPending,
   setNoteDraftSnapshot,
   unregisterNoteDraftFlush
 } from '../../../src/renderer/features/lineage/lineage-note-draft'
@@ -45,8 +44,7 @@ afterEach(() => {
 
 describe('Z2 退出冻结期草稿保真（收口门）', () => {
   it('退出冻结期 fireLineageNoteCommit：句柄正常返回但 pending+快照保留；取消冻结后 fire 清态', () => {
-    setNoteDraftPending(true)
-    setNoteDraftSnapshot({ noteId: 'fn-1', text: '冻结窗草稿' })
+    setNoteDraftSnapshot({ noteId: 'fn-1', text: '冻结窗草稿' }) // 有内容的草稿，目标是会话里的原行 fn-1
     const flush = vi.fn(() => undefined)
     registerNoteDraftFlush(flush) // 句柄正常返回（真实退出门拒绝后再交接）
     setQuitClosing(true) // 真实退出门冻结

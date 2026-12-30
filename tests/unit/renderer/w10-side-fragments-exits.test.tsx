@@ -53,7 +53,7 @@ let failRequestIds: Set<number> = new Set()
 let holdDelete: ((settle: (ok: boolean) => void) => void) | null = null
 let host: HTMLElement
 let root: Root
-const dblClick = vi.fn()
+const locate = vi.fn()
 const invalidations = vi.fn()
 
 // B8 create-undo 的删行桩（提交窗即桩窗）：挂起后按 resolve(ok) 放行或失败
@@ -75,7 +75,7 @@ const armGate = (requestId: number): void => { submitGate = { requestId, release
 const w2Undo = (): Promise<boolean> => runGlobalHistorySurface('undo')
 
 const mountAt = async (id: string): Promise<void> => {
-  await act(async () => { root.render(<LineageSideFragments paperId={id} onFragmentDblClick={dblClick} />) })
+  await act(async () => { root.render(<LineageSideFragments paperId={id} onLocate={locate} />) })
 }
 const settle = async (): Promise<void> => {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -87,7 +87,7 @@ beforeEach(() => {
   submitGate = null
   failRequestIds = new Set()
   holdDelete = null
-  dblClick.mockReset()
+  locate.mockReset()
   invalidations.mockClear()
   setupW4IsolationFixture({
     bindReaderEntry: bindHistoryReader,

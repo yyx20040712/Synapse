@@ -123,8 +123,6 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     expect(nodeId).toBeTruthy()
     // [W12-E1① 批一] 正向位移迁真实拖卡：编辑态拖目标卡至落点卡右半（W9⑦ :430-436
     // 同型 mouse 链）→恰一 slot-reroute（图帧无边——无伴随单元，版本算术不变）。
-    // 拖卡为编辑态专属（browse pointerdown 即拒），先真实入编辑态。
-    await win.getByTestId('lineage-mode-edit').click()
     const boxOf = async (title: string): Promise<{ x: number; y: number; width: number; height: number }> => {
       const c = win.locator('.tl-card[data-node-id]').filter({ hasText: title })
       await c.scrollIntoViewIfNeeded()
@@ -216,8 +214,7 @@ test('W9④ 隔离真实边编辑删除与双击加点（菜单实字＋SQLite �
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A })).toBeVisible({ timeout: 10_000 })
-    // 编辑模式开命中层（.timeline.editing）——右键菜单/双击加点为真实手势
-    await win.getByTestId('lineage-mode-edit').click()
+    // 连线命中层——右键菜单/双击加点为真实手势
     const hit = win.locator('[data-testid="tl-edge-hits"] path[data-edge-id]').first()
     await expect(hit).toBeAttached({ timeout: 10_000 })
     await win.locator('.tl-card[data-node-id]').first().scrollIntoViewIfNeeded()

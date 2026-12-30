@@ -85,7 +85,7 @@ beforeEach(() => {
     nodes: [node('A1')], edges: [], floatingNotes: [], status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
     queue: [], flushing: false, inflight: null, needsReload: false, undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, folderId: MAIN
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
   lineageRegistry.ensure(OTHER)
   lineageRegistry.update(OTHER, { nodes: [node('B1', OTHER)], status: 'ready' })
 })
@@ -142,7 +142,6 @@ describe('同键新代只作用于目标会话，其他 folder 不动（[Task 4�
     stubApi.lineage.graph.mockImplementation(graphOf)
     state().moveNode('A1', 10, 10)
     expect(await state().undo(), '原活动会话取得 redo').toBe(true) // MAIN：undo 0、redo 1、U=1、IO clean
-    useLineageViewStore.setState({ mode: 'focus' })
     useLineageViewStore.getState().toggleFocus('A1') // MAIN 聚焦集 [A1]
     state().setFolder(OTHER)
     await turns()

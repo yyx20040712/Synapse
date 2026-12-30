@@ -3,7 +3,7 @@
  *
  * ── 行为层 ──
  * - { noteByPaper: Record<string, { contentMd; saving; savedAt; pending; saveFailed }> }
- *   （pending=未落库编辑镜像——面板"未保存/已保存"诚实显示的依据；saveFailed=
+ *   （pending=未落库编辑镜像——面板据此区分待写与正常落定；saveFailed=
  *   最近一次保存失败——四态钮 error 态单源；[A2 F-CONTRACTA-01] title 停用，
  *   编辑域=contentMd 单字段）
  * - load：unwrap(api.notes.get) 重建草稿；请求序号 stale-guard 丢弃晚到旧响应
@@ -12,7 +12,8 @@
  *   打首载标记（合并产物的自动补存被结构门拦下——只留显式定稿收口，裁决⑥/
  *   W12-E2 02b；[flw-C 2026-12-13] 注释按实际被 K 拦下的行为更正，勿据旧文恢复
  *   自动补存）；无未保存编辑 → 整版落地+首载标记（失败不打）
- * - edit：同步写草稿+模块级编辑元数据打点（时刻/编辑序号/触碰字段/未保存标记）
+ * - edit：经 changePending 单口记账（待写集合/触碰字段）并一次发布草稿；模块级
+ *   打点编辑时刻与序号
  * - saveSoon：防抖 IDLE_FLUSH_MS（[B4-A R1] @shared/constants 单源——批注文本
  *   与总评共用 1.5s）只存最新内容；首载落地前挂起（服务器基线未知不抢存）
  * - saveSoon/saveNow/persistNow 保存成功仅在派发后无新编辑（编辑序号守卫）时清
@@ -56,9 +57,11 @@
  * - 防抖句柄按 paperId 分键（闭包，不进 state）；编辑元数据为模块级 Map/Set
  *   （不进 state 亦不入 NoteDraft 契约——五模块分布式状态机=ADR-0008 裁决
  *   不坍缩）；条目随会话内触碰过的文献线性增长（KB 量级，接受不驱逐）；
- *   写派发与收口面驻 notes.persistence.ts（写体经 per-tab lane 串行）；写派发的
- *   宿主侧装配（ports/立存核心）与文本控制器立存/裸写端口驻 notes.write-host.ts
- *   （[F-SLIMB4A-01 拆件]——经 deps 注入本草稿态与元数据，本件仍为其唯一持有方）
+ *   待写集合与触碰记录的增删只经本闭包 changePending（[SA2] 唯一变更入口，
+ *   draft.pending 发布时从集合投影）；写派发与收口面驻 notes.persistence.ts
+ *   （写体经 per-tab lane 串行）；写派发的宿主侧装配（ports/立存核心）与文本
+ *   控制器立存/裸写端口驻 notes.write-host.ts（[F-SLIMB4A-01 拆件]——经 deps
+ *   注入草稿发布口/变更单口/只读查询，本件仍为集合的唯一持有方）
  *
  * ── 生命周期层 ── / ── 文化层 ──
  * - 测试：tests/unit/renderer/notes.store.test.ts（已锁定，api 桩 + fake timers）
@@ -76,19 +79,28 @@ import { currentReaderAuthorityEpoch } from '../../shared/history/reader-history
 import type { WriteRound } from '../../shared/history/write-round'
 import type { RawWriteStartTicket, TextHistoryCommandContext, TextRawWriteResult } from '../../shared/history/text-history-command-context'
 
+/** [SA2] 待写资格的真实转换类别（唯一变更入口见闭包 changePending） */
+export type PendingChange = 'edit' | 'different-after-reverse' | 'clear'
+
 export interface NoteDraft {
   contentMd: string
   saving: boolean
   savedAt: string | null
-  /** 草稿含未落库编辑（模块级 pendingEdit 的响应式镜像，面板"未保存"显示依据）：
-   *  edit 置 true / save 成功且无新编辑清 false / 合并落地置 true / 整版落地置 false */
+  /** 草稿含未落库编辑（面板"未保存"显示依据）：不由调用方逐点写镜像——发布时由
+   *  store 闭包从模块级 pendingEdit 统一投影（唯一变更入口=changePending）：
+   *  edit/反向写后仍有差异置 true / save 成功且无新编辑清 false / 合并落地保 true /
+   *  整版落地置 false */
   pending: boolean
   /** [F-UIRES-03 B3] 最近一次保存失败（error 态判定入 store——四态钮/重试单源）：
-   *  save 失败置 true / 派发即清 / edit 清 / 整版与合并落地清 */
+   *  save 失败置 true / 派发即清 / edit 清 / 整版落地清 / 合并落地恒置 true（冲突态，
+   *  自动补存被结构门拦下——裁决⑥） */
   saveFailed: boolean
   /** 结构权威读与本地未落库草稿冲突；只显式保存或关闭收口清写门 */
   structureConflict?: boolean
 }
+
+/** 草稿补丁：pending 不由调用方提供——发布时从待写集合投影（[SA2] 单一变更入口） */
+export type NoteDraftPatch = Omit<Partial<NoteDraft>, 'pending'>
 
 export interface NotesStore extends NotesCloseout {
   noteByPaper: Record<string, NoteDraft>
@@ -148,7 +160,8 @@ export interface NotesStore extends NotesCloseout {
 
 const EMPTY_DRAFT: NoteDraft = { contentMd: '', saving: false, savedAt: null, pending: false, saveFailed: false }
 
-// 模块级编辑元数据（ADR-0008 五模块分布式状态机，不坍缩）：
+// 模块级编辑元数据（ADR-0008 五模块分布式状态机，不坍缩；[SA2] pendingEdit/
+// touchedFields 增删只经本闭包 changePending，resetEditStateForTests 仍整体清理）：
 // lastEditedAt=最近 edit 时刻（saveSoon 首载门控仅取存在性）；
 // touchedFields=用户已触碰字段（edit 打点/save 成功与整版落地清/合并保留）；
 // loadedOnce=已落地过服务器基线的文献（load 成功打点——首载完成前挂起自动保存）；
@@ -181,36 +194,54 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
 
   const draftOf = (paperId: string): NoteDraft => get().noteByPaper[paperId] ?? EMPTY_DRAFT
 
-  // [flw-C] readOk=同时发布按篇读结果投影（成功读投影与草稿同一次可观察更新一致）
-  const setDraft = (paperId: string, patch: Partial<NoteDraft>, readOk?: boolean): void => {
+  // 待写集合只读查询（投影、load/命令准入与 closeout/写宿主装配共用；集合快照
+  // 仍按 pendingIds 展开取）
+  const hasPending = (paperId: string): boolean => pendingEdit.has(paperId)
+
+  // [flw-C] readOk=同时发布按篇读结果投影（成功读投影与草稿同一次可观察更新一致）；
+  // pending 从待写集合投影（见 changePending）
+  const setDraft = (paperId: string, patch: NoteDraftPatch, readOk?: boolean): void => {
     const patchSet: { noteByPaper: Record<string, NoteDraft>; noteReadOkByPaper?: Record<string, boolean> } = {
       noteByPaper: {
         ...get().noteByPaper,
-        [paperId]: { ...draftOf(paperId), ...patch }
+        [paperId]: { ...draftOf(paperId), ...patch, pending: hasPending(paperId) }
       }
     }
     if (readOk !== undefined) patchSet.noteReadOkByPaper = { ...get().noteReadOkByPaper, [paperId]: readOk }
     set(patchSet)
   }
 
+  // [SA2] 待写资格唯一变更入口：写宿主经本函数请求变更；收口面只查 hasPending 与
+  // pendingIds 快照，不收变更口。集合侧记账后经 setDraft 一次发布；patch 其余字段
+  // 由原分支显式提供，不统一清失败或读冲突；只更新基线/时间/在途/冲突标记的入口不取得变更资格
+  const changePending = (paperId: string, action: PendingChange, patch: NoteDraftPatch, readOk?: boolean): void => {
+    if (action === 'clear') {
+      pendingEdit.delete(paperId)
+      touchedFields.delete(paperId)
+    } else {
+      pendingEdit.add(paperId)
+      const touched = touchedFields.get(paperId) ?? {}
+      if (action === 'different-after-reverse' || patch.contentMd !== undefined) touched.contentMd = true
+      touchedFields.set(paperId, touched)
+    }
+    setDraft(paperId, patch, readOk)
+  }
+
   // 编辑已落库：清「未保存编辑」标记与触碰记录（草稿自此等于服务器基线）
   const markSaved = (paperId: string, savedAt: string): void => {
-    pendingEdit.delete(paperId)
-    touchedFields.delete(paperId)
-    setDraft(paperId, { saving: false, savedAt, pending: false, structureConflict: false })
+    changePending(paperId, 'clear', { saving: false, savedAt, structureConflict: false })
   }
 
   // [F-SLIMB4A-01 拆件] 保存派发单口的 ports 装配、立存核心与文本控制器立存/裸写端口
-  // 迁驻 notes.write-host.ts（行为零变）——草稿闭包与编辑元数据经 deps 注入（按引用，
-  // 本闭包仍为唯一持有方，新件不持第二份）
+  // 迁驻 notes.write-host.ts；[SA2] 可写集合不注入——只注发布口/变更单口/只读查询
   const writeHost = createNotesWriteHost({
     get,
     setDraft,
+    changePending,
+    hasPending,
     markSaved,
     clearTimer,
     editSeq,
-    pendingEdit,
-    touchedFields,
     loadedOnce,
     lastEditedAt,
     loadFailed
@@ -222,7 +253,7 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
     inflightOf: (paperId) => writeHost.persistence.inflightOf(paperId),
     inflightIds: () => writeHost.persistence.inflightIds(),
     pendingIds: () => [...pendingEdit],
-    hasPending: (paperId) => pendingEdit.has(paperId),
+    hasPending,
     readFailed: (paperId) => get().noteByPaper[paperId]?.saveFailed,
     structureConflict: (paperId) => noteAuthorityWriteBlocked(paperId) || get().noteByPaper[paperId]?.structureConflict === true,
     clearTimer,
@@ -262,7 +293,7 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
         const serverContent = note?.contentMd ?? ''
         const serverSavedAt = note?.updatedAt ?? null
         // 不变量：本地有未保存编辑（含保存失败）→ 字段级合并（头注）
-        if (pendingEdit.has(paperId)) {
+        if (hasPending(paperId)) {
           const draft = get().noteByPaper[paperId] ?? EMPTY_DRAFT
           const touched = touchedFields.get(paperId)
           // W12-E2 02b（裁决⑥）：合并后 saveFailed、structureConflict 直取现行
@@ -275,10 +306,11 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
             contentMd: touched?.contentMd ? draft.contentMd : serverContent,
             saving: false,
             savedAt: serverSavedAt,
-            // 合并产物仍是未落库的用户内容（补存尚未派发/落库）——镜像置 true，
-            // 面板不得因 savedAt 被赋服务器值而误显"已保存"
-            pending: true,
-            // [B3] 载入重建基线：旧失败态不跨 load 延续（补存派发时本也会清）
+            // 合并产物仍是未落库的用户内容（补存尚未派发/落库）——集合与触碰记录
+            // 原样保留，pending 由集合投影保持 true；面板不得仅凭 savedAt 更新撤下
+            // 待写提示
+            // [B3] 合并落地重建失败态：恒置 conflicted（true），旧态不延续；自动
+            // 补存被结构门拦下（裁决⑥），只留显式保存收口
             saveFailed: conflicted,
             structureConflict: conflicted ? true : undefined
           }, true)
@@ -290,15 +322,14 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
           get().saveSoon(paperId)
           return
         }
-        // 整版落地：清"已触碰字段"（回到同步态语义）
-        touchedFields.delete(paperId)
         // [flw-C] 首载打卡先于发布：成功读投影与草稿同一次可观察更新落位
         loadedOnce.add(paperId)
-        setDraft(paperId, {
+        // 整版落地（无未保存编辑）：清"已触碰字段"（回到同步态语义；集合本无本篇，
+        // clear 幂等）
+        changePending(paperId, 'clear', {
           contentMd: serverContent,
           saving: false,
           savedAt: serverSavedAt,
-          pending: false,
           saveFailed: false
         }, true)
       } catch (e) {
@@ -316,16 +347,12 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
     edit(paperId, patch) {
       // [F-VISFB-64] closing gate：冻结期用户输入拒绝（quit 收口补存经豁免域放行）
       if (quitWriteBlocked()) return
-      // 编辑元数据打点（模块级，不入 NoteDraft 契约——各 Map 头注）
+      // 编辑元数据打点（模块级，不入 NoteDraft 契约——各 Map 头注）；集合与触碰
+      // 经 changePending 记账
       lastEditedAt.set(paperId, Date.now())
-      pendingEdit.add(paperId)
       editSeq.set(paperId, (editSeq.get(paperId) ?? 0) + 1)
-      const touched = touchedFields.get(paperId) ?? {}
-      if (patch.contentMd !== undefined) touched.contentMd = true
-      touchedFields.set(paperId, touched)
-      // [B3 格8] error+输入→dirty：清 saveFailed（缓冲并入 dirty 编辑态；
-      // 镜像 pending 保持"未落库"语义，非 saving 期缓冲位）
-      setDraft(paperId, { ...patch, pending: true, saveFailed: false })
+      // [B3 格8] error+输入→dirty：清 saveFailed（缓冲并入 dirty 编辑态）
+      changePending(paperId, 'edit', { ...patch, saveFailed: false })
     },
 
     saveSoon(paperId) {
@@ -368,7 +395,7 @@ export const useNotesStore = create<NotesStore>()((set, get) => {
     historyCommandContext: writeHost.historyCommandContext,
     adoptPersisted: writeHost.adoptPersisted,
     notesRawReady: (paperId) => writeHost.notesRawReady(paperId),
-    notesRawCommandBlocked: (paperId) => pendingEdit.has(paperId) && !writeHost.notesRawReady(paperId),
+    notesRawCommandBlocked: (paperId) => hasPending(paperId) && !writeHost.notesRawReady(paperId),
     captureRawWriteStart: (paperId) => writeHost.captureRawWriteStart(paperId),
     noteSaveAwaitingVerify,
 
