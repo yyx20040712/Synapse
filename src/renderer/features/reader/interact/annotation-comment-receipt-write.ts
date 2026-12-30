@@ -26,6 +26,7 @@
  * 除同一目标 verdict（无回显不假清、判废零凭据）；成功结果一律升级（R3 成功
  * 替代语义），非成功不降级覆写已落账面。
  */
+import { ANNOTATION_SAVE_FAILED } from '../reader-write-copy'
 import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import {
   prepareTopicAnnotationCommentSave,
@@ -66,7 +67,6 @@ import {
 } from './annotation-comment-receipt'
 import type { CommentIsolationWriteArgs } from './annotation-comment-isolation'
 
-const COMMENT_SAVE_FAILED = '标注保存失败'
 
 /** 修订终态权威记录值：ok=已确认成功；failed=真实业务失败凭据；pending=未结
  *  （待核实原件在途/确认债/当前稿欠写）——收口等待面一律不放行（未结不放行
@@ -261,7 +261,7 @@ export async function submitWithBookkeeping(args: CommentWriteBookkeepingArgs): 
     return { kind: 'result', result: { ok: true, row: echoRow } }
   }
   useReaderStore.getState().markTabDirty(annotation.paperId)
-  const failureText = !outcome.done && outcome.detail !== undefined ? `${COMMENT_SAVE_FAILED}（${outcome.detail}）` : COMMENT_SAVE_FAILED
+  const failureText = !outcome.done && outcome.detail !== undefined ? `${ANNOTATION_SAVE_FAILED}（${outcome.detail}）` : ANNOTATION_SAVE_FAILED
   showToast(failureText, 'error')
   // [Task 5 / BS] 主动重试资格只来自已收到回执的明确 rejected/failed 终态；无回执未知、
   // 读不到结算行（committed row=null）记未知；stale 等非明确失败无资格。
@@ -393,7 +393,7 @@ export async function applyReceiptCoreOutcome(
       return { action: 'write-current', beforeRow: null }
     }
     case 'explicit-failure': {
-      const failureText = outcome.reason !== null ? `${COMMENT_SAVE_FAILED}（${outcome.reason}）` : COMMENT_SAVE_FAILED
+      const failureText = outcome.reason !== null ? `${ANNOTATION_SAVE_FAILED}（${outcome.reason}）` : ANNOTATION_SAVE_FAILED
       useReaderStore.getState().markTabDirty(receipt.paperId)
       showToast(failureText, 'error')
       face.attempt?.report({ ok: false, reason: failureText, failureKind: 'explicit' })

@@ -112,7 +112,7 @@ describe('L3b 总评卸载残留的结算', () => {
     expect(world.log.blocked).toBe(6)
     // 乙：已保存，无残留
     const other = world.sample(paperB)
-    expect(other.display).toBe('已保存')
+    expect([other.writeState, other.display]).toEqual(['saved', ''])
     expect(other.dbText).toBe('总评-乙')
     expect(residualOf(paperB)).toBeNull()
     world.recover()

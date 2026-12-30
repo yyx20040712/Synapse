@@ -15,6 +15,7 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow, liveDbScript } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
 import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
+import { expectAnnotationSaved, expectNoteSaved } from './helpers/save-feedback'
 
 const PAPER_ID = 'w4-isolation-paper'
 const COMMENT_TEXT = 'W4 失焦因果批注'
@@ -105,8 +106,10 @@ test('W4 隔离真实失焦保存批注文字后立即画高亮，顺序与文�
     await expect(win.getByTestId('selection-toolbar')).toBeVisible({ timeout: 5_000 })
     await win.locator('[data-testid="selection-toolbar"] button[title="高亮"]').click()
     await expect(win.getByText('标注 2 条')).toBeVisible({ timeout: 10_000 })
-    // 文字已随收口提交（恰一条单元，先于第二段高亮）
-    await expect(editor.getByTestId('annotation-saved-flag')).toBeVisible({ timeout: 10_000 })
+    // 文字已随收口提交（恰一条单元，先于第二段高亮）。[UX6-A/R21] 成功无标记：原位核
+    // 编辑器自身 data-save-state=saved 且 annotation-saved-flag 不在场——高亮前不新增
+    // 等待；真实写由下方栈序与库行读回
+    await expectAnnotationSaved(editor, 10_000)
     await ta.press('Escape')
     await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
     expect(await topicStack(win)).toEqual({
@@ -210,14 +213,15 @@ test('W9 隔离总评真实全文笔记输入落库，撤销/重做按 W8 键推
     const body = panel.getByLabel('笔记正文')
     await body.fill(NOTE_TEXT_A)
     await body.blur()
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    // [UX6-A/R21] 成功无文字：落定=面板 IO 位 saved 且静默；真实写由下读回 notes 行
+    await expectNoteSaved(panel, 15_000)
     expect(await topicStack(win)).toEqual({ version: 1, commands: ['paper-note-save'] })
     expect(await noteRows(userData)).toEqual([{ paper_id: PAPER_ID, content_md: NOTE_TEXT_A }])
 
     // 相邻两次自动保存 A→B 也两项（真实 blur 各一次收口）
     await body.fill(NOTE_TEXT_B)
     await body.blur()
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    await expectNoteSaved(panel, 15_000)
     expect(await topicStack(win)).toEqual({
       version: 2,
       commands: ['paper-note-save', 'paper-note-save']
@@ -382,12 +386,14 @@ async function w11REditorValue(win: Page, value: string): Promise<void> {
   await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
 }
 
-/** 编辑器内输入→失焦收口→已保存旗标→Escape 收起（真实文本链）。 */
+/** 编辑器内输入→失焦收口→落定→Escape 收起（真实文本链）。[UX6-A/R21] 成功无标记：
+ *  落定=编辑器自身 data-save-state=saved 且 annotation-saved-flag 不在场；真实写由
+ *  调用方读回库行。 */
 async function w11RTypeCommit(win: Page, value: string): Promise<void> {
   const ta = win.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' })
   await ta.fill(value)
   await ta.blur()
-  await expect(win.getByTestId('annotation-editor').getByTestId('annotation-saved-flag')).toBeVisible({ timeout: 10_000 })
+  await expectAnnotationSaved(win.getByTestId('annotation-editor'), 10_000)
   await ta.press('Escape')
   await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
 }

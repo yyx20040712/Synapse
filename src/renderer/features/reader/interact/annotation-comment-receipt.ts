@@ -21,6 +21,7 @@
  * 进或删除清同代意图；弃件一律身份比较（同号被并发重登记时不误删新件）；跨
  * 代/错号响应不结算、不确认、不回显。
  */
+import { ANNOTATION_SAVE_UNKNOWN } from '../reader-write-copy'
 import {
   observeAndRefresh,
   acknowledgeReady,
@@ -41,7 +42,7 @@ import type { DraftWriteAttempt } from './annotation-draft-retry'
 import { notifyDraftIo } from './draft-io-state'
 
 /** 双传无响应、原件待核实的用户可见文案（区别于确定失败文案）。 */
-export const COMMENT_SAVE_PENDING = '标注保存结果待确认'
+export const COMMENT_SAVE_PENDING = ANNOTATION_SAVE_UNKNOWN
 
 /** 核实模式：write=可复领可回显；write-off=仅核销（判废/换代，不复领不回显）；
  *  probe=删除前只核实（按会话与实例复领取证，不按批注写代际拦截）。 */

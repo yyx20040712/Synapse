@@ -9,6 +9,7 @@ import {
   type ReaderShortcutActions
 } from '../../../src/renderer/features/reader/view/ReaderShortcuts'
 import { guardedDescribe } from '../../utils/guard'
+import { stubRectOf } from '../../utils/geometry'
 
 import { showToast } from '../../../src/renderer/shared/ui/Toast'
 
@@ -200,6 +201,41 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith('被选中的阅读器文本')
     unmount()
+  })
+
+  it('UI04 同页 Ctrl+C 使用标注的有效边界，反拖及 Esc 后不依赖工具条', () => {
+    installClipboard()
+    writeText.mockResolvedValue(undefined)
+    const unmount = mountShortcuts(makeActions())
+    try {
+      const page = document.createElement('div')
+      page.dataset.pageRoot = '2'
+      const layer = document.createElement('div')
+      layer.className = 'textLayer'
+      page.append(layer)
+      document.body.append(page)
+      const nodes = [' ', ' ', 'bb'].map((text, index) => {
+        const span = document.createElement('span')
+        span.textContent = text
+        layer.append(span)
+        const left = 10 + index * 8
+        stubRectOf(span, { left, right: left + 8, top: 40, bottom: 50 })
+        return span.firstChild!
+      })
+      // 与 selection-evaluate A1/A4 相同：两枚独立空白中只有第二枚属于引文。
+      const sel = window.getSelection()!
+      sel.setBaseAndExtent(nodes[2]!, 2, nodes[0]!, 0)
+      key(document, { key: 'Escape' })
+      key(document, { key: 'c', ctrlKey: true })
+      expect(writeText.mock.calls[0]?.[0]).toBe(' bb')
+      expect(sel.toString()).toBe('  bb')
+      const input = document.createElement('textarea')
+      page.append(input)
+      expect(key(input, { key: 'c', ctrlKey: true }).defaultPrevented).toBe(false)
+      expect(writeText).toHaveBeenCalledTimes(1)
+    } finally {
+      unmount()
+    }
   })
 
   it('ctrl+c：无选区不写剪贴板（preventDefault 已发但原生空复制为 no-op——等价无害）', () => {

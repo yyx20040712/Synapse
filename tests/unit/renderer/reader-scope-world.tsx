@@ -262,7 +262,7 @@ export async function setupReaderScopeWorld() {
         saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null, flushing: false, inflight: null,
         unfinalized: false, editRevision: 0, needsReload: false, staleHistory: null
       })
-      useLineageViewStore.setState({ mode: 'edit', focusSet: [] })
+      useLineageViewStore.setState({ focusSet: [] })
     })
   }
   showGraph()
@@ -439,7 +439,7 @@ export async function setupReaderScopeWorld() {
     const dragged = options.draggedNodeId ?? order[0]; const dragId = options.dragId ?? `t5d-drag-${++dragCounter}`
     const sessionGeneration = useLineageStore.getState().sessionGeneration
     await asyncAct(async () => {
-      const accepted = useLineageStore.getState().reorderMonthSlots({ folderId: FOLDER_ID, generation: sessionGeneration, dragId }, order, dragged)
+      const accepted = useLineageStore.getState().reorderMonthSlots({ folderId: FOLDER_ID, generation: sessionGeneration, dragId, landing: { width: 528, slot: order.indexOf(dragged) } }, order, dragged)
       if (!accepted) throw new Error('slot-reroute 未接纳（图会话未 ready 或被守卫拒绝）')
       await useLineageStore.getState().save()
     })

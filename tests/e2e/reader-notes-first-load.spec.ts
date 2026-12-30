@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, liveDbScript } from './e2e-env'
+import { expectNoteLoaded, expectNoteSaved } from './helpers/save-feedback'
 
 // [flw-C 2026-12-13 先读后写] 总评首载先读后写（plan-v2 §5 e2e 新格）：按
 // reader-history-snapshot.spec 的测试进程原 handler 委托方式扣 notes/get 真实
 // 结果——私有进程内控制时间；真键与粘贴前后核焦点、控件属性、可见标题与状态
 // 文字、正文与实际入库；清理必释放，不加产品测试入口，不靠固定睡眠碰窗口。
+// [UX6-A/R21] 正常保存静默：落定改核 IO 位状态属性（data-save-state=saved）与空
+// 文本；待写文字「未保存」与首读控件开放照旧核。
 const PAPER = 'e2e-notes-first-load-paper'
 const TYPED = '甲段实字'
 const PASTED = '乙段粘贴'
@@ -127,11 +130,10 @@ test('总评首载先读后写：扣住首读时只读不可入键；实读落�
     await expect(panel.getByText('未保存')).toHaveCount(0)
     expect(await noteRow(userData)).toBeUndefined()
 
-    // 实读落地：正文与状态同时到位，控件开放
+    // 实读落地：正文与状态同时到位，控件开放。[UX6-A/R21] 成功无文字：状态到位=
+    // IO 位 saved 且静默；「笔记正文」可编辑并保留首读原文（空）
     await releaseNotesGetGate(app)
-    await expect(body).toHaveValue('', { timeout: 10_000 })
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
-    await expect(body).toBeEditable()
+    await expectNoteLoaded(panel, '', 10_000)
 
     // 开放后真键输入：实字可见→blur 收口→状态文字与实际入库一致
     await body.click()
@@ -139,7 +141,7 @@ test('总评首载先读后写：扣住首读时只读不可入键；实读落�
     await expect(body).toHaveValue(TYPED)
     await expect(panel.getByText('未保存')).toBeVisible()
     await body.blur()
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    await expectNoteSaved(panel, 15_000)
     expect((await noteRow(userData))?.content_md).toBe(TYPED)
 
     // 真实粘贴：剪贴板写入→Ctrl+V；粘贴实字与既有正文同框、blur 后入库
@@ -147,7 +149,7 @@ test('总评首载先读后写：扣住首读时只读不可入键；实读落�
     await body.press('ControlOrMeta+v')
     await expect(body).toHaveValue(`${TYPED}${PASTED}`)
     await body.blur()
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    await expectNoteSaved(panel, 15_000)
     expect((await noteRow(userData))?.content_md).toBe(`${TYPED}${PASTED}`)
   } finally {
     await releaseNotesGetGate(app)

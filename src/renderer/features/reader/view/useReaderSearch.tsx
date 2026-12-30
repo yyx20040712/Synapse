@@ -74,7 +74,7 @@ export function useReaderSearch(pdfDoc: unknown, fileUrl: string): ReactNode {
     }
   }, [])
 
-  // ④ 受控节点（idle 态组件自隐——slot 恒收元素，缺席兜底归测试夹具路径）
+  // ④ 受控节点（idle 态组件自隐——slot 恒收元素；searchBox 必传，工具栏无兜底）
   const search = useReaderSearchStore()
   return (
     <ReaderSearchBox

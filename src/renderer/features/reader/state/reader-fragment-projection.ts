@@ -19,7 +19,7 @@
  *   （宿主注入 subscribe，与 reader-store-history 薄壳同口径）；向读组件交键
  *   不交数组（LineageSideFragments 自行 listAnnotations 重读）。
  */
-import type { Annotation } from '@shared/models/annotation'
+import { sameAnnotationOrigin, type Annotation } from '@shared/models/annotation'
 import {
   hasPaperFragmentListeners,
   publishPaperFragmentInvalidation
@@ -32,16 +32,8 @@ interface FragmentTabsSlice {
 
 let installed = false
 
-function rectEqual(a: Annotation['rects'][number], b: Annotation['rects'][number]): boolean {
-  return a.page === b.page && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
-}
-
 function annotationEqual(a: Annotation, b: Annotation): boolean {
-  return a.id === b.id && a.paperId === b.paperId && a.page === b.page && a.kind === b.kind &&
-    a.color === b.color && a.quoteText === b.quoteText && a.prefixText === b.prefixText &&
-    a.suffixText === b.suffixText && a.startOffset === b.startOffset && a.endOffset === b.endOffset &&
-    a.comment === b.comment && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt &&
-    a.rects.length === b.rects.length && a.rects.every((r, i) => rectEqual(r, b.rects[i]!))
+  return sameAnnotationOrigin(a, b) && a.color === b.color && a.comment === b.comment && a.updatedAt === b.updatedAt
 }
 
 function annotationsEqual(prev: readonly Annotation[], next: readonly Annotation[]): boolean {

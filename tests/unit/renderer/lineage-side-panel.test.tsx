@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 /**
- * [LG-04→F-UIRES-03 B2] LineageSidePanel —— 节点侧板三节新序+片段双击跳
+ * [LG-04→F-UIRES-03 B2] LineageSidePanel —— 节点侧板三节新序+片段 Ctrl＋左键跳
  * 阅读器组件测试（锁定合约，always-active——不经 guardedDescribe）。
  *
  * 覆盖（B2 口径）：文献节点三节新序=全文笔记→片段笔记→AI 评估与建议
- * （DOM 序断标题数组）/AI 双击链退役负锚（dblClick AI 条目零跳转——全应用
- * 唯一保留双击链=片段条目）/片段节（loading/error+重试/空态/条目形态
- * 色点+截断/双击载荷 spy 钉形 anchorPage=Annotation.page 0 基直传/stale
+ * （DOM 序断标题数组）/AI 双击链退役负锚（dblClick AI 条目零跳转——
+ * 片段回查改用 Ctrl＋左键）/片段节（loading/error+重试/空态/条目形态
+ * 色点+截断/Ctrl＋左键载荷 spy 钉形 anchorPage=Annotation.page 0 基直传/stale
  * 守卫）/后置占位章退役负锚（lineage-side-postpone 不存在）/主题节点空态
  * （三通道零调用）/取数失败 error+重试（AI 面与全文面独立，INV-02 列表型）/
  * 空数据空态文案/换节点 stale 守卫/未选中空态/Page 编排全链（单击节点→
- * 侧板挂载→片段双击→requestOpenPaperAnchored 锚载荷）/[RR1-A] 两节三态
+ * 侧板挂载→片段 Ctrl＋左键→requestOpenPaperAnchored 锚载荷）/[RR1-A] 两节三态
  * 文案字节级+[RR1-C] 键盘等价（Enter 载荷钉形/Space 不触发）+[RR1-D]
  * 排序集成（page×startOffset 双维乱→DOM 序断言）。消费方级 INV-20
  * （open-paper-anchor）4 例=[RR1] 拆出 lineage-open-bus.test.tsx
@@ -50,10 +50,10 @@ const { openPaperStub, locateAnchorStub, requestAnchoredStub } = vi.hoisted(() =
 }))
 
 // 消费方级用例（[RR1] 拆出=tests/unit/renderer/lineage-open-bus.test.tsx——
-// 主件 500 行红线拆分，B1 tag-dropdown 先例）：reader.store 仅需
-// getState().openPaper（open-paper-anchor 面）；本件 mock 沿承供 Page 编排级
-vi.mock('../../../src/renderer/features/reader/state/reader.store', () => ({
-  useReaderStore: { getState: () => ({ openPaper: openPaperStub }), subscribe: () => () => undefined } // 02d 订阅恒装
+// 主件 500 行红线拆分，B1 tag-dropdown 先例）。Page 保留 open-paper-anchor 的 openPaper 桩；
+// [02d / RW4] 定稿钮同时通过选择器、getState 和订阅读取当前夹的阅读器状态。
+vi.mock('../../../src/renderer/features/reader/state/reader.store', async () => ({
+  useReaderStore: (await import('zustand')).create(() => ({ order: [], tabs: {}, openPaper: openPaperStub }))
 }))
 vi.mock('../../../src/renderer/features/reader/anchors/anchor-locate', () => ({
   locateAnchor: locateAnchorStub
@@ -158,9 +158,9 @@ function dblClick(el: Element): void {
   })
 }
 
-function click(el: Element): void {
+function click(el: Element, ctrlKey = false): void {
   act(() => {
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey }))
   })
 }
 
@@ -291,7 +291,7 @@ it('R2-LG11 侧板浅色化：白玻璃底+边；三节 h4 accent 左缘条；�
   expect(q('[data-question="Q1"] h5')?.getAttribute('style')).toContain(QUESTION_COLOR.Q1)
 })
 
-it('[B2] AI 双击链退役负锚：dblClick AI 条目→onJumpToPaper 不调（全应用唯一保留双击链=片段条目）', async () => {
+it('[B2] AI 双击链退役负锚：dblClick AI 条目→onJumpToPaper 不调（片段手势不适用于 AI）', async () => {
   stubApi.ai_sensor.listByPaper.mockResolvedValue({ ok: true, data: [aiNote('a1')] })
   mount(<LineageSidePanel node={node('A')} onJumpToPaper={JUMP} />)
   await flush()
@@ -367,17 +367,17 @@ it('片段节：条目形态镜像 reader 域（kind 色点单源+1 基页码显
   expect(items[1]?.querySelector('button')?.getAttribute('title')).toBe('有批注')
   expect(items[0]?.querySelector('button')?.getAttribute('title')).toBe('长批注'.repeat(30))
   // 引文截断（EXCERPT_MAX=60——超长省略号收尾；截断镜像 reader 域 FragmentNotesList）
-  const quote = items[0]?.querySelectorAll('span.block.truncate')[0]?.textContent ?? ''
+  const quote = document.getElementById(items[0]?.querySelector('button[aria-controls]')?.getAttribute('aria-controls') ?? '')?.textContent ?? ''
   expect(quote.endsWith('…')).toBe(true)
   expect(quote.length).toBeLessThanOrEqual(61)
 })
 
-it('片段双击→onJumpToPaper 载荷钉形（anchorPage=Annotation.page 0 基直传——禁 ±1 换算；三元组透传）', async () => {
+it('片段 Ctrl＋左键→onJumpToPaper 载荷钉形（anchorPage=Annotation.page 0 基直传——禁 ±1 换算；三元组透传）', async () => {
   stubApi.reader.listAnnotations.mockResolvedValue({ ok: true, data: [ann('f1')] })
   mount(<LineageSidePanel node={node('A')} onJumpToPaper={JUMP} />)
   await flush()
-  // onDoubleClick 挂条目 button（形态镜像 reader 域——交互承载元素）
-  dblClick(q('[data-fragment-id="f1"] button') as Element)
+  // 条目 button 按 Ctrl＋左键回查，与阅读器片段同一操作
+  click(q('[data-fragment-id="f1"] button') as Element, true)
   expect(JUMP).toHaveBeenCalledTimes(1)
   expect(JUMP).toHaveBeenCalledWith({
     paperId: 'paper-A',
@@ -385,7 +385,7 @@ it('片段双击→onJumpToPaper 载荷钉形（anchorPage=Annotation.page 0 基
   })
 })
 
-it('片段单击不触发跳转（双击显式语义——防误触，AI 节先例）', async () => {
+it('片段单击不触发跳转（Ctrl＋左键显式语义——防误触，AI 节先例）', async () => {
   stubApi.reader.listAnnotations.mockResolvedValue({ ok: true, data: [ann('f1')] })
   mount(<LineageSidePanel node={node('A')} onJumpToPaper={JUMP} />)
   await flush()
@@ -393,7 +393,7 @@ it('片段单击不触发跳转（双击显式语义——防误触，AI 节先�
   expect(JUMP).not.toHaveBeenCalled()
 })
 
-it('[RR1-C] 片段条目 Enter=键盘等价路径→同一上抛单点（载荷钉形与双击同）；Space 不触发+[RR2] e.repeat 不触发', async () => {
+it('[RR1-C] 片段条目 Enter=键盘等价路径→同一上抛单点（载荷钉形与 Ctrl＋左键同）；Space 不触发+[RR2] e.repeat 不触发', async () => {
   stubApi.reader.listAnnotations.mockResolvedValue({ ok: true, data: [ann('f1')] })
   mount(<LineageSidePanel node={node('A')} onJumpToPaper={JUMP} />)
   await flush()
@@ -552,7 +552,7 @@ it('[B2] 后置占位章退役：lineage-side-postpone 不存在+退役文案零
 // ── [F-UIRES-03 B5①] 头部操作行渲染族+[B5②] Page 手柄键盘接线=拆出
 //    lineage-side-jumps.test.tsx（主件 500 行红线——B1 tag-dropdown 拆件先例）──
 
-// ── Page 编排级（全链：单击→侧板→片段双击→总线锚载荷） ──────────────────
+// ── Page 编排级（全链：单击→侧板→片段 Ctrl＋左键→总线锚载荷） ──────────────────
 
 async function mountPage(): Promise<void> {
   stubApi.lineage.graph.mockResolvedValue({
@@ -577,10 +577,10 @@ it('Page 全链：单击节点→侧板挂载呈现节点+Timeline 选中视觉�
   expect(q('[data-node-id="T"]')?.classList.contains('sel')).toBe(false)
 })
 
-it('Page 全链：片段条目双击→requestOpenPaperAnchored 锚载荷（anchorPage 0 基直传）', async () => {
+it('Page 全链：片段条目 Ctrl＋左键→requestOpenPaperAnchored 锚载荷（anchorPage 0 基直传）', async () => {
   stubApi.reader.listAnnotations.mockResolvedValue({ ok: true, data: [ann('f1')] })
   await mountPage()
-  dblClick(q('[data-fragment-id="f1"] button') as Element)
+  click(q('[data-fragment-id="f1"] button') as Element, true)
   expect(requestAnchoredStub).toHaveBeenCalledWith({
     paperId: 'paper-A',
     anchor: { quoteText: '引文-f1', prefixText: '前置', suffixText: '后置', anchorPage: 2, annotationId: 'f1' }

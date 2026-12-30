@@ -98,7 +98,7 @@ export function OutlineAside(props: { pdfDoc: unknown }): JSX.Element {
               // 随 mockup .aside-tab.on 对齐；aria/结构零变）
               style={
                 tab === id
-                  ? { color: 'var(--accent)', fontWeight: 500, borderBottom: '2px solid var(--accent)' }
+                  ? { color: 'var(--accent)', borderBottom: '2px solid var(--accent)' }
                   : { color: 'var(--text-dim)' }
                 }
               onClick={() => setTab(id)}

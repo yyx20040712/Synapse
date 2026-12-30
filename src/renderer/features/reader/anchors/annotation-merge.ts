@@ -30,8 +30,8 @@
  * floor((n-1)/2)）。
  *
  * ── 接口层 ──
- * - export function mergeRects(rects: AnnotationRect[], lineH?: number): AnnotationRect[]
- *   （lineH=归一化域 PDF 行高；可选缺省兼容——票面 §2 导出签名扩展）
+ * - mergeRects(rects, lineH?, pageHeightOverWidth?)：lineH 是相对页高的 PDF 行高；
+ *   比较水平间隙前将它换算到页宽域。无页盒尺寸的旧调用沿用原比例。
  * - export const W_MIN（滤零宽阈值，归一化域近似 1px@612pt 标准页宽；
  *   页宽 595~612pt 差异 ±3% 内忽略）
  * - 纯函数：零 DOM/React 依赖；单块输入原样返回（deep equal）；已满足
@@ -100,7 +100,7 @@ function estimateNormPitch(ordered: AnnotationRect[]): number | undefined {
   return Number.isFinite(pitch) && pitch >= 2 * W_MIN ? pitch : undefined
 }
 
-export function mergeRects(rects: AnnotationRect[], lineH?: number): AnnotationRect[] {
+export function mergeRects(rects: AnnotationRect[], lineH?: number, pageHeightOverWidth = 1): AnnotationRect[] {
   // F-A4 行高感知容差的 lineH 钳制值（非有限正数防御→不收紧=旧行为）
   const lh = lineH !== undefined && Number.isFinite(lineH) && lineH > 0 ? lineH : Number.POSITIVE_INFINITY
   // ① 滤零宽（INV-C）：w <= W_MIN 的块不入集合
@@ -148,7 +148,7 @@ export function mergeRects(rects: AnnotationRect[], lineH?: number): AnnotationR
   //    h/中心y 取段内下中位数；page 取最小（防御）
   const merged: Array<{ rect: AnnotationRect; row: number }> = []
   rows.forEach((row, rowIndex) => {
-    const gapThreshold = Math.max(COLUMN_GAP_H_FACTOR * row.medianH, COLUMN_GAP_PAGE_RATIO)
+    const gapThreshold = Math.max(COLUMN_GAP_H_FACTOR * row.medianH * pageHeightOverWidth, COLUMN_GAP_PAGE_RATIO)
     const byX = [...row.members].sort((a, b) => a.x - b.x)
     let segment: AnnotationRect[] = []
     let segRight = Number.NEGATIVE_INFINITY
@@ -174,16 +174,47 @@ export function mergeRects(rects: AnnotationRect[], lineH?: number): AnnotationR
   const groups: AnnotationRect[][] = rows.map(() => [])
   for (const m of merged) groups[m.row]!.push(m.rect)
   groups.sort((a, b) => topOf(a) - topOf(b) || leftOf(a) - leftOf(b))
-  let prevBottom = Number.NEGATIVE_INFINITY
-  for (const group of groups) {
-    for (const r of group) {
-      if (r.y < prevBottom) r.y = prevBottom
-    }
-    prevBottom = Math.max(...group.map((r) => r.y + r.h))
-  }
+  constrainRows(groups)
   const out = groups.flat()
   // ⑥ 输出按 (y, x) 稳定排序（钳制只下推不乱序，此步为形状兜底）
   return out.sort((a, b) => a.y - b.y || a.x - b.x)
+}
+
+/** 高符号比行距大时，连续下推可能把整块送出原行或越过下一行的顶界，
+ *  使 matchBand 误认邻行。先试算每段相接的行；遇到这种情况，仅在这段内
+ *  按相邻原始行顶裁剪重叠部分，保留每行的实际位置，不将位移传给后文。 */
+function constrainRows(groups: AnnotationRect[][]): void {
+  const tops = groups.map(topOf)
+  for (let first = 0; first < groups.length;) {
+    let bottom = tops[first]!
+    let clip = false
+    let end = first
+    do {
+      const next = tops[end + 1] ?? 1
+      let newBottom = bottom
+      for (const r of groups[end]!) {
+        const y = Math.max(bottom, r.y)
+        // 单次负间隙沿用原有相邻行钳制，不能反过来截短独立高瘦项。
+        const cascade = end > first + 1 && y > r.y
+        if ((cascade && (y >= r.y + r.h || y >= next)) || y + r.h > 1) clip = true
+        newBottom = Math.max(newBottom, y + r.h)
+      }
+      bottom = newBottom
+      end += 1
+    } while (end < groups.length && tops[end]! < bottom)
+
+    bottom = tops[first]!
+    for (let i = first; i < end; i++) {
+      const group = groups[i]!
+      const next = tops[i + 1] ?? 1
+      for (const r of group) {
+        r.y = Math.max(r.y, bottom)
+        if (clip && next > r.y) r.h = Math.min(r.h, next - r.y)
+      }
+      bottom = Math.max(...group.map((r) => r.y + r.h))
+    }
+    first = end
+  }
 }
 
 /** 行簇最上缘/最左缘（行簇钳制排序键——防御空簇） */

@@ -17,6 +17,7 @@ const stubApi = makeApiStub({ reader: {}, notes: { get: vi.fn(), save: vi.fn() }
 void stubApi
 
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -28,20 +29,6 @@ function mount(node: JSX.Element): void {
   act(() => {
     root?.render(node)
   })
-}
-
-/** 直植 props 夹具（reader-toolbar-icons.test 同口径） */
-function toolbarProps(over: Partial<Parameters<typeof ReaderToolbar>[0]>): Parameters<typeof ReaderToolbar>[0] {
-  return {
-    page: 0,
-    totalPages: 10,
-    zoom: 1,
-    color: 'yellow',
-    onNavigate: () => undefined,
-    onZoom: () => undefined,
-    onColor: () => undefined,
-    ...over
-  }
 }
 
 beforeEach(() => {

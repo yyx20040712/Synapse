@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createMultiLinePdf, createMultiPagePdf, createOpaqueBackgroundPdf, createRotatedCropPdf, createTinyPdf, PDF_KNOWN_TEXT, PDF_MULTILINE_TEXT, PDF_ROTATED_CROP_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, liveDbScript, seedPaperRow } from './e2e-env'
+import { deleteAnnotationDirectly } from './helpers/annotation-delete'
 import { stableRel } from './stable-rel'
-import { A3_DEPS, ANNOTATION_DEPS, C_DEPS, COLUMN_DEPS, F02_DEPS, F03_DEPS, F06_DEPS, P7A_DEPS, TABS_DEPS, seedAndLaunch, skipIfPending } from './reader-text-shared'
+import { A3_DEPS, ANNOTATION_DEPS, C_DEPS, COLUMN_DEPS, F02_DEPS, F03_DEPS, F06_DEPS, P7A_DEPS, TABS_DEPS, relaunchAndOpen, seedAndLaunch, skipIfPending } from './reader-text-shared'
+import { annotationCommentOf, expectAnnotationSaved, expectNoteLoaded, expectNoteSaved, firstAnnotationId } from './helpers/save-feedback'
 import { installTopicGate, topicGateSnapshot, topicGateTrace, type TopicGateEvent } from './helpers/topic-submit-gate'
 
 /**
@@ -18,6 +20,9 @@ import { installTopicGate, topicGateSnapshot, topicGateTrace, type TopicGateEven
  * [W12-E3 批01a] 依赖门/延期哨/种子配方单源迁 reader-text-shared.ts；跨根选区
  * 防线定性（F-ARCH4-M1）迁 reader-text-crosspage.spec.ts——中性拆件（行数锁
  * 1658 已顶、两层历史格迁移需增行；标题映射不丢）。
+ * [UX6-A/R21] 成功文字与成功标记退役：各例「已保存」正等待改核状态属性（助手=
+ * helpers/save-feedback.ts），真实写按标注 ID 读回或沿用同案读回为正证；行数门内
+ * 迁出四处局部重复的重开二次启动配方至 reader-text-shared.ts（注释不删）。
  */
 
 /** [F-R2e 修] 稳态原子测量已随 F-TESTREF-W4 下沉共享助手（stable-rel.ts，
@@ -149,11 +154,7 @@ test('划选高亮后重开仍在原位；批注编辑与删除可用', async ()
   await app.close()
 
   // 第二程：重开同一文献，高亮仍渲染在原位（位置断言，不只断言存在）
-  const app2 = await launch(userData)
-  const win2 = await app2.firstWindow()
-  await expect(win2.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  await win2.getByText(title).first().dblclick()
-  await expect(win2.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+  const { app: app2, win: win2 } = await relaunchAndOpen(userData, title)
   const rect2 = win2.getByTestId('annotation-rect')
   await expect(rect2.first()).toBeVisible({ timeout: 10_000 })
   // 重锚路径（verifyQuote→findRangeAtOffset）同口径：合并后仍 1 矩形、样式仍到位
@@ -170,11 +171,8 @@ test('划选高亮后重开仍在原位；批注编辑与删除可用', async ()
   expect(Math.abs(m1.w - m2.w)).toBeLessThanOrEqual(2)
   expect(Math.abs(m1.h - m2.h)).toBeLessThanOrEqual(2)
 
-  // 点击色块 → 四选项菜单 → 添加笔记开编辑弹层 → 删除（confirm 自动接受）→ 色块消失
+  // 点击色块 → 四选项菜单 → 添加笔记开编辑弹层 → 直接删除 → 色块消失
   // （P7-A 菜单前置后编辑器只能经「添加笔记」到达——直开路径已收口）
-  win2.on('dialog', (d) => {
-    void d.accept()
-  })
   await rect2.first().click()
   const menu = win2.getByTestId('annotation-menu')
   await expect(menu).toBeVisible()
@@ -184,7 +182,7 @@ test('划选高亮后重开仍在原位；批注编辑与删除可用', async ()
   await menu.getByRole('button', { name: '添加笔记' }).click()
   const editor = win2.getByTestId('annotation-editor')
   await expect(editor).toBeVisible()
-  await editor.getByRole('button', { name: '删除' }).click()
+  await deleteAnnotationDirectly(editor)
   await expect(win2.getByTestId('annotation-rect')).toHaveCount(0)
   await app2.close()
 })
@@ -216,11 +214,7 @@ for (const action of ['高亮', '下划线'] as const) {
     }
     await app.close()
 
-    const app2 = await launch(userData)
-    const win2 = await app2.firstWindow()
-    await expect(win2.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-    await win2.getByText(title).first().dblclick()
-    await expect(win2.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+    const { app: app2, win: win2 } = await relaunchAndOpen(userData, title)
     const reopened = win2.getByTestId('annotation-rect')
     await expect(reopened).toHaveCount(1)
     await expect(reopened.first()).toBeVisible({ timeout: 10_000 })
@@ -230,9 +224,11 @@ for (const action of ['高亮', '下划线'] as const) {
   })
 }
 
-/** [F-A11] 笔记编辑 UX 三支验收（输入→停顿→已保存标记 / undo·redo 按钮对 /
- *  关闭重开回读）——jsdom 单测 16 用例外的真机整链面（api+db 回读）。 */
-test('F-A11 笔记编辑：自动保存已保存标记+撤销重做+关闭重开回读', async () => {
+/** [F-A11] 笔记编辑 UX 三支验收（输入→停顿→自动保存落库 / undo·redo 按钮对 /
+ *  关闭重开回读）——jsdom 单测 16 用例外的真机整链面（api+db 回读）。
+ *  [UX6-A/R21] 成功无「已保存」标记：落定=编辑器自身 data-save-state=saved 且
+ *  annotation-saved-flag 不在场；真实写=Escape/撤重前按标注 ID 读回实际正文。 */
+test('F-A11 笔记编辑：自动保存落库+撤销重做+关闭重开回读', async () => {
   skipIfPending(F02_DEPS)
   const title = '智慧水务 F-A11 笔记 UX 文献'
   const { app } = await seedAndLaunch(title)
@@ -254,10 +250,12 @@ test('F-A11 笔记编辑：自动保存已保存标记+撤销重做+关闭重开
   await expect(editor.getByTestId('annotation-editor-save')).toHaveCount(0)
   const ta = editor.getByRole('textbox', { name: '批注内容' })
 
-  // ①输入→停顿（800ms 防抖）→「已保存」标记在场（自动保存零反馈缺陷的整链闭环）
+  // ①输入→停顿（800ms 防抖）→自动保存落库（原「已保存」标记在场=自动保存零反馈
+  // 缺陷的整链闭环；R21 静默后正证=编辑器自身 saved＋无成功标记＋按标注 ID 读回）
   await ta.fill('奶龙笔记 e2e 回读')
-  await expect(editor.getByTestId('annotation-saved-flag')).toBeVisible({ timeout: 5_000 })
-  await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存')
+  await expectAnnotationSaved(editor, 5_000)
+  const annotationId = await firstAnnotationId(win)
+  await expect.poll(() => annotationCommentOf(win, 'e2e-seed-paper', annotationId), { timeout: 5_000 }).toBe('奶龙笔记 e2e 回读')
 
   // ②撤销/重做按钮对：fill 为一步入栈——undo 一步回空、redo 复原
   await editor.getByTestId('annotation-editor-undo').click()
@@ -577,7 +575,7 @@ test('P7-A 复制：ctrl+c 将文本层选区写入系统剪贴板（ReaderShort
 })
 
 /** P7-C 收官依赖：渲染链 + 三栏宿主（C-04）+ 笔记面（C-03）+ 定位服务（C-05）+ 库侧下线（C-06） */
-test('P7-C 收官：侧栏笔记面——片段列表（文档序）+总评 autosave+片段单击定位闪烁+重启持久', async () => {
+test('P7-C 收官：侧栏笔记面——片段列表（文档序）+总评 autosave+片段 Ctrl＋左键定位闪烁+重启持久', async () => {
   skipIfPending(C_DEPS)
   const title = '智慧水务 e2e 笔记面板文献'
   const { app, userData } = await seedAndLaunch(title)
@@ -615,29 +613,26 @@ test('P7-C 收官：侧栏笔记面——片段列表（文档序）+总评 auto
   await body.fill('e2e 总评内容')
   const tabBar = win.getByRole('tablist', { name: '打开的文献' })
   // [F-VISFB-11] 节拍 1.5s→600s（shared 常量单源）：e2e 真实计时器等不到防抖到期
-  // ——改锁显式保存链（saveNow 点击→四态钮 clean「已保存」；节拍数学=单测 fake
-  // timers 域）；[F-VISFB-13] 恒 aria-label 后 dirty 态 accessible name=「立即保存」
-  // （exact 全串防子串误中「已保存/保存中」——:1230 同口径）
+  // ——改锁显式保存链（saveNow 点击→面板 IO 落定；节拍数学=单测 fake timers 域）；
+  // [F-VISFB-13] 恒 aria-label 后 dirty 态 accessible name=「立即保存」（原「已保存」
+  // 文字断言取 exact 全串防子串误中——:1230 同口径）。[UX6-A/R21] 成功文字退役：落定
+  // 正证=面板 IO 位 saved 且静默（helpers/save-feedback）；真实写=第二程重开回读。
   // [B6] 工具栏保存入口；左上角偏移点击规避 svg 拖面差异，沿用既有 e2e 时序。
   // Linux Xvfb+Electron 下瞬时 down-up 被 svg 原生拖拽面吞掉（pd/md/mu 到达而
   // click 事件不派发——探针实证 probe-run12/14/15，仓外档案区）；定位+延迟后
   // 全链稳定。单元级点击→finalize 语义由 reader-notes-panel.test 锁定。
   await win.getByTestId('reader-toolbar-save').click({ position: { x: 6, y: 11 }, delay: 60 })
-  await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
+  await expectNoteSaved(panel, 10_000)
   // [B6 返工] 面板 IO 结束不能证明 tab 定稿；一次工具栏保存必须清本 tab 灰点。
   await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(0, { timeout: 5_000 })
 
-  // 片段单击 → C-05 定位服务：同页 exact → 标注元素滚动+locate-flash 闪烁
-  await panel.locator('[data-fragment-id] button').first().click()
+  // 片段 Ctrl＋左键 → C-05 定位服务：同页 exact → 标注元素滚动+locate-flash 闪烁
+  await panel.locator('[data-fragment-id] button').first().click({ modifiers: ['Control'] })
   await expect(win.locator('.locate-flash')).toBeVisible({ timeout: 5_000 })
   await app.close()
 
   // 第二程：重开同一文献——DB 真相源（总评+片段持久；md 投影的真相在库）
-  const app2 = await launch(userData)
-  const win2 = await app2.firstWindow()
-  await expect(win2.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  await win2.getByText(title).first().dblclick()
-  await expect(win2.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+  const { app: app2, win: win2 } = await relaunchAndOpen(userData, title)
   await win2.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
   const panel2 = win2.getByTestId('reader-notes-panel')
   await expect(panel2.locator('[data-fragment-id]')).toHaveCount(1, { timeout: 10_000 })
@@ -1067,10 +1062,9 @@ test('A3 端到端：防抖窗内关脏 tab（flush-first 立存）→重开同�
   await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
   await win.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
   const panel2 = win.getByTestId('reader-notes-panel')
-  // 载入完成锚（entry 未落地时 textarea 恒空串——先证 load 已整版落地再断值）
-  await expect(panel2.getByText('已保存')).toBeVisible({ timeout: 10_000 })
-  const body2 = panel2.getByLabel('笔记正文')
-  await expect(body2).toHaveValue('A3 悬置写输入')
+  // 载入完成锚（entry 未落地时 textarea 恒空串——先证 load 已整版落地再断值）；
+  // [UX6-A/R21] 成功无文字：锚=IO 位 saved 且静默＋「笔记正文」可编辑并保留已存原文
+  await expectNoteLoaded(panel2, 'A3 悬置写输入', 10_000)
   await app.close()
 })
 
@@ -1205,10 +1199,11 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
     expect(e.annotation, '提交目标=原批注身份').toBe(annotationId)
     expect(e.cv, '提交版本在场').toBeTruthy()
   }
-  // 追加续写→1.5s 空闲落库（「已保存」标记在场=真实 idle 非静态等待）
+  // 追加续写→1.5s 空闲落库（编辑器自身 data-save-state=saved=真实 idle 非静态等待；
+  // [UX6-A/R21] 成功无「已保存」标记——旗标不在场；真实写由下方提交链与库行读回）
   await ta.pressSequentially('丁')
   await expect(ta).toHaveValue('甲 丁')
-  await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 8_000 })
+  await expectAnnotationSaved(editor, 8_000)
   await ta.press('Escape')
   await expect(editor).toHaveCount(0)
   // 提交/和解异步落定：expect.poll 对回调抛错不重试——非抛错轮询至链尾落定
@@ -1277,8 +1272,9 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   await research.getByRole('tab', { name: '笔记' }).click()
   const panel = win.getByTestId('reader-notes-panel')
   await expect(panel).toBeVisible()
-  // [B6 返工 4] 笔记载入完成锚用面板自身 IO 读出，不用常驻工具栏按钮。
-  await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
+  // [B6 返工 4] 笔记载入完成锚用面板自身 IO 读出，不用常驻工具栏按钮。[UX6-A/R21]
+  // 成功无文字：首读=IO 位 saved 且静默＋「笔记正文」可编辑并保留原文（空）。
+  await expectNoteLoaded(panel, '', 10_000)
   const body = panel.getByLabel('笔记正文')
   await body.fill('总评甲')
   await body.pressSequentially(' 乙')
@@ -1313,11 +1309,7 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   await app.close()
 
   // ⑤ 重开应用：DB 真相源回读（批注+总评真实文本＋PDF 实字；原批注身份不变）
-  const app2 = await launch(userData)
-  const win2 = await app2.firstWindow()
-  await expect(win2.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
-  await win2.getByText(title).first().dblclick()
-  await expect(win2.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+  const { app: app2, win: win2 } = await relaunchAndOpen(userData, title)
   expect(((await liveDbScript(userData, 'get', 'SELECT id, comment FROM annotations ORDER BY created_at LIMIT 1', [])) as { id: string; comment: string })).toEqual({ id: annotationId, comment: '甲 丁' })
   await win2.getByTestId('annotation-rect').first().click()
   await win2.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
@@ -1325,8 +1317,7 @@ test('B4-A R1 两层历史：批注/总评文本 undo·redo+ctrl+s 定稿清 red
   await win2.getByTestId('annotation-editor').getByRole('textbox', { name: '批注内容' }).press('Escape')
   await win2.getByTestId('reader-research').getByRole('tab', { name: '笔记' }).click()
   const panel2 = win2.getByTestId('reader-notes-panel')
-  await expect(panel2.getByText('已保存')).toBeVisible({ timeout: 10_000 })
-  await expect(panel2.getByLabel('笔记正文')).toHaveValue('总评甲 丙')
+  await expectNoteLoaded(panel2, '总评甲 丙', 10_000)
   await app2.close()
 })
 
@@ -1348,7 +1339,8 @@ test('B4-A R2 灰点跨真实 idle：输入→idle 落库灰点仍在→显式�
   const research = win.getByTestId('reader-research')
   await research.getByRole('tab', { name: '笔记' }).click()
   const panel = win.getByTestId('reader-notes-panel')
-  await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
+  // 首读完成锚（[UX6-A/R21] 成功无文字：IO 位 saved 且静默＋「笔记正文」可编辑、原文为空）
+  await expectNoteLoaded(panel, '', 10_000)
   const tabBar = win.getByRole('tablist', { name: '打开的文献' })
   await expect(tabBar.getByTestId('tab-dirty-dot')).toHaveCount(0)
   await panel.getByLabel('笔记正文').fill('R2 灰点输入')

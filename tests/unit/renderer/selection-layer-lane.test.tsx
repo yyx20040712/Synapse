@@ -190,6 +190,33 @@ describe('B4-A R1 SelectionLayer 创建标注写经 per-tab lane', () => {
     expect(host!.querySelector('[data-testid="selection-toolbar"]')).toBeNull()
   })
 
+  it.each(['点击前', '排队中', '派发后'])('P5③ %s换选区，下一帧前仍按本笔判定能否提交和清理', async phase => {
+    let release: (() => void) | undefined
+    if (phase === '排队中') void enqueueTabTask('p-1', () => new Promise<void>(done => { release = done }))
+    if (phase === '派发后') laneArmGate()
+    const highlight = await mountSelection()
+    const sel = window.getSelection()!
+    const replace = () => {
+      const node = sel.anchorNode!
+      sel.setBaseAndExtent(node, 5, node, 8)
+      document.dispatchEvent(new Event('selectionchange'))
+    }
+    if (phase === '点击前') replace()
+    await highlight()
+    if (phase === '排队中') expect(laneDepth('p-1')).toBe(2)
+    if (phase === '派发后') expect(laneSubmitIds.length).toBe(1)
+    if (phase !== '点击前') replace()
+    await act(async () => {
+      release?.()
+      laneHoldGate?.release()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(laneDepth('p-1')).toBe(0)
+    expect(laneCommands).toEqual(phase === '派发后' ? ['annotation-create'] : [])
+    expect(repos.annotations.listByPaper('p-1').map(row => row.quoteText)).toEqual(phase === '派发后' ? ['page'] : [])
+    expect(sel.toString()).toBe('one')
+  })
+
   it('创建失败：tab 灰点置位+toast、不入项（失败面沿承——lane 不改结果归因）', async () => {
     // [W12-E2 02b] 失败注入=release 后执行刻 workspace 陈旧（严格条件写拒绝）
     laneArmGate()

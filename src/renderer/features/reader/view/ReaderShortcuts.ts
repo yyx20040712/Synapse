@@ -46,6 +46,7 @@
  * ── 文化层 ──
  * - 剪贴板失败 toast 即动作型反馈；禁止静默吞错；禁止 any；文件 ≤200 行
  */
+import { selectionText } from '../interact/selection-effective-range'
 import { readerDocumentBlocked } from '../state/useActiveTab'
 import { topicFinalizeBusy } from '../../../app/topic-finalize/finalize-coordinator'
 import { useEffect } from 'react'
@@ -71,7 +72,7 @@ const PAGE_KEYS: ReadonlyArray<{ key: string; dir: 'prev' | 'next' }> = [
  *  均为动作型失败 toast（INV-02——hook 即消费边界） */
 function copySelection(): void {
   const sel = window.getSelection()
-  const text = sel === null ? '' : sel.toString()
+  const text = sel === null ? '' : selectionText(sel, 'clipboard')
   if (text === '') return
   try {
     void navigator.clipboard.writeText(text).catch(() => {

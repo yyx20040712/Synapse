@@ -17,7 +17,7 @@
  *     写时 fire flush——§3 切 tab 行），挂载/换篇即 load（动作型失败 toast+载入
  *     重试；迟到失败按 paperId 现值丢弃）；面板本地态仅 loadFailed；保存状态
  *     四态消费 deriveSaveUiState（renderer/shared/save-status.ts——单一推导点）
- *   · 片段层：FragmentNotesList（C-01 单源序；单击 onLocate/高亮滚动=C-05 消费面）
+ *   · 片段层：FragmentNotesList（C-01 单源序；UI04 回查 onLocate/高亮滚动=C-05 消费面，ID+seq 成对透传）
  * - [flw-C 2026-12-13 先读后写] 首读未就绪不接受新输入（用户已裁新合同，取代 p1
  *   「等待期可输入」）：门=use-reader-note-input（本域 hook——读投影/准入探针经
  *   面板窄传，hook 不 import notes；只读可聚焦可复制、组词不切断、外部值同步、
@@ -28,13 +28,13 @@
  *   本行只保留 IO 态文字反馈；[Task 8 / A] 仅「保存失败且原请求未决」显示「笔记保存结果待确认」（真实回滚照旧）。
  * - [A2 F-CONTRACTA-01 2026-10-04] note.title 停用：标题输入框退役为静态
  *   「全文笔记」节标
- * - [B4-A R1 §10.3] textarea 内 ctrl+z/ctrl+y/ctrl+shift+z=文本值层 undo/redo、
- *   ctrl+s=定稿当前 tab（matchTextLayerKey 单源判定；非 editable 焦点走页面级
- *   keymap 的操作层命令）
+ * - [F-FOLDERFLOW-01 RW6.3] PaperNoteBody 随篇切换预览和源码编辑，工具插入与手写共用
+ *   输入门。此处仍持有控制器、首读与交稿，不从预览反推正文。
  *
  * ── 接口层 ──
  * - export function ReaderNotesPanel(props: { annotations: Annotation[];
- *     onLocate(annotationId: string): void; highlightAnnotationId?: string | null
+ *     onLocate(annotationId: string): void; highlightAnnotationId?: string | null;
+ *     highlightSeq?: number
  *   }): JSX.Element
  * - paperId 经 useActiveTab 自取（挂 active tab 视图内——props 不传 paperId 防双源）
  *
@@ -49,6 +49,8 @@
  *   reader-notes-history.test.tsx、reader-note-input-gate.test.tsx；组件 ≤250 行
  *   （flw-C：门/外部值同步/控件态推导迁 use-reader-note-input 守恒）
  */
+import { deriveSaveUiState } from '../../../shared/save-status'
+import { NOTE_SAVE_FAILED } from '../reader-write-copy'
 import { useEffect, useRef, useState } from 'react'
 import { ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
@@ -56,29 +58,31 @@ import { RetryButton } from '../../../shared/ui/RetryButton'
 import type { Annotation } from '@shared/models/annotation'
 import { useNotesStore } from '../../notes/notes.store'
 import { FragmentNotesList } from './FragmentNotesList'
+import type { AnnotationFormulaTarget } from '../../../shared/note-formula'
 import { useActiveTab } from '../state/useActiveTab'
 import { useAnnotationDraft } from '../interact/use-annotation-draft'
 import { useReaderNoteInput } from './use-reader-note-input'
-import { noteCloseoutFailureReason, tabNoteAwaitingVerify } from '../state/reader-close-tab'
-import { finalizeActiveTab } from '../state/reader-save-coordinator'
-import { matchTextLayerKey } from '../view/AnnotationEditorTextarea'
+import { NoteWriteStatus } from './NoteWriteStatus'
+import { PaperNoteBody } from './PaperNoteBody'
 import { normalizeTextRawWriteResult } from '../state/reader-text-controller-model'
 import type { TextTargetKey } from '../state/reader-text-history'
 
 /** 动作型失败文案：加载兜底 / [B4-A 回炉 R5] 文本 undo/redo 反向写失败（错误态仅在有待写草稿时置位） */
 const LOAD_FAILED = '笔记加载失败'
-const REVERSE_WRITE_FAILED = '笔记保存失败，撤销/重做未生效'
+const REVERSE_WRITE_FAILED = `${NOTE_SAVE_FAILED}，撤销/重做未生效`
 /** [flw-C] released（同代释放未取到 notes）的重读入口文案——不报读失败/写失败 */
 const UNREAD_HINT = '笔记尚未读取，可重新读取'
 
 interface NotesPanelProps {
   annotations: Annotation[]
   onLocate(annotationId: string): void
+  onEditFormula?(target: AnnotationFormulaTarget): void
   highlightAnnotationId?: string | null
+  highlightSeq?: number
 }
 
 export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
-  const { annotations, onLocate, highlightAnnotationId = null } = props
+  const { annotations, onLocate, highlightAnnotationId = null, highlightSeq } = props
   const tab = useActiveTab()
   const paperId = tab?.paperId ?? null
 
@@ -106,6 +110,11 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
 
   // 写通道按 key（本控制器 target）寻址：宿主回调不读渲染帧的 paperId
   const draft = useAnnotationDraft(paperId === null ? null : { paperId, kind: 'paper-note' }, entry?.contentMd ?? '', {
+    emptyNotePending: (pid) => {
+      const store = useNotesStore.getState()
+      const note = store.noteByPaper[pid]
+      return note?.pending === true && note.contentMd === '' && !store.noteSaveAwaitingVerify(pid)
+    },
     onAutosave: (_value, key, historyContext, bypassStructureConflict, _attempt, round) =>
       useNotesStore.getState().persistNow(key.paperId, historyContext, bypassStructureConflict, round),
     onAutosaveRaw: (value, key, commandContext, _attempt, rawStart) =>
@@ -173,52 +182,23 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
     )
   }
 
-  const inputStyle = { borderColor: 'var(--border)', background: 'var(--panel)' } // [flw-C] 控件态推导在 hook（disabled/readOnly——组词中冻结）
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-2 text-sm" data-testid="reader-notes-panel">
+    <div className="flex h-full min-h-0 flex-col gap-2 p-2 text-xs" data-testid="reader-notes-panel">
       <div className="flex items-center gap-2">
         {/* [A2 F-CONTRACTA-01] 标题输入框退役——静态「全文笔记」节标（样式归 B 批） */}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium" style={{ color: 'var(--text-dim)' }}>
+        <span className="min-w-0 flex-1 truncate text-xs">
           全文笔记
         </span>
-        {/* [B6] 保留 IO 文字反馈；tab 定稿统一走工具栏保存/Ctrl+S */}
-        {entry !== undefined && (
-          <span aria-live="polite" className="shrink-0 text-xs" style={{ color: 'var(--text-dim)' }}>
-            {entry.saving ? '保存中' : entry.saveFailed ? (tabNoteAwaitingVerify(paperId) ? noteCloseoutFailureReason(paperId) : '保存失败') : entry.pending ? '未保存' : '已保存'}
-          </span>
+        {entry && (
+          <NoteWriteStatus paperId={paperId} state={deriveSaveUiState(entry.saving, entry.saveFailed, entry.pending)} />
         )}
       </div>
       <div className="relative min-h-0 flex-1 basis-24">
-        <textarea
-          aria-label="笔记正文"
-          className="syn-input h-full w-full resize-none rounded border p-2 font-mono text-sm"
-          style={inputStyle}
-          value={draft.comment}
-          disabled={gate.inputDisabled}
-          readOnly={gate.inputReadOnly}
-          onChange={(e) => gate.handleInput(e.target.value)}
-          onCompositionStart={gate.handleCompositionStart}
-          onCompositionEnd={gate.handleCompositionEnd}
-          onPaste={() => gate.handlePaste()}
-          onBlur={() => draft.handleBlur()}
-          onKeyDown={(e) => {
-            // IME 组词期按键不消费（§3 组词期 Ctrl+Z/Y 不拦截）
-            if (e.nativeEvent.isComposing) return
-            const cmd = matchTextLayerKey(e.nativeEvent)
-            if (cmd === null) return
-            e.preventDefault()
-            // [F-NOTESRAW-01] 准入：首载未就绪/最新加载失败时拒绝总评键命令——
-            // 已 preventDefault，不漏给浏览器原生撤销/页面命令；加载重试只读，
-            // 成功读（含合法 null）恢复准入
-            if (!useNotesStore.getState().notesRawReady(paperId)) return
-            if (cmd === 'undo') void draft.undoEdit()
-            else if (cmd === 'redo') void draft.redoEdit()
-            else void finalizeActiveTab()
-          }}
-        />
+        <PaperNoteBody key={paperId} draft={draft} gate={gate} checkAdmission={checkAdmission}
+          loadedSource={loadFailed ? null : readReady ? entry?.contentMd ?? '' : undefined} />
         {/* 静态未读提示保留（flw-C 不新增加载 UI/动效）；有可见稿时不遮正文 */}
         {!readReady && !loadFailed && (entry === undefined || entry.contentMd === '') && (
-          <span className="pointer-events-none absolute left-[9px] top-[9px] font-mono text-sm" style={{ color: 'var(--text-dim)' }}>
+          <span className="pointer-events-none absolute left-[9px] top-[9px] text-xs leading-relaxed" style={{ color: 'var(--text-dim)' }}>
             笔记加载中…
           </span>
         )}
@@ -242,7 +222,8 @@ export function ReaderNotesPanel(props: NotesPanelProps): JSX.Element {
         {/* 节标（R3-RDR 皮肤票：h4 金左缘条+衬线——.rdr-aside-h4；分节结构
             新增不影响既有 testid/aria 断言面） */}
         <h4 className="rdr-aside-h4">片段笔记</h4>
-        <FragmentNotesList annotations={annotations} onLocate={onLocate} highlightAnnotationId={highlightAnnotationId} />
+        <FragmentNotesList annotations={annotations} onLocate={onLocate} onEditFormula={props.onEditFormula}
+          highlightAnnotationId={highlightAnnotationId} highlightSeq={highlightSeq} />
       </div>
     </div>
   )

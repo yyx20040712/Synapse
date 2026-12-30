@@ -25,6 +25,7 @@ import { makeTab } from '../../utils/factories'
 const stubApi = makeApiStub({ reader: {}, notes: { get: vi.fn(), save: vi.fn() } })
 
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import { OutlineAside } from '../../../src/renderer/features/reader/panels/OutlineAside'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 
@@ -53,20 +54,6 @@ function findBtn(name: string): HTMLButtonElement {
   const b = [...host!.querySelectorAll('button')].find((x) => x.textContent === name)
   expect(b, `按钮 ${name} 应在场（textContent 精确匹配）`).toBeDefined()
   return b as HTMLButtonElement
-}
-
-/** selection-mode.test:296-313 直植 props 夹具（可选面按需覆盖） */
-function toolbarProps(over: Partial<Parameters<typeof ReaderToolbar>[0]>): Parameters<typeof ReaderToolbar>[0] {
-  return {
-    page: 0,
-    totalPages: 10,
-    zoom: 1,
-    color: 'yellow',
-    onNavigate: () => undefined,
-    onZoom: () => undefined,
-    onColor: () => undefined,
-    ...over
-  }
 }
 
 beforeEach(() => {
@@ -136,6 +123,18 @@ describe('F-UI-02 侧栏 tab 图标化 —— OutlineAside 面', () => {
       expect(t.querySelector('svg[aria-hidden="true"]'), 'tab 应含 aria-hidden svg').not.toBeNull()
     }
   })
+})
+
+it('RW0 页码框：允许显式回车重定位同页，失焦不重放已提交的跳页', () => {
+  const onNavigate = vi.fn()
+  mount(<ReaderToolbar {...toolbarProps({ page: 3, totalPages: 10, onNavigate })} />)
+  const input = host!.querySelector<HTMLInputElement>('input[aria-label="跳转到页"]')!
+  act(() => input.focus())
+  for (let n = 0; n < 2; n++) {
+    act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  }
+  act(() => input.blur())
+  expect(onNavigate.mock.calls).toEqual([[3], [3]])
 })
 
 describe('F-TAGS-01 R6 —— 页码输入 IME 守卫（文本输入 Enter 提交面排查承接）', () => {

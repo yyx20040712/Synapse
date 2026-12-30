@@ -214,8 +214,8 @@ describe('Task 5 A1 总评失败归因与关页恢复', () => {
     const verified = world.sample(paperId)
     expect([
       verified.dbText, verified.draft, verified.writes, verified.past, verified.future,
-      verified.pending, verified.failed, verified.display, verified.rendererUnsettled
-    ]).toEqual([content, content, 1, 1, 0, false, false, '已保存', false])
+      verified.pending, verified.failed, verified.writeState, verified.display, verified.rendererUnsettled
+    ]).toEqual([content, content, 1, 1, 0, false, false, 'saved', '', false])
     expect(verified.ack).toBe(verified.maxSent)
     expect(verified.residualDrafts).toBe(false)
     expect(tabNoteAwaitingVerify(paperId)).toBe(false)
@@ -281,8 +281,8 @@ describe('Task 5 A1 总评失败归因与关页恢复', () => {
     const saved = world.sample(paperId)
     expect([
       saved.dbText, saved.draft, saved.writes, saved.abortHits, saved.past, saved.future,
-      saved.pending, saved.failed, saved.display, saved.rendererUnsettled
-    ]).toEqual([content, content, 1, 2, 1, 0, false, false, '已保存', false])
+      saved.pending, saved.failed, saved.writeState, saved.display, saved.rendererUnsettled
+    ]).toEqual([content, content, 1, 2, 1, 0, false, false, 'saved', '', false])
     expect(saved.ack).toBe(saved.maxSent)
     expect(tabNoteAwaitingVerify(paperId)).toBe(false)
     expect(world.log.noteSubmits).toEqual([1, 2, 3])

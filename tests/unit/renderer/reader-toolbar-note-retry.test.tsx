@@ -3,6 +3,7 @@
  * [B6 返工 4] 面板关闭后的工具栏重试：失败总评不在挂载句柄表，finalize 仍须
  * 经现有 notes.flushNow 派发写，不得停在 laneDrain/IO 复查。
  */
+import { expectNoteSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -235,7 +236,7 @@ describe('B6 工具栏笔记重试', () => {
     expect(contentLog).toEqual(['挂载失败重试', '挂载失败重试'])
     expect(notesSave).not.toHaveBeenCalled()
     expect(repos.notes.findByPaper(P)?.contentMd).toBe('挂载失败重试')
-    expect(savedText()).toBe('已保存')
+    expectNoteSettled(panelHost!)
     expect(useNotesStore.getState().noteByPaper[P]?.pending).toBe(false)
     expect(useNotesStore.getState().noteByPaper[P]?.saveFailed).toBe(false)
     expect(useReaderStore.getState().tabs[P]?.unfinalized).toBe(false)

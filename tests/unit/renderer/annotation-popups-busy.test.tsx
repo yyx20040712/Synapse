@@ -24,6 +24,7 @@
  * 隔离：草稿注册表/收口表逐用例经夹具 reset；标注行=真实 DB 行（id 由 repo
  * 生成——store 行与冻结载荷同对象）。
  */
+import { annotationFailure, expectCommentSettled } from './save-feedback-assert'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -205,9 +206,6 @@ function textarea(): HTMLTextAreaElement {
   return ta as HTMLTextAreaElement
 }
 
-function savedFlag(): Element | null {
-  return host!.querySelector('[data-testid="annotation-saved-flag"]')
-}
 
 function buttonByLabel(label: string): HTMLButtonElement {
   const btn = [...host!.querySelectorAll('button')].find((b) => b.textContent === label)
@@ -316,7 +314,7 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     expect(submitCommands).toEqual(['annotation-comment-save'])
     expect(contentLog).toEqual(['v'])
     expect(repos.annotations.findById(a.id)).toMatchObject({ comment: 'v' })
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
     // raw 同值写不短路：提交照发，main 侧同值折叠 no_change（零 SQL 写、零新单元）
     const rawFlight = enqueueTabTask(a.paperId, () => actions.autosaveCommentRaw(a, 'v'))
     await waitForSettles(2)
@@ -325,7 +323,7 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     expect(contentLog).toEqual(['v', 'v'])
     expect(statusLog[1]).toBe('no_change')
     expect(repos.annotations.findById(a.id)).toMatchObject({ comment: 'v' })
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
     expect(mocks.apiUpdate).not.toHaveBeenCalled()
     expect(mocks.apiDelete).not.toHaveBeenCalled()
   })
@@ -333,7 +331,6 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
   it('②busy-2 删除在途×失败：autosave 等待 settle 后复判存活→真实写（值落库非 believing-saved）', async () => {
     const a = insertRealRow()
     seedStore(a)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     armGate()
     act(() => {
       root!.render(<LivePopups annotation={a} />)
@@ -359,17 +356,15 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     expect(submitCommands).toEqual(['annotation-delete', 'annotation-comment-save'])
     expect(contentLog).toEqual(['y'])
     expect(repos.annotations.findById(a.id)).toMatchObject({ comment: 'y' })
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
     expect(submitPeak).toBe(1)
     expect(mocks.apiDelete).not.toHaveBeenCalled()
     expect(mocks.apiUpdate).not.toHaveBeenCalled()
-    confirmSpy.mockRestore()
   })
 
   it('②busy-A6 删除在途×成功：autosave 等待 settle 后复判存活→零写返回 false（不复活）', async () => {
     const a = insertRealRow()
     seedStore(a)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     armGate()
     act(() => {
       root!.render(<LiveMenuWithEditor annotation={a} />)
@@ -392,11 +387,10 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     expect(repos.annotations.findById(a.id)).toBeNull()
     expect(useReaderStore.getState().tabs[a.paperId]?.annotations.some((x) => x.id === a.id)).toBe(false)
     // [回炉 R4] 终态断言：等待者返 false→编辑器 '保存失败' 态（m1 乐观 true
-    // 变异下此格转 '已保存'——必须红）
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    // 变异下此格误转为成功——必须红）
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     expect(mocks.apiDelete).not.toHaveBeenCalled()
     expect(mocks.apiUpdate).not.toHaveBeenCalled()
-    confirmSpy.mockRestore()
   })
 
   it('②busy-3/4 flush 撞 busy（quit·切目标句柄消费形态）：等待 settle→真实写→句柄真实终态', async () => {
@@ -442,7 +436,6 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     const a = insertRealRow()
     seedStore(a)
     saveAnnotationDraft(a.id, '残留恢复', true)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     // 删除执行刻装配陈旧=真实失败（workspace-stale——墓碑未打路径）
     workspaceRef.current = 'stale'
     act(() => {
@@ -451,7 +444,7 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     act(() => {
       buttonByLabel('删除').click()
     })
-    await waitForSettles(1)
+    await act(async () => { await waitForSettles(1) })
     expect(submitIds).toHaveLength(1)
     expect(submitCommands).toEqual(['annotation-delete'])
     // 失败回填：快照恢复入表（墓碑未打路径）——take 出表校验后回表续挂载链
@@ -464,16 +457,14 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     })
     renderEditor(a)
     expect(textarea().value).toBe('残留恢复')
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     expect(mocks.apiDelete).not.toHaveBeenCalled()
-    confirmSpy.mockRestore()
   })
 
   it('③删除成功：零回填（现状语义——墓碑拒入双保险）', async () => {
     const a = insertRealRow()
     seedStore(a)
     saveAnnotationDraft(a.id, '成功不留', false)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     act(() => {
       root!.render(<LiveMenu annotation={a} />)
     })
@@ -486,6 +477,5 @@ describe('F-VISFB-15 ② busy 等待复判 + ③ 删除失败补偿 —— Annot
     expect(useReaderStore.getState().tabs[a.paperId]?.annotations.some((x) => x.id === a.id)).toBe(false)
     expect(takeAnnotationDraft(a.id)).toBeNull()
     expect(mocks.apiDelete).not.toHaveBeenCalled()
-    confirmSpy.mockRestore()
   })
 })

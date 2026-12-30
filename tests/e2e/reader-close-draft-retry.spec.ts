@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow, seedAnnotation, liveDbScript } from './e2e-env'
 import { installTopicGate, topicGateSnapshot, topicGateTrace, waitForTopicGateEvent } from './helpers/topic-submit-gate'
+import { expectAnnotationSaved } from './helpers/save-feedback'
 
 /**
  * [F-CLOSERETRY-01→W12-E3 §4.2 #49／§5.6 D6 已裁] 关闭重试 e2e——触发面按 D6
@@ -242,9 +243,11 @@ test('色差对照：实读允许时翻色正向补写保新颜色只改 comment
   await installUpdateProbe(app)
   await installTopicGate(app)
 
-  // 实读允许（身份在场）＋外改色：正向补写成功——保新颜色、只改 comment
+  // 实读允许（身份在场）＋外改色：正向补写成功——保新颜色、只改 comment。
+  // [UX6-A/R21] 成功无标记：落定=编辑器自身 data-save-state=saved 且旗标不在场（旗标
+  // 现只承载失败态——上方失败例不动）；库值由下读回
   await liveDbScript(userData, 'run', 'UPDATE annotations SET color = ? WHERE id = ?', ['green', ANNO_A])
-  await expect(win.getByTestId('annotation-editor').getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 15_000 })
+  await expectAnnotationSaved(win.getByTestId('annotation-editor'), 15_000)
   const savedRow = await dbRow(userData, ANNO_A)
   expect(savedRow?.comment).toBe(A_PENDING)
   expect(savedRow?.color, '补写保新颜色').toBe('green')

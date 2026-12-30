@@ -5,7 +5,7 @@
  * ── 行为层 ──
  * - 只读投影当前夹已打开 tab（同实例）的原篇 IO：总评、批注、挂载编辑器、离体
  *   稿与后台篇。不建正文副本，不触发写入、保存、退出与历史。
- * - 五档与优先级：未确认 > 失败 > 在途 > 待写 > 已保存（逐篇取最高档，再取全夹
+ * - 五档与优先级：未确认 > 失败 > 在途 > 待写 > 已落定（逐篇取最高档，再取全夹
  *   最高档）。
  * - 未确认只认原请求未决的事实，按序取首个原因：批注／总评原号未决（tabIoIssue：
  *   批注同实例待核实原件；总评原号未决且该篇总评不在途）→ 删除原号保留 → 选区
@@ -16,14 +16,14 @@
  *   文案与各自提示共用同一条文字。
  * - 失败依次取：离体失败稿的真实原因 → 挂载控制器的 failed 态（原因取挂载失败
  *   身份的真实原因——失败稿重挂后由挂载身份接管离体记录，不随整篇脏位被他稿清掉
- *   而显示已保存；无具体原因沿用 tabIoIssue 文字或标注面兜底）→ tabIoIssue 的
+ *   而误判为已落定；无具体原因沿用 tabIoIssue 文字或标注面兜底）→ tabIoIssue 的
  *   标注写失败／笔记保存失败。有未决原请求的挂载失败稿已在上方按未确认报，不
  *   并入失败；恢复为待写的重挂稿按待写计。
  * - 在途=总评写在途、该篇写链非空（删除与选区创建的提交入链后计入）、显式保存在
  *   途、操作层历史在途、关闭预写在途、挂载控制器 saving、逆向执行在途（含占号前
  *   的准备）。删除与选区创建在入链前的等待与占号不另计。待写=总评待写、挂载
  *   控制器 dirty（空闲窗内尚未派发）。
- * - 未定稿标记（unfinalized）不是 IO：有 U 而无 IO 即已保存。
+ * - 未定稿标记（unfinalized）不是 IO：仅余 U 时普通写已落定，夹仍可未定稿。
  * - 当前夹=tab.folderId 严格相等（缺失不当同夹）；只计已打开的 tab 实例，已关
  *   tab 的残留与旧实例的离体身份不计。issues 每篇至多一条（最高档的首个原因）；
  *   title 与 reader/view/TabBar 的 tabTitle 同规则（文献名优先，空则文件名去扩展名）。
@@ -109,7 +109,7 @@ function paperWrite(paperId: string, tab: TabState): PaperWrite {
   const detached = peekDetachedDraftFailures(paperId, detachedDraftHost)[0]?.reason
   if (detached !== undefined) return reported('failed', detached ?? ANNOTATION_WRITE_FAILED)
   // 挂载控制器自身的失败态：失败稿重挂后由挂载身份接管离体记录，不再随整篇脏位
-  // 被他稿清掉而显示已保存。原因取该挂载失败身份的真实原因
+  // 被他稿清掉而误判为已落定。原因取该挂载失败身份的真实原因
   const mounted = mountedDraftSaveStates(paperId)
   if (mounted.includes('failed')) {
     return reported('failed', peekMountedDraftFailure(paperId, detachedDraftHost)?.reason ?? issue?.message ?? ANNOTATION_WRITE_FAILED)

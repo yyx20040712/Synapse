@@ -170,7 +170,7 @@ describe('T6.3-N：无前驱首写的 ensure-session 等待窗 × 结构换代',
     await settleAfterClick(world)
     const saved = world.sample(paperId)
     expect(world.log.noteSubmits).toEqual([1])
-    expect(saved.display).toBe('已保存')
+    expect([saved.writeState, saved.display]).toEqual(['saved', ''])
     expect({ pending: saved.pending, failed: saved.failed, dbText: saved.dbText, writes: saved.writes, past: saved.past }).toEqual({
       pending: false,
       failed: false,

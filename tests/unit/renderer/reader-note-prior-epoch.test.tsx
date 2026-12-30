@@ -249,7 +249,7 @@ describe('L3b 返工 1：前驱核实/复领期间结构换代', () => {
       world.saveClick()
       await settleAfterClick(world)
       const saved = world.sample(paperId)
-      expect(saved.display).toBe('已保存')
+      expect([saved.writeState, saved.display]).toEqual(['saved', ''])
       expect({ pending: saved.pending, failed: saved.failed, dbText: saved.dbText, writes: saved.writes, past: saved.past }).toEqual({
         pending: false,
         failed: false,

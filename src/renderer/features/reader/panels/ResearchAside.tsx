@@ -10,14 +10,15 @@
  *   ReaderNotesPanel——**切页签即卸载面板**（ReaderNotesPanel 草稿驻
  *   notes.store 按 paperId 键控、卸载即 flush INV-106——禁改 CSS 常驻隐藏）
  * - paperId/annotations 经 useActiveTab 自取（OutlineAside 同法——装配面
- *   零新增 props）；highlightAnnotationId 接 reader.store noteHighlight
+ *   零新增 props）；highlightAnnotationId/highlightSeq 接 reader.store noteHighlight
  * - [B1 审查回炉 B-1] noteHighlight「开面板+切页签」副作用驻常挂载层
  *   ReaderPageView（researchOpen 挂载条件的拥有层——本组件收起态不挂载，
  *   副作用驻组件内即无订阅者）；本组件只做纯渲染派生：noteHighlight
- *   .annotationId → highlightAnnotationId（高亮滚动由 FragmentNotesList
- *   消费完成）
+ *   → highlightAnnotationId+highlightSeq（ID 确定高亮条目，序号区分对
+ *   同一标注的多次点击。FragmentNotesList 按需滚动）
  * - locateFragment（anchor-locate，INV-20 单入口）自 OutlineAside 迁来，
- *   onLocate 接 ReaderNotesPanel 片段单击
+ *   onLocate 接 ReaderNotesPanel 片段回查。锚的引文部分取 quoteAnchorOf：多段
+ *   标注的 multiAnchor 原样随锚，由 locateAnchor 逐段核对
  * - [B2 批] 滚动会话记忆归 use-research-scroll（收账三点+恢复+noteHighlight
  *   让位——详见该件头注）；本组件只接线：host ref+点击前收账
  *
@@ -43,6 +44,9 @@
  */
 import { useRef } from 'react'
 import { locateAnchor } from '../anchors/anchor-locate'
+import { openFormulaEntry, prepareFormulaEntry } from '../anchors/formula-entry'
+import type { AnnotationFormulaTarget } from '../../../shared/note-formula'
+import { quoteAnchorOf } from '../../../shared/annotation-anchor-payload'
 import { PaperAiPanel } from '../../ai/PaperAiPanel'
 import { ReaderNotesPanel } from './ReaderNotesPanel'
 import { useReaderStore } from '../state/reader.store'
@@ -67,24 +71,20 @@ export function ResearchAside(): JSX.Element {
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const collectScroll = useResearchScroll({ hostRef: bodyRef, activeId: activeTab?.paperId ?? null, tab })
 
-  /** 片段单击定位（C-05 三层防线服务——INV-20 单入口，页级只是降级链一环；
-   *  自 OutlineAside 迁来零改） */
-  const locateFragment = (annotationId: string): void => {
-    const activeId = useReaderStore.getState().activeId
-    if (activeId === null) return
-    const a = useReaderStore.getState().tabs[activeId]?.annotations.find((x) => x.id === annotationId)
-    if (a === undefined) return
-    void locateAnchor({
-      paperId: a.paperId,
-      annotationId: a.id,
-      anchor: {
-        quoteText: a.quoteText,
-        prefixText: a.prefixText,
-        suffixText: a.suffixText,
-        anchorPage: a.page,
-        startOffset: a.startOffset
-      }
-    })
+  /** 回查与编辑共用 C-05 定位（INV-20）。本篇不再广播打开请求，核准仍由定位服务执行。 */
+  const locateFragment = (annotationId: string, target?: AnnotationFormulaTarget): void => {
+    const state = useReaderStore.getState()
+    const activeId = state.activeId
+    if (activeId === null || activeId !== activeTab?.paperId) return
+    const a = state.tabs[activeId]?.annotations.find(x => x.id === annotationId)
+    if (!a || a.paperId !== activeId) return
+    const anchor = { ...quoteAnchorOf(a), startOffset: a.startOffset }
+    const locate = () => locateAnchor({ paperId: a.paperId, annotationId: a.id, anchor })
+    if (!target) { void locate(); return }
+    const request = {
+      paperId: a.paperId, anchor: { ...anchor, annotationId }, formulaTarget: { kind: 'annotation' as const, ...target }
+    }
+    if (prepareFormulaEntry(request)) void openFormulaEntry(request, locate)
   }
 
   return (
@@ -98,12 +98,7 @@ export function ResearchAside(): JSX.Element {
               role="tab"
               aria-selected={tab === id}
               className="flex flex-1 items-center justify-center px-2 py-1 text-xs"
-              // active=accent 文字+accent 2px 底缘（左栏 tab 同语言）
-              style={
-                tab === id
-                  ? { color: 'var(--accent)', fontWeight: 500, borderBottom: '2px solid var(--accent)' }
-                  : { color: 'var(--text-dim)' }
-              }
+              style={{ borderBottom: tab === id ? '2px solid var(--accent)' : undefined }}
               onClick={() => {
                 // [B2] 点击前收账旧页签瞬时 scrollTop（切页签即卸载旧面板）；
                 // [W-1] 重复点击当前页签不收账不置 skip（无变更——置了会
@@ -124,7 +119,9 @@ export function ResearchAside(): JSX.Element {
           <ReaderNotesPanel
             annotations={activeTab?.annotations ?? []}
             onLocate={locateFragment}
+            onEditFormula={target => locateFragment(target.annotationId, target)}
             highlightAnnotationId={noteHighlight?.annotationId ?? null}
+            highlightSeq={noteHighlight?.seq}
           />
         ) : (
           <PaperAiPanel />

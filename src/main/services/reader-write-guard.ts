@@ -3,7 +3,7 @@
  * 每个受保护写调用都在 repos.withTransaction 内完成 workspace/paper/当前行
  * 检查、语义端态比对和原 repo 写；不符或装配缺失抛 CONFLICT，事务零写。
  */
-import type { Annotation } from '../../shared/models/annotation'
+import { sameAnnotationOrigin, type Annotation } from '../../shared/models/annotation'
 import type { Note } from '../../shared/models/note'
 import {
   readerAnnotationExpectationSchema,
@@ -50,16 +50,9 @@ export function requireValidNoteExpectation(value: unknown): void {
   }
 }
 
-/** 指纹覆盖身份、归属和业务字段；updatedAt 可独立刷新，不参与比对。 */
-function annotationFingerprint(row: Annotation): Omit<Annotation, 'updatedAt'> {
-  const { updatedAt: _updatedAt, ...rest } = row
-  void _updatedAt
-  return rest
-}
-
-/** 指纹语义比对（剔除 updatedAt 类易变字段）；W4 和解判定共用同一单源。 */
+/** 指纹覆盖身份、归属和业务字段；updatedAt 可独立刷新。W4 和解共用此判断。 */
 export function sameAnnotationFingerprint(left: Annotation, right: Annotation): boolean {
-  return JSON.stringify(annotationFingerprint(left)) === JSON.stringify(annotationFingerprint(right))
+  return sameAnnotationOrigin(left, right) && left.color === right.color && left.comment === right.comment
 }
 
 function sameAnnotation(expected: Annotation, current: Annotation): boolean {
@@ -203,8 +196,8 @@ export function guardAnnotationUpdate<T>(
   return deps.repos.withTransaction(() => {
     const current = requireAnnotation(deps, expected, true)
     if (current === null) conflict('HISTORY_MISSING', '条件写目标标注已缺席')
-    if (payload.id !== current.id || payload.paperId !== current.paperId) {
-      conflict('HISTORY_INVALID', '更新载荷与 expected 目标不一致')
+    if (!sameAnnotationOrigin(current, payload)) {
+      conflict('HISTORY_INVALID', '更新载荷与原标注身份或定位不一致')
     }
     return write()
   })

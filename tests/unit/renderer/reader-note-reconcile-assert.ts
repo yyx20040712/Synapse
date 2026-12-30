@@ -36,7 +36,7 @@ export const sealCount = (world: NoteWorld): number =>
  */
 export async function expectClosed(world: NoteWorld, paperId: string, content: string): Promise<void> {
   const saved = world.sample(paperId)
-  expect(saved.display).toBe('已保存')
+  expect([saved.writeState, saved.display]).toEqual(['saved', ''])
   expect(saved.pending).toBe(false)
   expect(saved.failed).toBe(false)
   expect(saved.rendererUnsettled).toBe(false)

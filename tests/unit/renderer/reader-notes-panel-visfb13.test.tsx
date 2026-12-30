@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * [F-VISFB-13] ReaderNotesPanel 四态钮消费面增锚（新建，always-active——
- * 与 reader-notes-panel-b3.test.tsx 分件：b3 锁既有四态文案/点击即存/卸载
- * flush 面；本件锁 13 号新增面——A4 可见性〔saved 态语 sr-only〕+disabled
- * 不可操作〔clean 态 .click() 零派发〕+A5 消费方位〔保存钮与节标同头部行〕）。
+ * [F-VISFB-13 / B6 / R21] 总评面板没有独立保存钮，保存本篇由工具栏和 Ctrl+S 承接。
+ * 本件核对 A4 落定静默、空面板零写，以及 A5 写入反馈与节标同处头部。
+ * 在途、失败与卸载写入见 reader-notes-panel-b3.test.tsx。
  *
  * 动态装载形态对齐 b3（vi.resetModules 隔离 notes.store 模块级编辑元数据）。
  */
+import { expectNoteSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,13 +46,7 @@ function mount(node: JSX.Element): void {
   })
 }
 
-/** 面板保存钮（annotations=[] 时片段节空态无钮——保存钮即唯一 button，b3 同锚） */
-/** B6 后面板只承载 IO/U 文字态；保存动作统一由工具栏/Ctrl+S 承接 */
-function savedText(): string {
-  return host?.querySelector('[aria-live="polite"]')?.textContent ?? ''
-}
-
-describe('F-VISFB-13 ReaderNotesPanel 四态钮消费面', () => {
+describe('F-VISFB-13 ReaderNotesPanel 写入反馈', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
@@ -68,7 +62,7 @@ describe('F-VISFB-13 ReaderNotesPanel 四态钮消费面', () => {
     vi.useRealTimers()
   })
 
-  it('A4 文字态与无钮负锚：clean「已保存」在场；局部保存动作不存在', async () => {
+  it('A4 文字态与无钮负锚：clean 静默；局部保存动作不存在', async () => {
     const { Panel, useReaderStore } = await loadPanel()
     useReaderStore.setState({ tabs: { 'p-1': makeTab('p-1') }, order: ['p-1'], activeId: 'p-1' })
     notesGet.mockResolvedValue({ ok: true, data: null })
@@ -77,7 +71,7 @@ describe('F-VISFB-13 ReaderNotesPanel 四态钮消费面', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(savedText()).toBe('已保存')
+    expectNoteSettled(host!)
     expect(host?.querySelector('button')).toBeNull()
     expect(notesSave).not.toHaveBeenCalled()
   })

@@ -50,6 +50,7 @@ import {
 import type { NavigationResult, PaperNavigation } from '../../app/folder-navigation'
 import { useReaderStore } from './state/reader.store'
 import { flushDepartingTab, switchTabFlushFirst } from './state/tab-dirty'
+import { prepareFormulaEntry } from './anchors/formula-entry'
 
 /** 统一导航端口（主控 App 薄导入实装；activeFolderId=当前已核夹只读投影） */
 export interface ReaderNavPorts {
@@ -111,13 +112,15 @@ async function enterOpenPaperRequest(req: OpenPaperRequest, targetFolderId?: str
     showToast(FOLDER_HINT_MISSING, 'error')
     return
   }
+  const choice = req.formulaTarget && prepareFormulaEntry(req)
+  if (req.formulaTarget && !choice) return
   // 请求时捕获的目标实例身份：valid 切前切后一致；enter 新建后更新为真实实例
   const claimed: { instance?: string } = { instance: useReaderStore.getState().tabs[req.paperId]?.instanceId }
   const target: PaperNavigation = {
     kind: 'paper',
     targetFolderId: hint,
     paperId: req.paperId,
-    valid: () => openTargetValid(req.paperId, claimed),
+    valid: () => openTargetValid(req.paperId, claimed) && (choice?.current() ?? true),
     enter: (ctx, current) => {
       if (!current()) return
       prepareReaderTab(req.paperId, ctx.folderId, true)
@@ -128,7 +131,7 @@ async function enterOpenPaperRequest(req: OpenPaperRequest, targetFolderId?: str
   }
   const outcome = await nav.requestFolderNavigation(target)
   // blocked/failed/missing/cancelled 的原因与提示由统一判定层负责——此处不重复 toast
-  void outcome
+  if (outcome !== 'entered') choice?.cancel()
 }
 
 const publishPort: OpenPaperPublishPort = {

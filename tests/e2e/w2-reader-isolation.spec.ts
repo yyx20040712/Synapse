@@ -1,8 +1,8 @@
 /**
  * W2 隔离验收：显式隔离构建 + 临时 SYNAPSE_USER_DATA。真实标题入口打开 PDF，
  * 真实划选工具条按钮新增批注；[W11-T] 逆向一律走真实用户路径（撤销/重做真实
- * 钮与非编辑区真实键——w11-t-history-controls 单源）；W9③ 追加真实菜单删除
- * 确认、按键重建实字定位与 SQLite 新旧 ID 比对（win32 1024×768：点击前滚动
+ * 钮与非编辑区真实键——w11-t-history-controls 单源）；W9③ 追加真实菜单直接
+ * 删除、按键重建实字定位与 SQLite 新旧 ID 比对（win32 1024×768：点击前滚动
  * 锚定）。断言真实提示、SQLite 行、隔离代际栈和无重复本地业务 push。
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
@@ -15,7 +15,9 @@ import { dirname, join } from 'node:path'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedPaperRow } from './e2e-env'
 import { launchSynapse } from '../utils/e2e-launch'
+import { deleteAnnotationDirectly } from './helpers/annotation-delete'
 import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
+import { expectNoteSaved } from './helpers/save-feedback'
 
 const PAPER_ID = 'w2-isolation-paper'
 
@@ -151,7 +153,7 @@ test('W2 隔离真实批注新增、撤销、重做和按新 ID 再撤销', asyn
   }
 })
 
-test('W9③ 独立删除真实菜单确认、按键重建实字定位与 SQLite 新旧 ID 比对', async () => {
+test('W9③ 真实菜单直接删除、按键重建实字定位与 SQLite 新旧 ID 比对', async () => {
   guardHistoryCase()
   const userData = await mkdtemp(join(tmpdir(), 'synapse-w9-del-'))
   const app = await launchWithSeededPaper(userData, 'W9 删除重建文献')
@@ -164,14 +166,13 @@ test('W9③ 独立删除真实菜单确认、按键重建实字定位与 SQLite 
     const firstId = (await annotationRows(userData))[0]?.id
     expect(firstId).not.toBeUndefined()
 
-    // 真实菜单删除（window.confirm 页内确认替换——原生模态不占前台；菜单点击链真实）
-    await win.evaluate(() => { (window as unknown as { confirm: (m?: string) => boolean }).confirm = () => true })
+    // R13：实点菜单删除，出现二次询问即判错。
     const rect = win.getByTestId('annotation-rect').first()
     await expect(rect).toBeVisible({ timeout: 10_000 })
     await rect.click()
     const menu = win.getByTestId('annotation-menu')
     await expect(menu).toBeVisible({ timeout: 5_000 })
-    await menu.getByRole('button', { name: '删除' }).click()
+    await deleteAnnotationDirectly(menu)
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
     expect(await topicStack(win)).toEqual({ version: 2, past: 2, future: 0 })
@@ -220,12 +221,12 @@ test('W11-R 删注/建注真实钮撤重建定位、分支清理与跨重建链�
     }
     throw new Error('权威快照轮询超时')
   }
-  /** 真实菜单删除当前首个批注 rect（页内确认替换——原生模态不占前台）。 */
+  /** 经真实菜单直接删除当前首个标注。 */
   const menuDeleteFirst = async (): Promise<void> => {
     const rect = win.getByTestId('annotation-rect').first()
     await expect(rect).toBeVisible({ timeout: 10_000 })
     await rect.click()
-    await win.getByTestId('annotation-menu').getByRole('button', { name: '删除' }).click()
+    await deleteAnnotationDirectly(win.getByTestId('annotation-menu'))
   }
   /** 重建行按新 id 定位在场（逐一断言旧 id rect 数量=0——不复活不残留）。 */
   const rebuiltRectVisible = async (oldIds: string[]): Promise<string> => {
@@ -246,7 +247,6 @@ test('W11-R 删注/建注真实钮撤重建定位、分支清理与跨重建链�
     const firstId = (await annotationRows(userData))[0]!.id
     // 真实菜单删除（正向：创建 v1＋删除 v2——两成员正向已有 W2/W9③ 正锚，
     // 此处为旅程前置）
-    await win.evaluate(() => { (window as unknown as { confirm: (m?: string) => boolean }).confirm = () => true })
     await menuDeleteFirst()
     await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
     expect(await annotationRows(userData)).toHaveLength(0)
@@ -335,7 +335,8 @@ test('W11-R 总评真实钮撤/重做写回同 ID 空行/实字、分支清理�
     // 正向首写：真实输入＋真实 blur 收口（前置——正向正锚=W4 总评例）
     await body.fill(W11_R_NOTE_1)
     await body.blur()
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    // [UX6-A/R21] 成功无文字：落定=面板 IO 位 saved 且静默；真实写由下读回库行
+    await expectNoteSaved(panel, 15_000)
     expect(await topicStack(win)).toEqual({ version: 1, past: 1, future: 0 })
     const firstNote = await noteRowsWithId(userData)
     expect(firstNote).toHaveLength(1)
@@ -366,7 +367,7 @@ test('W11-R 总评真实钮撤/重做写回同 ID 空行/实字、分支清理�
     await expect(redoBtn).toBeEnabled()
     await body.fill(W11_R_NOTE_2)
     await body.blur()
-    await expect(panel.getByText('已保存')).toBeVisible({ timeout: 15_000 })
+    await expectNoteSaved(panel, 15_000)
     await expect(redoBtn).toBeDisabled({ timeout: 10_000 })
     expect(await topicStack(win)).toEqual({ version: 5, past: 1, future: 0 })
     expect(await noteRowsWithId(userData)).toEqual([{ id: firstNote[0]!.id, content_md: W11_R_NOTE_2 }])

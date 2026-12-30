@@ -35,7 +35,14 @@
  *   [data-annotation-id] 元素居中+闪烁（locate-flash 类，样式模块级单次注入）
  *   → 'exact'
  *   ②page：verifyQuote 失败 → 停留该页+toast「锚定失效，已定位到所在页」→'page'
- *   ③paper：target.anchor=null（篇级）或 quoteText 长度<2 → setPage(anchorPage ?? 0)→'paper'〔实码判据〕
+ *   ③paper：篇级、空引文或无法核对来源的单字 → setPage(anchorPage ?? 0)→'paper'。
+ *   单字只在本篇同一条标注、原页原偏移、实际色块均可验证时精确定位，不按相似字重定位。
+ * - 同栏多段引文（multiAnchor 版本 1）：各段在原偏移处逐一核对引文与上下文，不搜索
+ *   拼接后的顶层引文，也不按相同文字重定位。带 ID 时还须同篇同页、当前标注的各段
+ *   与锚一致、目标页盒内有本标注色块，才滚动闪烁；无 ID（已删历史的锚）只到页，
+ *   不闪不提示。某段失配停留在所在页并提示锚定失效。
+ * - [P4b] 跨栏标注还须两栏在当前实例的就绪页层上完整重锚。等待读到和实际居中时
+ *   都要核实已提交的阅读首块；同 ID 存量色块、旧页项或失配原段只能定位到页。
  * - T6.2 跨页请求只在核准提交段打开。消费侧只等同一实例就绪，不重发、不再次激活。
  *   当前页定位用签自身 folderId 实核。显式重试 error 签时沿用原实例；缺提示不猜。
  *   打开失败由发起方提示（S7），8s 超时才降级提示（S6）。
@@ -49,6 +56,7 @@
  *   | opening | 超时 8s | resolved(paper)+toast |
  *   | verifying | verifyQuote 成功 | resolved(exact)——滚动+闪烁 |
  *   | verifying | verifyQuote 失败/3s 超时 | resolved(page)——停留+提示 |
+ *   | verifying | 多段无 ID 且各段吻合 | resolved(page)——停留，无提示 |
  *   | verifying | anchor=null/quote 空 | resolved(paper) |
  *   | 任意非终态 | 序号过期（后到 locate） | resolved(paper) 无副作用 |
  * - 并发裁决（序号守卫，INV-03 同族）：locate 调用自增 locateSeq；每个迁移步
@@ -58,7 +66,7 @@
  * ── 接口层 ──
  * - export interface LocateTarget { paperId: string; anchor: {
  *     quoteText: string; prefixText: string; suffixText: string;
- *     anchorPage?: number; startOffset?: number } | null;
+ *     anchorPage?: number; startOffset?: number; multiAnchor?: MultiAnchor } | null;
  *     annotationId?: string }
  * - export type LocateResult = 'exact' | 'page' | 'paper'
  * - export async function locateAnchor(target: LocateTarget): Promise<LocateResult>
@@ -80,22 +88,28 @@
  *
  * ── 文化层 ──
  * - 测试：tests/unit/renderer/anchor-locate.test.ts：S1~S8 跨格序列+三防线+
- *   序号守卫（真 DOM verifyQuote+真 store+fake timers）
+ *   序号守卫（真 DOM verifyQuote+真 store+fake timers）；多段引文见
+ *   annotation-parts-locate.test.ts（逐段原位、失配、无 ID、分段一致与色块）
  * - INV-20 随本单翻已锚定（服务单测级；消费方级随后续工单补）
  */
 import { verifyQuote } from './anchor-serialize'
+import { fullTextOf } from './annotation-anchor'
+import { partsInPlace } from './anchor-multi-verify'
+import { isCurrentColumnStart } from './annotation-column-target'
 import { useReaderStore } from '../state/reader.store'
 import { scrollIntoNearestScroller } from '../state/scroll-converge'
 import { requestOpenPaper } from '../../../shared/open-paper-bus'
 import { showToast } from '../../../shared/ui/toast-store'
 // [T6.2] 激活核准门（一篇一核：同夹跨夹均经统一进入判定实库核篇，目标=签自身 folderId）
 import { readerNavPorts, requestReaderTabEntry } from '../reader-navigation'
-import type { Annotation } from '@shared/models/annotation'
+import { sameMultiAnchor, type Annotation, type MultiAnchor } from '@shared/models/annotation'
 
 export interface LocateAnchor extends Pick<Annotation, 'quoteText' | 'prefixText' | 'suffixText'> {
   anchorPage?: number
   /** 页内文本偏移提示（verifyQuote 重定位起点；缺省 0——prefix/suffix 兜底） */
   startOffset?: number
+  /** 按阅读顺序保留的原段；不能把拼接后的顶层引文当作连续引文查找。 */
+  multiAnchor?: MultiAnchor
 }
 
 export interface LocateTarget {
@@ -158,16 +172,30 @@ async function waitOpen(paperId: string, current: () => boolean, retry: boolean)
 
 type VerifyOutcome = 'exact' | 'page' | 'stale'
 
-/** verifying：等文本层可判后 verifyQuote（anchor-anchor 唯一 DOM 遍历点；
+/** 原位核对选项：在场即关闭自愈重定位（单字与多段）。multi 在场时按各段核对
+ *  文字层全文；blockId 在场时目标页盒内还须有该标注的色块（单字沿用）。 */
+interface StrictVerify {
+  multi?: MultiAnchor
+  blockId?: string
+  columnStart?: (root: HTMLElement) => HTMLElement | null
+}
+
+/** 锚所在页盒（data-page-root=anchorPage+1，PageColumn 1 基）。 */
+function pageRootOf(anchor: LocateAnchor): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-page-root="${(anchor.anchorPage ?? 0) + 1}"]`)
+}
+
+/** verifying：等文本层可判后核对（annotation-anchor 唯一 DOM 遍历点；
  *  DOM 异常按验证失败继续轮询；目标 tab 消失即作废（S6）。
  *  F-02 页限定：目标页盒（data-page-root=anchorPage+1，PageColumn 1 基）内查
  *  .textLayer——多页列渲染窗内全局第一=邻页文本层（错误页验证/邻页引文误
- *  命中）；页盒缺席（单页宿主/无页列夹具）回退全局唯一 textLayer */
-async function verifyWhenReady(anchor: LocateAnchor, current: () => boolean): Promise<VerifyOutcome> {
+ *  命中）；页盒缺席（单页宿主/无页列夹具）回退全局唯一 textLayer。
+ *  多段：每轮只读一次文字层全文，各段对它原位核对。 */
+async function verifyWhenReady(anchor: LocateAnchor, current: () => boolean, strict?: StrictVerify): Promise<VerifyOutcome> {
   const deadline = Date.now() + LOCATE_TEXT_READY_TIMEOUT_MS
   while (Date.now() < deadline) {
     if (!current()) return 'stale'
-    const pageRoot = document.querySelector<HTMLElement>(`[data-page-root="${(anchor.anchorPage ?? 0) + 1}"]`)
+    const pageRoot = pageRootOf(anchor)
     // W3（F-02 门一裁决，F-03 并入落实施）：页盒缺席的回退分支收紧「全局唯一」
     // ——querySelectorAll 断言唯一，>1 不取第一（anchorPage 超界/数据损坏时无法
     // 确定目标页，取第一=邻页误 exact），继续轮询直至超时按 page 层降级 toast
@@ -179,18 +207,27 @@ async function verifyWhenReady(anchor: LocateAnchor, current: () => boolean): Pr
       textLayer = all.length === 1 ? (all[0] as HTMLElement) : null
     }
     if (textLayer !== null) {
-      let at: number | null = null
+      let verified = false
       try {
-        at = verifyQuote(textLayer, {
-          prefix: anchor.prefixText,
-          quote: anchor.quoteText,
-          suffix: anchor.suffixText,
-          start: anchor.startOffset ?? 0
-        })
+        if (strict?.columnStart) {
+          verified = pageRoot !== null && strict.columnStart(pageRoot) !== null
+        } else if (strict?.multi) {
+          verified = partsInPlace(fullTextOf(textLayer), strict.multi) !== null
+        } else {
+          verified = verifyQuote(textLayer, {
+            prefix: anchor.prefixText,
+            quote: anchor.quoteText,
+            suffix: anchor.suffixText,
+            start: anchor.startOffset ?? 0
+          }, strict !== undefined) !== null
+        }
       } catch {
-        at = null // DOM 结构异常=验证失败（轮询继续，最终按 page 层降级）
+        verified = false // DOM 结构异常=验证失败（轮询继续，最终按 page 层降级）
       }
-      if (at !== null) return 'exact'
+      const blockId = strict?.blockId
+      if (verified && (blockId === undefined || (pageRoot !== null && annotationElement(pageRoot, blockId) !== null))) {
+        return 'exact'
+      }
     }
     await sleep(POLL_MS)
   }
@@ -200,14 +237,24 @@ async function verifyWhenReady(anchor: LocateAnchor, current: () => boolean): Pr
 /** exact 副作用：滚动目标元素居中+闪烁（AnnotationLayer data-annotation-id 锚；
  *  属性值转义防选择器注入）。[F-UIRES-03 B2] AI 条目滚动面（AI-09 扩展）随
  *  页内 AI 高亮层整删退役——exact 层滚动目标锚唯一=data-annotation-id */
-function flashAnnotation(annotationId: string): void {
-  flashTarget('data-annotation-id', annotationId)
+function annotationElement(root: ParentNode, id: string): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`[data-annotation-id="${id.replace(/(["\\])/g, '\\$1')}"]`)
 }
 
-function flashTarget(attr: string, value: string): void {
-  const el = document.querySelector<HTMLElement>(`[${attr}="${value.replace(/(["\\])/g, '\\$1')}"]`)
-  if (el === null) return
-  flashElement(el)
+function matchesSingleChar(target: LocateTarget, anchor: LocateAnchor): boolean {
+  const row = useReaderStore.getState().tabs[target.paperId]?.annotations.find((a) => a.id === target.annotationId)
+  return row !== undefined && row.paperId === target.paperId && row.page === anchor.anchorPage &&
+    row.startOffset === anchor.startOffset && row.endOffset === row.startOffset + 1 &&
+    row.quoteText === anchor.quoteText && row.prefixText === anchor.prefixText && row.suffixText === anchor.suffixText
+}
+
+/** 多段精确回跳的当前标注核对：同篇同页，顶层引文、上下文、起点与各段都同锚一致。 */
+function matchingMultiRow(target: LocateTarget, anchor: LocateAnchor, multi: MultiAnchor): Annotation | undefined {
+  const row = useReaderStore.getState().tabs[target.paperId]?.annotations.find((a) => a.id === target.annotationId)
+  return row !== undefined && row.paperId === target.paperId && row.page === anchor.anchorPage &&
+    row.quoteText === anchor.quoteText && row.prefixText === anchor.prefixText && row.suffixText === anchor.suffixText &&
+    (anchor.startOffset === undefined || row.startOffset === anchor.startOffset) &&
+    sameMultiAnchor(row.multiAnchor, multi) ? row : undefined
 }
 
 function flashElement(el: HTMLElement): void {
@@ -245,13 +292,44 @@ export async function locateAnchor(target: LocateTarget): Promise<LocateResult> 
   const visible = (): boolean => current() && useReaderStore.getState().activeId === paperId &&
     useReaderStore.getState().tabs[paperId]?.status === 'ready'
   if (!visible()) return 'paper'
-  // 篇级回到首页；短引文仍停靠指定页。缺省锚根本不会进入定位服务。
+  // 篇级回到首页；单字不能仅凭相同字符或一个标注 ID 就判定为原处。
   useReaderStore.getState().setPage(anchor?.anchorPage ?? 0)
-  if (anchor === null || anchor.quoteText.length < 2) return 'paper'
-  const verdict = await verifyWhenReady(anchor, visible)
+  if (anchor === null || !anchor.quoteText) return 'paper'
+  const multi = anchor.multiAnchor
+  const single = anchor.quoteText.length === 1 && multi === undefined
+  if (single && !matchesSingleChar(target, anchor)) return 'paper'
+  // 多段带 ID 而与当前标注不一致：锚已不代表页上的这条标注，只停在所在页，不提示
+  if (multi !== undefined && target.annotationId !== undefined && !matchingMultiRow(target, anchor, multi)) return 'page'
+  let strict: StrictVerify | undefined
+  if (multi?.version === 2) {
+    if (target.annotationId === undefined) return 'page'
+    // 等待中可能换页项、改换目标或删行。滚动前重取当前记录与首块，不缓存首次命中。
+    strict = { columnStart: root => {
+      const row = matchingMultiRow(target, anchor, multi)
+      const block = row && annotationElement(root, row.id)
+      return block && isCurrentColumnStart(block, root, tab.instanceId, row) ? block : null
+    } }
+  } else if (single) strict = { blockId: target.annotationId }
+  else if (multi !== undefined) strict = { multi }
+  const verdict = await verifyWhenReady(anchor, visible, strict)
   if (verdict === 'stale' || !visible()) return 'paper'
   if (verdict === 'exact') {
-    if (target.annotationId !== undefined) flashAnnotation(target.annotationId)
+    if (target.annotationId !== undefined) {
+      let el: HTMLElement | null
+      if (single || multi !== undefined) {
+        const root = pageRootOf(anchor)
+        if (!root) return 'page'
+        el = strict?.columnStart ? strict.columnStart(root) : annotationElement(root, target.annotationId)
+      } else {
+        el = annotationElement(document, target.annotationId)
+      }
+      if (single && (!el || !matchesSingleChar(target, anchor))) return 'page'
+      // 多段：目标页盒内没有本标注的色块，只到页，不闪
+      if (multi !== undefined && el === null) return 'page'
+      if (el) flashElement(el)
+    }
+    // 多段锚不带 ID（已删历史）：各段吻合也只到页，不闪不提示
+    if (multi !== undefined && target.annotationId === undefined) return 'page'
     return 'exact'
   }
   showToast('锚定失效，已定位到所在页', 'info')

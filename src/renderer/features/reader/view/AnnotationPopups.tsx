@@ -7,7 +7,7 @@
  *
  * ── 行为层 ──
  * - 点击标注：弹四选项菜单（AnnotationMenu：复制引文→剪贴板+失败 toast；删除→
- *   confirm→api；添加笔记→开批注编辑 AnnotationEditor；取消收起）——点击他条
+ *   直接提交；添加笔记→开批注编辑 AnnotationEditor；取消收起）——点击他条
  *   标注=切目标，不残留双弹层；成功后经 reader.store 同步本地数组并回调
  *   onChanged。busy 族动作行为面单源=annotation-popups-actions.ts 头注（②③
  *   改造点与态表驻彼）。
@@ -33,17 +33,24 @@
  * - api 调用+store 三方法同步随弹层动作归域 hook（原本件头注「在本层」随迁
  *   域件）；AnnotationEditor 纯展示不变。
  */
+import { useSyncExternalStore } from 'react'
+import { hasAnnotationDraft } from '../interact/annotation-draft-registry'
+import { hasPendingCommentSave } from '../interact/annotation-comment-receipt'
+import { subscribeDraftIo } from '../interact/draft-io-state'
+import { useReaderStore } from '../state/reader.store'
 import { AnnotationEditor } from './AnnotationEditor'
 import { AnnotationMenu } from './AnnotationMenu'
 import { showToast } from '../../../shared/ui/Toast'
 import { useAnnotationPopupActions } from '../interact/annotation-popups-actions'
 import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
+import type { AnnotationFormulaTarget } from '../../../shared/note-formula'
 
 /** 弹层目标（连同命中矩形供定位）——菜单与编辑器互斥使用同形 */
 export interface PopupTarget {
   annotation: Annotation
   rect: AnnotationRect
+  formulaTarget?: AnnotationFormulaTarget
 }
 
 /** 复制失败的动作型提示（双路径共用；菜单已乐观收起，重试=重新点击标注） */
@@ -54,12 +61,23 @@ export function AnnotationPopups(props: {
   editing: PopupTarget | null
   busy: boolean
   authorityEpoch?: number
+  textForCopy?: (row: Annotation) => string
   setMenu: (v: PopupTarget | null) => void
   setEditing: (v: PopupTarget | null) => void
   setBusy: (v: boolean) => void
   onChanged: () => void
 }): JSX.Element {
   const { menu, editing, busy, authorityEpoch = currentReaderAuthorityEpoch(), setMenu, setEditing, setBusy, onChanged } = props
+  // 同一标注从编辑器切回菜单时，卸载交稿晚于这次渲染。只订阅打开菜单所在篇。
+  const hasDraft = useSyncExternalStore(
+    (notify) => menu === null ? () => undefined : subscribeDraftIo(menu.annotation.paperId, notify),
+    () => {
+      if (menu === null) return false
+      const { paperId, id } = menu.annotation
+      const instanceId = useReaderStore.getState().tabs[paperId]?.instanceId
+      return hasAnnotationDraft(id) || (instanceId !== undefined && hasPendingCommentSave(paperId, id, instanceId))
+    }
+  )
   const actions = useAnnotationPopupActions({
     busy,
     setBusy,
@@ -71,7 +89,8 @@ export function AnnotationPopups(props: {
   function copyQuote(a: Annotation): void {
     setMenu(null)
     try {
-      void navigator.clipboard.writeText(a.quoteText).catch(() => {
+      const text = props.textForCopy?.(a) ?? a.quoteText
+      void navigator.clipboard.writeText(text).catch(() => {
         showToast(COPY_FAILED, 'error')
       })
     } catch {
@@ -86,6 +105,7 @@ export function AnnotationPopups(props: {
           annotation={menu.annotation}
           rect={menu.rect}
           busy={busy}
+          hasDraft={hasDraft}
           onCopy={() => copyQuote(menu.annotation)}
           onDelete={() => void actions.deleteAnnotation(menu.annotation)}
           onAddNote={() => {
@@ -99,6 +119,7 @@ export function AnnotationPopups(props: {
         <AnnotationEditor
           key={`${editing.annotation.id}:${authorityEpoch}`}
           annotation={editing.annotation}
+          formulaTarget={editing.formulaTarget}
           rect={editing.rect}
           busy={busy}
           onCancel={() => setEditing(null)}

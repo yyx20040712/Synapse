@@ -16,6 +16,7 @@
  * SelectionLayer 卸载经 releaseSelectionCreateRead 释放。在途只看写链深度（入链后
  * 与出链各发布一次通知），不另记流程计数。
  */
+import { ANNOTATION_SAVE_UNKNOWN } from '../reader-write-copy'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { ApiClientError } from '../../../api/client'
 import { currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
@@ -74,7 +75,7 @@ export function releaseSelectionCreateRead(paperId: string): void {
 }
 
 /** [Task 8 / A] 创建结果未知（原号保留待核账）：提示与文件夹写投影共用同一条文字 */
-export const SELECTION_CREATE_PENDING = '标注保存结果待确认，请在原选区用原颜色重试同一标注操作'
+export const SELECTION_CREATE_PENDING = `${ANNOTATION_SAVE_UNKNOWN}，请在原选区用原颜色重试同一标注操作`
 
 /**
  * [Task 8 / A] 该篇当前 tab 实例上留有结果未知的创建原请求（只读）：挂载中选区层

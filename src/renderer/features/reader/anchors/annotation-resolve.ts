@@ -6,12 +6,17 @@
  * - resolveAnnotationRectsDom [F-A8 门2 改名]：verifyQuote 校正偏移（自愈排版
  *   漂移）→ findRangeAtOffset 重算 rects——原 resolveAnnotationRects 整体改名
  *   降为 S4 页级回退层（**函数体零改**=INV-47 数值面不动，受锁断言锚）；
- *   三层编排（项几何主链→本 DOM 回退→存量兜底）见 annotation-resolve-layered；
+ *   三层编排（项几何主链→本 DOM 回退→存量兜底）见 annotation-resolve-layered。
+ *   多段行在本层跳过：拼接后的顶层引文不是页内连续原文，按它重锚会落到别处；
+ *   缺席由接线层回退存量矩形（单段行的数值面不变）；
  * - resolveAnnotationRectsItem [F-A8 门0]：重锚纯域版（项几何族）——
  *   entry（page-items.store 页项）+annotations → verifyQuoteItem 逐条对账
  *   校偏 → itemSelectionGeometry 产 {rects,bands}；entry null→{}、失败条目
  *   缺席（S3b 语义=接线层回退存量，纯函数只缺席）。门 2 接线前零消费方
- *   （门 0=纯函数域前置票）；
+ *   （门 0=纯函数域前置票）。多段行（行带 multiAnchor）不走自愈重定位：各段对
+ *   页项文本原位核对引文与上下文（anchor-multi-verify.partsInPlace，页项文本
+ *   每次调用至多拼一次），全部吻合才经 itemSelectionGeometry 的 parts 参数取
+ *   各段几何；任一段失配即缺席，不搜索拼接后的顶层引文；
  * - [F-A4 b②] 行盒自适应字形带：重锚 range.textNodes 的 span 实测盒
  *   （gBCR）+canvas 字体度量（measureText 的 actualBoundingBox Ascent/
  *   Descent=墨带实界+fontBoundingBox=回退字体布局带）→ 推算字形带
@@ -36,7 +41,7 @@
  *   匹配——跨行带不误配）。
  *
  * ── 接口层 ── / ── 架构层 ── / ── 生命周期层 ──
- * - 依赖单向：本模块→anchor-serialize/annotation-anchor（零环）；DOM 访问
+ * - 依赖单向：本模块→anchor-serialize/anchor-multi-verify/annotation-anchor（零环）；DOM 访问
  *   只读（gBCR/getComputedStyle/canvas 量测），文本遍历仍唯经
  *   annotation-anchor（F-ARCH4 契约保持）；纯几何 bandFromMetrics/
  *   matchBand 单测直测。
@@ -47,12 +52,15 @@
  * ── 文化层 ──
  * - tests/unit/renderer/selection-paint.test.tsx（bandFromMetrics 纯几何+
  *   AnnotationLayer 挂 B 接线）+ F-A5 段（band 历史段名——现行消费口径=INV-68 档位绑定）。
+ *   多段行对账：annotation-parts-resolve.test.ts。
  */
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 import { verifyQuote, verifyQuoteItem } from './anchor-serialize'
+import { partsInPlace } from './anchor-multi-verify'
+import { itemsTextOf } from './pdf-item-offsets'
 import { findRangeAtOffset, pixelBoxOf, type PixelBox } from './annotation-anchor'
-import { itemSelectionGeometry, type ItemViewport } from './pdf-item-geometry'
-import type { RowBand } from './geometry-types'
+import { itemSelectionGeometry, type ItemViewport, type MeasureSelection } from './pdf-item-geometry'
+import type { BoundBand, BoundRect, RowBand, TextInterval } from './geometry-types'
 import type { PageItemEntry } from './page-items.store'
 
 // 类型再导出（真源=geometry-types——F-GEOM-01-G1 M0 切环）：受锁测试旧路径
@@ -61,11 +69,14 @@ export type { RowBand }
 
 /** 重锚结果（id → { rects, bands, source }；缺项回退存量 rects 由消费方兜底）。
  *  source [F-A8 门2]=产物域标记（'item'=项几何主链 / 'dom'=S4 DOM 回退层）——
- *  INV-60 显示覆盖语义锚：运行时调试面+单测断言面，不入库（渲染样式零差）。 */
+ *  INV-60 显示覆盖语义锚：运行时调试面+单测断言面，不入库（渲染样式零差）。
+ *  [P4b②] bound=版本 2 分栏重锚的权威绑定（selection-column-geometry 产物，与
+ *  rects 同序同引用；渲染单点消费不再二次 matchBand；缺省=原路径零变）。 */
 export interface ResolvedAnnotation {
   rects: AnnotationRect[]
   bands: RowBand[]
   source?: 'item' | 'dom'
+  bound?: BoundRect[]
 }
 
 /** span 字体度量（canvas measureText 产物——墨带实界+回退字体布局带） */
@@ -126,8 +137,8 @@ function isAbnormalBand(b: RowBand): boolean {
  *  ②档1 顶界一致门（rowFontH 在场=档1 bandsFromItems 产物）：rect.top ≥
  *  band.top。依据=档1 产链结构关系：rect 块与带同源（groupByBaseline 同一
  *  行簇——baselineGroupBlocks 块垂直域与 bandsFromItems 带垂直域逐值同），
- *  mergeRects 行间钳制只下推（annotation-merge ⑤ r.y=prevBottom 单向）→
- *  跨行错绑（钳制下推 rect 绑邻行带）的候选带 top 高于 rect.top，被本门排除。
+ *  mergeRects 行间钳制不向上移动行顶，级联溢出时裁去行底重叠部分 →
+ *  若下行带顶晚于当前 rect.top，则不能将下推后的 rect 绑定到该行。
  *  已知边界（review2 N-1）：mergeRects④ 行内多成员中位归并（同中心混合字高
  *  形态）可令 rect.top 高于同源带 top 亚像素级（探针实测 0.25px）——该形态
  *  同源带被过滤后重选同中心满足不变量的带，视觉差亚像素级且无漏绘/双绘
@@ -158,7 +169,7 @@ function bandRowConsistent(b: RowBand, r: AnnotationRect): boolean {
  *  [B1-RW 单元 5e] 候选先经 bandRowConsistent 行一致性门（垂直重叠>0 全档+
  *  档1 顶界一致）——错行绑带（钳制下推 rect 绑邻行带=本行漏绘+邻行双绘）
  *  在候选面排除；无一致候选 → undefined 回退（同 5b 拒带路径）。 */
-export function matchBand(bands: RowBand[] | undefined, r: AnnotationRect): { top: number; bottom: number; x0?: number; x1?: number } | undefined {
+export function matchBand(bands: RowBand[] | undefined, r: AnnotationRect): BoundBand | undefined {
   if (bands === undefined || bands.length === 0) {
     return undefined
   }
@@ -324,7 +335,8 @@ export function bandsNearRects(textLayer: HTMLElement, rects: AnnotationRect[]):
   return bands
 }
 
-/** 重锚+行盒自适应（S4 DOM 回退层——F-A8 门2 前为重锚主链；函数体零改） */
+/** 重锚+行盒自适应（S4 DOM 回退层——F-A8 门2 前为重锚主链；单段行数值面不变，
+ *  多段行跳过） */
 export function resolveAnnotationRectsDom(args: {
   textLayer: HTMLElement
   annotations: Annotation[]
@@ -334,7 +346,8 @@ export function resolveAnnotationRectsDom(args: {
   const next: Record<string, ResolvedAnnotation> = {}
   const base = pixelBoxOf(textLayer)
   for (const a of annotations) {
-    if (a.page !== page || a.quoteText.length === 0) {
+    // 多段行不走 DOM 回退：按拼接后的引文重锚会落到别处，缺席由接线层回退存量矩形
+    if (a.page !== page || a.quoteText.length === 0 || a.multiAnchor !== undefined) {
       continue
     }
     const at = verifyQuote(textLayer, {
@@ -370,6 +383,8 @@ export function resolveAnnotationRectsDom(args: {
  * - S3b：对账失败/空串引文/他页条目 → 该条缺席（接线层回退存量，纯函数只
  *   缺席）；计算异常（畸形 rotate/几何非有限）逐条 try 缺席（selection 快
  *   路径 itemChainFor 同款 try 先例）。
+ *   多段行（行带 multiAnchor）：各段对页项文本原位核对引文与上下文，全部吻合
+ *   才按 parts 取各段几何；任一段失配即缺席，不按拼接后的引文重定位。
  * viewport 现构=selection 快路径同款数学（rotate/view 来自 entry.geometry，
  * 调用即构不缓存——缩放不变）；scale 自 entry.box 反推（box=PdfPageCanvas
  * clampScale(zoom) 渲染的 canvas CSS 盒回报——PagesOverlay 写者契约，反推值
@@ -380,7 +395,8 @@ export function resolveAnnotationRectsDom(args: {
 export function resolveAnnotationRectsItem(
   entry: PageItemEntry | null,
   annotations: Annotation[],
-  page: number
+  page: number,
+  measure?: MeasureSelection
 ): Record<string, ResolvedAnnotation> {
   if (entry === null) {
     return {}
@@ -391,27 +407,47 @@ export function resolveAnnotationRectsItem(
   }
   const base: PixelBox = { x: 0, y: 0, w: entry.box.w, h: entry.box.h }
   const next: Record<string, ResolvedAnnotation> = {}
+  // 多段行在场时才拼一次页项文本：各段对它原位核对，不逐段重扫整页
+  let pageText: string | null = null
   for (const a of annotations) {
     if (a.page !== page || a.quoteText.length === 0) {
       continue
     }
-    const at = verifyQuoteItem(entry.text.items, {
-      prefix: a.prefixText,
-      quote: a.quoteText,
-      suffix: a.suffixText,
-      start: a.startOffset
-    })
-    if (at === null) {
-      continue
+    // 多段行：各段在原偏移处核对引文与上下文，任一段失配即缺席（不搜索拼接引文）；
+    // 单段行：原位失败仍按引文自愈重定位。版本 2 行由 layered 分流至
+    // selection-column-geometry（分栏编排），本分支只服务单段与版本 1
+    let parts: readonly TextInterval[]
+    if (a.multiAnchor !== undefined) {
+      pageText ??= itemsTextOf(entry.text.items)
+      const verified = partsInPlace(pageText, a.multiAnchor)
+      if (verified === null) {
+        continue
+      }
+      parts = verified
+    } else {
+      const at = verifyQuoteItem(entry.text.items, {
+        prefix: a.prefixText,
+        quote: a.quoteText,
+        suffix: a.suffixText,
+        start: a.startOffset
+      })
+      if (at === null) {
+        continue
+      }
+      parts = [{ start: at, end: at + a.quoteText.length }]
     }
+    const first = parts[0]!
+    const last = parts[parts.length - 1]!
     try {
       const geo = itemSelectionGeometry({
         items: entry.text.items,
         styles: entry.text.styles,
         viewport,
-        start: at,
-        end: at + a.quoteText.length,
-        base
+        start: first.start,
+        end: last.end,
+        measure,
+        base,
+        parts
       })
       if (geo !== null) {
         next[a.id] = { rects: geo.rects, bands: geo.bands }

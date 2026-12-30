@@ -18,6 +18,7 @@ import {
   uninstallTopicGate,
   type TopicGateEvent
 } from './topic-submit-gate'
+import { expectNoteLoaded } from './save-feedback'
 
 export const PAPER_A = 'e2e-scope-paper-a'
 export const PAPER_B = 'e2e-scope-paper-b'
@@ -87,12 +88,15 @@ export async function closeTab(win: Page, title: string): Promise<void> {
   await tab.locator('.rdr-tab-close').click()
 }
 
-export async function openNotesPanel(win: Page): Promise<Locator> {
+/** 打开笔记页签并等首读完成。R21 后面板无成功文字（原锚=「已保存」在场）：载入
+ *  完成锚=IO 位 saved 且静默＋「笔记正文」可编辑；传 expectedBody 时核首读保留应有
+ *  原文（缺省不断值——既有调用方自断，签名向后兼容）。 */
+export async function openNotesPanel(win: Page, expectedBody?: string): Promise<Locator> {
   const research = win.getByTestId('reader-research')
   await research.getByRole('tab', { name: '笔记' }).click()
   const panel = win.getByTestId('reader-notes-panel')
   await expect(panel).toBeVisible({ timeout: 10_000 })
-  await expect(panel.getByText('已保存')).toBeVisible({ timeout: 10_000 })
+  await expectNoteLoaded(panel, expectedBody, 10_000)
   return panel
 }
 

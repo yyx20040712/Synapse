@@ -177,4 +177,30 @@ describe('scroll-converge —— 程序滚动单容器收敛（INV-34）', () =>
     // z=1.25；raw=(2500−100)/1.25=1920 > 上限 2000−400=1600 → 夹 1600
     expect(inner.scrollTop).toBe(1600)
   })
+
+  // [RW3] nearest：已可见不动；越界只移刚好可见的距离（视觉差值除 z 进本地）；超高且已跨
+  // 视口两边不跳。z=1.5：视口 100–700（本地 clientH 400），起滚位 200，上限 2000−400=1600 不夹。
+  // 旧实现对未知 align 走 center：四例依次得 0/400/100/260，均异于预期。
+  it.each([
+    //  例                        目标顶 目标高  预期 scrollTop
+    ['上越界：盒顶移到视口顶', 70, 60, 180], // 上溢 100−70=30 → 200 − 30/1.5
+    ['下越界：盒底移到视口底', 640, 120, 240], // 下溢 760−700=60 → 200 + 60/1.5
+    ['完全可见：不动', 220, 60, 200], // 盒 220–280 在视口内
+    ['超高已跨两边：不跳', 40, 900, 200] // 高 900 > 视口 600；顶 40 < 100、底 940 > 700
+  ] as const)('nearest %s；外层与横向零位移', (_case, targetTop, targetHeight, expected) => {
+    const { outer, inner, target } = buildNested()
+    stubZoom(inner, 1.5)
+    stubElementRect(inner, 0, 100, 10, 600)
+    stubElementRect(target, 0, targetTop, 10, targetHeight)
+    stubScrollDims(inner, 2000, 400)
+    inner.scrollTop = 200
+    inner.scrollLeft = 12
+    outer.scrollTop = 70
+    outer.scrollLeft = 34
+    scrollIntoNearestScroller(target, 'nearest')
+    expect(inner.scrollTop, '最小位移').toBe(expected)
+    expect(inner.scrollLeft).toBe(12)
+    expect(outer.scrollTop).toBe(70)
+    expect(outer.scrollLeft).toBe(34)
+  })
 })

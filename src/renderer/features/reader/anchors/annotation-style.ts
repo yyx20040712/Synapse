@@ -7,6 +7,7 @@
  * 禁止散落硬编码色值。
  */
 import type { AnnotationColor, AnnotationKind, AnnotationRect } from '@shared/models/annotation'
+import type { BoundRect } from './geometry-types'
 import type { CSSProperties } from 'react'
 
 export const COLOR_SWATCH: Record<AnnotationColor, string> = {
@@ -38,7 +39,8 @@ export const ANNOTATION_BTN_CLASS = 'rounded border px-2 py-0.5 text-xs disabled
  *  [F-A4 b②] 定值分数=缺省兜底路径：渲染侧行盒自适应 band（该行簇 span
  *  实测盒+canvas 字体度量推算的字形带——annotation-resolve 注入）在场时
  *  顶贴字形顶缘底贴底缘（用户理想状态「矩形高度与位置匹配文字」）；band
- *  缺省（存量 rects/不可量测环境/jsdom）回退本分数语义。 */
+ *  缺省（单段或版本 1 的存量 rects/不可量测环境/jsdom）回退本分数语义。
+ *  跨栏存量矩形已经分栏，使用自身上下边，不作二次收边。 */
 const TRIM_TOP = 0.1
 const TRIM_BOTTOM = 0.12
 
@@ -95,13 +97,14 @@ export function clampedHorizontal(
  *  下划线为收边后底缘 2px 实条）。
  *  band 在场=行盒自适应（F-A4 b②：highlight 顶=band.top/高=band.bottom−
  *  band.top——F-A5 起经 bandVertical 单源；underline 实条贴 band.bottom
- *  上方 2px）；缺省=F-11 分数路径。 */
+ *  上方 2px）；'rect' 使用矩形上下边，缺省仍走 F-11 分数路径。 */
 export function rectStyle(
   kind: AnnotationKind,
   color: AnnotationColor,
   r: AnnotationRect,
-  band?: GlyphBand
+  vertical?: GlyphBand | 'rect'
 ): CSSProperties {
+  const bounds = vertical === 'rect' ? { top: r.y, bottom: r.y + r.h } : vertical
   const base: CSSProperties = {
     left: `${r.x * 100}%`,
     width: `${r.w * 100}%`,
@@ -112,15 +115,15 @@ export function rectStyle(
   if (kind === 'underline') {
     return {
       ...base,
-      top: band !== undefined ? `calc(${pct(band.bottom)} - 2px)` : `calc(${(r.y + r.h * (1 - TRIM_BOTTOM)) * 100}% - 2px)`,
+      top: bounds !== undefined ? `calc(${pct(bounds.bottom)} - 2px)` : `calc(${(r.y + r.h * (1 - TRIM_BOTTOM)) * 100}% - 2px)`,
       height: '2px',
       opacity: 1
     }
   }
-  if (band !== undefined) {
+  if (bounds !== undefined) {
     return {
       ...base,
-      ...bandVertical(band),
+      ...bandVertical(bounds),
       opacity: 1
     }
   }
@@ -130,4 +133,19 @@ export function rectStyle(
     height: `${r.h * (1 - TRIM_TOP - TRIM_BOTTOM) * 100}%`,
     opacity: 1
   }
+}
+
+/** [P4b②] 绑定矩形 → 色块样式（重开标注与自绘灰块同基准）：垂直=band
+ *  （matchBand 产物——top/bottom 已换校准域），横向=clampedHorizontal（行簇
+ *  端点夹取，与 SelectionPaint 同一夹取语义）；band 缺省（无可靠带）=矩形自身
+ *  四边。绑定在求解/重锚时逐组算好（selection-column-geometry），本函数只做
+ *  渲染映射，不二次匹配。 */
+export function boundRectStyle(
+  kind: AnnotationKind,
+  color: AnnotationColor,
+  bound: BoundRect
+): CSSProperties {
+  const { rect: r, band } = bound
+  const style = rectStyle(kind, color, r, band === undefined ? 'rect' : { top: band.top, bottom: band.bottom })
+  return band === undefined ? style : { ...style, ...clampedHorizontal(r, band) }
 }

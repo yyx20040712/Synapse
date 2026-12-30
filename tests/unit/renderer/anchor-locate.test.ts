@@ -11,7 +11,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastStoreSpy as toastSpy } from '../../utils/api-client-mock'
-import { makeTab as seedTab } from '../../utils/factories'
+import { makeAnnotation, makeTab as seedTab } from '../../utils/factories'
 import { deferred } from '../../utils/reader-note-raw-gates'
 import { bindReaderEntryFixture } from './reader-entry-fixture'
 import { openFromBus } from '../../../src/renderer/features/reader/anchors/open-paper-anchor'
@@ -83,6 +83,39 @@ guardedDescribe('SR2-C-05', 'anchor-locate —— INV-20 三层防线', () => {
     expect(scrollerMock).toHaveBeenCalledWith(el, 'center')
     expect(el.classList.contains('locate-flash')).toBe(true)
     expect(toastSpy).not.toHaveBeenCalled()
+  })
+
+  it('UI04 单字符按本篇本页的标注和原偏移回查，不跳到别处的相同变量', async () => {
+    const note = {
+      ...makeAnnotation(), id: 'q2', paperId: 'p-1', page: 1, quoteText: 'Q',
+      prefixText: 'Q/A=', suffixText: '/B', startOffset: 4, endOffset: 5
+    }
+    const tab = makeTab('p-1', { annotations: [note] })
+    useReaderStore.setState({ tabs: { 'p-1': tab }, order: ['p-1'], activeId: 'p-1' })
+    const page = mountTextLayer('Q/A=Q/B')
+    page.dataset.pageRoot = '2'
+    const target = mountAnchorEl(note.id)
+    page.append(target)
+    const anchor = { ...anchorOf('Q', 1), startOffset: 4, prefixText: 'Q/A=', suffixText: '/B' }
+    const locate = (id: string, startOffset = 4) =>
+      locateAnchor({ paperId: 'p-1', annotationId: id, anchor: { ...anchor, startOffset } })
+    expect(await locate('q2')).toBe('exact')
+    expect(scrollerMock.mock.calls[0]?.[0] === target).toBe(true)
+    expect(target.classList.contains('locate-flash')).toBe(true)
+    expect(await locate('other')).not.toBe('exact')
+    expect(await locate('q2', 0)).not.toBe('exact')
+    const otherPage = mountTextLayer('Q/A=Q/B')
+    otherPage.dataset.pageRoot = '1'
+    otherPage.append(target)
+    const pending = locate('q2')
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(await pending).not.toBe('exact')
+    page.append(target)
+    page.querySelector('span')!.textContent = 'Q/A=X/B'
+    const moved = locate('q2')
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(await moved).not.toBe('exact')
+    expect(scrollerMock).toHaveBeenCalledTimes(1)
   })
 
   it('S2 已开跨页：setPage(annotation.page)→文本层就绪→exact', async () => {

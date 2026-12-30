@@ -48,6 +48,8 @@
  * - export function tabFlushError(paperId): string | null
  * - export function tabNotePending(paperId): boolean
  * - export function tabNoteAwaitingVerify(paperId): boolean（[L3b-r3] 未决原请求只读面）
+ * - export function commentAwaitingVerify(paperId): boolean（[F-FOLDERFLOW-01] 原实例
+ *   批注原请求未决的只读布尔；离夹检查与定稿旁夹检查共用）
  * - export function noteCloseoutFailureReason(paperId): string（总评收口失败面文字，
  *   reader-finalize-port 再导出保持调用面）
  * - export function flushNotesForTab(paperId, options?, round?)（[L3b-r3] 可选写入轮次起点）
@@ -61,6 +63,7 @@
  * - 被保存协调器（reader-save-coordinator）引用：协调器不得直引 notes.store
  *   （check-quality 跨域红线），IO 查态经本件白名单面取。
  */
+import { NOTE_AWAITING_VERIFY, NOTE_SAVE_FAILED } from '../reader-write-copy'
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 import { laneDrain } from '../../../shared/tab-write-lane'
 import { markTopicScopeBoundaryFault } from '../../../shared/history/topic-scope-boundary'
@@ -85,14 +88,17 @@ import type { TextTargetKey } from './reader-text-history'
 
 /** 无具体异常时的领域兜底文字（标注面——本文件内单源；Task 8 / A 起供写投影的离体稿兜底共用） */
 export const ANNOTATION_WRITE_FAILED = '标注写失败'
-const NOTE_SAVE_FAILED = '笔记保存失败'
-const NOTE_AWAITING_VERIFY = '笔记保存结果待确认'
 
 /** error 进冻结文案，未决的目标类型随失败相交给对话框。 */
 type CloseFlushFailure = Pick<TabClosingState, 'noteAwaitingVerify' | 'commentAwaitingVerify'> & { error: string }
 
-/** 离体原件只由重试入口消费。此处只读本篇状态，防止其他标注成功清 dirty 后误关。 */
-function commentAwaitingVerify(paperId: string): boolean {
+/**
+ * 该篇原实例批注有未决原请求（双传无响应、原件待核实）。离体原件只由重试入口
+ * 消费；此处只读本篇状态，防止其他标注成功清 dirty 后误关。
+ * [F-FOLDERFLOW-01] 导出供离夹检查与定稿的旁夹检查按布尔判「结果未知」——这两处
+ * 不再经关页错误文字 tabFlushError 推断是否阻塞。
+ */
+export function commentAwaitingVerify(paperId: string): boolean {
   const tab = useReaderStore.getState().tabs[paperId]
   if (tab?.instanceId === undefined) return false
   return tab.annotations.some((row) => hasPendingCommentSave(paperId, row.id, tab.instanceId))

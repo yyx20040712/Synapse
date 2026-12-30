@@ -129,7 +129,7 @@ export interface TabClosingState {
 /** [B4-A R2 §10.1] tab 保存状态聚合的 IO 输入投影（U 另轴输入）：
  *  pending=有待写（notes pending/注册表草稿——Q 面）；busy=finalize/flush/
  *  history 在途；error=可重试 IO 错误（annotations 失败残留/notes saveFailed）。
- *  IO 不表示是否被用户显式标记为已保存（§2.1 术语表） */
+ *  IO 不表示用户是否主动确认本篇（§2.1 术语表） */
 export interface TabSaveIoProjection {
   pending: boolean
   busy: boolean

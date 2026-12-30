@@ -10,15 +10,16 @@
  * - S2-failed（B-1）：flush 失败→onCancel 仍被调（await 后收层语义保持）→
  *   注册表 failed=true 条目在场→重挂载恢复 failed 态（三通道呈现：toast/灰点
  *   在写路径链内建、failed 条目在卸载注册、failed 态在重挂载）。
- * - S8（W-1 删除失败序列）：在途写 gen=g→删除确认（gen=g+1+条目出表）→删除
+ * - S8（W-1 删除失败序列）：在途写 gen=g→发起删除（gen=g+1+条目出表）→删除
  *   API 失败→在途写成功返回→isWriteLive=false 静默判废（单发成功写的 store
  *   同步丢弃=既定边界——服务器已有值，store 陈旧至下次事件自愈）→目标仍活：
  *   新编辑+保存成功（新 gen 写 live）→store 更新正常。
  * - S9（N-1 StrictMode 实证）：StrictMode 包裹双挂载→恢复携带草稿经模拟卸载
- *   重挂自洽（第二次挂载 take 回草稿+存活位回真——写入链正常出「已保存」）。
+ *   重挂自洽（第二次挂载 take 回草稿+存活位回真——写入链正常落定）。
  * 模块态隔离：互异 annotation id（spread 覆写）。api/Toast 桩=api-client-mock
  * 工厂；act/输入模拟对齐 annotation-editor-ux 既有形态。
  */
+import { annotationFailure, expectCommentSettled } from './save-feedback-assert'
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -170,9 +171,6 @@ function textarea(): HTMLTextAreaElement {
   return ta as HTMLTextAreaElement
 }
 
-function savedFlag(): Element | null {
-  return host!.querySelector('[data-testid="annotation-saved-flag"]')
-}
 
 function buttonByLabel(label: string): HTMLButtonElement {
   const btn = [...host!.querySelectorAll('button')].find((b) => b.textContent === label)
@@ -251,7 +249,7 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     saveAnnotationDraft(a.id, entry!.comment, entry!.failed)
     renderEditor(a, { onAutosave })
     expect(textarea().value).toBe('x')
-    expect(savedFlag()).toBeNull()
+    expect(annotationFailure(host!)).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
@@ -279,7 +277,7 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(onCancel).not.toHaveBeenCalled()
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
     act(() => {
       textarea().dispatchEvent(
@@ -292,7 +290,7 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(onCancel).not.toHaveBeenCalled()
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     act(() => {
       root?.render(<div />)
     })
@@ -305,7 +303,6 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     // =桥提交序列＋真实 store/DB；api.update/delete 作旧正向零调用哨兵
     const a = insertRealRow()
     seed(a, 'i-f12r-d1')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const setEditingSpy = vi.fn()
     act(() => {
       root!.render(
@@ -347,16 +344,14 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     await idle()
     await waitForSettles(3)
     expect(useReaderStore.getState().tabs[a.paperId]?.annotations.find((x) => x.id === a.id)?.comment).toBe('x2')
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
     expect(mocks.apiUpdate).not.toHaveBeenCalled()
     expect(mocks.apiDelete).not.toHaveBeenCalled()
-    confirmSpy.mockRestore()
   })
 
   it('W（删除在途×Escape）：busy 分支重建条目→删除成功墓碑清+拒后续 save；删除失败条目留存重挂载恢复', async () => {
     // [W12-E2 02b] 真桥世界：删除提交门扣住=删除在途；Escape 卸载收口补写意图排在
     // 删除任务之后（成功=判废取消零提交，失败=同因拒绝）；观察点=真实 store/DB
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     // 主例：删除成功——Escape 于删除在途重建条目，成功后墓碑清+拒后续
     const a1 = insertRealRow()
     seed(a1, 'i-f12r-w1')
@@ -415,10 +410,9 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     saveAnnotationDraft(a2.id, kept!.comment, kept!.failed)
     renderEditor(a2)
     expect(textarea().value).toBe('y')
-    confirmSpy.mockRestore()
   })
 
-  it('S9（N-1 StrictMode）：双挂载下恢复携带草稿自洽——第二次挂载取回草稿+存活位回真（写入链出「已保存」）', async () => {
+  it('S9（N-1 StrictMode）：双挂载下恢复携带草稿自洽——第二次挂载取回草稿+存活位回真（写入链落定）', async () => {
     const a = annoOf('f12r-s1')
     saveAnnotationDraft(a.id, 'sm', true)
     const onAutosave = vi.fn(() => Promise.resolve(true))
@@ -438,7 +432,7 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
       )
     })
     expect(textarea().value).toBe('sm')
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     typeInto(textarea(), 'sm2')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
@@ -449,6 +443,6 @@ describe('F-VISFB-12 回炉轮 1 —— 草稿恢复缺口/查态/删除失败/S
     } else {
       expect(onAutosave).toHaveBeenLastCalledWith('sm2')
     }
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
   })
 })

@@ -8,10 +8,13 @@
  * 一次；未挂沿 requestOpenPaperAnchored 落地消费——仍只 locate 一次，不一边发
  * 总线一边自行调用。W2 撤新增取删前锚、不传 annotationId（不闪已删 rect）；
  * 重做重建传新行 id；无锚但篇可信传 anchor:null（篇级定位）。
+ * 多段标注：锚随行带上 multiAnchor（与行同名字段，原样透传），删前行同样带各段；
+ * 逐段原位核对、无 ID 只到页不闪的规则在 locateAnchor。
  */
 import { locateAnchor } from './anchor-locate'
 import { isReaderPageMounted } from '../view/reader-page-presence'
 import { requestOpenPaperAnchored, type OpenPaperAnchor } from '../../../shared/open-paper-bus'
+import { quoteAnchorOf } from '../../../shared/annotation-anchor-payload'
 import { readerAnnotationDeleteChangeSchema } from '@shared/history/reader-topic-contract'
 import { useReaderStore } from '../state/reader.store'
 import type { Annotation } from '@shared/models/annotation'
@@ -24,15 +27,9 @@ export interface TopicHistoryLocateTarget {
   anchor: OpenPaperAnchor | null
 }
 
-/** Q4 锚行提取（0 基页码不加一；startOffset 原样保留）。 */
+/** Q4 锚行提取（0 基页码不加一；startOffset 原样保留；引文部分与各段取 quoteAnchorOf）。 */
 function anchorOf(row: Annotation): OpenPaperAnchor {
-  return {
-    quoteText: row.quoteText,
-    prefixText: row.prefixText,
-    suffixText: row.suffixText,
-    anchorPage: row.page,
-    startOffset: row.startOffset
-  }
+  return { ...quoteAnchorOf(row), startOffset: row.startOffset }
 }
 
 /**

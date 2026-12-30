@@ -27,6 +27,7 @@ import {
   type SharedTextUnitChanges
 } from './reader-text-shared-history'
 import { TextUnitMachine } from './reader-text-unit'
+import type { NoteInput } from '../../../shared/note-input'
 import {
   captureTextPreflush,
   type TextPreflightStart
@@ -173,14 +174,15 @@ export class TextController {
     }
   }
 
-  /** 用户输入（prev=当前显示值；opts.paste=粘贴独立单元） */
-  edit(next: string, opts?: { paste?: boolean }): void {
+  /** 用户输入（prev=当前显示值；opts.paste=粘贴独立单元）。[E1] 返回=是否通过原准入
+   *  且值已接收（拒绝=false；同值在当前控制器可返回 true——不重复推进修订） */
+  edit(next: string, opts?: { paste?: boolean }): boolean {
     // [F-VISFB-64·门二 P0-1] closing 冻结期用户输入拒绝（值入口）
-    if (quitWriteBlocked()) return
+    if (quitWriteBlocked()) return false
     // [B4-A R2 审查 3] 目标 tab 关闭在途（§2.5 #1「非 closing」）：拒绝——值/单元/U 不动
-    if (tabWriteBlocked(this.target.paperId)) return
+    if (tabWriteBlocked(this.target.paperId)) return false
     const prev = this.value
-    if (next === prev) return
+    if (next === prev) return true
     this.machine.input(prev, next, opts)
     this.value = next
     this.editSeq += 1
@@ -189,6 +191,7 @@ export class TextController {
     this.ports.mirror?.(next, this.target, false)
     this.state = this.needsWrite() ? 'dirty' : 'clean'
     this.emit()
+    return true
   }
 
   compositionStart(): void {
@@ -197,6 +200,17 @@ export class TextController {
 
   compositionEnd(): void {
     this.machine.compositionEnd(this.value)
+  }
+
+  /**
+   * [E1] 原生输入（readNoteInput 单源读取的真实 InputEvent）：先判读原组再经 edit
+   * 更新 value，返回后才走结束处理。返回仅表示本次应结束原组，不表示写入；
+   * 程序化插入走 edit，不伪造原生事件。
+   */
+  acceptNativeInput(input: NoteInput, paste: boolean): boolean {
+    const restored = this.machine.restoredByUndo(input)
+    const accepted = this.edit(input.value, { paste })
+    return accepted && restored && this.value === input.value && this.machine.isComposing()
   }
 
   /** 控制器当前编辑代际（W4 意图判废比对——快照换代/宿主恢复推进后旧意图判废） */

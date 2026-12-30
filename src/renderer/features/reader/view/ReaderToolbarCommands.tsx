@@ -23,6 +23,7 @@
 import { folderTransitionBlocked, useFolderTransitionBlocked } from '../../../app/folder-command-state'
 import { useTopicFinalizeView } from '../../../app/topic-finalize/result-store'
 import { WorkspaceHistoryButtons } from '../../../app/WorkspaceCommands'
+import { SAVE_PAPER } from '../../../shared/save-status'
 import { SaveStateButton } from '../../../shared/ui/SaveStateButton'
 import { finalizeActiveTab } from '../state/reader-save-coordinator'
 import { useActiveTabCommandState } from '../state/tab-dirty'
@@ -39,8 +40,8 @@ export function ReaderToolbarCommands(): JSX.Element {
         testId="reader-toolbar-save"
         state={command.saveState}
         disabled={changingFolder || folderFinalizing || !command.canSave || command.saveState === 'saved'}
-        labelOverride="保存本篇"
-        tip={['保存本篇（Ctrl+S）']}
+        labelOverride={SAVE_PAPER}
+        tip={[`${SAVE_PAPER}（Ctrl+S）`]}
         onClick={() => {
           if (!folderTransitionBlocked()) void finalizeActiveTab()
         }}

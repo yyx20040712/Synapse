@@ -275,6 +275,27 @@ describe('SelectionLayer 动态锚定根（选区态状态机）', () => {
     expect(toolbar()).toBeNull()
   })
 
+  it('UI04 快速折返起点：空选区的绘制帧尚未执行就松手，灰块也必须立即消失', async () => {
+    const { page1, span1 } = mountColumnFixture()
+    seedRegistry(1, mkText([mkItem('page one alpha beta', 72, 700)]))
+    await mountLayer(page1)
+    fireMouseDownAt(100, 100)
+    const text = span1.firstChild!
+    selectRange(text, 1, text, 12)
+    fireSelectionChange()
+    await act(async () => { await vi.advanceTimersByTimeAsync(32) })
+    expect(selRects() !== null).toBe(true)
+    act(() => {
+      window.getSelection()!.collapse(text, 1)
+      fireSelectionChange()
+      fireMouseUpAt(100, 100)
+    })
+    expect(window.getSelection()!.isCollapsed).toBe(true)
+    expect(selRects() === null).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(toolbar() === null && selRects() === null).toBe(true)
+  })
+
   it('F-12b 真拖选出条：mousedown→mouseup 位移 ~5.8px（≥3px 阈值）——mouseup 即时评估路径保持', async () => {
     const { page1, span2 } = mountColumnFixture()
     seedRegistry(2, mkText([mkItem('page two gamma delta', 72, 700)]))

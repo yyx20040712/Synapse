@@ -147,7 +147,7 @@ function observe(w: NoteWorld, paperId: string) {
   const s = w.sample(paperId)
   const row = repos.notes.findByPaper(paperId)
   const key: TextTargetKey = { paperId, kind: 'paper-note' }
-  return { rowId: row?.id ?? null, db: row?.contentMd ?? null, text: s.text, display: s.display, pending: s.pending, failed: s.failed, U: s.unfinalized, r: s.revision, past: s.past, future: s.future, writes: s.writes, localUndo: canUndoText(key), localRedo: canRedoText(key) }
+  return { rowId: row?.id ?? null, db: row?.contentMd ?? null, text: s.text, writeState: s.writeState, display: s.display, pending: s.pending, failed: s.failed, U: s.unfinalized, r: s.revision, past: s.past, future: s.future, writes: s.writes, localUndo: canUndoText(key), localRedo: canRedoText(key) }
 }
 function stackIds(): { past: string[]; future: string[] } {
   const snap = coordinator.getSnapshot(generation)
@@ -213,7 +213,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     const w = createNoteWorld()
     world = w
     const saved = await saveNote(w, A, '总评甲')
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '总评甲', text: '总评甲', display: '已保存', pending: false, failed: false, U: false, r: 1, past: 1, future: 0, writes: 1, localUndo: true, localRedo: false })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '总评甲', text: '总评甲', writeState: 'saved', display: '', pending: false, failed: false, U: false, r: 1, past: 1, future: 0, writes: 1, localUndo: true, localRedo: false })
     expect(topUnit()).toEqual({ id: saved.unitId, command: 'paper-note-save', scope: A, source: `tab-${A}` })
     expect(stackIds()).toEqual({ past: [saved.unitId], future: [] })
     expect(topicFinalizeCredential()).toBeNull()
@@ -229,7 +229,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     leaveEditor()
     expect(observe(w, A)).toMatchObject({ U: false, r: 1 })
     await clickToolbar(w, 'reader-toolbar-undo')
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', display: '已保存', pending: false, failed: false, U: true, r: 2, past: 0, future: 1, writes: 2 })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', writeState: 'saved', display: '', pending: false, failed: false, U: true, r: 2, past: 0, future: 1, writes: 2 })
     expect(stackIds()).toEqual({ past: [], future: [saved.unitId] })
     expect(openRequests).toEqual([{ paperId: A, anchor: null }])
     act(() => { textarea().focus() })
@@ -241,7 +241,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     expect(observe(w, A)).toMatchObject({ U: true, r: 2, past: 0, future: 1, text: '' })
 
     await clickToolbar(w, 'reader-toolbar-redo')
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '总评甲', text: '总评甲', display: '已保存', pending: false, failed: false, U: true, r: 3, past: 1, future: 0, writes: 3 })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '总评甲', text: '总评甲', writeState: 'saved', display: '', pending: false, failed: false, U: true, r: 3, past: 1, future: 0, writes: 3 })
     expect(stackIds()).toEqual({ past: [saved.unitId], future: [] })
     expect(openRequests).toEqual([{ paperId: A, anchor: null }, { paperId: A, anchor: null }])
     expect(await requestConfirmClose(w, A)).toBe(false)
@@ -350,7 +350,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     expect(openRequests).toEqual([{ paperId: A, anchor: null }])
     w.saveClick()
     await settleAfterClick(w)
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '新稿', text: '新稿', display: '已保存', pending: false, failed: false, U: false, r: 3, past: 1, future: 0, writes: 3 })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '新稿', text: '新稿', writeState: 'saved', display: '', pending: false, failed: false, U: false, r: 3, past: 1, future: 0, writes: 3 })
     expect(stackIds().past).toHaveLength(1)
     expect(stackIds().past[0]).not.toBe(saved.unitId)
     expect(openRequests).toEqual([{ paperId: A, anchor: null }])
@@ -366,7 +366,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     mountGlobalKeys()
     leaveEditor()
     await pressGlobalKey(w, 'z')
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '旁路值', text: '总评甲', display: '已保存', pending: false, failed: false, U: false, r: 1, past: 1, future: 0, writes: writesBefore })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '旁路值', text: '总评甲', writeState: 'saved', display: '', pending: false, failed: false, U: false, r: 1, past: 1, future: 0, writes: writesBefore })
     expect(stackIds()).toEqual({ past: [saved.unitId], future: [] })
     expect(openRequests).toEqual([])
     expect(w.log.replies.at(-1)).toBe('rejected')
@@ -382,7 +382,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     const writesBefore = w.sample(A).writes
     leaveEditor()
     await clickToolbar(w, 'reader-toolbar-undo')
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', display: '已保存', pending: false, failed: false, U: false, r: 1, past: 0, future: 1, writes: writesBefore })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', writeState: 'saved', display: '', pending: false, failed: false, U: false, r: 1, past: 0, future: 1, writes: writesBefore })
     expect(stackIds()).toEqual({ past: [], future: [saved.unitId] })
     expect(openRequests).toEqual([])
     expect(w.log.replies.at(-1)).toBe('committed')
@@ -424,7 +424,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
       .toEqual({ past: 0, future: 0, text: '总评甲' })
     hold.release()
     await settle(w)
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', display: '已保存', pending: false, failed: false, U: false, r: 1, past: 0, future: 0, writes: 2 })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', writeState: 'saved', display: '', pending: false, failed: false, U: false, r: 1, past: 0, future: 0, writes: 2 })
     expect(openRequests).toEqual([])
     expect(w.sample(A).rendererUnsettled).toBe(false)
     expect(w.log.sentIds).toEqual([1, 2])
@@ -491,7 +491,7 @@ describe('T5/C 总评全局逆写与灰点', () => {
     leaveEditor()
     await pressGlobalKey(w, 'z')
     expect(lose.ids()).toEqual([firstId, firstId])
-    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', display: '已保存', pending: false, failed: false, U: true, r: 2, past: 0, future: 1, writes: 2 })
+    expect(observe(w, A)).toMatchObject({ rowId: saved.rowId, db: '', text: '', writeState: 'saved', display: '', pending: false, failed: false, U: true, r: 2, past: 0, future: 1, writes: 2 })
     expect(stackIds()).toEqual({ past: [], future: [saved.unitId] })
     expect(openRequests).toEqual([{ paperId: A, anchor: null }])
     expect(w.log.noteSubmits).toHaveLength(1)

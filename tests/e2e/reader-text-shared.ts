@@ -2,9 +2,11 @@
  * reader e2e 共享配方单源（自 reader-text.spec.ts [W12-E3 批01a] 中性拆件迁驻：
  * 原件 1657/1658 行数锁已顶、两层历史格迁移需增行；配方代码逐字迁移、测试标题
  * 映射不丢。依赖门常量/延期哨/种子+首跳建库+二次启动配方供 reader-text 主件与
- * 拆出 spec 共用——不注册 test、不 import .spec.ts。）
+ * 拆出 spec 共用——不注册 test、不 import .spec.ts。
+ * [UX6-A/R21] 重开回读的二次启动配方（relaunchAndOpen）自主件四处局部重复迁驻
+ * （R21 观察点迁移需增行——迁出重复逻辑，不删注释）。）
  */
-import { test, type ElectronApplication } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -58,4 +60,19 @@ export async function seedAndLaunch(
   writeFileSync(abs, bytes)
   await seedPaperRow(userData, fileRef, sha, title)
   return { app: await launch(userData), userData }
+}
+
+/** 二次启动同库并从文献库打开同篇（reader-text.spec 重开回读各处原四处逐字相同的
+ *  配方：首窗→「文献库」按钮→双击题名→PDF 已知文本可见）；返回应用与首窗，调用方
+ *  负责 app.close。 */
+export async function relaunchAndOpen(
+  userData: string,
+  title: string
+): Promise<{ app: ElectronApplication; win: Page }> {
+  const app = await launch(userData)
+  const win = await app.firstWindow()
+  await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
+  await win.getByText(title).first().dblclick()
+  await expect(win.getByText(PDF_KNOWN_TEXT).first()).toBeVisible({ timeout: 20_000 })
+  return { app, win }
 }

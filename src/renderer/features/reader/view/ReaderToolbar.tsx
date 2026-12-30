@@ -10,34 +10,20 @@
  *   本组件纯受控只上抛
  * - 翻页组（上一页/页码/下一页）拆驻 ReaderToolbarNav（行为零变——IME
  *   守卫随组迁移）；缩放 -/100%/+（0.5~3 步进 0.1）、适应宽度
- * - 标注颜色选择（当前色）；页内高亮搜索面板（P7E-03 兑现：经可选 slot
- *   prop searchBox 注入——装配面 ReaderPage 恒传 useReaderSearch 产出；
- *   缺席=旧占位 span 兜底，仅存量受锁测试夹具路径；库侧全文检索仍走 FTS）
+ * - 标注颜色选择（当前色）；页内高亮搜索面板（P7E-03 兑现：经必传 slot
+ *   prop searchBox 注入——装配面 ReaderPage 恒传 useReaderSearch 产出，本栏
+ *   原样渲染无兜底；库侧全文检索仍走 FTS）
  * - 选择模式开关（F-A3/INV-42，颜色组之后）：aria-pressed 反映当前态+选中
  *   态边框强调（颜色点选中态同语言）；toggle 语义在装配面 ReaderPage——
  *   工具栏纯受控只上抛 onToggleSelectionMode
  * - 双页开关（F-R1，适应宽度之后——版面控制同组）：aria-pressed+选中态
  *   边框强调（crib 选择模式按钮先例）；toggle 语义在装配面 ReaderPage——
- *   只上抛 onTogglePageLayout；±翻页按钮步进=props.pageStep（缺省 1=既有
- *   零变；装配面双页传 2=翻面语义）
+ *   只上抛 onTogglePageLayout；翻页步进与按钮状态同取 pageLayout，单页一步、双页一对。
  *
  * ── 接口层 ──
- * - export function ReaderToolbar(props: { page: number; totalPages: number; zoom: number;
- *     color: AnnotationColor; onNavigate(page: number): void;
- *     onZoom(z: number): void; onColor(c: AnnotationColor): void;
- *     selectionMode?: boolean; onToggleSelectionMode?(): void;
- *     onFitWidth?(): void; pageLayout?: 'single' | 'double';
- *     onTogglePageLayout?(): void; pageStep?: number;
- *     outlineOpen?: boolean; onToggleOutline?(): void;
- *     researchOpen?: boolean; onToggleResearch?(): void }): JSX.Element
- * - selectionMode/onToggleSelectionMode/onFitWidth/pageLayout/
- *   onTogglePageLayout/pageStep/searchBox（[B1] outlineOpen/onToggleOutline/
- *   researchOpen/onToggleResearch 同款可选先例）：受锁测试夹具（sha256 面）
- *   直植既有 props 形状零破坏；生产装配面 ReaderPageView 恒传（缺席=按钮
- *   aria-pressed false+点击无操作，仅存在于测试路径）
- * - onFitWidth（可选，Phase 3 接线时加入）：适应宽度需要滚动容器内宽与页面原始宽，
- *   二者都在 ReaderPage 手里——工具栏是纯受控组件不自测 DOM，故以回调上交；
- *   未传时按钮禁用并 title 说明
+ * - ReaderPageView 提供所有状态和动作。目录、研究面板、选择模式与双页切换只上报意图。
+ * - 适应宽度由 ReaderPage 按滚动容器和页面原宽计算，工具栏不测量 DOM。
+ * - 页内搜索由 useReaderSearch 装配，是否显示由 ReaderSearchBox 自己判断。
  *
  * ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
  * - 纯受控组件；页码显示为 1 基（store 内部 0 基，边界夹取由 store.setPage 兜底）
@@ -52,6 +38,8 @@
  *   [B1] 双侧栏开关钮=aria-label 承载语义名（收起钮先例形态——面板开合
  *   语义非动作名，sr-only 动作词不适用）
  */
+import { PaneToggleButton } from '../../../shared/ui/PaneToggleButton'
+import { keepNativeButtonSpace } from '../../../shared/ui/native-button-keys'
 import type { ReactNode } from 'react'
 import type { AnnotationColor } from '@shared/models/annotation'
 import { ANNOTATION_COLORS } from '@shared/constants'
@@ -75,34 +63,20 @@ export function ReaderToolbar(props: {
   onNavigate: (page: number) => void
   onZoom: (z: number) => void
   onColor: (c: AnnotationColor) => void
-  selectionMode?: boolean
-  onToggleSelectionMode?: () => void
-  onFitWidth?: () => void
-  /** F-R1 页布局（缺省 single）：双页按钮 aria-pressed 消费 */
-  pageLayout?: 'single' | 'double'
-  /** F-R1 双页 toggle 上抛（缺席=可点无操作——既有可选回调先例） */
-  onTogglePageLayout?: () => void
-  /** F-R1 翻页步进（缺省 1=既有零变；双页装配面传 2=翻面语义） */
-  pageStep?: number
-  /** [B1 批] 目录侧栏开合（缺省 false=收起态渲染）；aria-pressed 消费 */
-  outlineOpen?: boolean
-  /** [B1 批] 目录侧栏 toggle 上抛（toggle 语义在装配面） */
-  onToggleOutline?: () => void
-  /** [B1 批] 研究面板开合（缺省 false=收起态渲染）；aria-pressed 消费 */
-  researchOpen?: boolean
-  /** [B1 批] 研究面板 toggle 上抛（toggle 语义在装配面） */
-  onToggleResearch?: () => void
-  /** P7E-03 页内搜索面板 slot（装配面 useReaderSearch 产出恒传；缺席=旧占位
-   *  span 兜底——存量受锁测试夹具直植 props 形状零破坏，onFitWidth 同款
-   *  可选先例形态） */
-  searchBox?: ReactNode
+  selectionMode: boolean
+  onToggleSelectionMode: () => void
+  onFitWidth: () => void
+  pageLayout: 'single' | 'double'
+  onTogglePageLayout: () => void
+  outlineOpen: boolean
+  onToggleOutline: () => void
+  researchOpen: boolean
+  onToggleResearch: () => void
+  searchBox: ReactNode
 }): JSX.Element {
   const { page, totalPages, zoom, color, onNavigate, onZoom, onColor, onFitWidth } = props
-  const selectionMode = props.selectionMode ?? false
-  const pageLayout = props.pageLayout ?? 'single'
-  const pageStep = props.pageStep ?? 1
-  const outlineOpen = props.outlineOpen ?? false
-  const researchOpen = props.researchOpen ?? false
+  const { selectionMode, pageLayout, outlineOpen, researchOpen } = props
+  const pageStep = pageLayout === 'double' ? 2 : 1
 
   // [T3-P4] 工具栏钮语汇=.rdr-tool-btn（mockup .tb-btn：28px 方格+7px 圆角+
   // hover line-soft+.on=accent-soft/inset ring——theme-reader.css 单源；旧
@@ -114,19 +88,19 @@ export function ReaderToolbar(props: {
     // [B6] 壳保皮肤；滚动轨道原生横滚且可键盘进入；内容行单排不折行。
     <div className="rdr-toolbar-shell">
       <div className="rdr-toolbar-scroll" role="toolbar" aria-label="阅读器工具栏" tabIndex={0}>
-        <div className="rdr-toolbar flex items-center gap-1 px-3.5 py-1.5 text-xs">
+        <div className="rdr-toolbar flex items-center gap-1 py-1.5 text-xs" onKeyDown={(event) => {
+          if (event.target instanceof HTMLButtonElement) keepNativeButtonSpace(event)
+        }}>
       {/* [B1 批] 左端首位：目录侧栏开关（开合唯一入口——收起钮/浮动 chevron
           退役；on 态=rdr-tool-btn on 类，与选择模式/双页钮同语言） */}
-      <button
-        type="button"
+      <PaneToggleButton
+        side="left" label="展开或收起目录侧栏"
         className={`${btn}${outlineOpen ? ' on' : ''}`}
         aria-pressed={outlineOpen}
-        aria-label="展开或收起目录侧栏"
-        title="展开或收起目录侧栏"
-        onClick={() => props.onToggleOutline?.()}
+        onClick={props.onToggleOutline}
       >
         {ICON_SIDEBAR_OUTLINE}
-      </button>
+      </PaneToggleButton>
 
       <ReaderToolbarCommands />
 
@@ -145,9 +119,8 @@ export function ReaderToolbar(props: {
         <button
           type="button"
           className={btn}
-          disabled={onFitWidth === undefined}
-          title={onFitWidth === undefined ? '适应宽度待页面接线' : '适应宽度（按窗口宽度适配当前页）'}
-          onClick={() => onFitWidth?.()}
+          title="适应宽度（按窗口宽度适配当前页）"
+          onClick={onFitWidth}
         >
           {ICON_FIT_WIDTH}
           <span className="sr-only">适应宽度</span>
@@ -163,7 +136,7 @@ export function ReaderToolbar(props: {
           aria-pressed={pageLayout === 'double'}
           title={pageLayout === 'double' ? '切换为单页阅读' : '切换为双页阅读（两页并排，翻页按对步进）'}
           style={{ borderColor: pageLayout === 'double' ? 'var(--accent)' : undefined }}
-          onClick={() => props.onTogglePageLayout?.()}
+          onClick={props.onTogglePageLayout}
         >
           {pageLayout === 'double' ? ICON_PAGE_DOUBLE : ICON_PAGE_SINGLE}
           <span className="sr-only">双页</span>
@@ -192,7 +165,7 @@ export function ReaderToolbar(props: {
 
       <span className="rdr-tb-sep" aria-hidden="true" />
 
-      {/* 选择模式开关（F-A3/INV-42）：颜色组之后、搜索占位之前；选中态边框
+      {/* 选择模式开关（F-A3/INV-42）：颜色组之后、搜索槽之前；选中态边框
           强调（颜色点选中态同语言）；toggle 语义在装配面——本组件只上抛。
           F-UI-02：激活叠加 background 常亮（borderColor/background 内联串锁
           保活[reader-toolbar-icons]）+图标化；[T3-P4] on 类承载 inset ring */}
@@ -205,37 +178,26 @@ export function ReaderToolbar(props: {
           borderColor: selectionMode ? 'var(--accent)' : undefined,
           background: selectionMode ? 'var(--accent-soft)' : undefined
         }}
-        onClick={() => props.onToggleSelectionMode?.()}
+        onClick={props.onToggleSelectionMode}
       >
         {ICON_SELECT}
         <span className="sr-only">选择模式</span>
       </button>
 
-      {/* P7E-03 页内搜索面板 slot：生产装配面（ReaderPage 经 useReaderSearch）
-          恒传；缺席=旧占位 span 兜底（真输入框在 ReaderSearchBox——此处仅
-          存量受锁测试夹具路径） */}
-      {props.searchBox ?? (
-        <span
-          className="ml-auto w-44 rounded border px-2 py-0.5"
-          style={{ borderColor: 'var(--border)', color: 'var(--text-dim)' }}
-          title="页内高亮搜索面板由装配面 slot 提供（本占位仅测试夹具路径）"
-        >
-          全库检索请回文献库
-        </span>
-      )}
+      {/* P7E-03 页内搜索面板 slot：装配面（ReaderPage 经 useReaderSearch）恒传，
+          本栏原样渲染（真输入框在 ReaderSearchBox——idle 态自隐） */}
+      {props.searchBox}
 
       {/* [B1 批] 右端（搜索槽之后）：研究面板开关（开合唯一入口；aria-label
           字面=v2 设计稿） */}
-      <button
-        type="button"
+      <PaneToggleButton
+        side="right" label="展开或收起研究面板"
         className={`${btn}${researchOpen ? ' on' : ''}`}
         aria-pressed={researchOpen}
-        aria-label="展开或收起研究面板"
-        title="展开或收起研究面板"
-        onClick={() => props.onToggleResearch?.()}
+        onClick={props.onToggleResearch}
       >
         {ICON_RESEARCH_PANEL}
-      </button>
+      </PaneToggleButton>
         </div>
       </div>
     </div>

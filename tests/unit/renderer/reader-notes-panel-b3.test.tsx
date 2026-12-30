@@ -3,12 +3,13 @@
  * [F-UIRES-03 B3] ReaderNotesPanel 保存状态文字 + 卸载面 flush —— 组件级契约
  * （always-active，不经 guardedDescribe——INV-106 强制面）。
  *
- * 覆盖：四态文字（clean「已保存」/dirty「未保存」/saving「保存中」/error
+ * 覆盖：四态文字（clean 静默/dirty「未保存」/saving「保存中」/error
  * 「保存失败」）；B6 后面板不渲染保存钮，定稿统一走工具栏保存/Ctrl+S；
  * 卸载三族之关面板族（pending∧error 卸载→立即重试一次）与
  * 切文献族（saving∧pending 在途→flush 等在途完成后立即落盘）。切走切回/
  * 退出两族=notes-store-b3.test.ts（store 级）。
  */
+import { expectNoteSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -152,7 +153,7 @@ describe('F-UIRES-03 B3 ReaderNotesPanel 保存状态文字+卸载面', () => {
     vi.useRealTimers()
   })
 
-  it('四态文字全格：clean 已保存→dirty 未保存→saving 保存中→error 保存失败', async () => {
+  it('四态文字全格：clean 静默→dirty 未保存→saving 保存中→error 保存失败', async () => {
     const { Panel, useNotesStore, fixture } = await loadPanel()
     notesGet.mockResolvedValue({ ok: true, data: null })
     // error 注入=端态漂移（权威基线缺行 vs 库行在场→严格条件写拒绝）
@@ -162,8 +163,8 @@ describe('F-UIRES-03 B3 ReaderNotesPanel 保存状态文字+卸载面', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
 
-    // clean：已保存文字态。
-    expect(savedText()).toBe('已保存')
+    // clean：保留播报区，不播报成功。
+    expectNoteSettled(host!)
     const status = host?.querySelector('[aria-live="polite"]')
     expect(status?.getAttribute('aria-live')).toBe('polite')
     expect(host?.querySelector('button')).toBeNull()
@@ -218,7 +219,7 @@ describe('F-UIRES-03 B3 ReaderNotesPanel 保存状态文字+卸载面', () => {
     // [B6] 面板无点击清防抖动作；idle 落库后文本控制器计时器也已归零。
     expect(vi.getTimerCount()).toBe(0)
     expect(useNotesStore.getState().noteByPaper['p-1']?.pending).toBe(false)
-    expect(savedText()).toBe('已保存')
+    expectNoteSettled(host!)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS + 100)
     })

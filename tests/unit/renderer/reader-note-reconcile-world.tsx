@@ -105,6 +105,7 @@ export interface NoteWorldLog {
 export interface NoteSample {
   text: string
   display: string
+  writeState: string | null
   disabled: boolean
   danger: boolean
   pending: boolean | undefined
@@ -375,6 +376,7 @@ export function createNoteWorld(
       return {
         text: text?.value ?? '',
         display: status?.textContent ?? '',
+        writeState: status?.getAttribute('data-save-state') ?? null,
         disabled: button?.disabled ?? false,
         danger: button?.classList.contains('syn-btn-danger') ?? false,
         pending: draft?.pending, saving: draft?.saving, failed: draft?.saveFailed, draft: draft?.contentMd,

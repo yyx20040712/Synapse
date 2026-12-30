@@ -9,7 +9,7 @@
  * columnWidthFor/columnTotalHeightFor 双页口径+末行单页不计+single 零变回归）、
  * PageColumn 面（双页行 DOM data-page-row+页盒连续对+末行单页/单页回归/
  * onReady 重报新口径且 getPage 计数不变/段⑥锚双页总高口径）、ReaderToolbar
- * 面（双页按钮 aria-pressed/toggle 上抛/pageStep=2 翻面步进/缺省 1 回归）、
+ * 面（双页按钮 aria-pressed/toggle 上抛/双页按对翻面/单页逐页翻页）、
  * fitWidth 分母注入面（basis=双页口径+fit 数学使行宽恰入视口）。
  * jsdom 不可达面（canvas 真渲染/fitWidth 真布局/切换往返视觉）归真机探针
  * scripts/audits/f-r1-verify.mjs（票面分工）。
@@ -25,6 +25,7 @@ import { makeApiStub, stubUnwrap } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 import { PageColumn } from '../../../src/renderer/features/reader/view/PageColumn'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import {
   anchoredScrollTop,
   columnTotalHeight,
@@ -396,19 +397,6 @@ describe('F-R1 双页 —— PageColumn 渲染面', () => {
 })
 
 describe('F-R1 双页 —— ReaderToolbar 面', () => {
-  function toolbarProps(over: Partial<Parameters<typeof ReaderToolbar>[0]>): Parameters<typeof ReaderToolbar>[0] {
-    return {
-      page: 0,
-      totalPages: 10,
-      zoom: 1,
-      color: 'yellow',
-      onNavigate: () => undefined,
-      onZoom: () => undefined,
-      onColor: () => undefined,
-      ...over
-    }
-  }
-
   function findBtn(name: string): HTMLButtonElement {
     const b = [...host!.querySelectorAll('button')].find((x) => x.textContent === name)
     expect(b).toBeDefined()
@@ -417,30 +405,22 @@ describe('F-R1 双页 —— ReaderToolbar 面', () => {
 
   it('⑤a 双页按钮：aria-pressed 反映 pageLayout；选中态强调边框；点击恰调一次 onTogglePageLayout', async () => {
     const onToggle = vi.fn()
-    await mount(
-      <ReaderToolbar
-        {...toolbarProps({ pageLayout: 'single', onTogglePageLayout: onToggle })}
-      />
-    )
+    await mount(<ReaderToolbar {...toolbarProps({ pageLayout: 'single', onTogglePageLayout: onToggle })} />)
     const btn = findBtn('双页')
     expect(btn.getAttribute('aria-pressed')).toBe('false')
     act(() => {
       btn.click()
     })
     expect(onToggle).toHaveBeenCalledTimes(1)
-    remount(
-      <ReaderToolbar
-        {...toolbarProps({ pageLayout: 'double', onTogglePageLayout: onToggle })}
-      />
-    )
+    remount(<ReaderToolbar {...toolbarProps({ pageLayout: 'double', onTogglePageLayout: onToggle })} />)
     expect(findBtn('双页').getAttribute('aria-pressed')).toBe('true')
     expect(findBtn('双页').style.borderColor).toBe('var(--accent)')
   })
 
-  it('⑤b pageStep=2 翻面步进：下一页 onNavigate(page+2)；上一页 onNavigate(page−2)；首页禁用上一页', async () => {
+  it('⑤b 双页按对翻面：下一页 onNavigate(page+2)；上一页 onNavigate(page−2)；首页禁用上一页', async () => {
     const onNavigate = vi.fn()
     await mount(
-      <ReaderToolbar {...toolbarProps({ page: 0, pageStep: 2, onNavigate })} />
+      <ReaderToolbar {...toolbarProps({ page: 0, pageLayout: 'double', onNavigate })} />
     )
     expect(findBtn('上一页').disabled).toBe(true)
     act(() => {
@@ -448,7 +428,7 @@ describe('F-R1 双页 —— ReaderToolbar 面', () => {
     })
     expect(onNavigate).toHaveBeenCalledWith(2)
     remount(
-      <ReaderToolbar {...toolbarProps({ page: 2, pageStep: 2, onNavigate })} />
+      <ReaderToolbar {...toolbarProps({ page: 2, pageLayout: 'double', onNavigate })} />
     )
     act(() => {
       findBtn('上一页').click()
@@ -460,10 +440,10 @@ describe('F-R1 双页 —— ReaderToolbar 面', () => {
     expect(onNavigate).toHaveBeenCalledWith(4)
   })
 
-  it('⑤c 缺省 pageStep 回归：不传=±1（既有零变）', async () => {
+  it('⑤c 单页逐页翻页：前进与后退各一页', async () => {
     const onNavigate = vi.fn()
     await mount(
-      <ReaderToolbar {...toolbarProps({ page: 3, onNavigate })} />
+      <ReaderToolbar {...toolbarProps({ page: 3, pageLayout: 'single', onNavigate })} />
     )
     act(() => {
       findBtn('下一页').click()

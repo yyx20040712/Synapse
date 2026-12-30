@@ -243,7 +243,7 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
     const saved = world.sample(paperId)
     expect({
       dbText: saved.dbText, draft: saved.draft, pending: saved.pending, failed: saved.failed,
-      display: saved.display, unfinalized: saved.unfinalized, revision: saved.revision,
+      writeState: saved.writeState, display: saved.display, unfinalized: saved.unfinalized, revision: saved.revision,
       writes: saved.writes - baselineWrites, past: saved.past, future: saved.future,
       distinctSent: saved.distinctSent, maxSent: saved.maxSent,
       ackMatchesMaxSent: saved.ack === saved.maxSent,
@@ -251,7 +251,7 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
       rendererUnsettled: saved.rendererUnsettled, awaitingVerify: tabNoteAwaitingVerify(paperId)
     }).toEqual({
       dbText: BASELINE, draft: BASELINE, pending: false, failed: false,
-      display: '已保存', unfinalized: false, revision: 2,
+      writeState: 'saved', display: '', unfinalized: false, revision: 2,
       writes: 2, past: 2, future: 0,
       distinctSent: 2, maxSent: 2,
       ackMatchesMaxSent: true,
@@ -281,7 +281,7 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
     const verified = world.sample(paperId)
     expect({
       dbText: verified.dbText, draft: verified.draft, pending: verified.pending, failed: verified.failed,
-      display: verified.display, unfinalized: verified.unfinalized, revision: verified.revision,
+      writeState: verified.writeState, display: verified.display, unfinalized: verified.unfinalized, revision: verified.revision,
       writes: verified.writes - baselineWrites, past: verified.past, future: verified.future,
       distinctSent: verified.distinctSent, maxSent: verified.maxSent,
       ackMatchesMaxSent: verified.ack === verified.maxSent,
@@ -289,7 +289,7 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
       rendererUnsettled: verified.rendererUnsettled, awaitingVerify: tabNoteAwaitingVerify(paperId)
     }).toEqual({
       dbText: BASELINE, draft: BASELINE, pending: false, failed: false,
-      display: '已保存', unfinalized: true, revision: 2,
+      writeState: 'saved', display: '', unfinalized: true, revision: 2,
       writes: 2, past: 2, future: 0,
       distinctSent: 2, maxSent: 2,
       ackMatchesMaxSent: true,
@@ -317,7 +317,7 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
     const saved = world.sample(paperId)
     expect({
       dbText: saved.dbText, draft: saved.draft, pending: saved.pending, failed: saved.failed,
-      display: saved.display, unfinalized: saved.unfinalized, revision: saved.revision,
+      writeState: saved.writeState, display: saved.display, unfinalized: saved.unfinalized, revision: saved.revision,
       writes: saved.writes - baselineWrites, past: saved.past, future: saved.future,
       distinctSent: saved.distinctSent, maxSent: saved.maxSent,
       ackMatchesMaxSent: saved.ack === saved.maxSent,
@@ -325,7 +325,7 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
       rendererUnsettled: saved.rendererUnsettled, awaitingVerify: tabNoteAwaitingVerify(paperId)
     }).toEqual({
       dbText: BASELINE, draft: BASELINE, pending: false, failed: false,
-      display: '已保存', unfinalized: false, revision: 2,
+      writeState: 'saved', display: '', unfinalized: false, revision: 2,
       writes: 2, past: 2, future: 0,
       distinctSent: 2, maxSent: 2,
       ackMatchesMaxSent: true,
@@ -365,13 +365,13 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
     await pressNoteKey('y')
     const cleared = world.sample(paperId)
     expect({
-      pending: cleared.pending, display: cleared.display, draft: cleared.draft,
+      pending: cleared.pending, writeState: cleared.writeState, display: cleared.display, draft: cleared.draft,
       dbText: cleared.dbText, writes: cleared.writes - baselineWrites,
       past: cleared.past, distinctSent: cleared.distinctSent,
       history: historyIdentity(cleared.history, paperId),
       unfinalized: cleared.unfinalized, revision: cleared.revision
     }).toEqual({
-      pending: false, display: '已保存', draft: BASELINE,
+      pending: false, writeState: 'saved', display: '', draft: BASELINE,
       dbText: BASELINE, writes: 0,
       past: 0, distinctSent: 0,
       history: [0, false, 0],
@@ -387,12 +387,12 @@ describe('未决前驱下回基线的等值清待写与保存/关页核实', () 
     const saved = world.sample(paperId)
     expect({
       dbText: saved.dbText, draft: saved.draft, pending: saved.pending, failed: saved.failed,
-      display: saved.display, unfinalized: saved.unfinalized, revision: saved.revision,
+      writeState: saved.writeState, display: saved.display, unfinalized: saved.unfinalized, revision: saved.revision,
       writes: saved.writes - baselineWrites, past: saved.past, future: saved.future,
       history: historyIdentity(saved.history, paperId), rendererUnsettled: saved.rendererUnsettled
     }).toEqual({
       dbText: BASELINE, draft: BASELINE, pending: false, failed: false,
-      display: '已保存', unfinalized: false, revision: 2,
+      writeState: 'saved', display: '', unfinalized: false, revision: 2,
       writes: 0, past: 0, future: 0,
       history: [0, false, 0], rendererUnsettled: false
     })

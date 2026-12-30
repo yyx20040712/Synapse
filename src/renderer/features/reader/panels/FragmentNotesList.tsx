@@ -2,45 +2,40 @@
  * FragmentNotesList —— 片段层列表（α 双层的片段面，纯展示+回调）。
  *
  * 排序=sortByDocumentOrder（C-01 单源——INV-24 消费方）；每条=kind 色点+
- * 引文摘要+批注摘要+1 基页码；单击条目→onLocate(annotation.id)（定位语义归
- * C-05 锚点定位服务，本组件只上抛）；highlightAnnotationId 条目高亮+
- * scrollIntoView（标注单击反向同步的消费面，C-05 信号位驱动）。
+ * 引文摘要+批注摘要+1 基页码；UI04 回查→onLocate(annotation.id)（定位语义归
+ * C-05 锚点定位服务，本组件只上抛）；highlightAnnotationId 条目高亮+经
+ * scrollIntoNearestScroller('nearest') 滚入片段列表可见区（标注单击反向同步的
+ * 消费面，C-05 信号位驱动）。
  */
 import { useEffect, useMemo, useRef } from 'react'
+import { FragmentEntry, FragmentList } from '../../../shared/FragmentEntry'
+import type { AnnotationFormulaTarget } from '../../../shared/note-formula'
 import type { Annotation } from '@shared/models/annotation'
 import { sortByDocumentOrder } from '@shared/annotation-order'
 import { COLOR_SWATCH } from '../anchors/annotation-style'
-
-/** 引文/批注摘要截断（显示策略） */
-const EXCERPT_MAX = 60
-
-function excerpt(s: string): string {
-  const oneLine = s.replace(/\r?\n/g, ' ')
-  return oneLine.length > EXCERPT_MAX ? `${oneLine.slice(0, EXCERPT_MAX)}…` : oneLine
-}
-
-const KIND_LABEL: Record<Annotation['kind'], string> = {
-  highlight: '高亮',
-  underline: '下划线',
-  note: '备注'
-}
+import { scrollIntoNearestScroller } from '../state/scroll-converge'
 
 export function FragmentNotesList(props: {
   annotations: Annotation[]
   onLocate(annotationId: string): void
+  onEditFormula?(target: AnnotationFormulaTarget): void
   highlightAnnotationId?: string | null
+  highlightSeq?: number
 }): JSX.Element {
-  const { annotations, onLocate, highlightAnnotationId } = props
+  const { annotations, onLocate, highlightAnnotationId, highlightSeq } = props
   const sorted = useMemo(() => sortByDocumentOrder(annotations), [annotations])
   const highlightRef = useRef<HTMLLIElement | null>(null)
 
-  // 高亮条目滚动进视野（仅随 highlightAnnotationId 信号变化触发——sorted 新引用
-  // 不重滚，防干扰用户滚动；scrollIntoView jsdom 无实现由测试桩）
+  // 高亮条目滚入可见区：只滚最近的滚动容器、只移刚好可见的距离，已完整可见或已覆盖
+  // 整个可见区不写（INV-34）；不走原生 scrollIntoView（它连带滚外层滚动面）。仅随
+  // (highlightAnnotationId, highlightSeq) 信号对变化触发——同 ID 新 seq（再次单击
+  // 同一标注）重滚；sorted/annotations 新引用不重滚，防干扰用户滚动。seq 只承担
+  // 重发触发，不参与目标判断（旧调用只传 ID 仍按 ID 滚动）。
   useEffect(() => {
     if (highlightAnnotationId != null && highlightRef.current !== null) {
-      highlightRef.current.scrollIntoView({ block: 'nearest' })
+      scrollIntoNearestScroller(highlightRef.current, 'nearest')
     }
-  }, [highlightAnnotationId])
+  }, [highlightAnnotationId, highlightSeq])
 
   if (sorted.length === 0) {
     return (
@@ -51,41 +46,21 @@ export function FragmentNotesList(props: {
   }
 
   return (
-    <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="fragment-list">
+    <FragmentList testId="fragment-list">
       {sorted.map((a) => {
         const highlighted = a.id === highlightAnnotationId
         return (
-          <li key={a.id} ref={highlighted ? highlightRef : undefined} data-fragment-id={a.id} data-highlight={highlighted}>
-            <button
-              type="button"
-              className="block w-full rounded border px-2 py-1 text-left text-xs"
-              style={{
-                borderColor: highlighted ? 'var(--accent)' : 'var(--border)',
-                background: highlighted ? 'var(--accent-soft)' : 'transparent'
-              }}
-              onClick={() => onLocate(a.id)}
-              title={a.comment !== '' ? a.comment : a.quoteText}
-            >
-              <span className="flex items-center gap-1">
-                <span
-                  aria-hidden
-                  className="inline-block h-2 w-2 shrink-0 rounded-sm"
-                  style={{ background: COLOR_SWATCH[a.color] }}
-                />
-                <span style={{ color: 'var(--text-dim)' }}>{`p.${a.page + 1} · ${KIND_LABEL[a.kind]}`}</span>
-              </span>
-              <span className="mt-0.5 block truncate" style={{ color: 'var(--text)' }}>
-                {excerpt(a.quoteText)}
-              </span>
-              {a.comment !== '' && (
-                <span className="mt-0.5 block truncate" style={{ color: 'var(--text-dim)' }}>
-                  {excerpt(a.comment)}
-                </span>
-              )}
-            </button>
-          </li>
+          <FragmentEntry
+            key={a.id} annotation={a} color={COLOR_SWATCH[a.color]}
+            itemRef={highlighted ? highlightRef : undefined} highlighted={highlighted}
+            style={{
+              borderColor: highlighted ? 'var(--accent)' : 'var(--border)',
+              background: highlighted ? 'var(--accent-soft)' : 'transparent'
+            }}
+            onLocate={row => onLocate(row.id)} onEditFormula={props.onEditFormula}
+          />
         )
       })}
-    </ul>
+    </FragmentList>
   )
 }

@@ -57,7 +57,7 @@ function buildPdfObjects(text: string): string[] {
   ]
 }
 
-function assemblePdf(objects: PdfObject[]): Uint8Array {
+export function assemblePdf(objects: PdfObject[]): Uint8Array {
   // xref 偏移一律按 UTF-8 字节累计（字符数在含中文时不等于字节数）
   const enc = new TextEncoder()
   const parts: Uint8Array[] = []

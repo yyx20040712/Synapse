@@ -7,6 +7,7 @@
  * 世界（setupW4IsolationFixture＋桥 submit 观测包装＋真实 store/DB），真实失败注入=执行刻
  * workspace 装配陈旧（workspace-stale 严格条件写拒绝）；api.reader.update 作旧正向零调用哨兵。
  */
+import { expectCommentSettled } from './save-feedback-assert'
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -180,7 +181,7 @@ it('C2 K1 在途卸载→K2 接管后再离体：K1 迟到成功不清 K2 同文
   expect(submitIds).toHaveLength(1)             // K1 的迟到回执不重挂计时（零新提交）
   saveAnnotationDraft(a.id, '同文', false); mountEditor(a)
   await idle(); await waitForSettles(2)
-  expect(host!.textContent).toContain('已保存') // 新身份接管后仍能保存（同值折叠 no_change）
+  expectCommentSettled(host!) // 新身份接管后仍能保存（同值折叠 no_change）
   expect(submitIds).toHaveLength(2)
 })
 
@@ -296,7 +297,6 @@ it('C3 入队后结构代际推进：零派发、具体原因；冲突正文保�
 
 it('C3 删除失败补偿只恢复正文快照，不复活旧重试闭包', async () => {
   const a = insertRealRow('cp-comp'); seed([a.paperId, [a], 'i-comp']); await failAndDetach(a, '补偿草稿')
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
   const probe = mountProbe()
   await act(async () => { void probe.deleteAnnotation(a); await drain() })
   await waitForSettles(settledSubmits + 1)                   // 删除提交结算（workspace 陈旧=真实失败）

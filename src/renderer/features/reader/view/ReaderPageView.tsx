@@ -109,7 +109,7 @@ export function ReaderPageView(props: {
       <div className="flex h-full flex-col overflow-hidden">
         <TabBar />
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm"
+          className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-xs"
           style={{ color: tabStatus === 'error' ? 'var(--danger)' : 'var(--text-dim)' }}
         >
           <p>{paperId === null ? '阅读器' : tabStatus === 'error' ? '打开文献失败' : '正在打开文献…'}</p>
@@ -158,7 +158,6 @@ export function ReaderPageView(props: {
             useReaderStore.getState().setSelectionMode(!selectionMode)
           }}
           pageLayout={pageLayout}
-          pageStep={pageLayout === 'double' ? 2 : 1}
           onTogglePageLayout={() => {
             useReaderStore.getState().setPageLayout(pageLayout === 'double' ? 'single' : 'double')
           }}

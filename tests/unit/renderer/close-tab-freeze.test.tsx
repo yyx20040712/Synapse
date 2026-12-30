@@ -297,7 +297,6 @@ describe('关 tab 冻结门 —— 按 tab 寻址、用户命令入口统一拒�
     mocks.deleteAnnotation.mockClear()
     historyWrite.mockClear()
     const actions = mountActions()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const closing = requestCloseTab(P)
     await turns()
     expect(phaseOf(P)).toBe('confirm')

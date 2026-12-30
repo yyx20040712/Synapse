@@ -52,16 +52,14 @@ async function localKey(key: string): Promise<void> {
 }
 
 async function deleteWithButton(blur: boolean): Promise<void> {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-  try {
-    const button = document.querySelector<HTMLButtonElement>('button[aria-label="删除"]')
-    if (button === null || button.disabled) throw new Error('删除按钮不可用')
-    if (blur) act(() => { textarea().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    act(() => { button.click() })
-    await w.drain()
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(confirm).toHaveBeenCalledWith('删除这条标注？')
-  } finally { confirm.mockRestore() }
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const button = document.querySelector<HTMLButtonElement>('button[aria-label="删除"]')
+  if (button === null || button.disabled) throw new Error('删除按钮不可用')
+  if (blur) act(() => { textarea().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+  act(() => { button.click() })
+  await w.drain()
+  expect(confirm).not.toHaveBeenCalled()
+  confirm.mockRestore()
 }
 
 describe('结果仍待确认时不冒充已保存', () => {

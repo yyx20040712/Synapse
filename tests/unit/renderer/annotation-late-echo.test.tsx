@@ -172,7 +172,6 @@ describe('批注普通写迟到回显归属（§2.5 #19）—— 写原 tab 不�
     const a = insertRealRow(A)
     const bAnno = insertRealRow(B)
     seedTwoTabs(a, bAnno)
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     armGate()
     const actions = mountActions()
     void actions.deleteAnnotation(a)

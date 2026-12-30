@@ -25,7 +25,7 @@ import type {
   TopicHistoryDomainResult,
   TopicHistoryUnit
 } from '../../../shared/history/topic-contract'
-import type { Annotation, AnnotationInput } from '../../../shared/models/annotation'
+import { annotationInputOf, type Annotation, type AnnotationInput } from '../../../shared/models/annotation'
 import { singleKindKey } from '../../../shared/history/topic-entity-deps'
 import { dependencyUnitsForRebuild } from './reader-topic-annotation-remap'
 import {
@@ -35,15 +35,6 @@ import {
   sameAnnotationFingerprint,
   type ReaderConditionalWriteDeps
 } from '../reader-write-guard'
-
-/** 重建输入=行的 input 投影（id/paperId/时间戳由 repo 生成；业务值跨重建周期恒等）。 */
-function rebuildInputOf(row: Annotation): AnnotationInput {
-  return {
-    page: row.page, kind: row.kind, color: row.color, quoteText: row.quoteText,
-    prefixText: row.prefixText, suffixText: row.suffixText, startOffset: row.startOffset,
-    endOffset: row.endOffset, rects: row.rects.map((rect) => ({ ...rect })), comment: row.comment
-  }
-}
 
 /** 删除/重建共用的实体依赖键（两向一致；重建后随改指更新为新 UUID）。 */
 function deleteEntityDeps(paperId: string, annotationId: string): TopicHistoryUnit['entityDeps'] {
@@ -72,7 +63,7 @@ function deleteSettlement(
     entityDeps: deleteEntityDeps(paperId, row.id),
     forward,
     inverse: {
-      undo: { kind: 'annotation-create', workspaceId, paperId, input: rebuildInputOf(row), annotation: echo },
+      undo: { kind: 'annotation-create', workspaceId, paperId, input: annotationInputOf(row), annotation: echo },
       redo: forward
     }
   }

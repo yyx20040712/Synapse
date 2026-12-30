@@ -118,6 +118,24 @@ describe('F-VISFB-52 SelectionLayer 接线态（指针授权手势）', () => {
     expect(ev.defaultPrevented).toBe(true)
   })
 
+  it('UI04 从中缝起拖已被拒绝，松手不能把保留的两行选区截到首行', async () => {
+    const f = mountFixture()
+    await mountLayer(f.page)
+    const selection = window.getSelection()!
+    selection.setBaseAndExtent(f.textOf('L1'), 1, f.textOf('L2'), 4)
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    const ev = fireDown(f.spanOf('L2').parentElement!, 150, 30)
+    expect(ev.defaultPrevented).toBe(true)
+    fireMove(98, 21)
+    act(() => { fireUp(98, 21) })
+    expect(selection.toString()).toBe('EFT ONELEFT')
+    // 同一位置的下一次合法拖选仍要接受原有行尾校正。
+    expect(fireDown(f.spanOf('L1'), 20, 15).defaultPrevented).toBe(false)
+    fireMove(98, 21)
+    act(() => { fireUp(98, 21) })
+    expect(selection.toString()).toBe('EFT ONE')
+  })
+
   it('②授权拖选：selectionchange 经门驱动违例钳制（focus 投影回锚栏行尾）', async () => {
     const f = mountFixture()
     await mountLayer(f.page)

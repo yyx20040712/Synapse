@@ -201,44 +201,30 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   //（新草稿在场只更新基线不覆盖输入）
   if (apply.type === 'note') {
     echoNoteReverseWrite(apply.note, direction)
-    // 总评真写逆写同样使目标篇 U/r 前进：总评回显只更新 notes 基线，不等于
-    // 用户新编辑，需在已核实 committed 且非零写（定位资格单源）、未被封口覆盖
-    // 时置位一次。零写 committed 只回显基线不置位；不以定位目标可派发或面板
-    // 是否挂载作为置位条件，不改变批注分支语义。
-    if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
-      useReaderStore.getState().markTabUnfinalized(paperId)
-      // [T6.2] 导航序号已前进=用户已另导航：只结算不派发（迟到不抢焦）
-      if (!navigationMovedSinceFreeze(entry)) {
-        const target = readerHistoryLocateTarget(apply, frozen.selected)
-        if (target !== null) dispatchReaderHistoryLocate(target)
+  } else {
+    const next =
+      apply.type === 'remove'
+        ? tab.annotations.filter((item) => item.id !== apply.id)
+        : tab.annotations.some((item) => item.id === apply.annotation.id)
+          ? tab.annotations.map((item) => item.id === apply.annotation.id ? apply.annotation : item)
+          : [...tab.annotations, apply.annotation]
+    useReaderStore.setState({
+      tabs: {
+        ...useReaderStore.getState().tabs,
+        [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
       }
-    }
+    })
+  }
+  // [W8/S4、F2] W5 定稿已覆盖的迟到回执和 R11 零写只回显，不定位或重开篇。
+  if (!outcome.locateEligible || commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
     return true
   }
-  const next =
-    apply.type === 'remove'
-      ? tab.annotations.filter((item) => item.id !== apply.id)
-      : tab.annotations.some((item) => item.id === apply.annotation.id)
-        ? tab.annotations.map((item) => item.id === apply.annotation.id ? apply.annotation : item)
-        : [...tab.annotations, apply.annotation]
-  useReaderStore.setState({
-    tabs: {
-      ...useReaderStore.getState().tabs,
-      [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
-    }
-  })
-  // [W8/S4] 合法回显完成后的提交后定位：资格=committed 且 reason 无零写标记
-  // （outcome.locateEligible——R11 判读单源）；载荷按 Q4 双向表提取。本执行体
-  // 一次执行至多派发一次；定位失败/降级不反改业务终态（只读 UI 效果）。
-  // [W8 返工 F2] 已被定稿封口覆盖的迟到回执（同代提交版本≤封口版本）只结算
-  // 不导航——W5 合法回显保留，仅抑制定位派发（含 open-paper 闩锁）。
-  if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
-    // [T6.2] 导航序号已前进=只结算不派发（迟到不抢焦——命令起点冻结序号）
-    if (!navigationMovedSinceFreeze(entry)) {
-      const target = readerHistoryLocateTarget(apply, frozen.selected)
-      if (target !== null) dispatchReaderHistoryLocate(target)
-    }
-  }
+  // 总评回显只更新正文基线，实际逆写还须推进原篇修订。用户已另行导航也不能漏记。
+  if (apply.type === 'note') useReaderStore.getState().markTabUnfinalized(paperId)
+  // [T6.2] Q4 定位只影响界面。操作后用户已经离开时不抢回焦点。
+  if (navigationMovedSinceFreeze(entry)) return true
+  const target = readerHistoryLocateTarget(apply, frozen.selected)
+  if (target !== null) dispatchReaderHistoryLocate(target)
   return true
 }
 

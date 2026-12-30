@@ -15,7 +15,7 @@ import {
   topicGateTrace,
   waitForTopicGateEvent
 } from './helpers/topic-submit-gate'
-import { dragCardOntoCard, ensureEditMode } from './helpers/w8-graph-gestures'
+import { dragCardOntoCard } from './helpers/w8-graph-gestures'
 import {
   lineageUndoButton,
   pressReaderUndoKey,
@@ -53,6 +53,7 @@ import {
 } from './helpers/reader-scope-fixture'
 import { buildMixedHistory, COMMENT_C, NOTE_B } from './helpers/reader-scope-mixed'
 import { runV04Journey } from './helpers/reader-scope-v04'
+import { expectNoteSaved } from './helpers/save-feedback'
 
 /** 主端权威确认前缀只读面（start 只读当前绑定会话的 acknowledgedRequestId）。 */
 async function readAcknowledgedRequestId(win: Page): Promise<number> {
@@ -94,7 +95,8 @@ test('V02 普通真窗：A 总评回执未交付时切 B 与同夹拖卡，放�
       .toBe(NOTE_A)
     // 扣回执期间 B 真实可编辑保存（Ctrl+S 本篇保存）
     await expect(win.getByText(PDF_TEXT_B).first()).toBeVisible({ timeout: 20_000 })
-    await openNotesPanel(win)
+    // B 首读只等 B 面板自身（原文为空）——不等 A
+    await openNotesPanel(win, '')
     const panelB = win.getByTestId('reader-notes-panel')
     const saveBtn = win.getByTestId('reader-toolbar-save')
     await noteBody(win).fill(NOTE_B_TEXT)
@@ -115,7 +117,9 @@ test('V02 普通真窗：A 总评回执未交付时切 B 与同夹拖卡，放�
     expect(bReturn.paper).toBe(PAPER_B)
     expect(bReturn.gen).toBe(bResult.gen)
     expect(bReturn.origin).toBe(bResult.origin)
-    await expect(panelB.getByText('已保存', { exact: true })).toBeVisible({ timeout: 10_000 })
+    // [UX6-A/R21] 成功无文字：B 的落定只取 B 面板自身 IO 位 saved 且静默（不等 A——
+    // A 的回执仍被扣）；真实写由下方按篇读回
+    await expectNoteSaved(panelB, 10_000)
     await expect(panelB.getByText('未保存', { exact: true })).toHaveCount(0)
     // 工具栏保存钮的态呈现=SaveStateButton/deriveSaveButtonView（saved=secondary＋disabled）；
     // 其 title/aria-label 恒载范围名「定稿本篇」，不拿 title 当状态源
@@ -129,7 +133,6 @@ test('V02 普通真窗：A 总评回执未交付时切 B 与同夹拖卡，放�
     // 同夹原图真实拖卡（A 落 B 右半→卡序 [B, A]，两节点槽位 0/1）
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_A })).toBeVisible({ timeout: 10_000 })
-    await ensureEditMode(win)
     await dragCardOntoCard(win, TITLE_A, TITLE_B, 0.75)
     await expect.poll(() => readCardTitles(win), { timeout: 10_000 }).toEqual([TITLE_B, TITLE_A])
     await expect.poll(async () => (await readNodeRow(userData, TITLE_A))?.slot ?? null, { timeout: 10_000 }).toBe(1)

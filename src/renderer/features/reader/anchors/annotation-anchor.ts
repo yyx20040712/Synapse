@@ -186,7 +186,8 @@ export function rectsBetweenPoints(a: DomPoint, b: DomPoint, base: PixelBox): An
       w: clamp01(r.w / base.w),
       h: clamp01(r.h / base.h)
     })),
-    lineHpx !== undefined ? lineHpx / base.h : undefined
+    lineHpx !== undefined ? lineHpx / base.h : undefined,
+    base.h / base.w
   )
 }
 

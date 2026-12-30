@@ -25,6 +25,7 @@
 import { folderTransitionBlocked } from '../../../app/folder-command-state'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { observeNavigationInput } from '../../../shared/navigation-input'
+import type { NoteInput } from '../../../shared/note-input'
 import type { Annotation } from '@shared/models/annotation'
 import {
   beginDraftWriteAttempt,
@@ -59,6 +60,9 @@ export interface AnnotationDraft {
   canUndo: boolean
   canRedo: boolean
   applyEdit(next: string): void
+  /** [E1] 原生输入入口（readNoteInput 单源——真实 InputEvent）：同一闭包接
+   *  pasteRef；返回=本次应结束原组（不表示写入）。程序化插入走 applyEdit(string)。 */
+  applyNativeEdit(input: NoteInput): boolean
   /** 粘贴判据打标（paste 事件同源——下一个 onChange 按粘贴独立单元处理） */
   markPaste(): void
   /** 文本 undo/redo（异步：关闭单元→链任务〔预 flush→反向写〕→成功移栈）；true=完整动作成功 */
@@ -77,6 +81,8 @@ export interface AnnotationDraft {
 }
 
 export interface TextDraftOptions {
+  /** V02a：回到空文的总评仍须核实，不能只凭控件与初始值相同跳过交稿。 */
+  emptyNotePending?(paperId: string): boolean
   /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全）。
    *  [L3b-r3] 第六参 round=写入轮次起点（收口句柄经 TextFlushOptions 传入；第五参
    *  仍为 attempt） */
@@ -166,8 +172,11 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   if (target === null) holderRef.current = null
   // 控制器按 target 键创建（同键复用——实例驻 ref；换键随注册表绑定 effect 清理旧控制器）
   if (target !== null && (holderRef.current === null || holderRef.current.key !== key)) {
+    const emptyNotePending = (): boolean =>
+      target.kind === 'paper-note' && optsRef.current.emptyNotePending?.(target.paperId) === true
+    // 交稿与预写都需核实空稿；它不是批注原号未决，不改变注册表的失败恢复和提示。
     const ctl: TextController = new TextController(target, initial, {
-      needsVerification,
+      needsVerification: () => needsVerification() || emptyNotePending(),
       // [回炉 W-C·笔记草稿残留清除] 写通道出口：宿主回报 true=该值已在库（上方宿主适配契约）→清掉本目标
       // 在草稿注册表里的卸载残留条目（等值才清）。入表面是共享绑定 useTextDraftRegistryBinding（写在途时
       // 卸载即入表），离场后的写全部经这两个端口发出——在此清除对批注、总评两宿主一并成立（批注宿主在
@@ -182,13 +191,16 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
         const saved = round === undefined
           ? await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt)
           : await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt, round)
-        settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
+        // 同字后稿仍待写时，不让旧空稿的回执按正文等值清除后稿残留。
+        if (v !== '' || !emptyNotePending()) settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
         return saved
       },
       persistRaw: async (v, context, rawStart) => {
         const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
         const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context, attempt, rawStart)
-        settleDraftWriteAttempt(attempt, typeof written === 'boolean' ? written : written.ok, v, textDraftRegistryKey(ctl.target))
+        if (v !== '' || !emptyNotePending()) {
+          settleDraftWriteAttempt(attempt, typeof written === 'boolean' ? written : written.ok, v, textDraftRegistryKey(ctl.target))
+        }
         return written
       },
       historyWriteRaw: (v, context) => {
@@ -302,6 +314,15 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
 
   const current = view !== null && view.key === key ? view.value : (ctl?.view() ?? EMPTY_VIEW)
 
+  // [E1] 普通与原生输入共用的收稿前置：消费一次粘贴判据（paste 事件同源）并做
+  // 文件夹过渡期准入——过渡期仅本控制器组词中放行；null=拒绝（判据已消费不重放）
+  const consumePaste = (): boolean | null => {
+    const paste = pasteRef.current
+    pasteRef.current = false
+    if (!folderTransitionBlocked() || ctl?.navigationState() === 'composing') return paste
+    return null
+  }
+
   return {
     comment: current.comment,
     saveState: current.saveState,
@@ -309,9 +330,13 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     canUndo: current.canUndo,
     canRedo: current.canRedo,
     applyEdit: (next) => {
-      const paste = pasteRef.current
-      pasteRef.current = false
-      if (!folderTransitionBlocked() || ctl?.navigationState() === 'composing') ctl?.edit(next, { paste })
+      const paste = consumePaste()
+      if (paste !== null) ctl?.edit(next, { paste })
+    },
+    applyNativeEdit: (input) => {
+      const paste = consumePaste()
+      if (paste === null) return false
+      return ctl?.acceptNativeInput(input, paste) ?? false
     },
     markPaste: () => {
       if (folderTransitionBlocked()) return

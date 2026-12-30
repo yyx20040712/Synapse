@@ -13,9 +13,9 @@
  *   | closed | 点击标注矩形 | open(annotation)（同时收起既有弹层——不残留双弹层） |
  *   | open | 复制/取消 | closed（复制失败 toast 仍 closed——动作型 INV-02） |
  *   | open | 添加笔记 | editor(annotation)（AnnotationEditor 经菜单触发） |
- *   | open | 删除（busy） | closed（confirm 确认后 repo 删除；P7-B undo 落地前为即删——
- *     repo 层删除语义由 tests/unit/db/repos/annotations.repo.test.ts:67 锁定；菜单级删除
- *     的 UI 结论由组件用例+手动验证覆盖，规约显式声明此双层覆盖） |
+ *   | open | 删除 | 点击直接删除，成功收起，失败或待核实保留入口（R13 / V08f）。
+ *     repo 层语义由 tests/unit/db/repos/annotations.repo.test.ts 锁定；菜单动作及撤销
+ *     由组件测试和 tests/e2e/annotation-delete.spec.ts 覆盖。 |
  *   | editor | 保存/删除/取消 | closed |
  *   跨格序列守卫：open→editor→保存期间再点他条标注=切目标（不残留双弹层）
  *
@@ -39,11 +39,13 @@
  */
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 import { ANNOTATION_BTN_CLASS as btn } from '../anchors/annotation-style'
+import { useAnnotationDeleteHint } from './use-annotation-delete-hint'
 
 export function AnnotationMenu(props: {
   annotation: Annotation
   rect: AnnotationRect
   busy: boolean
+  hasDraft?: boolean
   onCopy(): void
   onDelete(): void
   onAddNote(): void
@@ -51,10 +53,11 @@ export function AnnotationMenu(props: {
 }): JSX.Element {
   // annotation 不在组件内消费：为规约接口面（宿主闭包与回调消费），预留引文预览扩展
   const { rect, busy, onCopy, onDelete, onAddNote, onCancel } = props
+  const { describedBy, hint } = useAnnotationDeleteHint(props.hasDraft === true)
   return (
     <div
       data-testid="annotation-menu"
-      className="absolute z-(--z-anchor-pop) flex gap-1 rounded border p-1 text-xs"
+      className="absolute z-(--z-anchor-pop) flex flex-wrap gap-1 rounded border p-1 text-xs"
       style={{
         // 左沿贴命中矩形并夹取，避免右侧溢出页根（对齐 AnnotationEditor 先例）
         left: `${Math.min(rect.x * 100, 55)}%`,
@@ -67,7 +70,7 @@ export function AnnotationMenu(props: {
       <button type="button" className={btn} disabled={busy} onClick={onCopy}>
         复制引文
       </button>
-      <button type="button" className={btn} disabled={busy} onClick={onDelete}>
+      <button type="button" className={btn} disabled={busy} aria-describedby={describedBy} onClick={onDelete}>
         删除
       </button>
       <button type="button" className={btn} disabled={busy} onClick={onAddNote}>
@@ -76,6 +79,7 @@ export function AnnotationMenu(props: {
       <button type="button" className={btn} disabled={busy} onClick={onCancel}>
         取消
       </button>
+      {hint}
     </div>
   )
 }

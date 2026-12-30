@@ -12,6 +12,7 @@
  * 作旧正向零调用哨兵。React act 环境对齐 annotation-layer.test.tsx；输入模拟对齐
  * lineage-tag-edit。
  */
+import { annotationFailure, expectCommentSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -142,16 +143,13 @@ function typeInto(el: HTMLTextAreaElement, text: string): void {
   })
 }
 
-function savedFlag(): Element | null {
-  return host!.querySelector('[data-testid="annotation-saved-flag"]')
-}
 
 function storeRow(id: string): Annotation | undefined {
   return useReaderStore.getState().tabs[P]?.annotations.find((x) => x.id === id)
 }
 
 describe('F-A11 接线 —— AnnotationPopups 自动保存（静默变体）', () => {
-  it('成功链：每次真实变更恰一 comment-save、回显写 store 原 tab、不收层、标记已保存', async () => {
+  it('成功链：每次真实变更恰一 comment-save、回显写 store 原 tab、不收层、静默落定', async () => {
     const a = insertRealRow()
     seedStore(a)
     const setEditing = vi.fn()
@@ -178,7 +176,7 @@ describe('F-A11 接线 —— AnnotationPopups 自动保存（静默变体）', 
     expect(useReaderStore.getState().tabs[P]?.dirty).toBe(false)
     expect(setEditing).not.toHaveBeenCalled()
     expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
     typeInto(ta, '笔记一续')
     await idle()
     await waitForSettles(2)
@@ -232,40 +230,35 @@ describe('F-A11 接线 —— AnnotationPopups 自动保存（静默变体）', 
   it('[B4-A R1 §4.2 迁移] delete 载荷=删除前的标注现值（含本编辑会话已落库批注）——桥提交单元面断言', async () => {
     const a = insertRealRow()
     seedStore(a)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    try {
-      act(() => {
-        root!.render(
-          <AnnotationPopups
-            menu={null}
-            editing={{ annotation: a, rect: RECT }}
-            busy={false}
-            setMenu={vi.fn()}
-            setEditing={vi.fn()}
-            setBusy={vi.fn()}
-            onChanged={vi.fn()}
-          />
-        )
-      })
-      const ta = host!.querySelector('textarea') as HTMLTextAreaElement
-      typeInto(ta, '本会话批注')
-      await idle()
-      await waitForSettles(1)
-      expect(savedFlag()?.textContent).toBe('已保存')
-      const del = host!.querySelector<HTMLButtonElement>('button[title="删除"]')!
-      await act(async () => {
-        del.click()
-        await vi.advanceTimersByTimeAsync(0)
-      })
-      await waitForSettles(2)
-      // delete 冻结整行=删除前现值（store 回显已含本会话批注——undo 重建不丢语义由
-      // W1 单元载荷承载：B8 delete push 分支退役）
-      expect(deleteRowLog).toEqual(['本会话批注'])
-      expect(repos.annotations.findById(a.id)).toBeNull()
-      expect(storeRow(a.id)).toBeUndefined()
-    } finally {
-      confirmSpy.mockRestore()
-    }
+    act(() => {
+      root!.render(
+        <AnnotationPopups
+          menu={null}
+          editing={{ annotation: a, rect: RECT }}
+          busy={false}
+          setMenu={vi.fn()}
+          setEditing={vi.fn()}
+          setBusy={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      )
+    })
+    const ta = host!.querySelector('textarea') as HTMLTextAreaElement
+    typeInto(ta, '本会话批注')
+    await idle()
+    await waitForSettles(1)
+    expectCommentSettled(host!)
+    const del = host!.querySelector<HTMLButtonElement>('button[title="删除"]')!
+    await act(async () => {
+      del.click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await waitForSettles(2)
+    // delete 冻结整行=删除前现值（store 回显已含本会话批注——undo 重建不丢语义由
+    // W1 单元载荷承载：B8 delete push 分支退役）
+    expect(deleteRowLog).toEqual(['本会话批注'])
+    expect(repos.annotations.findById(a.id)).toBeNull()
+    expect(storeRow(a.id)).toBeUndefined()
   })
 
   it('失败链：真实失败（workspace-stale）→ markTabDirty+toast 实字、编辑器在场、「保存失败」', async () => {
@@ -293,7 +286,7 @@ describe('F-A11 接线 —— AnnotationPopups 自动保存（静默变体）', 
     expect(toastSpy).toHaveBeenCalledWith('标注保存失败（workspace-stale）', 'error')
     expect(setEditing).not.toHaveBeenCalled()
     expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
   })
 
   /** W-A 竞态用挂载器：setBusy/setEditing 回灌 props 重渲染（模拟宿主 state 往返） */
@@ -346,7 +339,7 @@ describe('F-A11 接线 —— AnnotationPopups 自动保存（静默变体）', 
     expect(contentLog).toEqual(['自动值'])
     expect(storeRow(a.id)?.comment).toBe('自动值')
     expect(host!.querySelector('[data-testid="annotation-editor"]')).not.toBeNull()
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
   })
 
   it('W-A 竞态（反向）：idle 写在途 busy → 后续 idle 定时零并发', async () => {

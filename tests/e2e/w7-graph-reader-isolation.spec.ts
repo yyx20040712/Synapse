@@ -5,7 +5,7 @@
  * 混放旧根上启动——旧件由 Task 4-B 守卫预置并全程受护（统一出口=
  * tests/e2e/helpers/lineage-disk-fixture；本件不另写样本、不自行起窗），旅程不再有
  * 替换确认与恢复门。
- * 保留的非磁盘义务：真实 reader 划注→编辑态真实拖卡调序（slot-reroute）→图卡 DOM 序
+ * 保留的非磁盘义务：真实 reader 划注→直接拖卡调序（slot-reroute）→图卡 DOM 序
  * 与 SQLite 槽位→两侧堆栈顺序→切走再回历史不清→先撤图核回原序、再撤 reader 核定位
  * 与库行→与旧槽无关的真实悬浮笔记＋显式定稿结果。
  * 退役带来的义务：旧域零注册通道、无恢复入口、无图替换（旧槽正文不上图不入库、历史
@@ -27,7 +27,7 @@ import {
   type GuardedProfile,
   type ProfileSession
 } from './helpers/lineage-disk-fixture'
-import { dragCardOntoCard, ensureEditMode, exitToBrowse } from './helpers/w8-graph-gestures'
+import { dragCardOntoCard } from './helpers/w8-graph-gestures'
 import { highlightOnce, nodeRows, topicSnapshot, type W8TopicSnapshot } from './helpers/w8-history-fixture'
 import { pressReaderUndoKey } from './helpers/w11-t-history-controls'
 import { installTopicGate } from './helpers/topic-submit-gate'
@@ -104,9 +104,8 @@ async function graphReaderJourney(session: ProfileSession, guard: GuardedProfile
   for (const text of legacyTexts) await expect(win.getByText(text), '旧副本正文不出现在界面').toHaveCount(0)
   await expectNoRecoveryEntry(win, '进图后')
 
-  // ── 编辑态真实拖卡调序：拖目标卡至落点卡右半=插乙后→新序 [乙,甲]（甲 0→1、乙 1→0；
+  // ── 直接拖卡调序：拖目标卡至落点卡右半=插乙后→新序 [乙,甲]（甲 0→1、乙 1→0；
   //    slot-reroute 0 基重排写，两侧同翻）。DOM 序、SQLite 槽位与两侧堆栈顺序同证 ──
-  await ensureEditMode(win)
   await dragCardOntoCard(win, NODE_TITLE, TITLE_B, 0.75)
   await expect.poll(() => slotOf(userData, NODE_TITLE), { timeout: 10_000 }).toBe(1)
   expect(await slotOf(userData, TITLE_B), '落点卡槽位同翻').toBe(0)
@@ -117,7 +116,6 @@ async function graphReaderJourney(session: ProfileSession, guard: GuardedProfile
   })
   expect((await annotationRowsOf(userData, PAPER_A)).length, '调序不动 reader 行').toBe(1)
   await expectNoRecoveryEntry(win, '调序后')
-  await exitToBrowse(win)
 
   // ── 切走再回不清：同图 ready 重挂零 graph IPC——权威快照逐字段不变，调序结果不被
   //    改写或替换 ──
@@ -149,7 +147,7 @@ async function graphReaderJourney(session: ProfileSession, guard: GuardedProfile
   await expect.poll(async () => (await annotationRowsOf(userData, PAPER_A)).length, { timeout: 10_000 }).toBe(0)
   await expect(win.getByText(PDF_KNOWN_TEXT).first(), '撤销定位到阅读器').toBeVisible({ timeout: 10_000 })
   await expect(win.getByText('标注 0 条')).toBeVisible({ timeout: 10_000 })
-  await expect(win.getByTestId('lineage-mode-edit'), '图页已离场').toHaveCount(0)
+  await expect(win.getByTestId('lineage-toolbar'), '图页已离场').toHaveCount(0)
   await expect.poll(labels, { timeout: 10_000 }).toEqual({
     past: [],
     future: ['reader/annotation-create', 'lineage/slot-reroute']
@@ -158,7 +156,6 @@ async function graphReaderJourney(session: ProfileSession, guard: GuardedProfile
   // ── 与旧槽无关的真实追加笔记：回图后主图右键新建悬浮笔记（空行建行＋正文定案=两条
   //    真实单元；正向提交按栈语义清 future）。库恰一行、旧槽正文零行 ──
   await gotoLineage(win)
-  await ensureEditMode(win)
   await win.getByTestId('lineage-tool-select').click()
   await createNote(win, NOTE_TEXT)
   await expect.poll(labels, { timeout: 10_000 }).toEqual({
@@ -198,7 +195,7 @@ test('W7c 混放旧根图与阅读器旅程：无恢复入口/无替换/零图�
     // 真实关窗并核干净退出后才写种子（种子直写 profile 根库，再启动时由应用搬入课题目录）
     const first = await open()
     try {
-      await expect(first.win.locator('.rail-ws .lb'), '首启应用挂载').toBeVisible({ timeout: 20_000 })
+      await expect(first.win.locator('.rail').getByText('文献库', { exact: true }), '首启应用挂载').toBeVisible({ timeout: 20_000 })
       expect(await first.closeNormally(), '首启干净正常退出').toEqual(expectedCleanExit())
     } finally {
       await first.closeForCleanup()

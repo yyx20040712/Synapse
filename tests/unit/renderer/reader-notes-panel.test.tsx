@@ -3,15 +3,17 @@
  * [SR2-C-03] ReaderNotesPanel+FragmentNotesList —— α 双层阅读器面（测试：锁定合约）
  *
  * 覆盖：总评层（载入/载入失败重试/编辑写草稿 pending 镜像/保存四态消费——
- * save-status 下沉 shared 后的组件级复用）；片段层（C-01 单源序消费/单击
+ * save-status 下沉 shared 后的组件级复用）；片段层（C-01 单源序消费/Ctrl＋左键
  * onLocate/空态/高亮滚动）；per-tab 语义（换 tab 草稿驻 store 不失忆）；
  * [F-UIRES-03 B2] AI 节退役负锚（显示面唯一=脉络详情面板——INV-105）。
  */
+import { expectNoteSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation, AnnotationKind } from '../../../src/shared/models/annotation'
 import { guardedDescribe } from '../../utils/guard'
+import { stubElementRect } from '../../utils/geometry'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
@@ -115,10 +117,12 @@ function mount(node: JSX.Element): void {
 }
 
 beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.useFakeTimers()
   vi.clearAllMocks()
   useReaderStore.setState({ tabs: { 'p-1': makeTab('p-1'), 'p-2': makeTab('p-2') }, order: ['p-1', 'p-2'], activeId: 'p-1' })
-  useNotesStore.setState({ noteByPaper: {} })
+  // 除可见草稿外还需隔离同篇上次失败留下的待写字段和编辑序号。
+  useNotesStore.getState().resetEditStateForTests()
 })
 
 afterEach(() => {
@@ -146,7 +150,7 @@ function typeInto(el: HTMLInputElement | HTMLTextAreaElement, text: string): voi
 }
 
 guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消费）', () => {
-  it('载入：api.notes.get → 正文回填+静态「全文笔记」节标；pending=false 显示「已保存」', async () => {
+  it('载入：api.notes.get → 正文回填+静态「全文笔记」节标；pending=false 不播报', async () => {
     notesGet.mockResolvedValue({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: '正文内容', createdAt: 't', updatedAt: 't' } })
     mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
     await act(async () => {
@@ -157,7 +161,7 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     const body = host?.querySelector('textarea[aria-label="笔记正文"]') as HTMLTextAreaElement
     expect(body.value).toBe('正文内容')
     expect(host?.textContent).toContain('全文笔记')
-    expect(host?.textContent).toContain('已保存')
+    expectNoteSettled(host!)
   })
 
   it('载入失败：toast+禁用输入+重试按钮可见（动作型失败，INV-02）', async () => {
@@ -171,7 +175,7 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     expect(host?.textContent).toContain('笔记加载失败')
   })
 
-  it('编辑写草稿：pending 镜像置位→「未保存」；防抖保存成功→「已保存」', async () => {
+  it('编辑写草稿：pending 镜像置位→「未保存」；防抖落库后静默', async () => {
     // [W12-E2 02b] 普通写唯一路由=topic 正向：防抖保存=paper-note-save 提交恰一
     // 且真实库行落为草稿值；api.notes.save 作旧正向零调用哨兵
     setupPanelTopicWorld()
@@ -199,7 +203,7 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     expect(repos.notes.findByPaper('p-1')?.contentMd).toBe('草稿')
     expect(useNotesStore.getState().noteByPaper['p-1']?.pending).toBe(false)
     // [B6] 面板文字态反映 IO；U 的重保存意图由工具栏投影承接，不在面板合成按钮。
-    expect(status.textContent).toBe('已保存')
+    expectNoteSettled(host!)
   })
 
 
@@ -236,7 +240,7 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     expect(notesSave).not.toHaveBeenCalled()
     expect(body.value).toBe('保留的草稿')
     expect(repos.notes.findByPaper('p-1')?.contentMd).toBe('保留的草稿')
-    expect(host?.textContent).toContain('已保存')
+    expectNoteSettled(host!)
   })
 
   it('换 tab 草稿驻 store 不失忆（per-tab 语义——切回即见草稿）', async () => {
@@ -318,10 +322,10 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
     await act(async () => {
       for (let i = 0; i < 8; i++) await Promise.resolve()
     })
-    // B 面板不受 A 域影响：自身 clean 态「已保存」；B 无失败态。
+    // B 面板不受 A 域影响：自身 clean 态静默；B 无失败态。
     expect(useNotesStore.getState().noteByPaper['p-2']?.saveFailed ?? false).toBe(false)
     expect(host?.textContent).not.toContain('A save failed')
-    expect(host?.textContent).toContain('已保存')
+    expectNoteSettled(host!)
     // W3：切回 A——A 的保存失败必须可见（重试入口不失联；error 态 per-paper 分键）。
     // [B3] 切回触发 load 合并（重试仍走 topic——同一指纹错位仍拒绝→A 呈失败态）
     notesGet.mockResolvedValue({ ok: true, data: { id: 'n-1', paperId: 'p-1', contentMd: 'A 的编辑', createdAt: 't', updatedAt: 't1' } })
@@ -336,7 +340,7 @@ guardedDescribe('SR2-C-03', 'ReaderNotesPanel —— 总评层（notes.store 消
 })
 
 guardedDescribe('SR2-C-03', 'FragmentNotesList —— 片段层（C-01 序消费）', () => {
-  it('按文档序渲染（乱序入参重排）；单击条目回调 onLocate(id)', () => {
+  it('按文档序渲染（乱序入参重排）；Ctrl＋左键点击条目回调 onLocate(id)', () => {
     const a10 = ann('a-10', 10, 1, 'highlight', '')
     const a2 = ann('a-2', 2, 1, 'note', '有批注')
     const onLocate = vi.fn()
@@ -344,27 +348,49 @@ guardedDescribe('SR2-C-03', 'FragmentNotesList —— 片段层（C-01 序消费
     const items = Array.from(host?.querySelectorAll('[data-fragment-id]') ?? [])
     expect(items.map((el) => el.getAttribute('data-fragment-id'))).toEqual(['a-2', 'a-10'])
     act(() => {
-      items[0]?.querySelector('button')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      items[0]?.querySelector('button')?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
     })
     expect(onLocate).toHaveBeenCalledWith('a-2')
   })
 
-  it('空态文案与高亮滚动（highlightAnnotationId 条目 scrollIntoView）', () => {
-    const originalScroll = Element.prototype.scrollIntoView
-    const scrollIntoView = vi.fn()
-    Element.prototype.scrollIntoView = scrollIntoView
-    try {
-      mount(<FragmentNotesList annotations={[]} onLocate={() => undefined} />)
-      expect(host?.textContent).toContain('在正文中划选即可添加片段笔记')
+  it('空态文案与指定条目高亮', () => {
+    mount(<FragmentNotesList annotations={[]} onLocate={() => undefined} />)
+    expect(host?.textContent).toContain('在正文中划选即可添加片段笔记')
 
-      const a1 = ann('a-1', 0, 0, 'highlight', '')
-      const a2 = ann('a-2', 1, 0, 'highlight', '')
-      mount(<FragmentNotesList annotations={[a1, a2]} onLocate={() => undefined} highlightAnnotationId="a-2" />)
-      expect(host?.querySelector('[data-fragment-id="a-2"]')?.getAttribute('data-highlight')).toBe('true')
-      expect(scrollIntoView).toHaveBeenCalled()
-    } finally {
-      Element.prototype.scrollIntoView = originalScroll
-    }
+    const a1 = ann('a-1', 0, 0, 'highlight', '')
+    const a2 = ann('a-2', 1, 0, 'highlight', '')
+    mount(<FragmentNotesList annotations={[a1, a2]} onLocate={() => undefined} highlightAnnotationId="a-2" />)
+    expect(host?.querySelector('[data-fragment-id="a-2"]')?.getAttribute('data-highlight')).toBe('true')
+  })
+
+  it('RW3 高亮滚动只滚最近滚动容器到刚好可见：不走原生 scrollIntoView，高亮保留', () => {
+    // 容器视口 100–180（高 80）；a-2 盒 174–244，盒底下溢 244−180=64 → scrollTop=0+64
+    // （上限 160−80=80 不夹）。几何经包裹容器 ref 在 effect 前就位；只桩容器与目标条目，
+    // 组件与 scroll-converge 工具均真实。
+    const a1 = ann('a-1', 0, 0, 'highlight', '')
+    const a2 = ann('a-2', 1, 0, 'highlight', '')
+    const scrollIntoView = vi.fn()
+    mount(
+      <div
+        style={{ overflowY: 'auto' }}
+        ref={(box) => {
+          if (box === null) return
+          stubElementRect(box, 0, 100, 10, 80)
+          Object.defineProperty(box, 'scrollHeight', { value: 160, configurable: true })
+          Object.defineProperty(box, 'clientHeight', { value: 80, configurable: true })
+          const item = box.querySelector<HTMLElement>('li[data-fragment-id="a-2"]')
+          if (item === null) return
+          stubElementRect(item, 0, 174, 10, 70)
+          item.scrollIntoView = scrollIntoView
+        }}
+      >
+        <FragmentNotesList annotations={[a1, a2]} onLocate={() => undefined} highlightAnnotationId="a-2" />
+      </div>
+    )
+    const scroller = host?.querySelector('[data-testid="fragment-list"]')?.parentElement ?? null
+    expect(scroller?.scrollTop, '最近滚动容器的滚动位').toBe(64)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(host?.querySelector('[data-fragment-id="a-2"]')?.getAttribute('data-highlight')).toBe('true')
   })
 })
 
@@ -382,4 +408,24 @@ describe('F-UIRES-03 B2 阅读器左栏 AI 区退役负锚', () => {
     expect(h4s).toEqual(['片段笔记'])
     expect(host?.textContent).not.toContain('AI 笔记')
   })
+})
+
+it('R21 总评空闲落库不播报成功；正文中相同文字照常写入，未定稿标记保留', async () => {
+  setupPanelTopicWorld()
+  notesGet.mockResolvedValue({ ok: true, data: null })
+  mount(<ReaderNotesPanel annotations={[]} onLocate={() => undefined} />)
+  await act(async () => { await vi.runOnlyPendingTimersAsync() })
+  const body = host!.querySelector<HTMLTextAreaElement>('[aria-label="笔记正文"]')!
+  const status = host!.querySelector('[aria-live="polite"]')!
+  const text = '原文中有「已保存」三个字'
+  act(() => typeInto(body, text))
+  expect(status.textContent).toBe('未保存')
+  await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS) })
+  expect(panelSubmitIds).toHaveLength(1)
+  expect(repos.notes.findByPaper('p-1')?.contentMd).toBe(text)
+  expect(body.value).toBe(text)
+  expect(useNotesStore.getState().noteByPaper['p-1']?.pending).toBe(false)
+  expect(useReaderStore.getState().tabs['p-1']?.unfinalized).toBe(true)
+  expect(status.textContent).toBe('')
+  expect(status.getAttribute('data-save-state')).toBe('saved')
 })

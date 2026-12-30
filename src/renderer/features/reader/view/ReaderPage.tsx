@@ -56,6 +56,7 @@ import {
   type OpenPaperRequest
 } from '../../../shared/open-paper-bus'
 import { openFromBus } from '../anchors/open-paper-anchor'
+import { cancelFormulaEntry } from '../anchors/formula-entry'
 import { readerPageMounted, readerPageUnmounted } from './reader-page-presence'
 import type { PageScrollRequest } from './PageColumn'
 import { useReaderSearch } from './useReaderSearch'
@@ -123,6 +124,7 @@ export function ReaderPage(): JSX.Element {
     readerPageMounted()
     return () => {
       readerPageUnmounted()
+      cancelFormulaEntry()
       revokePendingOpenPaper()
     }
   }, [])

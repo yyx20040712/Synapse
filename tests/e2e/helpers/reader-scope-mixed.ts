@@ -5,7 +5,7 @@
  */
 import { expect, type Page } from '@playwright/test'
 import { highlightOnce, saveComment } from './w8-history-fixture'
-import { dragCardOntoCard, ensureEditMode } from './w8-graph-gestures'
+import { dragCardOntoCard } from './w8-graph-gestures'
 import {
   PAPER_A,
   PAPER_B,
@@ -67,7 +67,6 @@ export async function buildMixedHistory(win: Page, userData: string): Promise<Mi
   // g = 引用 A 的图调序：主图同年月两卡真实拖卡（A 落 B 右半→序 [B, A]）
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: TITLE_A })).toBeVisible({ timeout: 10_000 })
-  await ensureEditMode(win)
   await dragCardOntoCard(win, TITLE_A, TITLE_B, 0.75)
   await expect.poll(async () => (await readNodeRow(userData, TITLE_A))?.slot ?? null, { timeout: 10_000 }).toBe(1)
   await expect.poll(async () => (await readNodeRow(userData, TITLE_B))?.slot ?? null, { timeout: 10_000 }).toBe(0)

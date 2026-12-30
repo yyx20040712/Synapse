@@ -35,7 +35,7 @@
  * - 纯栈逻辑+类型；api 调用/lane 编排/文本代际失效在 reader-history-commands.ts。
  * - 测试：tests/unit/renderer/annotation-undo.test.ts（受锁）。
  */
-import type { Annotation, AnnotationInput } from '@shared/models/annotation'
+import type { Annotation } from '@shared/models/annotation'
 import { HISTORY_DEPTH_MAX } from '@shared/constants'
 import { notifyReaderCommandState } from './reader-command-state'
 import {
@@ -163,20 +163,7 @@ export function clearRedo(paperId: string): void {
 
 /** re-create 载荷：剥离 id/paperId/时间戳（repo 生成）——input 口径与
  *  annotationInputSchema 对齐（omit 同源；执行器消费） */
-export function toOperationInput(a: Annotation): AnnotationInput {
-  return {
-    page: a.page,
-    kind: a.kind,
-    color: a.color,
-    quoteText: a.quoteText,
-    prefixText: a.prefixText,
-    suffixText: a.suffixText,
-    startOffset: a.startOffset,
-    endOffset: a.endOffset,
-    rects: a.rects,
-    comment: a.comment
-  }
-}
+export { annotationInputOf as toOperationInput } from '@shared/models/annotation'
 
 /** 重建（新 id）后双栈全部旧 id 引用原地改写（create/delete/comment-edit 三类；
  *  条目对象身份不变——在途命令 settle 按身份命中，被重建条目自身亦改指新 id）。

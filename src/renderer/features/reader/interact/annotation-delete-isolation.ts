@@ -3,16 +3,13 @@
  * 注释随代码迁移；hook 只留薄委托）。
  *
  * ── 行为层 ──
- * - deleteAnnotationFlow（deleteAnnotation 用户命令入口主体）：全局 quit 门 +
- *   目标 tab 关闭在途门（tab-closing-gate，§2.5 #2「命令通过 gate」）+ busy/
- *   confirm → 出表前草稿快照 → delete 项载荷=删除前的标注现值 → 删除发起即收口
- *   （草稿出注册表+写代际自增——此后到达的在途写判废）→ 占原篇链。两分支：
- *   [W9③ 隔离档] strict 正向 reader/annotation-delete——边界段冻结原篇/实例/
- *   整行 expected 并分配请求号（无实例身份 fail-closed 零意图零分配，同 W4 口
- *   径），任务体提交前复核 tab 实例、同号同载荷重试一次（结果未知保原号不伪记
- *   终态）；成功面只停 B8 pushUndo(kind delete)（W1 单元单源），墓碑/移行/旧文
- *   本 target 失效/置 U/清 dirty 原样；明确失败走既有补偿（草稿回填+dirty+
- *   toast，留页可重试）。[常规档] 原条件写 IPC＋B8 push 逐位保留。
+ * - [F-FOLDERFLOW-01 / R13] 菜单和编辑器点击删除直接执行。全局 quit 门、
+ *   目标 tab 关闭在途门（tab-closing-gate，§2.5 #2）和 busy 后，同实例同标注
+ *   从核实批注到删除落定只接纳一次。删除不补写草稿，撤销只恢复已提交的批注。
+ * - [W9③] 取出草稿快照并递增写代际，按删除前整行冻结原篇、实例和 expected，
+ *   仅走 reader/annotation-delete（W1 单元单源，不另 pushUndo）。原篇链内复核
+ *   实例，同号同载荷重试一次。未知保原号，明确失败回填草稿、置 dirty 并提示，
+ *   成功打墓碑、移行、使旧文本目标失效、置 U 并清 dirty。
  * - storeAnnotationComment/beforeSnapshot：标注现值读面单源（hook 的 writeTask/
  *   commentHistoryContext 经 import 复用）。
  * - [Task 8 / A] 只读面：DELETE_SAVE_PENDING / annotationDeleteAwaitingVerify（原号
@@ -22,6 +19,7 @@
 import { ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
+import { observePreparingWrite } from '../../../shared/navigation-input'
 import { publishPaperFragmentInvalidation } from '../../../shared/paper-fragment-invalidation'
 import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import { COMMENT_SAVE_PENDING, hasPendingCommentSave, peekCommentReceipt, verifyReceiptNoChangeEchoRow } from './annotation-comment-receipt'
@@ -51,7 +49,6 @@ import { clearCommentAssociationsForAnnotation } from './annotation-comment-reco
 import type { Annotation } from '@shared/models/annotation'
 
 const DELETE_FAILED = '标注删除失败'
-const DELETE_CONFIRM = '删除这条标注？'
 /** [Task 8 / A] 删除结果未知（原号保留待核账）：提示与文件夹写投影共用同一条文字 */
 export const DELETE_SAVE_PENDING = '删除结果未知——按原请求核账，请重试删除以确认'
 
@@ -104,17 +101,22 @@ export interface AnnotationDeleteFlowArgs {
   onChanged: () => void
 }
 
-import { observePreparingWrite } from '../../../shared/navigation-input'
+// 弹层 busy 不覆盖取号和等待篇链。按原实例和标注去重，不挡其他标注，也不占用未知结果的重试入口。
+const deleting = new Set<string>()
 
-/** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。 */
 export function deleteAnnotationFlow(args: AnnotationDeleteFlowArgs): Promise<void> {
-  return observePreparingWrite(deleteAnnotation(args))
+  const { paperId, id } = args.annotation
+  if (quitWriteBlocked() || tabWriteBlocked(paperId) || args.busy) return Promise.resolve()
+  const instanceId = useReaderStore.getState().tabs?.[paperId]?.instanceId
+  if (instanceId === undefined) return Promise.resolve()
+  const key = JSON.stringify([instanceId, id])
+  if (deleting.has(key)) return Promise.resolve()
+  deleting.add(key)
+  return observePreparingWrite(deleteAnnotation(args, instanceId).finally(() => { deleting.delete(key) }))
 }
 
-async function deleteAnnotation(args: AnnotationDeleteFlowArgs): Promise<void> {
-  const { annotation: a, busy, setBusy, closeEditing, closeMenu, onChanged } = args
-  if (quitWriteBlocked() || tabWriteBlocked(a.paperId)) return
-  if (busy || !window.confirm(DELETE_CONFIRM)) return
+async function deleteAnnotation(args: AnnotationDeleteFlowArgs, frozenInstanceId: string): Promise<void> {
+  const { annotation: a, setBusy, closeEditing, closeMenu, onChanged } = args
   // 删除不负责补交未达的草稿。已有未决请求时，先取得真实前值，再作废该目标。
   // 无原件的普通删除保持同步判废，不能让尚未起步的排队写抢先派发。
   const tab = useReaderStore.getState().tabs?.[a.paperId]
@@ -156,12 +158,8 @@ async function deleteAnnotation(args: AnnotationDeleteFlowArgs): Promise<void> {
   // 载荷——已提交共享原终态，未到达则本次执行），不分配新号；tab 实例或工作区
   // 已换代=旧请求随边界失效——释放保留意图走全新冻结（boundary/W7d 面承接）。
   let prepared: PreparedTopicAnnotationDelete | null = null
-  let frozenInstanceId: string | undefined
-  // W12-E2 02b：选档门删除——删除一律冻结原实例并走 strict 正向
-  // reader/annotation-delete（无实例身份 fail-closed 零意图零分配，语义不变）
+  // W12-E2 02b：选档门删除——一律走 strict 正向。实例在入口冻结，缺失则零意图零分配。
   {
-    frozenInstanceId = useReaderStore.getState().tabs[a.paperId]?.instanceId
-    if (frozenInstanceId === undefined) return
     const retained = peekRetainedTopicAnnotationDelete(a.id)
     // 保留意图恒为正向 submit 信封（prepare 构造）——unit 成员判别后取来源实例
     const retainedOrigin =

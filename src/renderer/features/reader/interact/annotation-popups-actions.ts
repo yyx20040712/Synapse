@@ -9,8 +9,8 @@
  *   复位（旧 busyFlightRef 等待窗由 lane 排队替代——W-A 正/反向与 busy-1/2/A6/R2
  *   观测终态不变）。单层入链契约：autosaveComment 由文本控制器在链外调用
  *   （timer/blur/flush 普通写），自身入链一次。
- * - [W9③] deleteAnnotation 流程主体（confirm/草稿收口/隔离 strict 正向
- *   reader/annotation-delete/常规 IPC＋B8 push/删除失败补偿/冻结门）迁驻
+ * - [W9③] deleteAnnotation 流程主体（冻结门/同目标去重/草稿收口/strict 正向
+ *   reader/annotation-delete/删除失败补偿与未知结果核实）迁驻
  *   annotation-delete-isolation.ts——本件只留薄委托，接口面与调用点零变化。
  * - [B4-A 回炉 R5] 裸写体 autosaveCommentRaw/writeCommentRaw（文本 undo/redo 的
  *   预 flush/反向写）：**不自行入链**——控制器把 history 命令做成复合链任务（起步
@@ -40,6 +40,7 @@
  *   （autosaveComment/autosaveCommentRaw/writeCommentRaw/
  *   deleteAnnotation/endEditSession）
  */
+import { ANNOTATION_SAVE_FAILED } from '../reader-write-copy'
 import { useRef } from 'react'
 import { api, unwrap, ApiClientError } from '../../../api/client'
 import { showToast } from '../../../shared/ui/Toast'
@@ -72,9 +73,8 @@ import {
   storeAnnotationComment
 } from './annotation-delete-isolation'
 
-const UPDATE_FAILED = '标注保存失败'
 /** [B4-A 回炉三 B] 文本 undo/redo 反向写失败（总评宿主 ReaderNotesPanel 同形文案） */
-const REVERSE_WRITE_FAILED = '标注保存失败，撤销/重做未生效'
+const REVERSE_WRITE_FAILED = `${ANNOTATION_SAVE_FAILED}，撤销/重做未生效`
 
 /** busy 族动作（AnnotationPopups JSX 接线消费） */
 export interface AnnotationPopupActions {
@@ -206,7 +206,7 @@ export function useAnnotationPopupActions(args: {
       return writeResult(true, saved)
     } catch (e) {
       // 反向写失败不置 tab IO 错误旗标（回炉三 B：反向值不本地应用=无未落库修改）
-      const reason = e instanceof ApiClientError ? e.message : UPDATE_FAILED
+      const reason = e instanceof ApiClientError ? e.message : ANNOTATION_SAVE_FAILED
       showToast(REVERSE_WRITE_FAILED, 'error')
       attempt?.report({ ok: false, reason })
       return writeResult(false)
@@ -288,7 +288,7 @@ export function useAnnotationPopupActions(args: {
     })
   }
 
-  /** 删除：confirm 确认 → 链任务 → store 同步 → 收起（菜单/编辑器一并）。
+  /** R13：菜单和编辑器均直接删除，成功同步 store 后收起。
    *  [W9③] 流程主体（gates/草稿收口/strict 正向 reader/annotation-delete/删除失败
    *  补偿）驻 annotation-delete-isolation.ts——hook 只留薄委托；W12-E2 02b 起
    *  B8 delete push 分支删除（W1 单元单源）。 */

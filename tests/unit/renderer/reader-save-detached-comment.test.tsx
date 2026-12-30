@@ -8,6 +8,7 @@
  * 观察面：提交终态与失败原因字段、离体失败表/草稿表、实库正文、SQLite 实际写数、
  * 统一历史 P/F、U/r 与局部 redo。不手塞注册表、不依赖 toast 推断状态。
  */
+import { expectCommentSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../utils/api-client-mock'
@@ -224,7 +225,7 @@ describe('Task 5 / B 本篇显式保存收口离体失败批注草稿', () => {
     expect(world.history().pastIds).toHaveLength(1)
     expect(world.history().version).toBe(1)
     expect(world.tab(A)).toEqual({ dirty: false, unfinalized: false, editRevision: 1 })
-    expect(world.savedFlagText()).toContain('已保存')
+    expectCommentSettled(document)
     expect(world.toastMessages()).toEqual([])
   })
 

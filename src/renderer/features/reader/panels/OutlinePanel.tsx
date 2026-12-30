@@ -144,7 +144,7 @@ export function OutlinePanel(props: {
       : []
 
   return (
-    <div className="h-full text-sm">
+    <div className="h-full text-xs">
       <div className="h-full overflow-auto p-1">
         {mode === 'outline' ? (
           loading ? (
