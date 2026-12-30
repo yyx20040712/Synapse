@@ -6,7 +6,7 @@ import { MIGRATIONS, migrate, readUserVersion } from '../../../src/main/db/migra
  * [F-SNAPCLEAN-01] 迁移执行器测试——基线压缩（B″，ADR-0030）后重写：
  * 旧链 001–025 压缩为单件 026_baseline.sql，新库 user_version 直达 26。
  * [B4 L1 2026-11-23] 链续 027_lineage_meta_folder+028_deletion_log_write_guard
- * （链尾 28——RR1 d1-N6 tripwire 按其注释随首个 027 合入更新；两件自身的行为
+ * （链尾 30，UI02 增加手调网格基准，UI04 增加分段定位——RR1 d1-N6 tripwire 按其注释随首个 027 合入更新；两件自身的行为
  * 测试=migrate-027-028.test.ts）。对象集/种子不变（027 零新表零新列；028 重建
  * 7 触发器名称集不变）。
  * 三用例族：①新库全量（全对象集+种子=floating_notes 七列负锚等——基线漂移
@@ -93,18 +93,20 @@ function namesOf(db: ReturnType<typeof openDatabase>, kind: 'table' | 'index' | 
 }
 
 describe('db/migrate —— 迁移执行器（026 基线单件）', () => {
-  it('新库全量：appliedVersions=[26,27,28]、全对象集+种子在位（基线漂移守卫——等价证明的永驻锚）', () => {
+  it('新库全量：appliedVersions=[26,27,28,29,30]、全对象集+种子在位（基线漂移守卫——等价证明的永驻锚）', () => {
     const db = openDatabase(':memory:')
     const result = migrate(db)
-    expect(result.appliedVersions).toEqual([26, 27, 28])
-    expect(result.currentVersion).toBe(28)
-    expect(readUserVersion(db)).toBe(28)
+    expect(result.appliedVersions).toEqual([26, 27, 28, 29, 30])
+    expect(result.currentVersion).toBe(30)
+    expect(readUserVersion(db)).toBe(30)
     // [RR1 d1-N6] tripwire（随 [B4 L1] 首个 027 合入更新——增链须意识化改本 pin）
-    expect(MIGRATIONS).toHaveLength(3)
+    expect(MIGRATIONS).toHaveLength(5)
     expect(MIGRATIONS.map((m) => [m.version, m.name])).toEqual([
       [26, 'baseline'],
       [27, 'lineage_meta_folder'],
-      [28, 'deletion_log_write_guard']
+      [28, 'deletion_log_write_guard'],
+      [29, 'lineage_slot_width'],
+      [30, 'annotation_parts']
     ])
     expect(namesOf(db, 'table', false)).toEqual(ALL_TABLES)
     expect(namesOf(db, 'index', true)).toEqual(ALL_INDEXES)
@@ -232,10 +234,10 @@ describe('db/migrate —— 迁移执行器（026 基线单件）', () => {
   it('已迁移库重开：零应用幂等+开库断言仍执行（守卫悬挂态在零应用路径显性告警）', () => {
     const db = openDatabase(':memory:')
     const first = migrate(db)
-    expect(first.currentVersion).toBe(28)
+    expect(first.currentVersion).toBe(30)
     const again = migrate(db)
     expect(again.appliedVersions).toEqual([])
-    expect(again.currentVersion).toBe(28)
+    expect(again.currentVersion).toBe(30)
     db.prepare('UPDATE deletion_log_guard SET stop = 1').run()
     expect(() => migrate(db)).toThrow(/开库断言失败/)
     db.close()

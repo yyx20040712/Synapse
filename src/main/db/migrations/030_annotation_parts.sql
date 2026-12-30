@@ -1,0 +1,13 @@
+-- 030_annotation_parts.sql（执行器 db.transaction 已包事务——本件禁自带 BEGIN/COMMIT；禁 IF NOT EXISTS）
+-- [RW2 核实数据和历史 / 需求 R26] annotations 增可空列 multi_anchor_json：同页交错内容流的
+-- 多段引文（multiAnchor）落库为 JSON 文本 {version:1,parts:[{startOffset,endOffset,quoteText,
+-- prefixText,suffixText},…]}——版本 1 至少两个有间隔的页内 UTF-16 半开区间，各段保留引文与
+-- 前后文。顶层 quote_text 是各段引文直接相接（展示、复制、搜索用）；顶层偏移与前后文只对应
+-- 首段，排序仍按首段起点。未带分段的标注（存量单段行）该列为 NULL，仍按连续引文定位。
+-- 存量行一律 NULL：升级不批量改写原标注、不回写旧行；不提供旧包格式转换（R26）。
+-- SQLite ADD COLUMN 可空且无默认、不带 REFERENCES：不重建表，索引与触发器零变更（annotations
+-- 的 FTS 与删事件触发器所引用的列集不变），无需 fkOff。
+-- 结构与一致性规则（段长=引文 UTF-16 长度、升序且有间隔、顶层=首段、引文直接相接、矩形非空
+-- 且同页）单源=src/shared/models/annotation.ts（annotationInputSchema/multiAnchorSchema）；
+-- 列本身不加 CHECK：JSON 内部约束 DDL 不表达。
+ALTER TABLE annotations ADD COLUMN multi_anchor_json TEXT NULL;
