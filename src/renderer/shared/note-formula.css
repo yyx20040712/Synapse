@@ -1,0 +1,68 @@
+/* [F-FOLDERFLOW-01 RW6.2] 普通正文、回显的源码和按钮仍用 UI01。数学字体随排版模块加载。 */
+.note-formula-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.note-formula-scroll {
+  display: inline-block;
+  position: relative;
+  max-width: 100%;
+  vertical-align: middle;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding-block: 0.15em;
+}
+.note-formula-block {
+  display: block;
+  text-align: center;
+  padding-block: 0.45em;
+}
+.note-formula-measure {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.note-formula-math {
+  display: inline-block;
+  width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  /* 根号、积分和上下标的实际边缘会越过行盒，留空而不裁字。 */
+  padding: 0.35em;
+}
+.note-formula-preview .katex-display { margin: 0; }
+.note-formula-edit {
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-family: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  user-select: text;
+  cursor: text;
+  border: 0;
+  padding: 0;
+}
+.note-formula-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.note-formula-tools button {
+  font-size: var(--fs-button);
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 3px 7px;
+  cursor: pointer;
+}
+.note-formula-tools button:disabled { color: var(--faint); cursor: default; }
+.note-formula-tools button:enabled:hover,
+.note-formula-edit:hover { background: var(--accent-soft); }
+.note-formula-tools button:focus-visible,
+.note-formula-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -11,7 +11,7 @@
 #   ④ NSIS/winCodeSign 工具链经 ELECTRON_BUILDER_BINARIES_MIRROR（npmmirror）
 #      下载，由 dist.mjs 设 env；
 #   ⑤ renderer 已由 vite 打包自足（out/renderer 资产含 pdf.worker），files 排除
-#      纯渲染期依赖（react/react-dom/zustand/pdfjs-dist）减体积；主进程
+#      纯渲染期依赖（react/react-dom/zustand/pdfjs-dist/katex）减体积；主进程
 #      externalizeDeps 的运行时依赖（better-sqlite3/zod）必须保留；
 #   ⑥ asar 打包，asarUnpack 显式 '**/*.node'。
 # - 验收：dist 产出 .exe；npx asar list 断言 out/ 三段产物与
@@ -46,6 +46,9 @@ files:
   - '!node_modules/react-dom/**'
   - '!node_modules/zustand/**'
   - '!node_modules/pdfjs-dist/**'
+  # ADR-0038：排版模块和字体由 renderer 构建。仅排除其源包和内嵌的 CLI 依赖，
+  # 不排除 @electron/asar 所用的另一版 commander。
+  - '!node_modules/katex/**'
 asar: true
 asarUnpack:
   - '**/*.node'
@@ -53,6 +56,8 @@ asarUnpack:
 extraResources:
   - from: tools/ai-sensor
     to: ai-sensor
+  - from: build/third-party/katex
+    to: third-party/katex
 electronDist: node_modules/electron/dist
 npmRebuild: false
 buildDependenciesFromSource: false

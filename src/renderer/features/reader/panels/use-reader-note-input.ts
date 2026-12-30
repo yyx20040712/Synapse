@@ -7,6 +7,9 @@
  *   投影；事件当下经 checkAdmission 复核当前篇真值——未准入一律丢弃（不调
  *   draft.applyEdit/markPaste/handleCompositionStart：不置 U、修订、历史，不造
  *   store 待写；只读期不让 applyEdit 先置 U 再靠 store 拒）。
+ * - [E1] 原生输入经 readNoteInput 单源读取，与程序化字符串共用 handleInput 双形
+ *   入参（同一准入与收稿）；同组原生还原（historyUndo＋明确非组词＋值已接收）
+ *   结束时同步复用该组 compositionend 收尾，下一次普通输入重新准入。
  * - 已合法开始的组词许可仅跟随原篇、原挂载的这一组：组词中准入变化不中途切
  *   readOnly/disabled（compositionActive 供面板冻结控件态）、不移焦、不用外部
  *   回填复位受控值；结束后按最终正文和当时准入收敛——无实际输入才采用读回的
@@ -29,6 +32,7 @@
  *   notesRawReady 原端口（F-NOTESRAW-01），本 hook 只管文本输入面。
  */
 import { useLayoutEffect, useRef, useState } from 'react'
+import type { NoteInput } from '../../../shared/note-input'
 import type { AnnotationDraft } from '../interact/use-annotation-draft'
 
 export interface ReaderNoteInputArgs {
@@ -56,8 +60,9 @@ export interface ReaderNoteInputGate {
   inputDisabled: boolean
   /** textarea readOnly（无准入且非 disabled；组词中恒 false） */
   inputReadOnly: boolean
-  /** onChange 准入应用（未准入丢弃） */
-  handleInput(value: string): void
+  /** onChange 准入应用（未准入丢弃）。[E1] 入参=程序化字符串（公式插入直改）或
+   *  readNoteInput 读取的原生输入——同一函数收稿，原生还原同组经判定收尾 */
+  handleInput(input: string | NoteInput): void
   /** paste 事件打标（未准入丢弃——不暂存粘贴判据） */
   handlePaste(): void
   handleCompositionStart(): void
@@ -112,24 +117,15 @@ export function useReaderNoteInput(args: ReaderNoteInputArgs): ReaderNoteInputGa
     if (a.externalValue !== a.draft.comment) a.draft.syncExternal(a.externalValue, !a.externalPending)
   }, [args.externalValue, args.externalPending])
 
-  const handleInput = (value: string): void => {
-    const a = argsRef.current
-    if (a.paperId === null) return
-    // [B1 回炉] 旧篇迟到 input 一律丢弃：不查新篇准入、不转发控制器（写入即跨篇串稿）
-    if (staleGroupActive(a)) return
-    // 事件当下核对篇与准入；组词组的许可跟随原组（组词中准入变化不切断本组）
-    if (!groupActiveOn(a) && !a.checkAdmission()) return
-    const group = composingRef.current
-    if (group !== null && group.paperId === a.paperId) group.hadInput = true
-    a.draft.applyEdit(value)
-  }
+  /** 最早公共准入（input/paste 两入口共用）。[B1 回炉] 旧篇迟到事件一律丢弃：
+   *  不查新篇准入、不转发控制器（写入即跨篇串稿）；组词组的许可跟随原组（组词
+   *  中准入变化不切断本组——groupActiveOn 短路 checkAdmission）。 */
+  const canInput = (a: ReaderNoteInputArgs): boolean =>
+    a.paperId !== null && !staleGroupActive(a) && (groupActiveOn(a) || a.checkAdmission())
 
   const handlePaste = (): void => {
-    const a = argsRef.current
-    if (a.paperId === null) return
-    if (staleGroupActive(a)) return // [B1 回炉] 旧篇迟到 paste 丢弃
-    if (!groupActiveOn(a) && !a.checkAdmission()) return
-    a.draft.markPaste()
+    if (!canInput(argsRef.current)) return
+    argsRef.current.draft.markPaste()
   }
 
   const handleCompositionStart = (): void => {
@@ -166,6 +162,24 @@ export function useReaderNoteInput(args: ReaderNoteInputArgs): ReaderNoteInputGa
     pendingExternalRef.current = null
     if (ext !== null && ext.group === group && !group.hadInput && ext.value !== a.draft.comment) {
       a.draft.syncExternal(ext.value, ext.persisted)
+    }
+  }
+
+  // [E1] 程序化与原生输入经同一准入与收稿：未准入一律丢弃（不调 draft）；组内
+  // 实际输入同一处标组（paste 不算——handlePaste 不标 hadInput）。typeof 分流：
+  // 字符串=程序化直改（公式插入），NoteInput=原生输入——同组经原控制器判定需
+  // 结束时确认仍是捕获的同组，再复用该组 compositionend 收尾（解除冻结、消费
+  // 延后账）。下一次普通输入不借旧组许可（收尾后 groupActiveOn=false，走
+  // checkAdmission）
+  const handleInput = (input: string | NoteInput): void => {
+    const a = argsRef.current
+    if (!canInput(a)) return
+    const group = composingRef.current
+    if (group !== null && group.paperId === a.paperId) group.hadInput = true
+    if (typeof input === 'string') {
+      a.draft.applyEdit(input)
+    } else if (a.draft.applyNativeEdit(input) && group !== null && composingRef.current === group) {
+      handleCompositionEnd()
     }
   }
 
