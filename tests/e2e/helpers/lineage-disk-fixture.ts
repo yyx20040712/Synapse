@@ -78,7 +78,7 @@ export interface ProfileSession {
   readonly win: Page
   /** Linux 受控身份（启动器登记的 attempt/launch/run）；其他平台=null */
   readonly identity: LaunchIdentity | null
-  /** 应用进程号（启动兑现时缓存——进程退出后 app.process() 失效） */
+  /** 启动器返回的进程号（启动兑现时缓存——退出后 app.process() 失效；Windows 可能是外壳） */
   readonly pid: number | null
   /** 首窗后最早可观测时点：main 实际注册的 invoke 通道名（排序） */
   channels(): Promise<string[]>
@@ -204,6 +204,21 @@ export async function openProfile(profile: string, launchProfile: Launcher = lau
   const state = { collected: false }
   try {
     const win = await app.firstWindow()
+    if (process.platform === 'win32') {
+      // 首窗时取身份，避免在未交付正文和强退之间添加异步操作。只观察，不按诊断 PID 结束进程。
+      const main = await app.evaluate(({ app }, dir) => ({
+        pid: process.pid, parent: process.ppid, profileMatches: app.getPath('userData') === dir
+      }), profile)
+      proc.once('exit', () => {
+        let state = 'alive'
+        try {
+          process.kill(main.pid, 0)
+        } catch (error) {
+          state = (error as NodeJS.ErrnoException).code === 'ESRCH' ? 'gone' : 'unknown'
+        }
+        console.log('T4-WINDOWS-EXIT', JSON.stringify({ launcher: pid, main, state }))
+      })
+    }
     let mentions = 0
     const note = (text: string): void => {
       if (LEGACY_MENTION_RE.test(text)) mentions += 1
