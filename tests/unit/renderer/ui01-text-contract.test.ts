@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import postcss from 'postcss'
 import { expect, it } from 'vitest'
 
@@ -7,7 +7,7 @@ import { expect, it } from 'vitest'
 const root = 'src/renderer'
 const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
 const css = files.filter((file) => file.endsWith('.css')).map((file) => ({
-  file, sheet: postcss.parse(readFileSync(join(root, file), 'utf8'))
+  file: file.replaceAll(sep, '/'), sheet: postcss.parse(readFileSync(join(root, file), 'utf8'))
 }))
 
 it('UI01 正文与按钮只取公共两档，所有状态为常规字，字标之外不另设字族', () => {

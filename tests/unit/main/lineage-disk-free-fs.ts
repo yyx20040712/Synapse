@@ -109,7 +109,7 @@ const shell = vi.hoisted(() => {
     removeListener(event: string, listener: Listener): void { this.events.removeListener(event, listener) }
     isDestroyed(): boolean { return this.destroyed }
     isVisible(): boolean { return false }
-    loadFile(file: string): Promise<void> { state.loads.push(file); return Promise.resolve() }
+    loadFile(file: string): Promise<void> { state.loads.push(file.replaceAll(sep, '/')); return Promise.resolve() }
     /** 同 Electron：close 事件可被 preventDefault；未被阻止才销毁。 */
     close(): void {
       if (this.destroyed) return
