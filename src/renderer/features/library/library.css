@@ -7,6 +7,10 @@
    [F-UIRES-01] 资源管理器形态域（FolderNav 左栏/星标列/dd 下拉/导入条/拖拽
    命中）分域拆件=library-explorer.css（CSS 450 行上限——F-CSS-01 口径）。
    由 LibraryPage.tsx 一并 import（feature 树挂载点不变）。══ */
+/* [UI01 第 3 项] 配色与字体按需求「常规界面的配色与字体」调整：题名、按钮和
+   选中文字用 --ink，作者、期刊、年月、编号和次要说明用 --dim；编号、年月、
+   引用与抽屉读数改用界面字体（inherit），数字对位由 tabular-nums 承担；
+   字号仍取 --fs-* 单源。列宽、列序、min-width、面板与滚动契约未动。 */
 
 /* ── 筛选行（mockup .filter-row 语汇；wrap=窄窗溢出兜底——mockup 单行无
    wrap，保功能面三下拉后宽度预算不同，自裁申报）── */
@@ -14,9 +18,15 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
-  padding: 12px 18px 10px;
+  gap: 6px 9px;
+  padding: 7px 18px;
 }
+/* 窄窗让下拉组整体换行，标签面板仍锚在排序右侧；检索与当前工作区留在一起。 */
+.lib-filter-query,
+.lib-filter-options { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.lib-filter-query { flex: 1 1 auto; gap: 16px; }
+.lib-filter-options { flex: 1 0 auto; }
+.lib-filter-query .lib-search { min-width: min(248px, 100%); }
 /* FTS 搜索框（290px panel 底+line 描边+8px 圆角+shadow-card+14px 搜索 svg；
    占位提示=叠加 span（HTML 占位属性名属 quality 占位标记关卡禁词——
    等价行为自裁申报） */
@@ -50,7 +60,7 @@
   top: 50%;
   transform: translateY(-50%);
   font-size: var(--fs-body);
-  color: var(--faint);
+  color: var(--dim);
   pointer-events: none;
 }
 /* 键盘焦点环（门一 d1-W2 回炉补）：input 自身 outline:none 后容器承接——
@@ -58,20 +68,22 @@
 .lib-search:focus-within { border-color: var(--accent); }
 /* 下拉语汇（集合/年份/排序三选统一——mockup .sort 逐值） */
 .lib-sort {
-  font-size: var(--fs-body);
-  color: var(--dim);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
+  color: var(--ink);
   display: flex;
   align-items: center;
   gap: 6px;
   border: 1px solid var(--line);
   background: var(--panel);
   border-radius: 8px;
-  padding: 6.5px 12px;
+  padding: 6px 10px;
   cursor: pointer;
   font-family: inherit;
 }
-/* 筛选生效态（门一 d1-W1 回炉补——年份下拉选中即亮：accent 描边+accent 字） */
-.lib-sort-on { border-color: var(--accent); color: var(--accent); }
+/* 筛选生效态（门一 d1-W1 回炉补——年份下拉选中即亮）。UI01 第 3 项：选中
+   文字改 --ink，accent 描边加 accent-soft 底保留选中反馈，与标签下拉钮同语汇。 */
+.lib-sort-on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
 /* ── 页体与密度列表（mockup .lib-body/.cols/.list/.row 逐值）── */
 /* [RR1-1/d1-B1] 行布局：FolderNav 全高纵贯+右列（导入条/筛选行/error/体）——
    导入条与筛选行只横跨主区（设计稿 §3.1 mockup .frame 子序） */
@@ -79,13 +91,14 @@
 .lib-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .lib-body { flex: 1; display: flex; min-height: 0; }
 .lib-main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.lib-listbox { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.lib-listbox { display: flex; flex-direction: column; flex: 1; min-height: 0; container: papers / inline-size; }
 /* 五列表头（列宽 46/flex1/74/52/180+gap 14px 与行内列对齐——INV-73；档次
    42px 列 F-LIBUI-01 退役；
    驻 .lib-list 顶部 sticky——与行共享滚动容器内容盒：滚动条出现/窄窗收缩
    两态表头行恒同位（门一 d1-W6+k1-N1 回炉改，原 .lib-list 外兄弟位易漂移）；
    padding 相应改为容器内相对值 40/6px（原兄弟位 52/18px=12px 容器 padding 补差）；
-   z=2 局部层叠语境裸值备案（行 hover 有 shadow 需表头压行——不属弹层四档面） */
+   z=2 局部层叠语境裸值备案（行 hover 有 shadow 需表头压行——不属弹层四档面）。
+   [UI01 第 3 项] 表头是次要说明，字色 --dim；窄列和正文同步调整横向留白。 */
 .lib-cols {
   position: sticky;
   top: 0;
@@ -95,9 +108,10 @@
   align-items: center;
   gap: 14px;
   padding: 5px 6px 5px 40px;
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
+  line-height: 18px;
   letter-spacing: 1.5px;
-  color: var(--faint);
+  color: var(--dim);
   flex: none;
 }
 /* 键盘导航行滚入预留 sticky 表头高度（门一 k1-N2 回炉：scrollIntoView 可视
@@ -109,13 +123,16 @@
 .lib-c-cite { width: 52px; text-align: right; flex: none; }
 .lib-c-tags { flex: 0 1 180px; min-width: 0; }
 .lib-list { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 12px 8px; }
+/* UI01：行高保留双行期刊的阅读空间。表头含内边距高 28，匹配滚入预留。
+   表头与行同步收紧左右留白（INV-73），不改变列宽或面板的用户设置。 */
 /* 密度行：hover=panel 底+shadow-card+信号橙游标线；sel=inset 1.5px accent
    描边+左缘条+外辉（sel 规则源序在 :hover 后——同命中时选中态赢） */
 .lib-row {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 10px 6px 10px 40px;
+  padding: 9.5px 6px 9.5px 40px;
+  line-height: 1.4;
   border-radius: 9px;
   position: relative;
   background: transparent;
@@ -152,25 +169,26 @@
   background: var(--accent);
 }
 /* 行内五列（编号/题名·期刊/年月/引用/标签——档次列 F-LIBUI-01 退役） */
-.lib-r-id { width: 46px; font-family: var(--mono); font-size: var(--fs-caption); color: var(--faint); flex: none; }
-/* T3-P5 入脉络 catalogNo 编号=accent 色与位置序 faint 区分（W-4 最小兑现；形态细节收口轮细调） */
-.lib-r-id.cat { color: var(--accent); }
+.lib-r-id { width: 46px; font-family: inherit; font-size: var(--fs-body); color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
+/* T3-P5 / UI01：入图编号用墨色区别于位置序。数字仍按位对齐。 */
+.lib-r-id.cat { color: var(--ink); font-weight: var(--fw-regular); }
 /* 窄窗收缩契约（B案 runId=20261003-libfix1）：窗口<1134 时本列曾塌 0
    （rail72+fnav224+抽屉316+行内固定522 挤占）——收缩次序=tags 列先收、
    main 列止于 120 保底，标题列永不空 box */
 .lib-r-main { flex: 1; min-width: 120px; }
 .lib-r-title {
   display: block;
-  font-size: var(--fs-strong);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.lib-r-sub { display: flex; gap: 8px; align-items: baseline; margin-top: 2px; font-size: var(--fs-caption); color: var(--faint); }
+.lib-r-sub { display: flex; gap: 8px; align-items: baseline; margin-top: 2px; font-size: var(--fs-body); color: var(--dim); }
 .lib-r-j { font-style: italic; }
 .lib-r-year, .lib-r-cite {
-  font-family: var(--mono);
+  font-family: inherit;
   font-size: var(--fs-body);
   color: var(--dim);
   text-align: right;
@@ -182,15 +200,23 @@
 /* 窄窗收缩契约（B案 runId=20261003-libfix1）：本列=窄窗先收缩的弹性列
    （基准 180 正常宽视觉零变，可缩至 0）——为 main 列保底 120 让出空间 */
 .lib-r-tags { display: flex; gap: 4px; overflow: hidden; flex: 0 1 180px; min-width: 0; }
+/* 双侧栏已缩至最小时，中列还要给滚动条留位置。用实际列表宽度判断，
+   使拖动分隔条和调整界面缩放时的布局一致。 */
+@container papers (width < 480px) {
+  .lib-list { padding-inline: 0; scrollbar-width: thin; overflow-x: auto; }
+  .lib-cols, .lib-row { padding-inline: 0 2px; column-gap: clamp(0px, 5cqi - 17px, 7px); }
+  .lib-c-tags { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .lib-row:hover::before { left: 1px; }
+}
 .lib-t-mini {
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   padding: 2px 7px;
   border-radius: 5px;
   background: var(--line-soft);
   color: var(--dim);
   white-space: nowrap;
 }
-.lib-t-more { font-size: var(--fs-micro); color: var(--faint); align-self: center; white-space: nowrap; }
+.lib-t-more { font-size: var(--fs-body); color: var(--dim); align-self: center; white-space: nowrap; }
 
 /* ── 规格表抽屉（mockup .drawer/.dr-* 逐值；状态行/加载/错误态随驻；宽=
    变量载体——[F-VISFB-41] --lib-drawer-w 页根单点写，缺省 316 视觉零变；
@@ -241,10 +267,11 @@
 .lib-dr .pi-strip img { height: 96px; }
 .lib-dr-head { padding: 15px 18px 11px; border-bottom: 1px solid var(--line-soft); }
 .lib-dr-id {
-  font-family: var(--mono);
-  font-size: var(--fs-micro);
-  color: var(--faint);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  color: var(--dim);
   letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
   display: flex;
   justify-content: space-between;
   gap: 8px;
@@ -267,7 +294,7 @@
 }
 .lib-dr-collapse:hover { background: var(--line-soft); color: var(--ink); }
 .lib-dr-collapse svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.8; }
-.lib-dr-title { font-size: var(--fs-title); line-height: 1.6; color: var(--ink); margin-top: 8px; font-weight: 600; }
+.lib-dr-title { font-size: var(--fs-body); line-height: 1.6; color: var(--ink); margin-top: 8px; font-weight: var(--fw-regular); }
 /* 四格指标（引用/通读/标注/笔记——格间 dashed line，底缘 line-soft 分隔） */
 .lib-dr-metrics {
   display: grid;
@@ -277,15 +304,17 @@
 .lib-dr-m { padding: 10px 0 11px; text-align: center; min-width: 0; }
 .lib-dr-m + .lib-dr-m { border-left: 1px dashed var(--line); }
 .lib-dr-v {
-  font-family: var(--mono);
-  font-size: var(--fs-metric);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .lib-dr-v.acc { color: var(--accent); }
-.lib-dr-vu { font-size: var(--fs-micro); color: var(--faint); margin-left: 2px; }
-.lib-dr-ml { font-size: var(--fs-micro); color: var(--faint); margin-top: 3px; }
-/* 键值行（等宽大写键名+右对齐值 max-width 190px） */
+.lib-dr-vu { font-size: var(--fs-body); color: var(--dim); margin-left: 2px; }
+.lib-dr-ml { font-size: var(--fs-body); color: var(--dim); margin-top: 3px; }
+/* 键值行（大写键名+右对齐值 max-width 190px；UI01 第 3 项：键名改界面字体、
+   字色 --dim） */
 /* [F-UIRES-04 批 3c] .lib-dr-body 卸滚动职（承载上移 .lib-dr——libfix2 局部
    溢出防护随全区承载由 .lib-dr 承接）=纯 padding 内容块：标签节（上移）+
    DrPaperInfo 元数据区+DrKeyVals 键值行 */
@@ -302,21 +331,21 @@
   font-size: var(--fs-body);
 }
 .lib-fld-k {
-  font-family: var(--mono);
-  font-size: var(--fs-micro);
-  color: var(--faint);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  color: var(--dim);
   letter-spacing: 1px;
   padding-top: 1.5px;
   flex: none;
 }
 .lib-fld-v { color: var(--dim); text-align: right; max-width: 190px; overflow-wrap: anywhere; }
-.lib-fld-v.link { color: var(--accent); }
+.lib-fld-v.link { color: var(--ink); }
 /* 分节条（「标 签」——右侧 flex 延伸 hairline；「关 联」节 F-LIBUI-01 退役，
    节位留待 F-FOLDER-01 文件夹行回归） */
 .lib-dr-sec {
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   letter-spacing: 2px;
-  color: var(--faint);
+  color: var(--dim);
   margin: 13px 0 8px;
   display: flex;
   align-items: center;
@@ -334,7 +363,8 @@
 }
 .lib-dr-btn {
   font-family: inherit;
-  font-size: var(--fs-body);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
   border-radius: 8px;
   padding: 8px 14px;
   cursor: pointer;
@@ -349,7 +379,7 @@
   box-shadow: var(--shadow-cta);
 }
 .lib-dr-btn-primary:disabled { opacity: 0.6; cursor: default; }
-.lib-dr-btn-ghost { border: 1px solid var(--line); color: var(--dim); background: var(--panel); }
+.lib-dr-btn-ghost { border: 1px solid var(--line); color: var(--ink); background: var(--panel); }
 .lib-dr-btn-ghost:disabled { opacity: 0.6; cursor: default; }
 /* 抽屉空态（DiamondRule 库域退役——简文案居中；文案逐字保留） */
 .lib-dr-empty {

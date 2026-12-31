@@ -24,6 +24,7 @@ import { seedPaper } from '../../utils/lineage-history-db'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { readerHistoryPorts, readerHistorySource } from './reader-history-scope-fixture'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
 import type { TopicHistoryRequest, TopicHistorySnapshot } from '../../../src/shared/history/topic-contract'
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   for (const side of [target, source]) seedPaper(side.db, P)
   const adapter = createReaderTopicAdapter({ repos: target.repos, currentWorkspaceId: () => WS })
   coordinator = createTopicHistoryCoordinator({
+    ...readerHistoryPorts(target.repos, () => readerHistorySource(WS, generation)),
     processEpoch: 'w7b-char-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => target.repos.withTransaction(fn),
@@ -93,7 +95,7 @@ async function saveComment(annotationId: string, before: Annotation, afterCommen
   nextRequestId += 1
   const request: TopicHistoryRequest = {
     requestId,
-    originInstance: 'tab-char',
+    originInstance: 'tab-char', source: readerHistorySource(WS, generation),
     unit: {
       unitId: `char-unit-${requestId}`,
       domain: 'reader',

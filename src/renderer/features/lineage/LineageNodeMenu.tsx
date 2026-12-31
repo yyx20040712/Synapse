@@ -59,8 +59,9 @@ export function LineageNodeMenu(props: LineageNodeMenuProps): JSX.Element {
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* [②U5/§3.6] 菜单标题行=目标标识（右键反馈④——卡「题名」● 命中） */}
-        <div className="px-3 py-1 text-[10px] tracking-wide" style={{ color: 'var(--faint)' }} data-testid="node-menu-title">
+        {/* [②U5/§3.6] 菜单标题行=目标标识（右键反馈④——卡「题名」● 命中）。
+            [UI01] 字号字色归 .lg-menu-cap（theme-lineage.css），替代 arbitrary 字号类 */}
+        <div className="lg-menu-cap px-3 py-1 tracking-wide" data-testid="node-menu-title">
           {`卡「${node.title}」● 命中`}
         </div>
         {parentEdge !== null && (

@@ -52,7 +52,6 @@ export function UiScaleSection(): JSX.Element {
       uiScale: next,
       aiBudgets: settings.aiBudgets
     })
-      .then(() => showToast('界面缩放已保存', 'success'))
       .catch((e: unknown) => {
         showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')
       })

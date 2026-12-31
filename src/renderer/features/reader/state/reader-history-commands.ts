@@ -39,26 +39,13 @@
  * - import annotation-undo（纯栈）/reader-text-history/tab-write-lane/
  *   annotation-draft-registry；**不 import reader.store**（防环——apply 由调用侧执行）。
  */
-import { api, ApiClientError } from '../../../api/client'
 import { quitWriteBlocked } from '../../../app/quit-closing-gate'
-import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { tabWriteBlocked } from './tab-closing-gate'
 import { notifyReaderCommandState } from './reader-command-state'
 import { allDraftRawPreflushes, draftRawPreflushBlocked, type OpChainStartSnapshot } from '../interact/annotation-draft-registry'
-import {
-  endCommentEditSession,
-  peekRedo,
-  peekUndo,
-  remapAnnotationIds,
-  settleRedo,
-  settleUndo,
-  toOperationInput,
-  type OpApply,
-  type ReaderOperationEntry
-} from './annotation-undo'
-import { bumpTextGeneration, type TextTargetKey } from './reader-text-history'
-import type { RawPreflush } from './reader-text-controller'
-import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import type { OpApply } from './annotation-undo'
+import { bumpTextGeneration } from './reader-text-history'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import { runSharedOpHistory } from './reader-op-run'
 
 export type OpHistoryFailReason = 'empty' | 'busy' | 'write-failed' | 'api-failed'
@@ -66,9 +53,6 @@ export type OpHistoryFailReason = 'empty' | 'busy' | 'write-failed' | 'api-faile
 export type OpHistoryOutcome =
   | { done: false; reason: OpHistoryFailReason }
   | { done: true; apply: OpApply }
-
-/** 复合链任务的结果（任务体内：预 flush → peek → 反向写；top=被执条目——回执后按身份结算） */
-type OpStep = { kind: OpHistoryFailReason } | { kind: 'done'; top: ReaderOperationEntry; apply: OpApply }
 
 /** per-tab 请求链（在途+排队串行——#13d 排队不并发） */
 const opChains = new Map<string, Promise<unknown>>()
@@ -80,49 +64,9 @@ export function opHistoryInFlight(paperId: string): boolean {
   return (opRunning.get(paperId) ?? 0) > 0
 }
 
-/** 该操作项涉及的标注文本 target */
-function targetOf(entry: ReaderOperationEntry): TextTargetKey {
-  const id = entry.kind === 'comment-edit' ? entry.before.id : entry.annotation.id
-  const paperId = entry.kind === 'comment-edit' ? entry.before.paperId : entry.annotation.paperId
-  return { paperId, kind: 'annotation-comment', annotationId: id }
-}
-
 /** 标注被删除：其文本 target 代际失效（旧文本 past/future 不再可撤——§4.2） */
 export function invalidateAnnotationText(paperId: string, annotationId: string): void {
   bumpTextGeneration({ paperId, kind: 'annotation-comment', annotationId })
-}
-
-/** 逆写执行（undo 方向）。失败返回 null（两栈不动）。 */
-async function executeUndo(paperId: string, entry: ReaderOperationEntry): Promise<OpApply | null> {
-  if (entry.kind === 'create') {
-    const r = await api.reader.deleteAnnotation({ annotationId: entry.annotation.id })
-    return r.ok ? { type: 'remove', id: entry.annotation.id } : null
-  }
-  if (entry.kind === 'delete') {
-    const r = await api.reader.saveAnnotation({ paperId, annotation: toOperationInput(entry.annotation) })
-    if (!r.ok) return null
-    // 重建得新 id：双栈全部同旧 id 引用原地改写（本条目自身亦改指新 id）
-    remapAnnotationIds(paperId, entry.annotation.id, r.data.id)
-    return { type: 'upsert', annotation: r.data }
-  }
-  const r = await api.reader.updateAnnotation({ annotation: entry.before })
-  return r.ok ? { type: 'upsert', annotation: r.data } : null
-}
-
-/** 顺写执行（redo 方向）。失败返回 null（两栈不动）。 */
-async function executeRedo(paperId: string, entry: ReaderOperationEntry): Promise<OpApply | null> {
-  if (entry.kind === 'create') {
-    const r = await api.reader.saveAnnotation({ paperId, annotation: toOperationInput(entry.annotation) })
-    if (!r.ok) return null
-    remapAnnotationIds(paperId, entry.annotation.id, r.data.id)
-    return { type: 'upsert', annotation: r.data }
-  }
-  if (entry.kind === 'delete') {
-    const r = await api.reader.deleteAnnotation({ annotationId: entry.annotation.id })
-    return r.ok ? { type: 'remove', id: entry.annotation.id } : null
-  }
-  const r = await api.reader.updateAnnotation({ annotation: entry.after })
-  return r.ok ? { type: 'upsert', annotation: r.data } : null
 }
 
 async function runOpHistory(
@@ -138,56 +82,11 @@ async function runOpHistory(
   if (draftRawPreflushBlocked(paperId)) return { done: false, reason: 'busy' }
   opRunning.set(paperId, (opRunning.get(paperId) ?? 0) + 1)
   notifyReaderCommandState(paperId)
-  if (currentReaderHistoryBackend() !== 'off') {
-    try {
-      const outcome = await runSharedOpHistory(paperId, direction, applyToStore, atEnqueue)
-      return outcome
-    } finally {
-      const rest = (opRunning.get(paperId) ?? 1) - 1
-      if (rest <= 0) opRunning.delete(paperId)
-      else opRunning.set(paperId, rest)
-      notifyReaderCommandState(paperId)
-    }
-  }
-  let preflushes: RawPreflush[] = []
+  // W12-E2 02b：唯一路由——恒走共享执行体（在途计数与命令态通知在 finally 保序）
   try {
-    // 命令起步（同一同步段内入链占位）：提交本 tab 挂载控制器的打开单元；起步快照
-    // [回炉 B1] 取入队刻捕获（缺席=轮到时捕获——入队后新挂载的宿主）
-    preflushes = allDraftRawPreflushes(paperId).map((h) => h.prepare(atEnqueue?.starts.get(h) ?? undefined))
-    // [B4-A 回炉三 A] 复合链任务——起步时已在链的任务先落库，起步后入链的写排在本任务
-    // 之后。任务体内只调裸写体（单层入链契约——tab-write-lane 头注）
-    const step = await enqueueTabTask(paperId, async (): Promise<OpStep> => {
-      // ① 预 flush（#13/#14）：任一失败即止——不弹栈不反向写（真实写失败由写路径 toast 呈现）
-      for (const pre of preflushes) {
-        if (!(await pre.run())) return { kind: 'write-failed' }
-      }
-      // ② peek 栈顶：预 flush 落库的操作项已入栈（空栈 no-op）
-      const top = direction === 'undo' ? peekUndo(paperId) : peekRedo(paperId)
-      if (top === null) return { kind: 'empty' }
-      // 历史命令改写栈——合并会话终止（其后新输入开新操作项）
-      endCommentEditSession(paperId)
-      try {
-        // ③ 反向写（裸体直调）
-        const flight = await (direction === 'undo' ? executeUndo(paperId, top) : executeRedo(paperId, top))
-        return flight === null ? { kind: 'api-failed' } : { kind: 'done', top, apply: flight } // 失败两栈不动
-      } catch (e) {
-        // 非 API 层异常打到控制台（编程错误不静默）；结果仍按可重试失败返回
-        if (!(e instanceof ApiClientError)) {
-          console.error('[reader-history-commands] 操作历史异常', e)
-        }
-        return { kind: 'api-failed' }
-      }
-    })
-    if (step.kind !== 'done') return { done: false, reason: step.kind }
-    // 成功才移栈（按条目身份——await 期间入栈/截断不错弹）
-    if (direction === 'undo') settleUndo(paperId, step.top)
-    else settleRedo(paperId, step.top)
-    // 操作层恢复使对应文本 target 的旧 past/future 失效（§3 操作层行）
-    bumpTextGeneration(targetOf(step.top), step.apply.type === 'upsert' ? step.apply.annotation.comment : undefined)
-    return { done: true, apply: step.apply }
+    const outcome = await runSharedOpHistory(paperId, direction, applyToStore, atEnqueue)
+    return outcome
   } finally {
-    // 命令终结（成功/失败/中止同）：解除各控制器的等值普通写抑制
-    for (const pre of preflushes) pre.release()
     const rest = (opRunning.get(paperId) ?? 1) - 1
     if (rest <= 0) opRunning.delete(paperId)
     else opRunning.set(paperId, rest)
@@ -212,7 +111,7 @@ function chainOp(
   // [回炉 B1] 准入同步段捕获起步快照与入队刻代际（每请求不可变、随命令闭包传递；
   // 轮到执行时只作已落定核对与换代判废，不再另取新草稿/新序号/新代际）
   const atEnqueue: OpChainStartSnapshot = {
-    epoch: currentReaderHistoryBackend() === 'off' ? 0 : currentReaderAuthorityEpoch(),
+    epoch: currentReaderAuthorityEpoch(),
     starts: new Map(allDraftRawPreflushes(paperId).map((h) => [h, h.captureStart?.() ?? null]))
   }
   const run = (): Promise<OpHistoryOutcome> => runOpHistory(paperId, direction, applyToStore, atEnqueue)

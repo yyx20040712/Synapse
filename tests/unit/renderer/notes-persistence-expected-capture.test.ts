@@ -16,8 +16,19 @@ import { recordNoteAuthority } from '../../../src/renderer/features/notes/notes-
 import { currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import { bumpReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import type { Note } from '../../../src/shared/models/note'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { makeTab } from '../../utils/factories'
+import {
+  setupW4IsolationFixture,
+  teardownW4IsolationFixture,
+  db,
+  repos
+} from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
 
 const P = 'p-queued'
+// [W12-E2 02b] 真桥世界提交到达表（topic 正向观察）
+let submitIds: number[] = []
 const base = (contentMd: string): Note => ({
   id: 'n-base',
   paperId: P,
@@ -32,6 +43,7 @@ beforeEach(() => {
   resetReaderHistoryBackendForTests()
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('ws-queued')
+  submitIds = []
   mocks.save.mockReset()
   mocks.save.mockResolvedValue({
     ok: true,
@@ -42,12 +54,40 @@ beforeEach(() => {
 afterEach(() => {
   resetTabLanes()
   resetReaderHistoryBackendForTests()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   vi.unstubAllGlobals()
 })
 
 describe('notes 命令 expected 排队时捕获', () => {
   it('普通保存执行时使用入队前基线，不取导入后新权威', async () => {
-    recordNoteAuthority(base('original'))
+    // [W12-E2 02b] 普通写唯一路由=topic 正向：expected 在派发段冻结——观察点=
+    // 提交单元 forward.expectedRow（入队前真实权威行，非导入后新权威）；执行刻
+    // 真实端态漂移→严格条件写核指纹失败（onFailed 恰一）；api.notes.save 作旧
+    // 普通写零调用哨兵。局部逆写（writeValueRaw）各格仍走 strict notes.save。
+    setupW4IsolationFixture({
+      workspaceRef: { current: 'default' },
+      submitCalls: () => submitIds,
+      submitCommands: () => [],
+      submitGate: () => null,
+      failRequestIds: () => new Set<number>()
+    })
+    seedPaper(db, P)
+    useReaderStore.setState({
+      tabs: { [P]: makeTab(P, { instanceId: 'tab-queued' }) },
+      order: [P],
+      activeId: P
+    })
+    const realOriginal = repos.notes.upsert({ paperId: P, contentMd: 'original' })
+    if (realOriginal === null) throw new Error('权威行预置失败')
+    recordNoteAuthority(realOriginal)
+    const forwards: Array<Record<string, unknown>> = []
+    const bridge = window.apiHistoryIsolation!
+    const realSubmit = bridge.submit.bind(bridge)
+    bridge.submit = async (req) => {
+      const unit = (req.request as { unit?: { command?: string; forward?: Record<string, unknown> } }).unit
+      if (unit?.command === 'paper-note-save' && unit.forward !== undefined) forwards.push(unit.forward)
+      return realSubmit(req)
+    }
     let release!: () => void
     void enqueueTabTask(P, () => new Promise<void>((resolve) => { release = resolve }))
     const onSettled = vi.fn()
@@ -63,16 +103,15 @@ describe('notes 命令 expected 排队时捕获', () => {
     const command = persistence.dispatch(P)
     await Promise.resolve()
     recordNoteAuthority(base('imported note'))
-    mocks.save.mockRejectedValueOnce(new Error('conflict'))
+    repos.notes.upsert({ paperId: P, contentMd: 'drifted' })
     release()
     await expect(command).resolves.toEqual({ ok: false, content: 'queued draft', row: null, echoUnits: [] })
-    expect(mocks.save).toHaveBeenCalledWith({
-      paperId: P,
-      contentMd: 'queued draft',
-      expected: { workspaceId: 'ws-queued', paperId: P, row: base('original') }
-    })
+    expect(submitIds).toHaveLength(1)
+    expect(forwards[0]).toMatchObject({ contentMd: 'queued draft', expectedRow: { id: realOriginal.id, contentMd: 'original' } })
+    expect(mocks.save).not.toHaveBeenCalled()
     expect(onFailed).toHaveBeenCalledTimes(1)
     expect(onSettled).not.toHaveBeenCalled()
+    teardownW4IsolationFixture()
   })
 
   it('反向写在调用点捕获基线，后续权威更新不改写本次命令', async () => {

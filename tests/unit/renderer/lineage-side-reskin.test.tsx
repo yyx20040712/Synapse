@@ -11,6 +11,7 @@
  * - 侧栏收起开关迁工具栏（Page 组合层＋受控 AsideHost）：SidePanel 不再收 onCollapse、SideCapRow
  *   无收起钮；工具栏右栏开关点击使 aside 实际闭合/展开（svg＋可访问名「收起/展开详情面板」）。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,13 +22,13 @@ const stubApi = makeApiStub({
   notes: { get: vi.fn() },
   reader: { listAnnotations: vi.fn() },
   lineage: { graph: vi.fn() },
-  // [B5 §3.4] Page 级 harness（工具栏开关→受控 AsideHost）：NavGraphPicker 文件夹域面
+  // [B5 §3.4] Page 级 harness（工具栏开关→受控 AsideHost）：useLineageGraphName 文件夹域面
   folders: { list: vi.fn() },
   // [F-UIRES-04 批 3b 回炉 r1] SidePaperInfo M1 接缝面（主控裁 reject：error 态最小 DOM 增量，M2/pdfjs 链不进单测）
   library: { detail: vi.fn(() => Promise.reject(new Error('library.detail: b3b 接缝面未桩接'))) }
 })
 
-// [B5 §3.4] NavGraphPicker 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
+// [B5 §3.4] useLineageGraphName 订阅面（mock 代理未覆盖键透传 undefined——直调即抛）
 stubApiEvents({ onFoldersChanged: vi.fn(() => () => undefined) })
 
 import type { LineageNode } from '../../../src/shared/models/lineage'
@@ -84,7 +85,7 @@ beforeEach(() => {
   stubApi.folders.list.mockResolvedValue({ ok: true, data: [{ id: '__main__', name: '主图', position: 0, paperCount: 0 }] })
   localStorage.clear() // 右栏宽/收起持久化（synapse:sidebar:*）——每例从缺省展开态起步
   useLineageStore.setState({ nodes: [], edges: [], status: 'ready', error: null, folderId: '__main__', saveStatus: 'clean', lastWriteError: null, queue: [], flushing: false })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, navScrollTarget: null, activeFrameKey: null })
 })
 
 afterEach(() => {
@@ -201,6 +202,7 @@ describe('[T3-P8] 检查面板重皮肤（mockup .lg-inspector 族 L675-694）',
   })
 
   it('[B5 §3.4/§11.4 断言翻转] 侧栏开关迁工具栏（Page 组合层＋受控 AsideHost）：点击使 aside 实际闭合→展开；原窗格内旧按钮零在场', async () => {
+    installCommandFolder('default', 'side-reskin', '__main__')
     mount(<LineagePage />)
     await flush(8)
     expect(q('[data-testid="lineage-sidebar"]'), '右栏缺省展开').not.toBeNull()

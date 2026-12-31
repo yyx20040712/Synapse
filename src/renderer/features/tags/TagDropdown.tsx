@@ -4,7 +4,7 @@
  * LibraryPage 不变；数据自取 tags.store（挂载 refresh——单一数据源）。
  *
  * ── 行为层 ──
- * - 钮=「标签 ▾」：idle 灰；有选集 accent+「×N」mono 计数；点击开/关面板
+ * - 钮=「标签 ▾」：有选集时显示强调色描边和「×N」计数；点击开/关面板
  * - 面板 240px：头（[全选框三态+「全选」]…[「删除」danger 钮（零勾选禁用）]
  *   ——「已选 N」随 B1 退役）/列表（行拆件 TagDropdownRow：chip 常态+「编辑」
  *   钮唯一编辑入口；max-height 320px 滚动）/脚（「清空已选」——说明行退役）
@@ -218,7 +218,6 @@ export function TagDropdown(props: {
                     onMutated={() => handleMutated(null)}
                   />
                 ))}
-                <div className="lib-dd-fade" aria-hidden="true" />
               </div>
             )}
             <div className="lib-dd-foot">

@@ -34,6 +34,9 @@
  *   bandsFromItems / selectionHealth / itemSelectionGeometry（管线装配件）/
  *   buildItemOffsets / reconcileItemsWithDom / viewportTransformFor；
  *   常量 SELECTION_DEV_RATIO_THRESHOLD / SELECTION_RIGHT_OVERFLOW_PX
+ * - [RW2] rectsForOffsetRange 与 itemSelectionGeometry 随产物给出 partBoxCounts
+ *   （各段的有效项盒数，与 parts 同序；单段恒一项）：分段选文据此逐段核对
+ *   可见几何——与项盒同一遍 forSelectedItems 扫描，不为每段重扫页项
  * - viewport 通道（C1）：签名经 ItemViewport{scale,rotate,view}——与 b1 的
  *   PdfPageGeometry 同源真值（rotate=page.rotate、view=page.view）；归一化
  *   基准=pixelBoxOf(textLayer)（INV-37 同盒——消费方传入，本件纯函数不读 DOM）
@@ -68,7 +71,9 @@
 import type { AnnotationRect } from '@shared/models/annotation'
 import { mergeRects, W_MIN } from './annotation-merge'
 import { mergeFragmentRows } from './baseline-fragment-merge'
-import type { PdfTextItem, PdfTextStyle, PixelBox, RowBand } from './geometry-types'
+import type { PdfTextItem, PdfTextStyle, PixelBox, RowBand, TextInterval } from './geometry-types'
+import { forSelectedItems, type ItemSpan } from './pdf-item-offsets'
+export { buildItemOffsets, reconcileItemsWithDom, type ItemSpan } from './pdf-item-offsets'
 import { COLUMN_GAP_H_FACTOR, COLUMN_GAP_PAGE_RATIO } from './geometry-types'
 import { selectionHealth, type ItemBox, type SelectionHealth } from './pdf-selection-health'
 
@@ -159,40 +164,11 @@ function graphemeCount(str: string): number {
   return n
 }
 
-// ── 偏移表（DOM 全文偏移 ↔ 项 str 偏移互转的基石）──
-
-/** 非空串项在文档序拼接中的跨度（半开区间，DOM 全文偏移域——与 collectSpans
- *  同域；index=项数组下标，空串项零宽不入 DOM 故无条目） */
-export interface ItemSpan {
-  index: number
-  start: number
-  end: number
-}
-
-/** 项文本拼接偏移表：剔空串项（取证 A3 前提）逐项累计 str.length */
-export function buildItemOffsets(items: PdfTextItem[]): { spans: ItemSpan[]; total: number } {
-  const spans: ItemSpan[] = []
-  let cursor = 0
-  items.forEach((item, index) => {
-    if (item.str.length === 0) return
-    spans.push({ index, start: cursor, end: cursor + item.str.length })
-    cursor += item.str.length
-  })
-  return { spans, total: cursor }
-}
-
-/** items 文本拼接（剔空串项——与 buildItemOffsets 同拼接口径） */
-function itemsTextOf(items: PdfTextItem[]): string {
-  return items.map((it) => it.str).filter((s) => s.length > 0).join('')
-}
-
-/** 偏移对账：剔空串项拼接 === DOM 全文（fullTextOf(textLayer) 产物）——管线
- *  回退判据（失败=项数据与 DOM 失配，DOM 量测链兜底）+ 单测一致性断言锚 */
-export function reconcileItemsWithDom(items: PdfTextItem[], domText: string): boolean {
-  return itemsTextOf(items) === domText
-}
-
 // ── 项盒（ItemBox=像素矩形+基线 v 轴投影+字高——基线分组的聚类输入）──
+
+/** 水平项内的相对边界。由已完成文字对账的视图提供，不改变项顺序与偏移。 */
+export type MeasureSelection = (start: number, text: string, from: number, to: number) =>
+  { left: number; right: number } | null
 
 /** 单项盒（官方公式 pdf.mjs #appendText 同构：盒原点=基线点+ascent×fontH×
  *  (sinA,−cosA)；行进 u=(cosA,sinA) 宽 w 沿此；v=(−sinA,cosA) 高 h 沿此；
@@ -205,7 +181,8 @@ function itemBoxOf(
   scale: number,
   selStart: number,
   selEnd: number,
-  span: ItemSpan
+  span: ItemSpan,
+  measure?: MeasureSelection
 ): ItemBox | null {
   const tx = matMul(vpTransform, item.transform)
   let angle = Math.atan2(tx[1]!, tx[0]!)
@@ -227,11 +204,17 @@ function itemBoxOf(
   let f0 = 0
   let f1 = 1
   if (n > 0 && (a > 0 || b < span.end - span.start)) {
-    const g0 = graphemeCount(item.str.slice(0, a))
-    const g1 = graphemeCount(item.str.slice(0, b))
-    // RTL 项文字从右端排起——细分区间按比例镜像翻转（C2）
-    f0 = item.dir === 'rtl' ? 1 - g1 / n : g0 / n
-    f1 = item.dir === 'rtl' ? 1 - g0 / n : g1 / n
+    const part = angle === 0 ? measure?.(span.start, item.str, a, b) : null
+    if (part) {
+      f0 = part.left
+      f1 = part.right
+    } else {
+      const g0 = graphemeCount(item.str.slice(0, a))
+      const g1 = graphemeCount(item.str.slice(0, b))
+      // RTL 项文字从右端排起——细分区间按比例镜像翻转（C2）
+      f0 = item.dir === 'rtl' ? 1 - g1 / n : g0 / n
+      f1 = item.dir === 'rtl' ? 1 - g0 / n : g1 / n
+    }
   }
   const q0x = ox + f0 * w * cosA
   const q0y = oy + f0 * w * sinA
@@ -272,24 +255,29 @@ function baselineTolPx(fontHs: number[]): number {
 }
 
 /** 偏移区间 → 项盒集（含项内 grapheme 细分）；tolPx=基线分组容差（随产物
- *  返回——消费方无需二次推导） */
+ *  返回——消费方无需二次推导）。[RW2] partBoxCounts=各段的有效项盒数（与 parts
+ *  同序）：项盒在场、有限且宽高为正才计入——分段选文据此逐段核对可见几何；
+ *  与项盒同一遍扫描得出，单段调用恒一项 */
 export function rectsForOffsetRange(
   items: PdfTextItem[],
   styles: Record<string, PdfTextStyle>,
   viewport: ItemViewport,
   start: number,
-  end: number
-): { boxes: ItemBox[]; tolPx: number } {
+  end: number,
+  measure?: MeasureSelection,
+  parts: readonly TextInterval[] = [{ start, end }]
+): { boxes: ItemBox[]; tolPx: number; partBoxCounts: number[] } {
   const vpTransform = viewportTransformFor(viewport)
-  const { spans } = buildItemOffsets(items)
   const boxes: ItemBox[] = []
-  for (const span of spans) {
-    if (span.end <= start || span.start >= end) continue
+  const partBoxCounts: number[] = parts.map(() => 0)
+  forSelectedItems(items, parts, (span, part, index) => {
     const item = items[span.index]!
-    const box = itemBoxOf(item, styles[item.fontName], vpTransform, viewport.scale, start, end, span)
-    if (box !== null) boxes.push(box)
-  }
-  return { boxes, tolPx: baselineTolPx(boxes.map((b) => b.fontH)) }
+    const box = itemBoxOf(item, styles[item.fontName], vpTransform, viewport.scale, part.start, part.end, span, measure)
+    if (box === null) return
+    boxes.push(box)
+    if (box.rect.w > 0 && box.rect.h > 0) partBoxCounts[index]! += 1
+  })
+  return { boxes, tolPx: baselineTolPx(boxes.map((b) => b.fontH)), partBoxCounts }
 }
 
 /** 全项像素矩形（票面导出面 1：完整项集无细分——rectsForOffsetRange 的
@@ -422,11 +410,13 @@ function clamp01(v: number): number {
  *  INV-D 行间钳制不适用=已申报边界，真实库 rotate=0 全档零触发） */
 const NEAR_HORIZONTAL_SIN = 0.35
 
-/** 项几何链产物（rects 归一化域=保存/视觉同源；bands C5 同源；health=G2 判定） */
+/** 项几何链产物（rects 归一化域=保存/视觉同源；bands C5 同源；health=G2 判定；
+ *  [RW2] partBoxCounts=各段的有效项盒数，与入参 parts 同序、单段恒一项） */
 export interface ItemSelectionGeometry {
   rects: AnnotationRect[]
   bands: RowBand[]
   health: SelectionHealth
+  partBoxCounts: number[]
 }
 
 /** 偏移区间 → 归一化并块+bands+G2 健康（无被选项/非法区间 → null=回退判据）。
@@ -443,12 +433,14 @@ export function itemSelectionGeometry(args: {
   start: number
   end: number
   base: PixelBox
+  measure?: MeasureSelection
+  parts?: readonly TextInterval[]
 }): ItemSelectionGeometry | null {
   const { items, styles, viewport, start, end, base } = args
   if (base.w <= 0 || base.h <= 0 || !Number.isInteger(start) || !Number.isInteger(end) || end <= start) {
     return null
   }
-  const { boxes, tolPx } = rectsForOffsetRange(items, styles, viewport, start, end)
+  const { boxes, tolPx, partBoxCounts } = rectsForOffsetRange(items, styles, viewport, start, end, args.measure, args.parts)
   if (boxes.length === 0) {
     return null
   }
@@ -468,11 +460,12 @@ export function itemSelectionGeometry(args: {
   // 收口+零宽滤除）；旋转/竖排=跳过终裁防跨行桥接，W_MIN 滤零宽自持
   const nearHorizontal = boxes.every((b) => Math.abs(Math.sin(b.angle)) < NEAR_HORIZONTAL_SIN)
   const rects = nearHorizontal
-    ? mergeRects(normalized, lineHpx !== undefined ? lineHpx / base.h : undefined)
+    ? mergeRects(normalized, lineHpx !== undefined ? lineHpx / base.h : undefined, base.h / base.w)
     : normalized.filter((r) => r.w > W_MIN)
   return {
     rects,
     bands: bandsFromItems(boxes, base, tolPx),
-    health: selectionHealth(boxes, blocks, base)
+    health: selectionHealth(boxes, blocks, base),
+    partBoxCounts
   }
 }

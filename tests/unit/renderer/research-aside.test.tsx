@@ -7,14 +7,16 @@
  * outline-aside.test 旧 AI 页签用例迁移）/切 notes 挂 ReaderNotesPanel 且
  * ai 面卸载（切页签即卸载——INV-106 草稿面条件挂载模式）/noteHighlight
  * 高亮参数纯派生（「开面板+切页签」副作用驻常挂载层，装配面归
- * reader-research-assembly.test.tsx——[B1 审查回炉 B-1]）/片段单击定位经
+ * reader-research-assembly.test.tsx——[B1 审查回炉 B-1]）/片段 Ctrl＋左键定位经
  * anchor-locate（INV-20 单入口）/空态不崩。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeTab } from '../../utils/factories'
+import { stubRectOf } from '../../utils/geometry'
+import { bindReaderEntryFixture } from './reader-entry-fixture'
 
 // ai_sessions 桩（paper 档形状——AI 页签用例断言面，沿 outline-aside.test
 // 旧配方迁移；覆盖缺省桩同键后写者胜）
@@ -76,15 +78,13 @@ function tabsOf(): HTMLElement[] {
   return Array.from(host?.querySelectorAll('[data-testid="reader-research"] [role="tab"]') ?? [])
 }
 
-// jsdom 无 scrollIntoView（FragmentNotesList 高亮滚动宿主 API 缺位——
-// library-cards 等同口径最小桩）
-Element.prototype.scrollIntoView = () => undefined
-
 beforeEach(() => {
   vi.clearAllMocks()
   stubApi.notes.get.mockResolvedValue({ ok: true, data: null })
   useReaderStore.setState({
-    tabs: { 'p-1': makeTab('p-1', { annotations: [ann('a-x', 7)], totalPages: 20 }) },
+    tabs: {
+      'p-1': makeTab('p-1', { instanceId: 'instance-p-1', folderId: 'f', annotations: [ann('a-x', 7)], totalPages: 20 })
+    },
     order: ['p-1'],
     activeId: 'p-1',
     researchOpen: true,
@@ -145,7 +145,11 @@ describe('B1 ResearchAside —— 右栏研究面板宿主', () => {
     expect(host?.querySelector('[data-testid="reader-notes-panel"]')).toBeNull()
   })
 
-  it('片段单击定位（INV-20 单入口）：FragmentNotesList 条目点击→locateAnchor→setPage(该标注页)', async () => {
+  it('片段 Ctrl＋左键定位（INV-20 单入口）：FragmentNotesList 条目点击→locateAnchor→setPage(该标注页)', async () => {
+    onTestFinished(bindReaderEntryFixture({
+      activeFolderId: 'f',
+      owns: (id, folder) => id === 'p-1' && folder === 'f'
+    }))
     mount(<ResearchAside />)
     act(() => {
       tabsOf()[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -153,7 +157,7 @@ describe('B1 ResearchAside —— 右栏研究面板宿主', () => {
     const entry = host?.querySelector('[data-fragment-id="a-x"] button') as HTMLButtonElement
     expect(entry).not.toBeNull()
     await act(async () => {
-      entry.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      entry.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
       await Promise.resolve()
     })
     expect(useReaderStore.getState().tabs['p-1']?.page).toBe(7)
@@ -169,6 +173,53 @@ describe('B1 ResearchAside —— 右栏研究面板宿主', () => {
       tabsOf()[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(host?.textContent).toContain('先打开一篇文献')
+  })
+})
+
+// RW3 同一标注重新定位（always-active 裸 describe，无独立工单号，沿
+// reader.store.test F-ARCH1 族先例）。UI04 定位条款：条目已完整可见不滚，否则只
+// 滚片段列表到刚好看见，不带 PDF/外层（INV-34 nearest）。信号链=AnnotationLayer
+// onClick→notifyNoteHighlight（同 ID 每次新 seq）→ResearchAside→FragmentNotesList
+// 滚动 effect；合约=同 ID 新 seq 必须重滚，annotations 更新不滚。
+describe('RW3 ResearchAside 同一标注重新定位', () => {
+  it('用户滚走后仅 annotations 换引用不重滚；notifyNoteHighlight 同一 ID 新序号按 nearest 滚回刚好可见', () => {
+    mount(<ResearchAside />)
+    act(() => {
+      tabsOf()[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // jsdom 几何（配方同 reader-notes-panel.test.tsx RW3 高亮滚动用例）：有效滚动
+    // 容器=fragment-list 父容器（use-research-scroll resolveScroller 同一定位）；
+    // jsdom 不识 Tailwind overflow-auto 类，显式置 auto。视口 100–180（高 80）、
+    // 条目盒 174–244——上沿已入视口、底边越出 64（部分越界），nearest 恰移 64
+    // 到底边贴视口底，上限 160−80=80 不夹
+    const scroller = host!.querySelector('[data-testid="fragment-list"]')!.parentElement as HTMLElement
+    scroller.style.overflowY = 'auto'
+    stubRectOf(scroller, { top: 100, bottom: 180, left: 0, right: 10 })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 160, configurable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 80, configurable: true })
+    const item = host!.querySelector('[data-fragment-id="a-x"]') as HTMLElement
+    stubRectOf(item, { top: 174, bottom: 244, left: 0, right: 10 })
+    // ① 首次通知（seq 1）：条目部分越界，滚到底边贴视口底=只移 64（INV-34 nearest）
+    act(() => {
+      useReaderStore.getState().notifyNoteHighlight('a-x')
+    })
+    expect(scroller.scrollTop, '首次通知把条目滚入可见区').toBe(64)
+    // ② 用户手滚离开：滚动位回顶，条目落回视口下方不可见
+    scroller.scrollTop = 0
+    // ③ 仅 annotations 换引用/更新（同 ID 新对象、新数组引用）→ 不重滚（sorted 新
+    // 引用不干扰用户滚动）
+    const updated: Annotation = { ...ann('a-x', 7), comment: '改稿' }
+    act(() => {
+      useReaderStore.setState((s) => ({
+        tabs: { ...s.tabs, 'p-1': { ...s.tabs['p-1']!, annotations: [updated] } }
+      }))
+    })
+    expect(scroller.scrollTop, '仅 annotations 更新不重滚').toBe(0)
+    // ④ 同一 ID 新序号通知 → 必须重滚回刚好可见（seq 是重滚触发——ID 不变也生效）
+    act(() => {
+      useReaderStore.getState().notifyNoteHighlight('a-x')
+    })
+    expect(scroller.scrollTop, '同一 ID 新序号按 nearest 滚回').toBe(64)
   })
 })
 

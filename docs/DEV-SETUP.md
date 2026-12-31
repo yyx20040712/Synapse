@@ -85,17 +85,26 @@ node scripts/local-state.mjs import synapse-local-state-*.tar.gz   # 应用进�
 
 ## 5. 基线核对（达到预期口径才算环境就绪）
 
+Linux 依次运行以下命令。分别保留日志和退出码，两条命令都退出 0 才算通过，
+用例数以实际输出为准。日常定向测试与排错见 [DEVELOPMENT §1、§5](DEVELOPMENT.md)。
+
 ```bash
-npm run verify               # 预期 exit 0（用例数随批次浮动，以实际输出为准；e2e 不含在 verify 里，须单独跑）
-bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口：后台私有 1024×768 会话（Xvfb＋独立 D-Bus＋私有 XDG/TMP），不占用户桌面；预期全量用例以实际输出为准
+npm run verify
+bash scripts/run-e2e-1024.sh npm run test:e2e
 ```
 
-- verify 红：先看是否 Node 版本≠24（版本守卫在 quality 段）。
-- Linux 基线真窗只走上面的包装入口。不带包装的 `npm run test:e2e`（自带
-  build，只跑 `app`）会在宿主显示起窗、占用用户桌面，不作为本机顺序步骤。
-  无 Bash/Xvfb 的 Windows 本机可直接跑 `npm run test:e2e`；已有普通 `out/`
-  的 Windows CI 按工作流先 `npm run build` 再直接 `npx playwright test`
-  （产物已就绪不重复构建）。
+- `verify` 和 Vitest 都不套 Xvfb。`verify` 已含全量 Vitest，不含 e2e；失败时
+  先核对 Node 版本是否为 24（quality 段检查）。
+- Linux 常规 Electron 真窗只用第二条命令。`xvfb-run`、`Xvfb`、`dbus-run-session`、
+  `xauth`、`openbox`、`xprop` 须在 PATH。Ubuntu 的 `openbox` 包提供窗口管理器，
+  `x11-utils` 包提供 `xprop`。包装在后台私有 1024×768 Xvfb 中启动 Openbox，
+  核对窗口管理器身份和最大化能力后才执行测试。缺工具、私有目录无法创建或
+  窗口管理器未就绪均非零退出，不回落宿主桌面。详见 [ADR-0035](adr/0035-linux-e2e-window-manager.md)。
+- 若本机有资源保护入口，放在整条命令最外层（真窗时放在 `bash` 前）。项目
+  不依赖个人路径或 systemd。
+- Windows 本机直接跑 `npm run test:e2e`。Linux 和 Windows 的 `test:e2e` 都
+  自带 build，只跑 `app`；无需重复构建，也不借用其他工作树的 `out/`。
+  Windows CI 在 `npm run build` 后直接跑 `npx playwright test`。
 - **Windows CI 准入现状（F-TESTSYS-01 ④批升门，2026-12-06）**：windows-latest
   的 CI 门已是全链——共有六段＋reader 回滚门＋Playwright 全量＋历史显式档
   十格（`node scripts/run-history-e2e.mjs --group all`）＋逐轮证据取件与
@@ -103,11 +112,6 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   先经试验实证再升门（windows-latest 全链含历史十格；2026-12-05 升门量时
   三组达标＋独立审核 PASS）。发布（`npm run dist`→installer smoke）不在
   CI 准入面，分界不变。
-- 真窗包装前提：xvfb-run、Xvfb、dbus-run-session、xauth 在 PATH（Ubuntu 24.04
-  桌面机随系统包装于 /usr/bin）。缺失或私有目录创建失败时包装非零退出并写明
-  缺什么——环境阻断，不回落宿主桌面。`test:e2e` 已先 build，勿再手拼
-  `npm run build &&` 双构建；本机日常构建产物来自当前树，不借其他树的陈旧
-  `out/`。
 - 受保护面纪律：`tests/**`、`src/shared/**`、migrations、CI/lint/构建/测试
   配置的变更须在提交说明中显式申报理由（原 sha256 锁机制已退役，凭申报与
   diff 审查承载——AGENTS.md 测试纪律）。
@@ -127,13 +131,15 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   的残余窗口（快照＋逐操作对账，不称彻底消除），见工具件头注。
 - **G0 轮所有权供给（F-TESTSYS-01 T3 前置，2026-12-03 交付）**：`tests/utils/g0-{identity,owner,budget}.ts`
   提供 Linux 测试 CLI 的显式签发/校验/失效/记名保留与准入预算：固定
-  `/var/tmp/sg0-<uid>/r00…r15` 共 16 槽（mkdir 排他结果占槽）、每槽准入预留
-  512 MiB／合计 8 GiB、低盘门专用 ext4 ≥12 GiB＋实际 /tmp ≥3 GiB（均为
-  pilot-unmeasured 首批建议值，非 Electron 实跑峰值）。消费侧三方对账
+  `/var/tmp/sg0-<uid>/r00…r15` 共 16 槽（排他创建目录占槽）。按 [INV-199](invariants.md)
+  核对单槽上限、共享总量和两盘余量。空槽不保证能分到完整的单槽额度。
+  消费侧三方对账
   （env↔回执↔实物↔owner 活 fd）每次关键使用重新验证；`retain` 写
   retained.json 使凭据失效。**准入预留不是内核 quota**——已启动进程可在两次
-  检查之间越界；所有真实轮一律记名留置，处置须按名人工核对＋另获授权，G0
-  无批量清空/自动过期/孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
+  检查之间越界。签发者记名收口后，本机普通真窗包装与历史各格由父层按
+  [开发指南的释放规则](DEVELOPMENT.md#受控真窗槽位的核验与释放)自动核实并释放本轮槽位。
+  使用 Linux 系统 `python3 -I`、标准库及同盘排他换名，不安装额外软件包。
+  无批量清空、自动过期或孤儿接管接口。G0 的验证器已于 T3（2026-12-03）迁入
   `src/main/controlled-identity.ts` 单一实现（旧 `tests/utils/g0-identity.ts`
   仅显式 re-export，值身份 `===` 断言与独立 Node 24 宿主导入验收在档）；默认
   入口语义不变（`scripts/run-test-round.mjs` 照旧），受控接线只在 Linux e2e
@@ -143,8 +149,8 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   每次真实 launch 经 `tests/utils/controlled-attempt.ts` 创建 attempt＋profile
   并 spawn 前二次核验；受控 main（Linux＋未打包＋显式凭据）在首次锁前绑定
   userData 并发布 armed/terminal 协议文件。Windows/打包/裸启不读 G0、不签发、
-  不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。所有真实轮
-  （含健康轮）照常记名留置，处置须按名人工核对＋另获授权。
+  不装接缝（`scripts/run-test-round.mjs` 与普通入口语义均不变）。测试进程
+  本身不处置目录。只有发起本轮的父层可清理，清理不改变本轮测试结果。
 - **历史 e2e 显式入口（F-TESTSYS-01 T4 ③-B，2026-12-05）**：`node
   scripts/run-history-e2e.mjs --group w5`（或 w2…w8 单选／`--group all`）是
   W2–W8 历史 e2e 的唯一入口，七个旧 `run-wN-isolation-e2e.mjs` 已撤。资源前提：
@@ -152,8 +158,8 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
   预算同口径）；排他建包根 `<仓根>/.e2e-history-builds/` 已存在（即使为空）
   首次 build 前即停（退出码 3），入口无递归删除权、不认领上轮——下一次显式
   运行前由创建者核对本轮已结束、证据已留（`test-results/history-e2e/<runId>/`）
-  后按名释放。INV-199 口径不变：历史入口不接入任何跨轮回收，T1 专项入口与 G0
-  记名留置语义不动。运行判据与证据布局见 `docs/DEVELOPMENT.md` §5「历史 e2e
+  后按名释放。历史建包根不属于 G0 槽。每格等待本格收尾再启动下一格，
+  不接管上轮目录。运行判据与证据布局见 `docs/DEVELOPMENT.md` §5「历史 e2e
   串行入口」。
 - **锁边界探针（F-TESTSYS-01 T1-lock）**：Linux 后台运行 `node scripts/run-profile-lock-probe.mjs`。
   专项使用 `tests/diagnostics/playwright.profile-lock.config.ts`；常规 e2e 不收集该用例。
@@ -182,5 +188,10 @@ bash scripts/run-e2e-1024.sh npm run test:e2e   # Linux 真窗基线唯一入口
 
 ## 6. 首会话开工
 
-按 `docs/prompts/` 下**编号最大**的 handoff 开工（历史交接书在仓外档案区，
-见 registry 头部迁移注记的路径）。工作纪律（工作流/设计先行/测试纪律）见 AGENTS.md。
+1. 先读[项目规则](../AGENTS.md)，从 [README 的文档导航](../README.md#文档导航)
+   找到用户指定工作的需求、实施计划与现行约束。首次安装不代表要从第一个任务重做。
+2. 核对当前分支、提交、暂存、未暂存和未跟踪文件。续接时按本机 `CURRENT.md`
+   核验工作树和证据；发现差异先确定影响，不用旧副本覆盖当前改动。
+3. 新设备没有本地交接或仓外证据时，以用户指定范围、工单、代码与测试确认起点，
+   明确列出无法核实的部分。不能确定下一项或授权时，只做只读核对并向用户确认。
+   `docs/prompts/` 的历史编号和计划中的勾选框都不能证明上轮已完成或获准继续。

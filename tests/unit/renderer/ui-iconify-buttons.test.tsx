@@ -247,24 +247,28 @@ describe('F-UIRES-02 批 B 脉络域', () => {
 
   // [A1b F-CONTRACTA-01] LineageSideTags ＋钮/chip × 用例随脉络私有标签域退役删除。
 
-  it('LineageToolbar：保存钮 svg+title/aria-label 同源（[B5 §6.2] 恒为显式保存名称）+textContent 恰=保存；撤销/重做补 aria-label', () => {
+  it('[02d] LineageToolbar：主保存钮 svg+title/aria-label 同源（恒=定稿当前文件夹＋sr-only 态语）＋清双侧说明；撤销/重做补 aria-label', () => {
     useLineageStore.setState({
       nodes: [], edges: [], lineTypeNames: ['', '', '', '', '', ''],
       status: 'ready', error: null, saveStatus: 'dirty', lastWriteError: null,
       queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
     })
     useLineageViewStore.setState({
-      mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+      focusSet: [], navCollapsed: false, navWidth: 208,
       tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
     })
     mount(<ToolbarHarness />)
     const save = host!.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')!
-    expect(save.textContent).toBe('保存')
-    expectSvg(save, '保存钮')
+    // [02d] 主钮=定稿模式：title/aria 恒「定稿当前文件夹」，sr-only 态语同值（覆盖语替换四态文本——W5b 契约）
+    expect(save.textContent).toBe('定稿当前文件夹')
+    expectSvg(save, '主保存钮')
     expectSameLabel(save)
-    expect(save.title, '[B5 §6.2] dirty 态名称=显式保存（不变通用重试）').toBe('保存全部修改（Ctrl+S——落库并标记为已保存）')
+    expect(save.title, '[02d] 恒=定稿当前文件夹（busy/quit 判可用）').toBe('定稿当前文件夹')
+    const descId = save.getAttribute('aria-describedby')
+    expect(descId, '清双侧说明可发现').not.toBeNull()
+    expect(document.getElementById(descId!)?.textContent).toContain('清空当前文件夹的撤销和重做')
     const hand = host!.querySelector<HTMLButtonElement>('[data-testid="lineage-tool-select"]')!
     expect(hand.textContent).toBe('选择')
     expectSvg(hand, '小手选择钮')
@@ -285,7 +289,7 @@ describe('F-UIRES-02 批 B 脉络域', () => {
       undoStack: [], redoStack: [], folderId: '__main__'
     })
     useLineageViewStore.setState({
-      mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208,
+      focusSet: [], navCollapsed: false, navWidth: 208,
       tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null
@@ -321,6 +325,35 @@ describe('F-UIRES-02 批 B 脉络域', () => {
     expect(host!.querySelector('[data-testid="lineage-sidebar-collapse"]'), '收起态收起钮退场').toBeNull()
     // 原窗格内重复按钮退役：语义类零在场（nav-collapse-btn/nav-expand-btn/side-collapse-btn）
     expect(host!.querySelector('.nav-collapse-btn, .nav-expand-btn, .side-collapse-btn')).toBeNull()
+  })
+
+  it('[Task 8] LineageToolbar：定稿钮与撤销、重做钮的图标 svg 均 aria-hidden；指针停驻时文档出现真实 role=tooltip，且不在工具栏子树内', () => {
+    useLineageStore.setState({
+      nodes: [], edges: [], lineTypeNames: ['', '', '', '', '', ''],
+      status: 'ready', error: null, saveStatus: 'dirty', lastWriteError: null,
+      queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
+    })
+    useLineageViewStore.setState({
+      focusSet: [], navCollapsed: false, navWidth: 208,
+      tool: 'select',
+    currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
+    paletteFor: null
+    })
+    mount(<ToolbarHarness />)
+    expectSvg(host!.querySelector<HTMLButtonElement>('[data-testid="lineage-save-btn"]')!, '定稿钮')
+    expectSvg(host!.querySelector<HTMLButtonElement>('[data-testid="lineage-undo"]')!, '撤销钮')
+    expectSvg(host!.querySelector<HTMLButtonElement>('[data-testid="lineage-redo"]')!, '重做钮')
+    const expected = [['lineage-save-btn', '定稿当前文件夹'], ['lineage-undo', 'Ctrl+Z'], ['lineage-redo', 'Ctrl+Shift+Z']] as const
+    for (const [testId, text] of expected) {
+      const btn = host!.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!
+      act(() => { btn.dispatchEvent(new Event('pointerenter')) })
+      const tips = document.querySelectorAll<HTMLElement>('[role="tooltip"]')
+      expect(tips.length, `${testId} 恰一个提示`).toBe(1)
+      expect(tips[0]?.textContent).toContain(text)
+      expect(host!.contains(tips[0]!), `${testId} 提示在工具栏子树之外`).toBe(false)
+      act(() => { btn.dispatchEvent(new Event('pointerleave')) })
+      expect(document.querySelectorAll('[role="tooltip"]').length, `${testId} 离开后提示消失`).toBe(0)
+    }
   })
 })
 

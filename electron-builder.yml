@@ -11,12 +11,12 @@
 #   ④ NSIS/winCodeSign 工具链经 ELECTRON_BUILDER_BINARIES_MIRROR（npmmirror）
 #      下载，由 dist.mjs 设 env；
 #   ⑤ renderer 已由 vite 打包自足（out/renderer 资产含 pdf.worker），files 排除
-#      纯渲染期依赖（react/react-dom/zustand/pdfjs-dist）减体积；主进程
+#      纯渲染期依赖（react/react-dom/zustand/pdfjs-dist/katex）减体积；主进程
 #      externalizeDeps 的运行时依赖（better-sqlite3/zod）必须保留；
 #   ⑥ asar 打包，asarUnpack 显式 '**/*.node'。
-# - 验收：dist 产出 .exe；npx asar list 断言 out/ 三段产物与
-#   better_sqlite3.node 在包内（v13 N-API 单绑定 npm install 即得，无
-#   node/electron 绑定切换与校验步骤——F-ELE-02 起）。
+# - 验收：dist 产出 .exe；同版安装后用 smoke:installer 的 --check-resources
+#   核实 out/ 三段产物、已解包的 better-sqlite3/prebuilds/win32-x64.node 和公式资源。
+#   v13 N-API 绑定随 npm 安装，无需在 Node/Electron 之间切换（F-ELE-02）。
 #
 # ── 接口层 ──
 # - 本文件即接口：electron-builder 配置（appId/productName/files/nsis/win 等）。
@@ -46,6 +46,9 @@ files:
   - '!node_modules/react-dom/**'
   - '!node_modules/zustand/**'
   - '!node_modules/pdfjs-dist/**'
+  # ADR-0038：排版模块和字体由 renderer 构建。仅排除其源包和内嵌的 CLI 依赖，
+  # 不排除 @electron/asar 所用的另一版 commander。
+  - '!node_modules/katex/**'
 asar: true
 asarUnpack:
   - '**/*.node'
@@ -53,6 +56,8 @@ asarUnpack:
 extraResources:
   - from: tools/ai-sensor
     to: ai-sensor
+  - from: build/third-party/katex
+    to: third-party/katex
 electronDist: node_modules/electron/dist
 npmRebuild: false
 buildDependenciesFromSource: false

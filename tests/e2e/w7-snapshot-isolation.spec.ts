@@ -13,7 +13,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { pressReaderRedoKey, pressReaderUndoKey, readerRedoButton, readerUndoButton } from './helpers/w11-t-history-controls'
-import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { arrangeDialogs, prepareOpenDialog, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { liveDbScript, seedAnnotation } from './e2e-env'
 import { launchIsolation, seedPaperPdf, setupStage } from './w7-lifecycle-env'
+import { expectAnnotationSaved } from './helpers/save-feedback'
 
 const PAPER = 'w7b-paper'
 const TITLE = 'W7B 快照文献'
@@ -31,10 +32,6 @@ const ANNO_KEEP = 'w7b-anno-keep'
  * 有界 FIFO、main 调用时消费；win32 legacy=同款窄桩。dialogOpened=main 侧
  * native-calls.json 真实计数直读——旧 false/true 断言保留，计数为 main 侧强
  * 证单源，不拿默认值判 0）。 */
-async function stubOpenDialogRecorder(app: ElectronApplication, attemptDir: string | null, path: string, times = 1): Promise<void> {
-  await arrangeDialogs(app, attemptDir, { open: [path], openTimes: times })
-}
-
 async function dialogOpened(app: ElectronApplication, attemptDir: string | null): Promise<boolean> {
   return (await readMainDialogCountsVia(app, attemptDir)).open > 0
 }
@@ -104,13 +101,15 @@ async function dbComment(userData: string, annoId: string): Promise<string> {
   return row?.comment ?? ''
 }
 
-/** 真实 UI：打开篇→按 rect 序位打开批注编辑正文→等已保存→Escape。 */
+/** 真实 UI：打开篇→按 rect 序位打开批注编辑正文→等落定→Escape。[UX6-A/R21] 成功无
+ *  标记（旧锚=saved-flag 含「已保存」）：落定=编辑器自身 data-save-state=saved 且
+ *  annotation-saved-flag 不在场；真实写由调用方按标注 ID 读库核（dbComment）。 */
 async function editComment(win: Page, rectIndex: number, comment: string): Promise<void> {
   await win.getByTestId('annotation-rect').nth(rectIndex).click()
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   const editor = win.getByTestId('annotation-editor')
   await editor.getByRole('textbox', { name: '批注内容' }).fill(comment)
-  await expect(editor.getByTestId('annotation-saved-flag')).toContainText('已保存', { timeout: 15_000 })
+  await expectAnnotationSaved(editor, 15_000)
   await editor.getByRole('textbox', { name: '批注内容' }).press('Escape')
   await expect(editor).toHaveCount(0)
 }
@@ -208,14 +207,14 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
   await editComment(win, 0, '本地已落库正文')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('本地已落库正文')
   // 未定稿点导入：W7b 前门（B8 旧条件＋W6 verdict 复合）拦——提示一次、零打开框
-  // 原门拦（0 消费）→重点导入（1）→同卷 noop 二次导入（1）=openTimes:2
-  await stubOpenDialogRecorder(app, attemptDir, volume.file, 2)
+  // 原门拦（0 消费）→重点导入（1）→同卷 noop 二次导入（1），分两次安排。
+  const beforeOpen = await prepareOpenDialog(app, attemptDir, volume.file)
   await gotoImportButton(win)
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText('请先定稿保存，再导入快照')).toBeVisible()
   expect(await dialogOpened(app, attemptDir)).toBe(false)
   expect(await dbComment(userData, ANNO_D)).toBe('本地已落库正文')
-  // 显式定稿（W11 片 F 全局定稿入口=脉络页主保存钮「定稿课题」——W5 薄钮退役；
+  // 显式定稿（W11 片 F 全局定稿入口=脉络页主保存钮「定稿当前文件夹」——W5 薄钮退役；
   // 隔离档 reader 保存钮=本篇 flush 不建凭证）→ W6 门 verdict 转 pass
   await win.getByRole('button', { name: '阅读器', exact: true }).click()
   const readerSave = win.getByTestId('reader-toolbar-save')
@@ -224,7 +223,7 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
   const finalizeButton = win.getByTestId('lineage-save-btn')
   await expect(finalizeButton).toBeVisible({ timeout: 10_000 })
   await finalizeButton.click()
-  await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+  await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
   // 定稿完成=W1 两侧清空（W5 定稿边界；隔离桥快照观察）
   await expect.poll(async () => {
     return win.evaluate(async () => {
@@ -238,11 +237,13 @@ test('未定稿点导入→提示零打开框；显式定稿→重点导入实�
     })
   }, { timeout: 15_000 }).toBe(0)
   await gotoImportButton(win)
+  await beforeOpen()
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText(/已导入第 1 卷/)).toBeVisible({ timeout: 20_000 })
   expect(await dialogOpened(app, attemptDir)).toBe(true)
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('快照导入正文')
   // 同卷二次 noop（零重复应用）
+  await beforeOpen()
   await win.getByRole('button', { name: '从文件导入快照' }).click()
   await expect(win.getByText('第 1 卷此前已导入，本次未重复应用')).toBeVisible({ timeout: 20_000 })
   await app.close()
@@ -274,6 +275,8 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
   await editComment(win, 1, 'B2值')
   await editComment(win, 0, 'B1值')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('B1值')
+  // [UX6-A/R21] K→B2 这一笔同按标注 ID 直读库值（旧成功旗标退役后该写的直接正证）
+  await expect.poll(() => dbComment(userData, ANNO_KEEP), { timeout: 10_000 }).toBe('B2值')
   // 包装原 submit handler：扣住下一号（=触及单元的 undo 回执）
   await installSubmitHold(app, 3)
   // [W11-T] 迟到 U 经真实 U钮发出（不把 click 当业务结束——测试进程等原号
@@ -283,7 +286,7 @@ test('四格核心路径（受控端口注入）：迟到回显不覆盖、触�
   const versionAtHold = await bridgeVersion(win)
   // 受控端口注入真实晚卷（快照服务 IPC 直调——不是 UI 可绕门），双播→按篇重读；
   // 注入面=真实 main 对话框桩回卷路径（schema/事务/双播全真）
-  await stubOpenDialogRecorder(app, attemptDir, volume.file)
+  await arrangeDialogs(app, attemptDir, { open: [volume.file] })
   expect((await importViaService(app)).outcome).toBe('applied')
   await expect.poll(() => dbComment(userData, ANNO_D), { timeout: 10_000 }).toBe('导入值')
   // F7 前置证：结构权威推进已可见（DOM 批注编辑器实字=导入值）先于旧回执交付

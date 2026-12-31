@@ -54,7 +54,6 @@
  */
 import type { BrowserWindow, HandlerDetails, WebPreferences } from 'electron'
 import type { AppSettings, WindowControlAction } from '../../shared/ipc/schemas'
-import type { UndoRollout } from '../../shared/undo-rollout'
 import { createQuitClosePolicy, type QuitClosePolicy } from './quit-close-policy'
 
 export const WINDOW_SECURITY_FLAGS = {
@@ -79,9 +78,6 @@ export interface MainWindowLoad {
    *  readThemeSync 同步读）——loadURL 拼 query / loadFile {query} 选项承载，
    *  renderer 首帧脚本（public/theme-boot.js）消费；缺省=零附参（旧调用面兼容） */
   startupTheme?: AppSettings['theme']
-  /** bootstrap 显式传入已解析档位；缺字段保留旧调用零附参行为。 */
-  isolationHistoryEnabled?: boolean
-  undoRollout?: UndoRollout
 }
 
 export function windowOpenPolicy(): { action: 'deny' } {
@@ -132,7 +128,6 @@ export function createMainWindow(
     webPreferences: {
       ...WINDOW_SECURITY_FLAGS,
       preload: load.preloadScript,
-      ...(load.isolationHistoryEnabled ? { additionalArguments: ['--synapse-history-isolation'] } : {}),
       devTools: load.isDev
     } as WebPreferences
   })
@@ -159,12 +154,12 @@ export function createMainWindow(
   if (load.devServerUrl) {
     const url = new URL(load.devServerUrl)
     if (load.startupTheme !== undefined) url.searchParams.set('theme', load.startupTheme)
-    if (load.undoRollout !== undefined) url.searchParams.set('undoRollout', load.undoRollout)
+    // W12-E2 02a：undoRollout query 链退役（renderer 直配唯一交付档，零 URL 取档）
     void win.loadURL(url.toString())
   } else {
     const query: Record<string, string> = {}
     if (load.startupTheme !== undefined) query.theme = load.startupTheme
-    if (load.undoRollout !== undefined) query.undoRollout = load.undoRollout
+    // W12-E2 02a：undoRollout query 链退役（preload 常显原桥，无附加参数链）
     void win.loadFile(load.entryFile, Object.keys(query).length === 0 ? undefined : { query })
   }
 
@@ -206,11 +201,11 @@ export function getLineagePending(): boolean {
 /**
  * 确认框文案单源（测试锚定同一常量——INV-11 精神）。
  * [F-VISFB-14 d1 W4④] 同族改值：退出握手 flush-first 落地后本框只在
- * 「自动保存失败或超时」分支出现（旧「有未保存的修改（灰点标记的标签页）」
- * 全量弹窗路径退役——flush 成功即静默关闭零确认）。[F-VISFB-64] 沿承不变。
+ * 「自动保存失败、超时或操作结果未知」分支出现。灰点本身不触发确认；
+ * 丢回执不等于未执行，不能承诺退出会取消这次修改。
  */
 export const QUIT_CONFIRM_MESSAGE =
-  '有修改未能自动保存（保存失败或超时），退出后将丢失这部分修改。确认退出？'
+  '有修改未能自动保存，或操作结果尚未确认。未保存的内容可能丢失。退出不会撤销已执行的操作，重启后也不保证能继续处理。确认退出？'
 
 /** 订阅面最小形状（结构化类型：测试免依赖 electron 真体——文件内既有风格；
  * isDestroyed 销毁态回读（真 WebContents 本有此法——[64-e2e-hang 门二 W1]：

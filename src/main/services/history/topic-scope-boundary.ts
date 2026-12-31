@@ -6,24 +6,16 @@
  * 终态，不得重跑匹配删除后来同篇新单元）。账本随会话代际隔离，换代后旧代
  * boundaryId 一律 stale。原始删除 keys 只来自 main 内部（cause 固定 expire-
  * scope），本件不暴露通用数据库删除接口。
+ * Task 4（R23）：lineage 恢复替换边界随恢复载入退役，请求只剩 reader 域——本
+ * 件不做域分派，恒物化 paper 类型键与 reader 作用域。
  */
 import {
   topicScopeBoundaryResSchema,
   type TopicScopeBoundaryRequest,
   type TopicScopeBoundaryResponse
 } from '../../../shared/history/topic-scope-boundary'
-import { singleKindKey, type TopicEntityKey } from '../../../shared/history/topic-entity-deps'
-import type { TopicHistoryDomain } from '../../../shared/history/topic-contract'
+import { singleKindKey } from '../../../shared/history/topic-entity-deps'
 import type { EvictionCause, EvictionOutcome } from './topic-history-eviction'
-
-/**
- * W7 返工 F6：作用域→类型化实体键物化（Q6 单源——reader=paper(P)、
- * lineage=graph(F)；键正规化/相等判定单源=topic-entity-deps）。原始删除键只
- * 来自 main 内部，renderer 不传键。
- */
-function scopeKeys(domain: TopicHistoryDomain, scopeId: string): TopicEntityKey[] {
-  return domain === 'reader' ? [singleKindKey('paper', scopeId)] : [singleKindKey('graph', scopeId)]
-}
 
 export interface TopicScopeBoundaryPorts {
   /** 会话代际是否仍活跃（组合根接协调器 getSnapshot；不匹配即 stale）。 */
@@ -69,9 +61,12 @@ export function createTopicScopeBoundaryService(ports: TopicScopeBoundaryPorts) 
     return fresh
   }
 
-  function apply(rawRequest: TopicScopeBoundaryRequest): TopicScopeBoundaryResponse {
-    // 响应经 schema 兜底（IPC 装配再校验一次；形状漂移在此暴露）
-    const request = rawRequest
+  /**
+   * 提交边界。请求已经共享 schema 校验（preload 出站与 main 入站各解析一次；
+   * 本件不设第二份校验），只有 reader 域成员。响应逐支经 schema 兜底（形状漂
+   * 移在此暴露；IPC 装配返回前再校验一次）。
+   */
+  function apply(request: TopicScopeBoundaryRequest): TopicScopeBoundaryResponse {
     const stale = (): TopicScopeBoundaryResponse => ({
       phase: 'stale',
       boundaryId: request.boundaryId
@@ -100,11 +95,12 @@ export function createTopicScopeBoundaryService(ports: TopicScopeBoundaryPorts) 
     try {
       outcome = ports.evict(request.sessionGeneration, {
         kind: 'expire-scope',
-        // W7c：domain 沿请求判别（reader=关页实例/lineage=被替换图旧会话）——
-        // 清除匹配两域同算法（G expire-scope 等值匹配＋F6 类型化实体键），
-        // 不建第二套过滤、不做裸 scopeId 字符串比较
-        domain: request.domain,
-        keys: scopeKeys(request.domain, request.scopeId),
+        // W7 返工 F6：作用域→类型化实体键物化（Q6 单源——键正规化/相等判定单源
+        // =topic-entity-deps）。Task 4（R23）：请求只剩 reader 域，本件不做域分
+        // 派，恒物化 paper 键与 reader 作用域；原始删除键只来自 main 内部，
+        // renderer 不传键。
+        domain: 'reader',
+        keys: [singleKindKey('paper', request.scopeId)],
         closedInstance: request.closedInstance
       })
     } catch (error) {
@@ -116,7 +112,7 @@ export function createTopicScopeBoundaryService(ports: TopicScopeBoundaryPorts) 
       })
     }
     if (outcome.status === 'stale') return stale()
-    const scopeKey = `${request.sessionGeneration}:${request.domain}:${request.scopeId}`
+    const scopeKey = `${request.sessionGeneration}:${request.scopeId}`
     const previousEpoch = ledger.epochByScope.get(scopeKey) ?? 0
     const epoch = previousEpoch + 1
     ledger.epochByScope.set(scopeKey, epoch)

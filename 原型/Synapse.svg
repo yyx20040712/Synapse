@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-labelledby="name">
+  <title id="name">Synapse</title>
+  <defs>
+    <linearGradient id="ink" x1="18" y1="0" x2="98" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#287763"/><stop offset=".55" stop-color="#135346"/><stop offset="1" stop-color="#0b3933"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="65" x2="65" y1="60" y2="110" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b0dfc9"/><stop offset="1" stop-color="#e5f4df"/>
+    </linearGradient>
+    <mask id="gate"><rect width="128" height="128" fill="white"/><g fill="black"><circle cx="91.5" cy="41" r="12.5"/><circle cx="36.5" cy="87" r="12.5"/></g></mask>
+  </defs>
+  <path fill="url(#ink)" d="M64 2C13 2 2 13 2 64s11 62 62 62 62-11 62-62S115 2 64 2Z"/>
+  <path d="M64 3C14 3 3 14 3 64s11 61 61 61 61-11 61-61S114 3 64 3Z" fill="none" stroke="#fff" stroke-opacity=".13"/>
+  <path fill="#fffdf0" mask="url(#gate)" d="M94 35C81 17 54 15 36 30 19 45 27 67 48 72 60 75 73 73 81 84 81 70 68 66 54 62 37 57 37 42 48 34 59 26 76 29 85 43Z"/>
+  <path fill="url(#leaf)" mask="url(#gate)" d="M34 93C47 111 74 113 92 98 109 83 101 61 80 56 68 53 55 55 47 44 47 58 60 62 74 66 91 71 91 86 80 94 69 102 52 99 43 85Z"/>
+  <circle cx="91.5" cy="41" r="9.2" fill="#ffdc99"/>
+  <circle cx="36.5" cy="87" r="9.2" fill="#e2f1d9"/>
+</svg>

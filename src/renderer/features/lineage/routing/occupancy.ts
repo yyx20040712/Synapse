@@ -29,15 +29,14 @@ export class LaneOccupancy {
   private readonly keys = new Set<string>()
   /** [性能锚] 轴×坐标桶索引（桶宽=LANE_PITCH：|Δ|<LANE_PITCH 的冲突段恒在
    *  相邻 ±1 桶内——conflicts 谓词逐段不变，仅线性全表扫描改三桶扫描） */
-  private readonly buckets = new Map<string, OccupySeg[]>()
+  private readonly buckets = { v: new Map<number, OccupySeg[]>(), h: new Map<number, OccupySeg[]>() }
+
+  // [UX8] 有手调线时，另表提前登记可见折线，只供等价候选比较。实际占用仍按边序登记。
+  constructor(readonly spacing?: LaneOccupancy) {}
 
   /** 段身份键（axis/coord/span/owner/stub 全等——同段重放幂等落记） */
   private keyOf(s: OccupySeg): string {
     return `${s.axis}|${s.coord}|${s.span.lo}|${s.span.hi}|${s.owner}|${s.stub === true}`
-  }
-
-  private bucketKey(axis: 'v' | 'h', coord: number): string {
-    return `${axis}|${Math.floor(coord / LANE_PITCH)}`
   }
 
   /** 登记占用段（幂等：同段重复登记不增观测；深拷贝 span——调用方后续变异入参不污染内部态） */
@@ -47,9 +46,11 @@ export class LaneOccupancy {
     this.keys.add(key)
     const stored = { ...seg, span: { ...seg.span } }
     this.segs.push(stored)
-    const bk = this.bucketKey(seg.axis, seg.coord)
-    const arr = this.buckets.get(bk)
-    if (arr === undefined) this.buckets.set(bk, [stored])
+    this.spacing?.register(stored)
+    const buckets = this.buckets[seg.axis]
+    const bk = Math.floor(seg.coord / LANE_PITCH)
+    const arr = buckets.get(bk)
+    if (arr === undefined) buckets.set(bk, [stored])
     else arr.push(stored)
   }
 
@@ -61,13 +62,20 @@ export class LaneOccupancy {
    */
   conflicts(axis: 'v' | 'h', coord: number, span: Interval): boolean {
     const bucket = Math.floor(coord / LANE_PITCH)
+    const buckets = this.buckets[axis]
     for (let k = bucket - 1; k <= bucket + 1; k++) {
-      for (const s of this.buckets.get(`${axis}|${k}`) ?? []) {
+      const group = buckets.get(k)
+      if (!group) continue
+      for (const s of group) {
         if (Math.abs(s.coord - coord) >= LANE_PITCH) continue
         if (Math.max(s.span.lo, span.lo) < Math.min(s.span.hi, span.hi)) return true
       }
     }
     return false
+  }
+
+  get empty(): boolean {
+    return this.segs.length === 0
   }
 
   /** 全部登记段观测（逐元素+span 深拷贝快照——断言/测试面；外部变异不回写内部态） */

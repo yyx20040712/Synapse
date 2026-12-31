@@ -5,8 +5,8 @@
  * 真库（createTestDb+真实 papers service）经 api 桩委托=SQLite 权威 oracle。
  * 覆盖：暖图下库改星→卡/侧板星态新、题名实字在场、零 graph 取数、H/R/Q/U/
  * editRevision/needsReload 不动；扣旧 graph 读→点星（库/图两向）→旧读交付不把
- * 碰撞键星标盖回；恢复替换/就地换代/切活动图后旧回执不触碰新 entry、挂起他图
- * 收投影、他篇节点不变；未建图不 ensure 不强取（挂起图不清和解读）。
+ * 碰撞键星标盖回；失活重建（旧 entry 被移除、同键新建代）/就地换代/切活动图后旧回执不触碰
+ * 新 entry、挂起他图收投影、他篇节点不变；未建图不 ensure 不强取（挂起图不清和解读）。
  */
 import { makeApiStub } from '../../utils/api-client-mock'
 import { act, createElement } from 'react'
@@ -28,6 +28,7 @@ const stubApi = makeApiStub({
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { togglePaperStar } from '../../../src/renderer/features/library/paper-star'
 import { LineageTimelineCard } from '../../../src/renderer/features/lineage/LineageTimelineCard'
 import { SideCapRow } from '../../../src/renderer/features/lineage/SideCapRow'
@@ -182,7 +183,7 @@ describe('W10-SG 图卡/侧板接收投影', () => {
     expect(nodeStar('n-2')).toBe(dbStar('p-lineage'))
   })
 
-  it('恢复替换后旧回执不触碰新 entry；同篇挂起他图收投影；他篇节点对象不变', async () => {
+  it('失活重建（旧 entry 被移除、同键新建代）后旧回执不触碰新 entry；同篇挂起他图收投影；他篇节点对象不变', async () => {
     seedPaper('p-gen')
     implantGraph(MAIN, [node('n-1', 'p-gen', false)])
     lineageRegistry.ensure('f-b')
@@ -192,8 +193,11 @@ describe('W10-SG 图卡/侧板接收投影', () => {
     })
     const rel = holdStar()
     const g = togglePaperStar('p-gen', true) // intent 捕获 MAIN+f-b 身份对
-    lineageRegistry.replace(MAIN, { nodes: [node('n-1', 'p-gen', false)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready' })
-    const fresh = lineageRegistry.entry(MAIN)
+    // [Task 4 T5] 原输入=registry.replace（恢复替换）；现=真实移除＋同名新代
+    const { previous, entry: fresh } = rebuildLineageEntry(lineageRegistry, MAIN, { nodes: [node('n-1', 'p-gen', false)], edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready' })
+    const stale = previous!
+    expect(lineageRegistry.isAlive(stale), '旧 entry 出表成孤儿（对照：下一格同 entry 原位换代仍存活）').toBe(false)
+    expect(fresh.data.sessionGeneration, '同名新代').toBeGreaterThan(stale.data.sessionGeneration)
     const beforeNodes = fresh?.data.nodes
     const otherBefore = lineageRegistry.entry('f-b')?.data.nodes[1]
     rel() // 旧回执（发起于替换前）

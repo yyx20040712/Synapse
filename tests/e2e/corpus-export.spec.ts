@@ -7,8 +7,9 @@ import { dirname, join } from 'node:path'
 import { isTicketDone } from '../../tickets/registry'
 import { createMultiPagePdf } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
-import { arrangeDialogs } from '../utils/controlled-dialog'
+import { prepareOpenDialog } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
+import { newCaseDirectory } from '../utils/g0-scratch'
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -35,7 +36,7 @@ test('AI 语料导出全链：设置页发起→五件套落盘+manifest 一致+
   test.skip(pending.length > 0, `延期：依赖工单未完成 [${pending.join(', ')}]`)
 
   const userData = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-'))
-  const exportDir = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-out-'))
+  const exportDir = await newCaseDirectory('corpus', test.info())
 
   // 第一跳：让应用自己完成建库迁移（不 import src 内部模块——Playwright 不认 ?raw；
   // e2e-env.ts 单源——W1C 收敛）
@@ -74,11 +75,12 @@ test('AI 语料导出全链：设置页发起→五件套落盘+manifest 一致+
   // 目录选择对话框安排（T3 迁移·返工 r1 F1：受控 main 零原生下探——worker 投递
   // 有界 FIFO，main 调用时消费；win32 legacy 走同形 evaluate 窄桩。INV-07
   // 路径只出自 main 对话框，e2e 以安排替真实系统对话框）
-  await arrangeDialogs(app, attemptDir, { open: [exportDir] })
+  const beforeOpen = await prepareOpenDialog(app, attemptDir, exportDir)
 
   await win.getByRole('button', { name: '设置' }).click()
   // [前端四期 B2] 语料导出节驻「AI 助手」分类——先点分类导航
   await win.getByRole('button', { name: 'AI 助手' }).click()
+  await beforeOpen()
   await win.getByRole('button', { name: '导出语料' }).click()
 
   // 终局反馈两锚：toast（INV-02——部分成功文案）+进度行（持久终局态）
@@ -158,7 +160,7 @@ test('F-SESS-01 renderer 重载格：streaming 中 reload→会话中止单飞�
   test.info().annotations.push({ type: 'note', description: 'F-SESS-01 renderer 重载格' })
 
   const userData = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-'))
-  const exportDir = await mkdtemp(join(tmpdir(), 'synapse-aicorpus-out-'))
+  const exportDir = await newCaseDirectory('corpus', test.info())
   await bootstrapMigrations(userData)
 
   // 两篇种子（无幽灵——本格焦点=重载中止，非篇失败序列）
@@ -187,13 +189,13 @@ test('F-SESS-01 renderer 重载格：streaming 中 reload→会话中止单飞�
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '设置' })).toBeVisible({ timeout: 20_000 })
 
-  // 目录选择对话框安排（main 侧受控 FIFO——reload 后仍在；reload 前后各导出
-  // 一次=同 answer 消费两次 openTimes:2；win32 legacy=evaluate 窄桩）
-  await arrangeDialogs(app, attemptDir, { open: [exportDir], openTimes: 2 })
+  // reload 前后各导出一次。Linux 按动作分别入队，Windows 的 main 桩跨 reload 保留。
+  const beforeOpen = await prepareOpenDialog(app, attemptDir, exportDir)
 
   await win.getByRole('button', { name: '设置' }).click()
   // [前端四期 B2] 语料导出节驻「AI 助手」分类——先点分类导航
   await win.getByRole('button', { name: 'AI 助手' }).click()
+  await beforeOpen()
   await win.getByRole('button', { name: '导出语料' }).click()
 
   // streaming 实证：任一篇页快照落盘即 figure 回传在途（篇序=库序，不写死
@@ -214,6 +216,7 @@ test('F-SESS-01 renderer 重载格：streaming 中 reload→会话中止单飞�
   await expect(win.getByRole('button', { name: '设置' })).toBeVisible({ timeout: 20_000 })
   await win.getByRole('button', { name: '设置' }).click()
   await win.getByRole('button', { name: 'AI 助手' }).click()
+  await beforeOpen()
   await win.getByRole('button', { name: '导出语料' }).click()
   await expect(win.getByText('语料导出完成：2 篇')).toBeVisible({ timeout: 60_000 })
 

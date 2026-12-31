@@ -1,17 +1,14 @@
 /**
  * [F-UIRES-03 C2·P1 / F-ANCHFIX-01 批 1c] CardAnchorDots —— 画线锚点静态
  * 渲染层：每卡 4 side×3 slot=12 dot 全 DOM 常驻（¼/½/¾ 槽位——anchors.ts
- * 判定面同构，INV-120：armed 态锚显示域=可吸附判定域，吸 ¼/¾ 不再落无
- * 可见锚处）；直径=2×var(--anchor-dot-r) CSS 单源（基值 8 画布 px 沿承；armed 通道
- * 5px 小型化——随 .tl-content transform scale 随 zoom 缩放）；fill=恒白
+ * 判定面同构，INV-120）。直径=2×var(--anchor-dot-r)，5 画布 px，随 zoom 缩放。底色
  * （--accent-ink token）+stroke 1.5 画布 px 主色；占用 dot（anchor-occupancy
  * getOcc 订阅）挂 data-occupied="1"（background accent——占用槽高亮单源=
  * routeAll anchorMarks/data-anchors）。
  *
  * ── 显隐通道（CSS 单源——DOM 常驻零 JS 条件渲染）──
- * - armed（.tl-content.drawing）→ 全部卡全 12 dot 显示；
- * - edit-hover（.timeline.editing .tl-card:hover）→ 仅 slot=1（½ 位）显示
- *   （[B5①搭车] 收窄语义沿承——hover 通道=½ 子集）。
+ * - [UI02] 移近可用锚点时，.near-anchor 仅在当前卡显示 12 点。
+ *   线型选中本身不显点，拖线时以目标卡的吸附提示为准。
  *
  * 边界沿承：①pointer-events:none（容器单源——不拦卡点击/画线 pointer 流）；
  * ②判定面不动=anchors.ts 12 锚（本层显示域与可吸附域自洽——裁决 C）；

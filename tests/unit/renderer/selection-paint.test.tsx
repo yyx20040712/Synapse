@@ -36,17 +36,20 @@ import { bandFromMetrics } from '../../../src/renderer/features/reader/anchors/a
 import { PAGE_LAYER_Z } from '../../../src/renderer/features/reader/state/page-layer-z'
 import { usePageItemsStore } from '../../../src/renderer/features/reader/anchors/page-items.store'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
-
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
+import {
+  setupSelectionTopicWorld,
+  teardownSelectionTopicWorld,
+  type SelectionTopicWorld
+} from '../../utils/selection-topic-world'
+
+let selWorld: SelectionTopicWorld | null = null
 // unwrap 透传 Result.data（成功路径——失败路径不经组件分支外的形态）
 stubUnwrap(async (p: Promise<{ ok: boolean; data: unknown }>): Promise<unknown> => {
   const r = await p
   return r.data
 })
-
 /** jsdom 无布局：元素 rect 按预设表返回 */
 const rects = new Map<Element, StubBox>()
 /** Range 客户端矩形桩（多行选区夹具的输入面——视口坐标） */
@@ -121,8 +124,8 @@ beforeEach(() => {
   rangeStub = stubRangeGBCR(() => rangeRect)
   clientRectsStub = stubRangeClientRects(() => clientRects)
   window.getSelection()?.removeAllRanges()
+  selWorld = setupSelectionTopicWorld()
 })
-
 afterEach(() => {
   act(() => {
     root?.unmount()
@@ -135,8 +138,11 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
   vi.useRealTimers()
+  if (selWorld !== null) {
+    selWorld = null
+    teardownSelectionTopicWorld()
+  }
 })
-
 describe('F-A4 a 面 —— 自绘并集层（单层单绘不叠深）', () => {
   it('S1 拖选防抖路径渲染自绘层：跨 3 行重叠输入（行间 4px 垂直重叠）→块数=行数+两两垂直分离+色 token 载体（--reader-selection-paint）', async () => {
     const { page, span } = makePage('1', { x: 100, y: 200, width: 600, height: 800 }, 'alpha beta gamma delta')
@@ -168,7 +174,6 @@ describe('F-A4 a 面 —— 自绘并集层（单层单绘不叠深）', () => {
       expect(pct(byTop[i - 1]!, 'top') + pct(byTop[i - 1]!, 'height')).toBeLessThanOrEqual(pct(byTop[i]!, 'top') + 1e-9)
     }
   })
-
   it('S1b 拖选期零视觉反馈回归守卫（B1/门一回炉→F-A6-c rAF 语义改写）：首 selectionchange 即排 rAF——单帧（16ms）内自绘层渲染且帧前零渲染（rAF 对齐非同步节流），工具条防抖 200ms 语义保持（t=150 仍不出条——防抖窗改短在此红）', async () => {
     const { page, span } = makePage('1', { x: 100, y: 200, width: 600, height: 800 }, 'alpha beta gamma delta')
     document.body.appendChild(page)
@@ -198,7 +203,6 @@ describe('F-A4 a 面 —— 自绘并集层（单层单绘不叠深）', () => {
     })
     expect(toolbar()).not.toBeNull()
   })
-
   it('S1c 帧随动（B1/W6·门一 r2→F-A6-c rAF 语义改写）：拖选中窗口内末事件变更选区→下一帧自绘块几何随动到新位置（非首帧）——节流窗丢帧/只渲染首帧的退化在此红', async () => {
     const { page, span } = makePage('1', { x: 100, y: 200, width: 600, height: 800 }, 'alpha beta gamma delta')
     document.body.appendChild(page)
@@ -227,7 +231,6 @@ describe('F-A4 a 面 —— 自绘并集层（单层单绘不叠深）', () => {
     // 随动到新行位置（25%）——非首帧位置（0%）：首帧后不再渲染的退化在此红
     expect(pct(blocks[0]!, 'top')).toBeCloseTo(25, 4)
   })
-
   it('S2 所见即所存：保存 rects 与自绘块同源（块数/left/top 一致——同一 evaluate 管线产物）', async () => {
     const { page, span } = makePage('1', { x: 100, y: 200, width: 600, height: 800 }, 'alpha beta gamma delta')
     document.body.appendChild(page)
@@ -243,27 +246,23 @@ describe('F-A4 a 面 —— 自绘并集层（单层单绘不叠深）', () => {
       fireMouseUp()
     })
     const blocks = paintBlocks()
-    const saved: Annotation = {
-      id: 'a-1', paperId: 'p-1', page: 0, kind: 'highlight', color: 'yellow',
-      quoteText: 'alph', prefixText: '', suffixText: '', startOffset: 0, endOffset: 4,
-      rects: [], comment: '', createdAt: '2026-08-31T00:00:00Z', updatedAt: '2026-08-31T00:00:00Z'
-    }
-    saveMock.mockResolvedValue({ ok: true, data: saved })
+    // [W12-E2 02b] 保存 rects=提交单元 forward.input.rects（同一 evaluate 管线产物）
     await act(async () => {
       const highlight = Array.from(toolbar()!.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '高亮')!
       highlight.click()
       await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 20; i++) await Promise.resolve()
     })
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { rects: AnnotationRect[] } }
-    expect(arg.annotation.rects.length).toBe(blocks.length)
+    expect(saveMock).not.toHaveBeenCalled()
+    const arg = selWorld?.createInputs[0] ?? {}
+    expect(arg.rects?.length).toBe(blocks.length)
     for (let i = 0; i < blocks.length; i += 1) {
-      expect(pct(blocks[i]!, 'left')).toBeCloseTo(arg.annotation.rects[i]!.x * 100, 6)
-      expect(pct(blocks[i]!, 'top')).toBeCloseTo(arg.annotation.rects[i]!.y * 100, 6)
+      expect(pct(blocks[i]!, 'left')).toBeCloseTo(arg.rects![i]!.x! * 100, 6)
+      expect(pct(blocks[i]!, 'top')).toBeCloseTo(arg.rects![i]!.y! * 100, 6)
     }
     // 保存落地即清（选区 removeAllRanges 同步语义）
     expect(paintLayer()).toBeNull()
   })
-
   it('S5 Escape：工具条收而自绘层保留；选区真清除（坍缩+selectionchange）→自绘随清（INV-37 视觉-状态严格同步）', async () => {
     const { page, span } = makePage('1', { x: 100, y: 200, width: 600, height: 800 }, 'alpha beta gamma delta')
     document.body.appendChild(page)

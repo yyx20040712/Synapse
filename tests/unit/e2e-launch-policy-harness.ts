@@ -273,4 +273,4 @@ export async function captureRejection(p: Promise<unknown>): Promise<unknown> {
   throw new Error('预期拒绝未发生')
 }
 
-export const PRIVATE_OPTS = { userData: '/u/iso', groupPhase: 'w2-isolation', buildDir: '/builds/w2-isolation', rollout: 'reader', waitDomContentLoaded: true } as const
+export const PRIVATE_OPTS = { userData: '/u/iso', groupPhase: 'w2-isolation', buildDir: '/builds/w2-isolation', rollout: 'lineage', waitDomContentLoaded: true } as const

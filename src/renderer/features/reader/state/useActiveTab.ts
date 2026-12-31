@@ -13,6 +13,7 @@
  * - 纯选择器薄层，无状态无副作用；测试随 reader.store.test（消费方
  *   ReaderPage/SelectionLayer 由组件测试与 e2e 覆盖）
  */
+import { activeFolderId, folderTransitionBlocked, useActiveFolderId } from '../../../app/folder-command-state'
 import { useReaderStore } from './reader.store'
 import type { TabState } from './reader.store'
 
@@ -23,4 +24,18 @@ export function useActiveTab(): TabState | null {
 export function readActiveTab(): TabState | undefined {
   const s = useReaderStore.getState()
   return s.activeId === null ? undefined : s.tabs[s.activeId]
+}
+
+/** 已送达的选择可能在用户取消开篇后才完成。旧签仍保留，但不代表当前可见篇。 */
+function visible(tab: TabState | null | undefined, folderId: string | null): boolean {
+  return folderId === null || tab?.folderId === folderId
+}
+
+export function useVisibleReaderTab(): TabState | null {
+  const tab = useActiveTab()
+  return visible(tab, useActiveFolderId()) ? tab : null
+}
+
+export function readerDocumentBlocked(): boolean {
+  return folderTransitionBlocked() || !visible(readActiveTab(), activeFolderId())
 }

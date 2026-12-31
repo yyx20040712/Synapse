@@ -149,6 +149,8 @@ export type LineageFingerprintKind = 'node' | 'edge' | 'floating-note'
  * 语义指纹（§5.1）：排除 updatedAt 与派生 isStarred。定长字段序 JSON——两实体
  * 指纹相等 ⇔ 用户可见字段全等。via/锚的 undefined 与 null 同义（读模型
  * undefined ≡ DB NULL），归一为 null 后入指纹。
+ * [UI02-6 月内占槽] 节点指纹含 slotWidth（读面自动节点省略该键≡DB NULL→归一
+ * null 入指纹；手调/自动切换与改宽均使指纹变化=STALE 可辨）。
  */
 export function lineageEntityFingerprint(kind: LineageFingerprintKind, entity: unknown): string {
   if (entity === null || entity === undefined) return 'null'
@@ -156,7 +158,8 @@ export function lineageEntityFingerprint(kind: LineageFingerprintKind, entity: u
   switch (kind) {
     case 'node':
       return JSON.stringify([
-        'node', e.id, e.paperId, e.title, e.year, e.x, e.y, e.month, e.slot, e.folderId, e.createdAt
+        'node', e.id, e.paperId, e.title, e.year, e.x, e.y, e.month, e.slot, e.folderId, e.createdAt,
+        e.slotWidth ?? null
       ])
     case 'edge':
       return JSON.stringify([

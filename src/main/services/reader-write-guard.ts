@@ -3,12 +3,14 @@
  * 每个受保护写调用都在 repos.withTransaction 内完成 workspace/paper/当前行
  * 检查、语义端态比对和原 repo 写；不符或装配缺失抛 CONFLICT，事务零写。
  */
-import type { Annotation } from '../../shared/models/annotation'
+import { sameAnnotationOrigin, type Annotation } from '../../shared/models/annotation'
 import type { Note } from '../../shared/models/note'
-import type {
-  ReaderAnnotationExpectation,
-  ReaderHistoryConflictReason,
-  ReaderNoteExpectation
+import {
+  readerAnnotationExpectationSchema,
+  readerNoteExpectationSchema,
+  type ReaderAnnotationExpectation,
+  type ReaderHistoryConflictReason,
+  type ReaderNoteExpectation
 } from '../../shared/ipc/reader-write-expectation.schemas'
 import type { Repos } from '../db/repos'
 import { DomainError } from './shared/domain-error'
@@ -18,22 +20,39 @@ export class ReaderExpectationError extends DomainError {}
 export interface ReaderConditionalWriteDeps {
   repos: Pick<Repos, 'annotations' | 'notes' | 'papers' | 'withTransaction'>
   currentWorkspaceId?: () => string
+  /**
+   * 普通写在原事务内核实篇归属；历史适配器由协调器核来源与原实例。
+   * [T6.4 去重] 第二参=本守卫以一次 folderIdOf 实读的篇归属（缺篇已先判）：
+   * 接收方只核已安装范围并比对归属，不再二次实读。
+   */
+  requirePaperScope?: (paperId: string, folderId: string) => void
 }
 
 function conflict(reason: ReaderHistoryConflictReason, message: string): never {
   throw new ReaderExpectationError('CONFLICT', message, reason)
 }
 
-/** 指纹覆盖身份、归属和业务字段；updatedAt 可独立刷新，不参与比对。 */
-function annotationFingerprint(row: Annotation): Omit<Annotation, 'updatedAt'> {
-  const { updatedAt: _updatedAt, ...rest } = row
-  void _updatedAt
-  return rest
+/**
+ * [INV-196 · T6.3 批次 A1] 服务面 expected 显式校验：普通写一律条件写——
+ * expected 缺席（省略/undefined/null）或形状不符（缺字段/未知字段/row 错型）
+ * 在进事务、触达 repo 之前即拒 CONFLICT/HISTORY_INVALID。判定复用共享 strict
+ * schema 单源；合法传入值不做任何改写，原值透传 guard。
+ */
+export function requireValidAnnotationExpectation(value: unknown): void {
+  if (!readerAnnotationExpectationSchema.safeParse(value).success) {
+    conflict('HISTORY_INVALID', 'expected 条件缺席或形状不符')
+  }
 }
 
-/** 指纹语义比对（剔除 updatedAt 类易变字段）；W4 和解判定共用同一单源。 */
+export function requireValidNoteExpectation(value: unknown): void {
+  if (!readerNoteExpectationSchema.safeParse(value).success) {
+    conflict('HISTORY_INVALID', 'expected 条件缺席或形状不符')
+  }
+}
+
+/** 指纹覆盖身份、归属和业务字段；updatedAt 可独立刷新。W4 和解共用此判断。 */
 export function sameAnnotationFingerprint(left: Annotation, right: Annotation): boolean {
-  return JSON.stringify(annotationFingerprint(left)) === JSON.stringify(annotationFingerprint(right))
+  return sameAnnotationOrigin(left, right) && left.color === right.color && left.comment === right.comment
 }
 
 function sameAnnotation(expected: Annotation, current: Annotation): boolean {
@@ -63,10 +82,24 @@ function requireWorkspace(deps: ReaderConditionalWriteDeps, expectedWorkspaceId:
   }
 }
 
+/** 条件写缺篇拒因单源（HISTORY_PAPER_MISSING——存在核与归属核共用） */
+function paperMissing(paperId: string): never {
+  conflict('HISTORY_PAPER_MISSING', `条件写文献不存在：${paperId}`)
+}
+
 function requirePaper(deps: ReaderConditionalWriteDeps, expectedPaperId: string): void {
-  if (deps.repos.papers.findById(expectedPaperId) === null) {
-    conflict('HISTORY_PAPER_MISSING', `条件写文献不存在：${expectedPaperId}`)
+  const requireScope = deps.requirePaperScope
+  if (requireScope === undefined) {
+    // 无范围口（历史适配器与无 scope 装配）：只核存在
+    if (deps.repos.papers.findById(expectedPaperId) === null) paperMissing(expectedPaperId)
+    return
   }
+  // [T6.4 去重] 一次 folderIdOf 同判缺篇与归属：papers.folder_id 列级 NOT NULL
+  // （papers.repo folderIdOf 头注——null 仅表示行未命中）。缺篇仍先于范围核、
+  // 原因码不变；归属交范围口比对，不再 findById 之后又 folderIdOf。
+  const folderId = deps.repos.papers.folderIdOf(expectedPaperId)
+  if (folderId === null) paperMissing(expectedPaperId)
+  requireScope(expectedPaperId, folderId)
 }
 
 function requireRequestIdentity(expectedPaperId: string, requestPaperId: string): void
@@ -163,8 +196,8 @@ export function guardAnnotationUpdate<T>(
   return deps.repos.withTransaction(() => {
     const current = requireAnnotation(deps, expected, true)
     if (current === null) conflict('HISTORY_MISSING', '条件写目标标注已缺席')
-    if (payload.id !== current.id || payload.paperId !== current.paperId) {
-      conflict('HISTORY_INVALID', '更新载荷与 expected 目标不一致')
+    if (!sameAnnotationOrigin(current, payload)) {
+      conflict('HISTORY_INVALID', '更新载荷与原标注身份或定位不一致')
     }
     return write()
   })

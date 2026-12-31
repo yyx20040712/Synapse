@@ -54,6 +54,14 @@ export class TopicHistoryProjection {
     return this.applied
   }
 
+  /**
+   * [F-FOLDERFLOW-01] 只读确认末号（本地已确认水位 L）：切换补核判定面读取——
+   * 不推进、不改账本（推进只经 acknowledgeThrough 同源路径）。
+   */
+  get localAcknowledgedRequestId(): number {
+    return this.localAcknowledged
+  }
+
   setResyncNeeded(listener: (source: ProjectionSource) => void): void {
     this.resyncListener = listener
   }
@@ -74,14 +82,14 @@ export class TopicHistoryProjection {
     }
   }
 
-  rebind(snapshot: TopicHistorySnapshot): void {
+  rebind(snapshot: TopicHistorySnapshot, acknowledgedRequestId = 0): void {
     if (snapshot.status !== 'active') return
     if (snapshot.generation === this.applied?.generation) {
       this.refresh(snapshot)
       return
     }
     this.terminalResponses.clear()
-    this.localAcknowledged = 0
+    this.localAcknowledged = acknowledgedRequestId
     this.applied = snapshot
     notifyProjectionChanged()
   }

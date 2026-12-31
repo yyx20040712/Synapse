@@ -31,6 +31,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { TAG_COLOR_NONE_DISPLAY } from '@shared/constants'
 import { TAG_NAME_MAX } from '@shared/models/tag'
 import { inlineKeyDown, useComposingCommit } from '../../shared/inline-keys'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import { useTagsStore, type TagWithCount } from './tags.store'
 import { useBusyGuard } from './TagLifecycle'
@@ -108,7 +109,14 @@ export function TagDropdownRow(props: {
     props.onEndEdit()
   }
 
-  async function save(): Promise<void> {
+  /** [T6.3 增强与离夹] 单次 save（rename→setColor 含两段之间，含 tags.store
+   *  mutate 内链式 refresh 的落定）经 observePreparingWrite 登记离夹检查；
+   *  guard 与错误顺序保持原版 */
+  function save(): Promise<void> {
+    return observePreparingWrite(saveChanges())
+  }
+
+  async function saveChanges(): Promise<void> {
     if (trimmed === '' || !dirty) {
       finish()
       return

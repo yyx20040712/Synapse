@@ -6,8 +6,8 @@
  *   .tl-content 内覆盖全内容高，与卡同文档流滚动零跟随；z 低于卡=连线
  *   永不遮卡）。每条可行走线边两 path：tl-edge 可见（[F-LGRAPH-01②U8] 色纹=边内联
  *   dashed/color——A3 视觉字段直渲染，data-dashed 软标记）+tl-edge-hit
- *   透明命中层（stroke 8——D-15；**P7a 期 pointer-events:none**，编辑交互
- *   P7b 开启）。blocked 线/命中区不渲染，无几何元数据保留锚占用；提示与重算归 use-lineage-routes。
+ *   透明命中层（stroke 8——D-15；基线 pointer-events:none，.timeline 内直开
+ *   stroke——[UI02] 调线入口不随模式启停）。blocked 线/命中区不渲染，无几何元数据保留锚占用；提示与重算归 use-lineage-routes。
  * - buildSnapshot/edgeVisualStyle=拆件 edge-overlay-geom.ts（路由层零 DOM import）。
  * - 重算触发 rAF 合并：shiftedIds/groups/RO(.tl-content)/edges/nodes/routeEpoch
  *   （父布局变更 bump——use-capacity-layout W 变/拖拽 settle；[F-SLOTGRID-01
@@ -26,7 +26,7 @@ import { commitEdgeVia } from './edge-via-commit'
 import { edgeVisualOpacity, edgeVisualStyle, pinOf } from './edge-overlay-geom'
 import { useLineageRoutes } from './use-lineage-routes'
 import { useEdgeEdit } from './use-edge-edit'
-import { EdgeHitLayer, type BrowseEdgeHover } from './EdgeHitLayer'
+import { EdgeHitLayer, type EdgeHover } from './EdgeHitLayer'
 import { EdgeMenuHost } from './EdgeMenuHost'
 import { EdgeTooltip } from './EdgeTooltip'
 import { useLineageStore } from './lineage.store'
@@ -41,16 +41,9 @@ export function EdgeOverlay(props: {
   /** [T3-P8] 拖起态连线层淡化（mockup .dimmed opacity .18——飞行脱节已知
    *  限制的掩盖面：拖起期挂起路由重算，布局终局单次重算，不帧随动） */
   dimmed?: boolean
-  /** [B5 §4.1] focus 模式交互信号：驱动命中层 hoverScan（document pointermove 数学命中）。
-   *  与聚焦集是否为空无关；不承载任何视觉 dim（原聚焦 dim 开关与 bright 判定集入参随无 dim 退役） */
-  focusMode?: boolean
   /** [T3-P7B] 命中层点击（Timeline 接 composer——handler 闸与 CSS
    *  pointer-events 双闸；React MouseEvent 结构兼容 ClickEventLike） */
   onEdgeHitClick?: (edgeId: string, ev: { clientX: number; clientY: number; stopPropagation(): void }) => void
-  /** [F-LGRAPH-01②U5] 调线编辑态使能（edit 模式+select 工具——宿主注入） */
-  editEnabled?: boolean
-  /** [F-VISFB-23 N2] browse 态激活线名扫描（rAF 节流 hover→tooltip——宿主注入） */
-  browseScan?: boolean
   /** [F-VISFB-31] uiScale 数值（UI_SCALE 档位映射——重算键专用：uiScale 变更
    *  时 W 未必变（布局可同宽），快照÷s_eff 因子仍须重算+调线域卡 rect 重采集；
    *  数值本体不消费（buildSnapshot/换算器判定时点自读 effectiveScale）） */
@@ -63,20 +56,20 @@ export function EdgeOverlay(props: {
   const svgRef = useRef<SVGSVGElement | null>(null)
   // [回炉 R2] 悬停高亮=命中层驱动：可见层 pointer-events:none 使 :hover 恒
   // 不触发（死样式）——命中层 pointerover/out 联动可见层同键类 .hovered
-  //（视觉值不变 v95-6B：宽 2.6+opacity .65 CSS 承载）；[RR5] focus 态经
-  // hoverScan（document pointermove 数学命中）同驱动
+  //（视觉值不变 v95-6B：宽 2.6+opacity .65 CSS 承载）；[UI02] 悬停扫描
+  //（EdgeHitLayer——document pointermove 数学命中，单帧 rAF 节流）同驱动
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
   const handleHoverChange = useCallback(
     (id: string, entering: boolean): void => setHoveredEdgeId((cur) => (entering ? id : cur === id ? null : cur)),
     []
   )
-  // [F-VISFB-23 N2] browse 悬停态（线名 tooltip 数据源=真实 label——空串渲染
-  // 门在 JSX：空线名零展示面）
-  const [browseHover, setBrowseHover] = useState<BrowseEdgeHover | null>(null)
-  const handleBrowseHover = useCallback((h: BrowseEdgeHover | null): void => setBrowseHover(h), [])
-  // [B5 设计稿 §4.1/§4.2 第 3 条——wave C 2026-11-25 断言翻转] 无 dim：原「聚焦 dim 激活」开关（兼任
-  // hoverScan 开关）退役；focusMode=focus 模式交互信号（只驱动 hover 扫描——空集也可 hover）
-  const focusMode = props.focusMode === true
+  // [F-VISFB-23 N2] 悬停态（线名 tooltip 数据源=真实 label——空串渲染门在
+  // JSX：空线名零展示面，高亮不受线名影响；与聚焦集是否为空无关）
+  const [edgeHover, setEdgeHover] = useState<EdgeHover | null>(null)
+  const handleEdgeHover = useCallback((h: EdgeHover | null): void => {
+    setEdgeHover(h)
+    setHoveredEdgeId(h?.edgeId ?? null)
+  }, [])
   // 端点在场的边才路由（写过渡态悬空边不渲染——nodes=防御消费面）
   const live = useMemo(() => {
     const ids = new Set(props.nodes.map((n) => n.id))
@@ -101,6 +94,8 @@ export function EdgeOverlay(props: {
   }, [props.nodes, props.edges])
   const paths = useLineageRoutes({
     hostRef: svgRef,
+    nodes: props.nodes,
+    edges: props.edges,
     inputs: live.inputs,
     shiftedIds: props.shiftedIds,
     groups: props.groups,
@@ -118,7 +113,7 @@ export function EdgeOverlay(props: {
     () => [props.nodes, props.edges, props.groups, props.routeEpoch, props.shiftedIds, paths, props.uiScale] as const,
     [props.nodes, props.edges, props.groups, props.routeEpoch, props.shiftedIds, paths, props.uiScale]
   )
-  const edit = useEdgeEdit({ enabled: props.editEnabled === true, pathsRef, hostRef: svgRef, recomputeKey: editRecomputeKey })
+  const edit = useEdgeEdit({ pathsRef, hostRef: svgRef, recomputeKey: editRecomputeKey })
   // 回炉 1 W5：paths 按.edgeId 配对（Map 查找替下标 zip）
   const edgeById = useMemo(() => new Map(live.edges.map((e) => [e.id, e] as const)), [live])
   // [F-LINEAGE-02 裁决 6/W-4] manual 边渲染序排 DOM 末位（同层组内稳定分区
@@ -166,10 +161,9 @@ export function EdgeOverlay(props: {
         const e = edgeById.get(p.edgeId)
         if (e === undefined) return null
         const selected = edit.state.phase !== 'idle' && edit.state.edgeId === p.edgeId
-        // [RR5] hovered 联动扩 focus 态（P-12/P-18 定案含线——scan 驱动）；[B5 设计稿 §4.1——wave C
-        // 2026-11-25] focus 态边 hoverScan 改由独立 focusMode 信号驱动（与聚焦集是否为空无关——
-        // 原「聚焦 dim 激活兼任开关」随无 dim 退役）
-        const hovered = hoveredEdgeId === p.edgeId && !selected && (props.editEnabled === true || focusMode)
+        // [RR5] hovered=命中层 pointerover/out 与悬停扫描共用的同键类；[UI02] 入口统一后
+        // 恒在场（与聚焦集是否为空无关）；已选中的线只呈现 .selected，不叠 .hovered
+        const hovered = hoveredEdgeId === p.edgeId && !selected
         // [RR10] hovered 回升 0.65 并入 inline（单源 edge-overlay-geom edgeVisualOpacity——
         // [B5 §4.2 第 4 条] 聚焦 dim 入参删除：保留 fade/hovered 两支）
         const opacity = edgeVisualOpacity({ hovered })
@@ -193,24 +187,21 @@ export function EdgeOverlay(props: {
         )
       })}
     </svg>
-    {/* [②U5] 命中层（z4=年段/卡之上——真实浏览器命中可达；编辑态 stroke）
+    {/* [②U5] 命中层（z4=年段/卡之上——真实浏览器命中可达；.timeline 内直开 stroke）
         ——拆件 EdgeHitLayer（[回炉后拆] 组件 250 行红线：命中分派+悬停联动+
-        手柄集） */}
+        悬停扫描+手柄集） */}
     <EdgeHitLayer
       paths={orderedPaths}
       edgeById={edgeById}
-      editEnabled={props.editEnabled === true}
       edit={edit}
       hostRef={svgRef}
       onEdgeHitClick={props.onEdgeHitClick}
       onHoverChange={handleHoverChange}
-      hoverScan={focusMode}
-      browseScan={props.browseScan === true}
-      onBrowseHover={handleBrowseHover}
+      onEdgeHover={handleEdgeHover}
     />
-    {/* [F-VISFB-23 N2] browse 线名 tooltip（portal 出内容层——fixed 视口基准） */}
-    {browseHover !== null && browseHover.label !== '' && (
-      <EdgeTooltip label={browseHover.label} x={browseHover.x} y={browseHover.y} />
+    {/* [F-VISFB-23 N2] 线名 tooltip（portal 出内容层——fixed 视口基准；空线名零展示面） */}
+    {edgeHover !== null && edgeHover.label !== '' && (
+      <EdgeTooltip label={edgeHover.label} x={edgeHover.x} y={edgeHover.y} />
     )}
     {/* [F-ALIGN-01] 画布空白菜单随「建点入口…」唯一菜单项退役删除（组空
         =菜单项区一并处置，禁留空壳组；线/顶点两态菜单不动） */}

@@ -32,6 +32,7 @@
  * - 测试：tests/unit/windows/window-control.test.ts（皮肤锁）+
  *   tests/e2e/smoke.spec.ts（三键可见+toggle 真行为+drag/no-drag computed）
  */
+import { commandLabel } from '../shared/ui/command-label'
 import { useEffect, useState } from 'react'
 import type { WindowControlAction } from '../../shared/ipc/schemas'
 
@@ -97,7 +98,7 @@ export function TitleBarControls(): JSX.Element {
   const maxLabel = isMax ? '向下还原' : '最大化'
   return (
     <div className="titlebar-controls">
-      <button type="button" aria-label="最小化" title="最小化" className="titlebar-btn" onClick={() => send('minimize')}>
+      <button type="button" {...commandLabel('最小化')} className="titlebar-btn" onClick={() => send('minimize')}>
         {ICON_MINIMIZE}
       </button>
       <button
@@ -111,8 +112,7 @@ export function TitleBarControls(): JSX.Element {
       </button>
       <button
         type="button"
-        aria-label="关闭"
-        title="关闭"
+        {...commandLabel('关闭')}
         className="titlebar-btn titlebar-btn-close"
         onClick={() => send('close')}
       >

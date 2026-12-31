@@ -32,7 +32,11 @@ import {
   floatingNoteRemoveSchema
 } from './lineage-floating-note-contract'
 import { lineageRemoveNodeIntentSchema } from './lineage-remove-node-contract'
-import { topicForwardUnitBaseSchema, topicPendingInverseSchema } from './topic-forward-unit-base'
+import {
+  topicForwardRequestBaseSchema,
+  topicForwardUnitBaseSchema,
+  topicPendingInverseSchema
+} from './topic-forward-unit-base'
 
 /** 图域正向请求成员构造器（信封组合单源；请求不可携带第二身份字段——
  *  topicForwardUnitBase 已 omit sourceInstance，strict 未知键拒绝） */
@@ -52,9 +56,9 @@ const lineageGraphForwardMember = <F extends z.ZodTypeAny>(
     | 'remove-node',
   forward: F
 ) =>
-  z.object({
-    requestId: z.number().int().min(1),
-    originInstance: z.string().min(1),
+  // [T6.3-B] 信封改用两域共用基座（topicForwardRequestBase——顶层严格必填
+  // source；形状与原构造逐字段等价，仅新增 source 必填）
+  topicForwardRequestBaseSchema.extend({
     unit: topicForwardUnitBaseSchema.extend({
       domain: z.literal('lineage'), command: z.literal(command),
       scopeId: z.tuple([z.string().min(1)]), forward, inverse: topicPendingInverseSchema

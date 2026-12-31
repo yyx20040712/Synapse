@@ -11,6 +11,7 @@ const stubApi = makeApiStub({
 
 import { TagEditor } from '../../../src/renderer/features/tags/TagEditor'
 import { useTagsStore, type TagWithCount } from '../../../src/renderer/features/tags/tags.store'
+import { hasPendingNavigationWork } from '../../../src/renderer/app/folder-work'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -292,5 +293,53 @@ describe('TagEditor 写后 tags.store 刷新', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(addBtn().disabled).toBe(false)
+  })
+})
+
+describe('TagEditor 在途写与残留输入计入离夹检查', () => {
+  it('创建失败保留输入：计入在途工作，清空输入后解除，重试成功不再拦', async () => {
+    await renderEditor([], [])
+    stubApi.tags.upsert.mockImplementationOnce(async () => ({
+      ok: false as const,
+      error: { code: 'DB_ERROR', message: '建标失败' }
+    }))
+    await setType('未写入')
+    await pressEnter()
+    expect(inputEl().value).toBe('未写入')
+    expect(hasPendingNavigationWork(), '失败残留输入未处理前计入在途').toBe(true)
+    await setType('')
+    expect(hasPendingNavigationWork(), '主动清空解除').toBe(false)
+    await setType('未写入')
+    await pressEnter()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(stubApi.tags.attach).toHaveBeenCalledTimes(1)
+    expect(inputEl().value).toBe('')
+    expect(hasPendingNavigationWork(), '重试成功后解除').toBe(false)
+  })
+
+  it('创建与挂接之间：挂接在途计入在途工作，落定后解除', async () => {
+    await renderEditor([], [])
+    let release!: () => void
+    stubApi.tags.upsert.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: { id: 't-hold', name: '水质' }
+    }))
+    stubApi.tags.attach.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true as const, data: { ok: true } })
+        })
+    )
+    await setType('水质')
+    await pressEnter()
+    expect(stubApi.tags.upsert).toHaveBeenCalledTimes(1)
+    expect(hasPendingNavigationWork(), '标签创建至挂接之间计入在途').toBe(true)
+    await act(async () => {
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(hasPendingNavigationWork()).toBe(false)
   })
 })

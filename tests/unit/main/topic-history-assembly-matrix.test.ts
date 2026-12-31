@@ -110,7 +110,7 @@ afterEach(() => {
   rmSync(join(root, '..'), { recursive: true, force: true })
 })
 
-/** 全格公共断言：无条件完整装配＋首代＋窗口只收 enabled 不收 rollout 结果。 */
+/** 全格公共断言：无条件完整装配＋首代＋窗口不收业务字段（enabled/undoRollout 退役）。 */
 function expectFullAssembly(): void {
   expect(captured.coordinator).toHaveBeenCalledTimes(1)
   expect(captured.footprintRepo).toHaveBeenCalledTimes(1)
@@ -120,9 +120,15 @@ function expectFullAssembly(): void {
   // 首代=协调器 newSession（首装 workspace——空目录=legacy-fresh，id=default）
   expect(captured.isolation!.generation()).toBe('gen:default:1')
   expect(captured.handlers).not.toBeNull()
-  // W12-E1②：rollout 解析结果不传窗口（query 面随之消失）；preload argv 链暂存
-  expect(captured.load?.isolationHistoryEnabled).toBe(true)
-  expect(captured.load?.undoRollout).toBeUndefined()
+  // W12-E2 02a：enabled/undoRollout 两业务字段自 MainWindowLoad 删除——先断实际
+  // 捕获 load 非空（防可选链在 load=null 假绿），再对两字段读值缺席并断非自有
+  // （删字段后旧码回填也红；以测试局部记录读取，不给产品补可选键）
+  expect(captured.load).not.toBeNull()
+  const loadRecord = captured.load as unknown as Record<string, unknown>
+  expect(loadRecord.isolationHistoryEnabled).toBeUndefined()
+  expect(Object.prototype.hasOwnProperty.call(loadRecord, 'isolationHistoryEnabled')).toBe(false)
+  expect(loadRecord.undoRollout).toBeUndefined()
+  expect(Object.prototype.hasOwnProperty.call(loadRecord, 'undoRollout')).toBe(false)
   // [W12-E1 回炉 F5] 完整装配锁两域 adapter：键恰为 reader+lineage（删任一域=
   // 静默残缺装配——删 lineage adapter 变异在此取红），且两值均为已创建的
   // adapter（admit/execute 分派面在场，非占位空对象）

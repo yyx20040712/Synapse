@@ -1,0 +1,21 @@
+/* 边缘底色盖住滚动经过的工具，保留轨道原有的内边距和按钮间距。 */
+.toolbar-edge {
+  position: sticky;
+  z-index: 1;
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+  background: inherit;
+}
+.toolbar-edge-left {
+  left: 0;
+  margin-left: calc(-1 * var(--toolbar-inset));
+  padding-left: var(--toolbar-inset);
+}
+.toolbar-edge-right {
+  right: 0;
+  margin-left: auto;
+  margin-right: calc(-1 * var(--toolbar-inset));
+  padding-right: var(--toolbar-inset);
+}
+.toolbar-edge > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

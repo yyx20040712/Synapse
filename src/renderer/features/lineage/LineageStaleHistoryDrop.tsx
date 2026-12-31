@@ -2,8 +2,8 @@
  * [回炉 W-B3·R-D1 / 用户裁决 D-1＝甲、适用面补充裁决＝乙；处置单 R-D1；设计稿 §2.5 #18 的补充行]
  * LineageStaleHistoryDrop —— 写失败告警内的「丢弃这条过期历史」出口（自 LineageToolbar 拆件：
  * 工具组贴行数预算上限——动作钮与确认框同驻本件）。
- * [B5 设计稿 §6.2/§6.3/§10.2——wave C 2026-11-25] 宿主改三模式告警：出口挂 LineageWriteErrorAlert（稳定
- * Page 外壳，edit/browse/focus 均可见可操作——取代 B4「只在 edit 可见」）；出现条件增列「写链不在途」
+ * [B5 设计稿 §6.2/§6.3/§10.2——wave C 2026-11-25] 宿主为图页告警：出口挂 LineageWriteErrorAlert（稳定
+ * Page 外壳，不受线型或聚焦影响）；出现条件增列「写链不在途」
  * （§6.2 原文：只在 staleHistoryAtTop 且写链不在途时出现）。出口本体复用。
  *
  * ── 行为层 ──

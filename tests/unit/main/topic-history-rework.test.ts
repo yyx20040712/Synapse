@@ -8,10 +8,13 @@ import {
   makeHarness,
   makeUnit,
   newSession,
+  probeSettledUnit,
+  redoRequest,
   requestOf,
   setTopicHistoryFixtureDb,
   undoRequest
 } from './topic-history-coordinator-fixtures'
+import { installProbeSession, probeScopePorts } from './topic-probe-source'
 
 let db: SqliteDb
 
@@ -24,20 +27,21 @@ beforeEach(() => {
 afterEach(() => db.close())
 
 function start(adapter: TopicHistoryDomainAdapter) {
+  // [T6.3-B] 独立协调器同接来源门（requireCurrent 按本协调器独立取安装）
   const coordinator = createTopicHistoryCoordinator({
     processEpoch: 'review',
     domainAdapters: new Map([['reader', adapter]]),
-    withTransaction: (callback) => db.transaction(callback)()
+    withTransaction: (callback) => db.transaction(callback)(),
+    ...probeScopePorts(() => coordinator)
   })
-  return { coordinator, generation: coordinator.newSession('workspace').sessionGeneration }
+  return { coordinator, generation: installProbeSession(coordinator, 'workspace') }
 }
 
 describe('W1 实现评审回归', () => {
   it('已写 SQL 后返回非提交结果仍由外层事务回滚', async () => {
     const { coordinator, generation } = start({
       admit: async () => undefined,
-      // W7 返工 F6：合成测试夹具豁免口（手工造单元不硬迁可信 deps 契约）
-      trustedDepsExempt: true as const,
+      // 失败结果没有结算单元——不构造可信 deps（完整性检只对 committed 结算生效）
       execute: () => {
         db.prepare('INSERT INTO history_probe VALUES (?, ?)').run('a', 'A')
         return { kind: 'failed', reason: 'adapter-failure', message: '失败', rolledBack: false }
@@ -51,8 +55,6 @@ describe('W1 实现评审回归', () => {
   it('逆写返回的实际端态用于重做准入', async () => {
     const { coordinator, generation } = start({
       admit: async () => undefined,
-      // W7 返工 F6：合成测试夹具豁免口（手工造单元不硬迁可信 deps 契约）
-      trustedDepsExempt: true as const,
       execute: ({ direction, selectedUnit }) => {
         if (!selectedUnit) throw new Error('缺少历史单元')
         const undo = direction === 'undo'
@@ -68,9 +70,10 @@ describe('W1 实现评审回归', () => {
           kind: 'committed',
           committedWrite: {
             actualWrite: { unitId: 'a', domain: 'reader', change: { value } },
-            settlementUnit: undo
+            // 结算单元＝含实际回显（value）的单元；可信 deps 在事务内经 probeSettledUnit 重建
+            settlementUnit: probeSettledUnit(undo
               ? { ...selectedUnit, inverse: { ...selectedUnit.inverse, redo: { expectedValue: value } } }
-              : selectedUnit
+              : selectedUnit)
           }
         }
       }
@@ -79,9 +82,7 @@ describe('W1 实现评审回归', () => {
     await coordinator.submit(generation, undoRequest(2, 'a', 1))
     expect(coordinator.getSnapshot(generation).future[0]?.inverse.redo.expectedValue)
       .toBe('SQLite 实际撤销结果')
-    const redo = await coordinator.submit(generation, {
-      requestId: 3, direction: 'redo', expectedUnitId: 'a', expectedHistoryVersion: 2
-    })
+    const redo = await coordinator.submit(generation, redoRequest(3, 'a', 2))
     expect(redo).toMatchObject({ status: 'committed', currentVersion: 3 })
     expect(db.prepare('SELECT value FROM history_probe').get()).toEqual({ value: 'A' })
   })
@@ -101,7 +102,8 @@ describe('W1 实现评审回归', () => {
     const harness = makeHarness()
     const old = newSession(harness)
     const oldReceipt = await harness.coordinator.submit(old, requestOf(1, makeUnit('old', '旧')))
-    const generation = harness.coordinator.newSession('new').sessionGeneration
+    // 新代请求按新代安装来源（精确映射——不沿用旧代上下文）
+    const generation = newSession(harness, 'new')
     const projection = new TopicHistoryProjection()
     projection.rebind(harness.coordinator.getSnapshot(generation))
     const receipt = await harness.coordinator.submit(generation, requestOf(1, makeUnit('a', 'A')))
@@ -130,8 +132,8 @@ describe('W1 实现评审回归', () => {
   it('领域准入晚失败时保持已登记取消终态', async () => {
     let failAdmission!: (error: Error) => void
     const { coordinator, generation } = start({
+      // execute 从未被到达（准入晚失败＋已登记取消）；无结算单元，不涉可信 deps
       admit: () => new Promise((_resolve, reject) => { failAdmission = reject }),
-      trustedDepsExempt: true as const,
       execute: () => { throw new Error('已取消的写入不得进入事务') }
     })
     const request = requestOf(1, makeUnit('a', 'A'))

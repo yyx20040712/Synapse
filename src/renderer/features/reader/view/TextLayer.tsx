@@ -28,12 +28,13 @@
  * - 与 PdfCanvas 同批实现；e2e 断言"文字可选中"（tests/e2e/reader-text.spec.ts，
  *   随阅读器页面组装完成激活）
  */
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import { TextLayer as PdfJsTextLayer, type PageViewport } from 'pdfjs-dist'
 import type { PdfPageGeometry, PdfTextContent } from './PdfPageCanvas'
 import './text-layer.css'
 import { PAGE_LAYER_Z } from '../state/page-layer-z'
+import { beginPageText } from '../interact/selection-page-context'
 
 export interface TextLayerProps {
   textContent: PdfTextContent
@@ -109,15 +110,17 @@ export function TextLayer(props: TextLayerProps): JSX.Element {
   const { textContent, viewportScale, pageWidth, pageHeight, geometry } = props
   const containerRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current
     if (container === null) {
       return
     }
+    const ready = beginPageText(container)
     // 清掉上一次渲染的 span（cancel 不回滚已入 DOM 的节点；StrictMode 双挂载亦靠此去重；
     // 空文本（纯图页）同样要清——否则上一页文字残留可选中）
     container.replaceChildren()
     if (textContent.items.length === 0) {
+      ready() // 纯图页清空即完成，不会再收到 PDF.js 的异步回报。
       return
     }
     const layer = new PdfJsTextLayer({
@@ -131,10 +134,16 @@ export function TextLayer(props: TextLayerProps): JSX.Element {
     // props 变化/卸载 → cancel() 令 render() 拒绝属正常控制流；其余失败仅损失
     // 文本选择能力（canvas 阅读不受影响），本组件 props 契约无错误通道——
     // 降级但留 console 供排查（曾因缺 styles 全静默，靠 e2e 20s 超时才发现）
-    void layer.render().catch((err: unknown) => {
-      console.error('[TextLayer] 渲染失败：', err)
+    let cancelled = false
+    void layer.render().then(() => {
+      if (!cancelled) ready()
+    }).catch((err: unknown) => {
+      if (!cancelled) console.error('[TextLayer] 渲染失败：', err)
     })
-    return () => layer.cancel()
+    return () => {
+      cancelled = true
+      layer.cancel()
+    }
   }, [textContent, viewportScale, pageWidth, pageHeight, geometry])
 
   // --scale-factor 供官方 CSS 的 span 字号 calc 使用（动态注入——C-4c 白名单

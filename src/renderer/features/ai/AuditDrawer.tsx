@@ -46,7 +46,7 @@ export function AuditDrawer(): JSX.Element | null {
       style={{ background: 'var(--panel)', borderColor: 'var(--border)' }}
     >
       <div className="flex shrink-0 items-center justify-between border-b px-3 py-2" style={{ borderColor: 'var(--border)' }}>
-        <span className="text-xs font-medium">审计记录</span>
+        <span className="text-xs">审计记录</span>
         <button
           type="button"
           aria-label="关闭审计"
@@ -85,12 +85,12 @@ export function AuditDrawer(): JSX.Element | null {
                 style={{ borderColor: 'var(--border)' }}
               >
                 <div className="flex items-center gap-1.5">
-                  <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-dim)' }}>
+                  <span className="shrink-0 text-xs" style={{ color: 'var(--text-dim)' }}>
                     #{row.seq}
                   </span>
                   <span
-                    className="shrink-0 rounded px-1 text-[10px] leading-4"
-                    style={{ background: 'var(--bg)', color: 'var(--accent)' }}
+                    className="shrink-0 rounded px-1 text-xs leading-4"
+                    style={{ background: 'var(--bg)', color: 'var(--ink)' }}
                   >
                     {kindLabel(row.kind)}
                   </span>

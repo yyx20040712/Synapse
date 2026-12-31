@@ -24,11 +24,11 @@ function freshDb(): Db {
   return openDatabase(':memory:')
 }
 
-/** 现役链终态库（26→28 全量） */
+/** 现役链终态库（26→30 全量） */
 function migratedDb(): Db {
   const db = openDatabase(':memory:')
   migrate(db)
-  expect(readUserVersion(db)).toBe(28)
+  expect(readUserVersion(db)).toBe(30)
   return db
 }
 
@@ -63,12 +63,12 @@ const GUARDED = [
 ] as const
 
 describe('迁移 027_lineage_meta_folder：lineTypeNames 共享键→folder 键（D2 用户终裁 A）', () => {
-  it('链版本：新库 appliedVersions=[26,27,28]、user_version=28；迁移清单三件', () => {
+  it('链版本：新库 appliedVersions=[26,27,28,29,30]、user_version=30；迁移清单五件', () => {
     const db = freshDb()
     const r = migrate(db)
-    expect(r.appliedVersions).toEqual([26, 27, 28])
-    expect(r.currentVersion).toBe(28)
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([26, 27, 28])
+    expect(r.appliedVersions).toEqual([26, 27, 28, 29, 30])
+    expect(r.currentVersion).toBe(30)
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([26, 27, 28, 29, 30])
     db.close()
   })
 
@@ -78,7 +78,7 @@ describe('迁移 027_lineage_meta_folder：lineTypeNames 共享键→folder 键�
     seedFolder(db, 'f-b', '夹乙')
     db.prepare(`INSERT INTO lineage_graph_meta (key, value, updated_at) VALUES ('lineTypeNames', ?, '2026-01-01T00:00:00.000Z')`).run(OLD_NAMES)
     const r = migrate(db)
-    expect(r.appliedVersions).toEqual([27, 28])
+    expect(r.appliedVersions).toEqual([27, 28, 29, 30])
     const meta = metaOf(db)
     expect(meta.map((m) => m.key).sort()).toEqual(['lineTypeNames:__main__', 'lineTypeNames:f-a', 'lineTypeNames:f-b', 'lineTypes'])
     for (const m of meta.filter((x) => x.key !== 'lineTypes')) {

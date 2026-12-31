@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { installCommandFolder } from './folder-command-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -46,7 +47,7 @@ function installApi(): void {
     currentGeneration: generation, currentVersion: 1
   })
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot } }),
     submit: async req => {
       submitted.push(req.request.requestId)
       return {
@@ -80,6 +81,7 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 
 async function mountPage(): Promise<void> {
+  installCommandFolder('default', generation, '__main__')
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

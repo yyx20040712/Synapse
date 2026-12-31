@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   DELIVERED_UNDO_ROLLOUT,
   UNDO_ROLLOUT_ORDER,
-  parseUndoRollout,
-  resolveStartupUndoRollout
+  parseUndoRollout
 } from '../../../src/shared/undo-rollout'
 
 const ILLEGAL_DIAGNOSTIC = 'SYNAPSE_UNDO_ROLLOUT 非法，回退 lineage'
@@ -45,18 +44,17 @@ describe('undo rollout 启动档（W12 §2 终态：唯一交付档 lineage）',
     expect(parseUndoRollout('off', 'all')).toEqual({ rollout: 'all', diagnostic: ILLEGAL_DIAGNOSTIC.replace('lineage', 'all') })
   })
 
-  it('renderer 从 query 读同一解析器：缺省/非法/超档均落 lineage，query 不能关闭撤销；解析不打印', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    expect(resolveStartupUndoRollout('?theme=sepia')).toEqual({ rollout: 'lineage', diagnostic: null })
-    expect(resolveStartupUndoRollout('?undoRollout=lineage')).toEqual({ rollout: 'lineage', diagnostic: null })
-    expect(resolveStartupUndoRollout('?undoRollout=off')).toEqual({ rollout: 'lineage', diagnostic: ILLEGAL_DIAGNOSTIC })
-    expect(resolveStartupUndoRollout('?undoRollout=reader')).toEqual({ rollout: 'lineage', diagnostic: ILLEGAL_DIAGNOSTIC })
-    expect(resolveStartupUndoRollout('?undoRollout=all')).toEqual({
+  it('renderer query 消费面退役（W12-E2 02a 删 resolveStartupUndoRollout）：缺省/lineage 无诊断；off/reader 非法两值诊断逐字相同；all 超档诊断——URL 不授权由真实入口另锁（零 URL 取档）', () => {
+    expect(parseUndoRollout(undefined)).toEqual({ rollout: 'lineage', diagnostic: null })
+    expect(parseUndoRollout('lineage')).toEqual({ rollout: 'lineage', diagnostic: null })
+    const offResult = parseUndoRollout('off')
+    const readerResult = parseUndoRollout('reader')
+    expect(offResult).toEqual({ rollout: 'lineage', diagnostic: ILLEGAL_DIAGNOSTIC })
+    expect(readerResult).toEqual({ rollout: 'lineage', diagnostic: ILLEGAL_DIAGNOSTIC })
+    expect(offResult.diagnostic).toBe(readerResult.diagnostic) // 非法两值诊断逐字相同
+    expect(parseUndoRollout('all')).toEqual({
       rollout: 'lineage',
       diagnostic: 'SYNAPSE_UNDO_ROLLOUT=all 超出本版上限 lineage，回退 lineage'
     })
-    expect(resolveStartupUndoRollout('?undoRollout=off')).toEqual(resolveStartupUndoRollout('?undoRollout=reader'))
-    expect(warn).toHaveBeenCalledTimes(0) // 解析不打印；打印责任在装配点
-    warn.mockRestore()
   })
 })

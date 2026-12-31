@@ -18,7 +18,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
-import { arrangeDialogs, readMainDialogCountsVia } from '../utils/controlled-dialog'
+import { arrangeDialogs, prepareOpenDialog, readMainDialogCountsVia } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
 import { armStructureSendProbe, type StructureSendProbe } from '../utils/structure-send-probe'
 import { EVENT_CHANNELS } from '../../src/shared/ipc/api-surface.js'
@@ -102,8 +102,9 @@ test('对端改名卷首导双播已加载图＋同卷重放零事件＋self_rei
     await win.evaluate(() => { (globalThis as { __ximpe2eSameDoc?: string }).__ximpe2eSameDoc = 'mounted' })
     disarmRenderer = await armBroadcastRecorder(win)
     probe = await armStructureSendProbe(app, win)
-    await arrangeDialogs(app, attemptDir, { open: [volume.file], openTimes: 2 })
+    const beforeOpen = await prepareOpenDialog(app, attemptDir, volume.file)
     // ③ 首次合法卷
+    await beforeOpen()
     const first = await importVolume(win)
     expect(first.outcome).toBe('applied')
     expect(first.noop).toBeUndefined() // 非 noop；stats.updated=2=papers+node 两行 LWW 均胜
@@ -126,6 +127,7 @@ test('对端改名卷首导双播已加载图＋同卷重放零事件＋self_rei
     const mainFirst = await probe.read()
     expect(mainFirst).toEqual([EVENT_CHANNELS.foldersChanged, EVENT_CHANNELS.lineageChanged])
     // ④ 配对对端重放同一文件：同进程同入口；main 对话框实际已消费第二次
+    await beforeOpen()
     const second = await importVolume(win)
     expect(second.outcome).toBe('applied')
     expect(second.noop).toBe(true) // 对端卷幂等 noop——本库 owner 才走 self_reimport

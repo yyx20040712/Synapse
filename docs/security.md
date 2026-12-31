@@ -5,7 +5,7 @@
 ## 1. 进程隔离（机检：tests/security/web-preferences.test.ts）
 
 - `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`webSecurity: true`、`webviewTag: false`、`navigateOnDragDrop: false`、`nodeIntegrationInWorker: false`、`allowRunningInsecureContent: false`、`experimentalFeatures: false`（九旗——main-window.ts 单源）
-- preload 仅经 contextBridge 暴露白名单方法（按 API_SURFACE 生成）；不泄漏 ipcRenderer；不支持任意通道 invoke
+- preload 仅经 contextBridge 暴露白名单方法：常规 `api` 由 `API_SURFACE` 生成，拖拽文件和课题历史分别经专用桥 `apiDrag`、`apiHistoryIsolation`。桥名中的 Isolation 不代表测试开关。页面拿不到 `ipcRenderer`，也不能指定任意通道。
 - devTools 仅开发模式
 
 ## 2. 内容边界（机检：CSP 断言）
@@ -13,11 +13,13 @@
 - 只加载本地内容（打包产物 / dev server）；`will-navigate` 阻止（唯一例外=同 URL 重载——课题切换 location.reload）；`setWindowOpenHandler` 一律 deny；权限请求最小放行清单仅 `clipboard-sanitized-write`（其余全拒）
 - CSP：`default-src 'self'; script-src 'self'; worker-src 'self' blob:(pdf.js); style-src 'self' 'unsafe-inline'; img-src 'self' app-file: data: blob:; font-src 'self' data:; connect-src 'self' app-file:(受管文件协议，阅读器取数通道); object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`
 - 无 unsafe-eval；无 iframe 嵌套内容
+- 笔记正文一律按不可信文本处理。总评、批注和独立悬浮笔记分别传入正文，不扫描 PDF、引文、自动评估或整个页面。共享预览只将通过[单式检查](adr/0038-note-formula-rendering.md#内容与资源限制)的表达式交给本地排版器，拒绝宏定义、外链、外部资源、HTML 和样式命令。失败回显带界符的原文，不记录原文或排版异常内容。悬浮笔记只在当前聚焦的原输入框执行纯文本 `insertText`。复制只向剪贴板写当前原串，不读取剪贴板；粘贴仍由原编辑框接收。不扩展权限或 CSP。见 `tests/security/note-formula.test.ts`、INV-211。
 
 ## 3. IPC 与注入防护（机检：契约/单测）
 
 - 通道全显式注册；请求 zod `.strict()` 校验（未知字段拒绝）；类型保护不得删除
-- 校验方向单向：invoke 面（renderer→main）在 main 侧入侧校验（register.ts 单点）；事件推送面（main→renderer 七事件——清单单源=api-surface.ts events 段）反向在 preload 接收侧 safeParse 兜底（`events.schemas.ts` 单口，schema 本体单源 schemas.ts，与 PreloadEvents 类型邻近防漂移）；main 受信生产者不重复校验（防线不增殖）；畸形帧 console.warn 并丢弃该帧、订阅存活（INV-82；通知/进度类丢帧=陈旧一拍自愈，quitFlush/quitFlushAbort 两帧丢帧由 main 超时降级与 bridge 复位承接——INV-22）
+- 主进程经 `register.ts` 的调用处理器校验请求。常规推送按 `api-surface.ts` 的事件清单在 preload 接收侧 `safeParse`，畸形帧告警并丢弃，订阅保持。退出握手丢帧的超时及复位见 INV-22、82。
+- 课题历史只开放 `src/preload/topic-isolation.ts` 的具名方法与可退订的淘汰通知。主进程通过 `src/main/ipc/topic-isolation.ts` 和共享严格契约核验请求及结算数据；`start` 返回该活动代的快照和已连续确认的末号，不暴露请求账本，也不接受调用端指定的确认起点。通知在主进程发出前和 preload 交付前校验。原号重试不免除身份、载荷及业务条件检查，详见 [ADR-0034](adr/0034-unified-undo-history.md)。
 - SQL 全预编译参数化；FTS 输入经 `escapeFtsQuery`（注入向量集在 tests/unit/db/fts.test.ts）
 - renderer 永不接触文件路径；`app-file://` 只接受 paperId（字符白名单）→ 查库 → `path.resolve` + 受管根前缀校验（攻击向量集在 tests/unit/protocol）；响应 ACAO 头仅对 Origin='null' 或 localhost/127.0.0.1 回显（未命中静默不加头）
 - 例外（登记）：`export` 响应里的 `filePath` 是用户刚在系统保存对话框里选的路径，main→renderer 方向回显用于 UI 反馈，不构成注入向量（schemas.ts `exportResSchema`；受信边界清单见 INV-07）
@@ -33,7 +35,8 @@
 
 ## 5. 供应链
 
-- lockfile 入库；`npm ci` 冻结；运行时依赖（better-sqlite3/pdfjs-dist/react/react-dom/zod/zustand 共 6 个，预算 ≤15）精确固定版本，无 `^` 范围；Electron 在 devDependencies 精确固定版本（随构建进产物）
+- `package-lock.json` 入库，`npm ci` 冻结安装。直接运行时依赖共 7 个（better-sqlite3、katex、pdfjs-dist、react、react-dom、zod、zustand），预算 ≤15，版本精确固定。Electron 在 devDependencies 精确固定版本，随构建进入产物。
+- KaTeX 的浏览器模块不导入命令行依赖。锁定版本、字体、压缩后声明和安装目录按 [ADR-0038](adr/0038-note-formula-rendering.md#依赖与构建边界) 分别核实。
 - 依赖变更需 `[dep-change]` 提交尾注（CI 检查）；新依赖需 ADR；CI `npm audit --omit=dev --audit-level=high`
 - Actions 钉主版本
 - Electron 44.4.3（当期支持线，升级门流程见 ADR-0006；44 于 2027-03-02 出支持线，打包发布前复核）

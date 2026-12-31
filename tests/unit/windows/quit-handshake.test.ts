@@ -166,6 +166,8 @@ describe('quit-handshake —— main 侧无条件握手装配（F-VISFB-64）', 
     expect(QUIT_CLEAN_GRACE_MS).toBe(1000)
     expect(QUIT_CONFIRM_MESSAGE).toContain('未能自动保存')
     expect(QUIT_CONFIRM_MESSAGE).toContain('确认退出')
+    expect(QUIT_CONFIRM_MESSAGE).toContain('结果尚未确认')
+    expect(QUIT_CONFIRM_MESSAGE).toContain('不会撤销已执行的操作')
   })
 
   it('clean 态 close：preventDefault+发 quit-flush 帧（无条件握手）+零确认零销毁', () => {

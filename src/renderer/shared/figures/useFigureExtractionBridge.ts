@@ -1,7 +1,9 @@
 /**
  * [F-VISFB-43] useFigureExtractionBridge —— App 根图表提取桥（pending jobs 的
  * 提取触发单点：挂载沿〔启动残单重驱——崩溃恢复/快照恢复重提幂等〕+
- * importProgress done 事件沿〔导入批完成即建单后的驱动沿〕）。
+ * importProgress done 事件沿〔导入批完成即建单后的驱动沿〕+
+ * 导入部分中止通知沿〔F-FOLDERFLOW-01 T6.3：ImportDropZone 部分中止单发无载荷
+ * 通知——原发起组件已换页/卸载仍可达，走原 runOnce 补查已建任务〕）。
  *
  * ── 行为层（主控六条件①串行化前提的 renderer 半边）──
  * - 逐篇 await 串行（for-await 循环——队列深度 1/篇，跨篇按 pending 返回序
@@ -22,7 +24,8 @@
  * ── 架构层 ── App 组合根单点挂载（与视图路由零耦合——Reader/Library 均不涉）；
  * 提取编排件经注入面消费（本件不 import pdfjs-dist——白名单外零 pdfjs 接触）。
  * ── 文化层 ── 测试：tests/unit/renderer/figure-bridge.test.tsx（FigureExtractor
- * 模块级 mock——jsdom 零 pdfjs/零真 IPC）。
+ * 模块级 mock——jsdom 零 pdfjs/零真 IPC）；tests/unit/renderer/import-partial.test.tsx
+ * （部分中止通知沿组合回归——真实桥+真实导入条+真实 unwrap）。
  */
 import { useEffect } from 'react'
 import { api, apiEvents } from '../../api/client'
@@ -32,6 +35,7 @@ import {
   loadFigureOpCodes,
   makeProductionDeps
 } from './FigureExtractor'
+import { subscribeImportPartial } from './import-partial-notice'
 
 /** 单篇提取（begin 已毕——token 在手）；任何失败→尝试 complete 补账（补账成功按终态三分落账；token 已死或补账再败才弃单留 pending） */
 async function extractOne(paperId: string, token: string): Promise<void> {
@@ -110,10 +114,18 @@ export function useFigureExtractionBridge(): void {
     const off = apiEvents.onImportProgress((e) => {
       if (e.phase === 'done' && !disposed) void runOnce()
     })
+    // [F-FOLDERFLOW-01 T6.3] 导入部分中止通知沿：ImportDropZone 单发无载荷通知
+    // （原发起组件已卸载仍可达）→走原 runOnce 补查 pending——running/queued/
+    // disposed 全保留（运行中通知=queued 补查，卸载=零驱动）；无缓存无队列，
+    // 订阅缺席的通知即逝
+    const offPartial = subscribeImportPartial(() => {
+      if (!disposed) void runOnce()
+    })
     void runOnce()
     return () => {
       disposed = true
       off()
+      offPartial()
     }
   }, [])
 }

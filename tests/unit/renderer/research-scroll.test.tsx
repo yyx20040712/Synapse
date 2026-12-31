@@ -29,9 +29,6 @@ import type { AiMessage } from '../../../src/shared/models/ai-domain'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-// jsdom 无 scrollIntoView（FragmentNotesList 高亮滚动宿主 API 缺位）
-Element.prototype.scrollIntoView = () => undefined
-
 function ann(id: string, page: number): Annotation {
   return {
     id,

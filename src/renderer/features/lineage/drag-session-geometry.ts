@@ -12,7 +12,9 @@
  * 换算（旧 ÷z B 域×offsetLeft/px 常量 C 域混算=u≠1 档错位——接缝①+同族
  * 自查面：下拉带/跟随量）。
  */
-import { insertIndexFromGrid } from './card-drag-grid'
+import { placeSlot, slotWidthFor, type MonthGrid } from '@shared/lineage/month-slots'
+import { GAP, PITCH_X } from './capacity'
+import { gridDropSlot } from './card-drag-grid'
 import { readFrameContentWidth } from './use-capacity-layout'
 import { clientToOwnPt, effectiveScale } from './timeline-zoom'
 
@@ -26,8 +28,8 @@ export const PULL_BAND_PX = 82
 
 /** [②U6] 源框物理域命中=框内 ∪ 底缘 82px 下拉带（x 带内——腾新行面）。
  *  实时 rect 单源供两处：onMove 槽相位（淡化/插位）与 onUp 落位判定
- *  （松手时框已撑高，指针在撑高框内=落位组末，语义自洽）；extend 判定
- *  本身改读冻结基准（samplePullBand——见 card-drag-session frameBottom0 注）。
+ *  （松手时框已撑高，新行按横坐标逐格落位）；extend 判定
+ *  本身改读冻结基准（samplePullBand——见 DragSession.frame0）。
  *  [F-VISFB-31] 带高换算：PULL_BAND_PX=own px 常量，client 判定域须 ×s_eff
  *  （旧直加 client 坐标=带在 u≠1 档缩窄 1/u 倍——B/C 混算同族自查面） */
 export const overSourceFrame = (frameEl: HTMLDivElement | null, x: number, y: number): boolean => {
@@ -68,14 +70,17 @@ export interface FrozenFrameBaseline {
   bottom: number
   left: number
   right: number
+  originX: number
+  originY: number
+  scale: number
 }
 
-/** [lnfix2] 冻结基准校准读取（单次 frame gBCR 读→三元组）——grab 帧取值
- *  （card-drag-session handleCardPointerDown）与激活后 rAF 校准（帧循环
- *  顶部）两处共用单源 */
-export function readFrozenFrameBaseline(frameEl: HTMLDivElement): FrozenFrameBaseline {
+/** [lnfix2 / V08d] 按下取值，激活帧在卡离流前校准。记录同一时刻的内容原点，
+ *  以便中途缩放仍能投影未撑高的月框。滚动差另算，不随画布缩放。 */
+export function readFrozenFrameBaseline(frameEl: HTMLDivElement, content: HTMLElement): FrozenFrameBaseline {
   const fr = frameEl.getBoundingClientRect()
-  return { bottom: fr.bottom, left: fr.left, right: fr.right }
+  const base = content.getBoundingClientRect()
+  return { bottom: fr.bottom, left: fr.left, right: fr.right, originX: base.left, originY: base.top, scale: effectiveScale() }
 }
 
 /** 激活帧读取集（B3 设计稿 §4——card rect/offsetLeft/offsetTop/内容层 rect/
@@ -138,73 +143,51 @@ export function ghostOwnAt(
 
 /** [lnfix2/F-VISFB-22 C6] 下拉带采样（纯换算——零 DOM 读）：extend=越缘即真
  *  （去旧 +82 上限——超上限再拖 stretch 保持+框底单调，视检 C6「框底跟随一
- *  小段」）；pullPx=x 带内指针越未拉伸底缘（frameBottom0）量、PULL_BAND_PX
+ *  小段」）；pullPx=x 带内指针越未拉伸底缘的量、PULL_BAND_PX
  *  封顶（框底逐 move 跟随一小段后恒驻 82）。[F-VISFB-31] 越缘量÷s_eff=own px
  *  （--lg-pull 消费域=内容 own 域 CSS——旧 client 量直写=u≠1 档视觉跟随量
  *  失真 u 倍+封顶提前）；over（槽淡化/插位）沿实时单源不在此判定。 */
 export function samplePullBand(
   clientX: number,
   clientY: number,
-  baseline: FrozenFrameBaseline
+  baseline: FrozenFrameBaseline,
+  scrollDx: number,
+  scrollDy: number
 ): { inPullBand: boolean; pullPx: number } {
-  const inPullBand =
-    clientX >= baseline.left && clientX <= baseline.right && clientY > baseline.bottom
-  const pullPx = inPullBand
-    ? Math.min((clientY - baseline.bottom) / effectiveScale(), PULL_BAND_PX)
-    : 0
+  const scale = effectiveScale()
+  const ratio = scale / baseline.scale
+  const { originX, originY } = baseline
+  const left = originX + (baseline.left - originX) * ratio - scrollDx
+  const right = originX + (baseline.right - originX) * ratio - scrollDx
+  const bottom = originY + (baseline.bottom - originY) * ratio - scrollDy
+  const inPullBand = clientX >= left && clientX <= right && clientY > bottom
+  const pullPx = inPullBand ? Math.min((clientY - bottom) / scale, PULL_BAND_PX) : 0
   return { inPullBand, pullPx }
 }
 
-/**
- * 帧命中采样（over 实时域+插位换算——onMove/onScrollFrame 共用单源；读序=
- * overSourceFrame frame gBCR→（over∨extend 门内）framePointer frame gBCR+
- * computed border→readFrameContentWidth computed 五值——与迁移前逐句同序）：
- * - [F-VISFB-22 C6] extend 分派门=over||extend：越缘跨入 move 单帧内实时
- *   rect 尚未撑高（over 陈旧）不该压回插位——组末语义随触发即立（冻结基准
- *   权威）；overSourceFrame 本体（INV-98 回弹/落位/淡化域）零改，overFrame
- *   仍沿实时（次帧自校正）
- * - [F-SLOTGRID-01 U3] 落点=含源网格算术（INV-111 消费面——设计 §5.5/预裁决
- *   D1/D3）：rowCounts 含源卡（srcIds 全长），判定面不随占位槽腾位漂移（推挤
- *   滞回结构性消除——旧 rect 逐帧实测法随本批退役）；W=frame 内容盒宽归一化
- *   实时读（[轮 3 B1] readFrameContentWidth 单源——use-capacity-layout 同式，
- *   读取失败〔NaN/unmeasured〕经 capacities 状态机降级单行语义）
- */
+/** [UI02 / INV-100] 帧批读段。自动组按实时 W，手动组按冻结基准；
+ *  取拖前含源布局，不读取正在让位的卡。over 与下拉触发仍分开判定。 */
 export function sampleFrameHit(
-  s: { frameEl: HTMLDivElement | null; insertIdx: number; srcIds: string[]; srcIdx: number },
-  clientX: number,
-  clientY: number,
-  /** 冻结基准下拉态（samplePullBand 结论或会话驻留值——onScrollFrame 传 sc.extend） */
-  extend: boolean
-): { over: boolean; nextIdx: number } {
+  s: { frameEl: HTMLDivElement | null; insertIdx: number; srcIdx: number; grid: MonthGrid; manual?: boolean },
+  clientX: number, clientY: number, extend: boolean
+): { over: boolean; nextIdx: number; width: number } {
   const over = overSourceFrame(s.frameEl, clientX, clientY)
-  let nextIdx = s.insertIdx
-  if ((over || extend) && s.frameEl !== null) {
-    if (extend) nextIdx = s.srcIds.length - 1 // 新行空位=组末
-    else {
-      const fp = framePointer(s.frameEl, clientX, clientY)
-      const w = readFrameContentWidth(s.frameEl)
-      nextIdx = insertIndexFromGrid(fp.x, fp.y, w, s.srcIds.length, s.srcIdx)
-    }
-  }
-  return { over, nextIdx }
+  if ((!over && !extend) || s.frameEl === null) return { over, nextIdx: s.srcIdx, width: s.grid.width }
+  const fp = framePointer(s.frameEl, clientX, clientY)
+  const width = s.manual === false ? readFrameContentWidth(s.frameEl) : s.grid.width
+  const nextIdx = gridDropSlot(fp.x, fp.y, width, s.grid.slots, s.srcIdx, extend)
+  return { over, nextIdx, width }
 }
 
-/**
- * 终局落位换算（onUp/pointercancel 共用判定面——§2 迁移 9/10/11 的
- * settleIdx=insertIdx/finalIds/changed 计算）：
- * [F-LGRAPH-01②U6/退役行 7] 限本月=物理域：源月框外松手=回弹原位（飞行落点=
- * 原始槽位 idx）——不写不弹 toast（INV-83 跨月拒绝子句退役，代码面零残留）；
- * 框内∪下拉带松手沿承候选槽落位（overSourceFrame 单源——INV-98 实时域）。
- */
+/** [INV-98] 框外回弹不写。settle、预览、main 的让位算法一致；顺序相同也可能换格。 */
 export function planSettle(
-  s: { frameEl: HTMLDivElement | null; nodeId: string; insertIdx: number; srcIdx: number; srcIds: string[] },
-  clientX: number,
-  clientY: number
-): { settleIdx: number; finalIds: string[]; changed: boolean } {
-  const inSrcFrame = overSourceFrame(s.frameEl, clientX, clientY)
-  const settleIdx = inSrcFrame ? s.insertIdx : s.srcIdx
-  const others = s.srcIds.filter((id) => id !== s.nodeId)
-  const finalIds = [...others.slice(0, settleIdx), s.nodeId, ...others.slice(settleIdx)]
-  const changed = finalIds.join(' ') !== s.srcIds.join(' ')
-  return { settleIdx, finalIds, changed }
+  s: { frameEl: HTMLDivElement | null; insertIdx: number; srcIdx: number; srcIds: string[]; grid: MonthGrid },
+  clientX: number, clientY: number
+): { settleIdx: number; finalIds: string[]; changed: boolean; width: number } {
+  const settleIdx = overSourceFrame(s.frameEl, clientX, clientY) ? s.insertIdx : s.srcIdx
+  const slots = placeSlot(s.grid.slots, s.srcIdx, settleIdx)
+  const finalIds = s.srcIds.map((id, i) => ({ id, slot: slots[i]! })).sort((a, b) => a.slot - b.slot).map((n) => n.id)
+  // 未量测时全部入首行；真实月框已量到时，取能还原相同容量的最小宽度。
+  const width = slotWidthFor(s.grid.width > 0 ? s.grid.width : Math.max(3, s.srcIds.length) * PITCH_X - GAP)
+  return { settleIdx, finalIds, changed: settleIdx !== s.srcIdx, width }
 }

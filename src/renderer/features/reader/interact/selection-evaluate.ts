@@ -1,117 +1,78 @@
 /**
  * [F-A6-b2] selection-evaluate —— 划选评估域件（自 SelectionLayer 拆出——组件
- * ≤250 行红线触发[票面预判条款：通道接线使其超行则拆本件]；设计书 §5.1 本有
- * 此件=F-A6-c 快/慢路径宿主，本票提前拆出=evaluate 函数域净迁移+项几何链
- * 切换，行为面经 selection-layer/selection-item-chain 测试锁）。
+ * ≤250 行红线触发[票面预判条款]）。
+ *
+ * **[P3·§4 一次求解、分时消费]**：选区求解收敛到 selection-result（范围段与
+ * 只读复制同走 solveRangeOf 共享入口，几何在画与落定时补齐）；本件用一套当前
+ * 状态调度快帧与 settle/mouseup——每个新输入恰求解一次并记入当前状态；身份
+ * 命中（同一挂载下的实际页根、页盒、就绪文字层、页号、页项条目、原生两端）
+ * 时快帧、停顿、松手共用这份结果，不重算不重画（§4.2：停顿与松手不重算不
+ * 重画，终点改写才重算）。
  *
  * ── 行为层 ──
- * - evaluateFull(fromMouseUp)（settle/mouseup 路）：四道收敛守卫（选区空/跨页/
- *   页外不可锚定/零宽盒→setPaint(null)+setPending(null)）→ 锚定
- *   （selectionToAnchor 三元组）→ [F-A6-b2] rects 产链双路（项几何主链+DOM
- *   量测回退，见下）→ setPaint → 工具条落点（toolbarMountPos）+setPending
- * - **[F-A6-c] evaluateVisual()（拖选期快路径——rAF 帧点消费）**：项几何链直取
- *   （INV-58 后半：快路径与 settle 同族=pdf-item-geometry 项几何族，禁第二几何
- *   口径；clientRects/gCS 链尽消（getClientRects/getComputedStyle 量恒零
- *   ——gBCR/Range.gBCR 残余两项绝对量在场：零宽盒守卫 Range.gBCR×1+
- *   pixelBoxOf 基准盒×1，§12 归一化净面披露在档）。链=轻量偏移 probe（Range.toString
- *   ×2——省 selectionToAnchor 的 O(页文本) join+quote/prefix/suffix 切片与
- *   rectsBetweenPoints/medianFontSizeBetween 全量几何/量测链；[53CI-02 A1] probe
- *   前 eff 边界双侧 snapBlankBoundary 归一化=区间推导同源，见下 F-VISFB-53 段）
- *   →page-items.store 直读页项→rectsForOffsetRange+基线分组+归一化→setPaint；**bands 项几何链
- *   现算不缓存**（bandsFromItems 纯函数 O(被选项) 零布局读零 measureText——
- *   无缓存摊销必要；第四轮取证 §12 tick 实测在档佐证）。四道守卫前置强制
- *   ：(i) sel 空/坍缩→setPaint(null)；(ii) 跨页→
- *   setPaint(null) 静默；(iii) 页外/textLayer 缺→setPaint(null)；(iv) 零宽盒→
- *   setPaint(null)。G2 同门（selectionHealth unhealthy→setPaint(null) 拖选期
- *   抑制）。visual 语义=只 setPaint 不动 pending（工具条弹出语义独属
- *   settle/mouseup 全量，零变）。
- * - **回退层级声明（票面 §1-B）**：快路径失败（probe 失败/页项缺失/偏移对账
- *   失败/计算异常/退化区间）→回退=全量视觉评估（evaluateCore(false,true)——
- *   自带 DOM 量测回退链）；全量的回退链=DOM 量测（b2 已建）——三层：快路径→
- *   全量→DOM 量测。快路径自身零 console.warn（回退诊断单源=evaluateCore 的
- *   itemChainFor，防每帧双 warn 刷屏）。
- * - **INV-58 等价/[F-VISFB-53CI-02 A2] 慢路零重画**：快路径偏移域=probe 全文
- *   偏移（selectionToAnchor 同源同式+A1 归一化镜像=区间推导同源——paint 与
- *   pending.anchor.rects 同 eff 归一化边界+同 item 链数学恒等）；**该 canonical
- *   签名快路已画时 settle/mouseup 均不再 setPaint（paint 保持快路帧）**——慢路
- *   终局权威仅剩 pending/工具条/拒绝门（fromMouseUp=true 恒执行语义不变）；
- *   mouseup 终局改写（enforce/release-affinity）使签名≠快路已画签名时慢路照常
- *   画终态帧；快路缺席形态（程序化/键盘选区）慢路照常 setPaint。锚=
- *   selection-evaluate.test 快慢等价 it+同帧覆盖 it（A2 改写）+A1/A2 组四锚。
- * - [F-A6-b2] rects 产链切换（R-迁移主链+DOM 量测回退双路结构）：主链=
- *   pdf-item-geometry.itemSelectionGeometry（基线分组并块+归一化
- *   pixelBoxOf(textLayer) 同盒 INV-37+mergeRects 终裁；bands 同步切
- *   bandsFromItems——C5 禁 rect 项源×band DOM 量测混用）；锚定三元组仍产自
- *   selectionToAnchor（偏移/quote/prefix/suffix 零变，rects 字段切换来源——
- *   pending.anchor.rects 与 paint 同源=保存链与视觉同一来源，INV-58 前半）。
- *   **回退（三因）＝仅显示不入库（F-GEOM-01-G2 保存门）**：paint 照渲 DOM
- *   量测产物（视觉连续）+pending=null 无保存入口+warn 单源（itemChainFor 三因）
- * - **G2 降级门挂点**（active：真实健康页偏离率 0~0.12% 永不误伤，合成病理页
- *   复现时确实拦——「仅新增复现证据时启用」的落地形态）：拖选期抑制渲染
- *   （setPaint(null)）+mouseup 时刻 toast 拒绝（INV-02 禁静默；门一 W2 口径
- *   =fromMouseUp 门，对齐跨页拒绝形态——settle 防抖路径静默防拖选中途刷屏）
- * - **通道**：页项 {items,styles,geometry} 经 page-items.store（PagesOverlay
- *   写/本域 evaluate 时刻 getState 直读——zoom 现读、viewport 现构，项几何
- *   不随 zoom 缓存=缩放不变零重算）
- * - AnnotationLayer 重锚主链自 F-A8 门 2 起已项几何族（存量 rects S3b 回退
- *   +显式回退层语义=INV-58/档 2 登记）；本行旧「票外边界」自述随 G2 消除
- *   （设计书 §2.6 交互点 5）
- * - **[F-VISFB-53] 闪烁收口（统一快慢 effective boundary+同签名禁重复
- *   paint——W-4 三面）**：①统一=effectiveRangeOf（snapVisualBoundary 末行
- *   下方吸附+docOrderPair——visual 与 settle/mouseup 全量共用单源）——全量
- *   锚定经 rangeToAnchor（anchor-serialize 拆面）消费 eff 边界 Range，
- *   quote/paint/anchor 三通道同源；无标记命中形态 eff=raw 行为零变。
- *   **[F-VISFB-53CI-02 A1 区间推导同源]**：visual 探针段经
- *   normalizedOffsetsOf（selection-effective-range 拆件）对 eff 边界双侧同调
- *   snapBlankBoundary（rangeToAnchor :205-206 同根同侧同纯函数）+翻转兜底——
- *   构造性等价不依幂等性（非幂等形态双侧各调一次同果；六形态单测锚转正）。
- *   ②同签名禁重复 paint=visual/settle 两路各自记录 canonical signature（52 号
- *   四元组域单源导出面 canonicalSignatureOf/Equals）；同签名重复
- *   selectionchange 零 paint 零校准重排；分路径缓存=同帧覆盖语义保持（full
- *   首见恒执行——zoom 差分形态覆盖快帧）；fromMouseUp=true 恒执行（终局权威：
- *   跨页/G2 toast 门与工具条单一出口）。**[53CI-02 A2] 慢路零重画**：同签名
- *   快路已画时 settle/mouseup 不再 setPaint（paint 保持快路帧——「停了以后块
- *   还跳一下」观感根除；已知边界② zoom-mid-drag 差分形态=paint 保持拖选期
- *   zoom 帧，语义披露如上 INV-58 段）。③失效点=save 清选区+mousedown 新会话
- *   （invalidate——52 回炉 B-1 纪隔离同精神，跨会话旧签名零残留）
+ * - 生命周期（§4.1–4.2）：未算→仅范围（先复制）→求解并画→工具条已落定。
+ *   当前状态={身份, 求解结果, 已落定}；范围记录在挂载域（与状态同身份、同一
+ *   换代/失效判据）。真实清空、跨页、离页、未就绪或脱离本挂载时一并释放旧
+ *   范围与结果；正常首帧复用前不清先复制的范围；Escape 不清。
+ * - visual()（拖选期快帧——rAF 帧点消费）：S5 短路窗→身份命中即返回（零写
+ *   口）→新输入求解一次→一次替换灰块+按规则撤旧候选（吸收路径不动候选）。
+ *   撤旧候选规则：分段快帧沿 [RW2] 语义恒清待确认锚（快帧只预览）；其余仅在
+ *   确有在场候选且身份不再命中（换页项、新端点、换代）时撤——同源同签名的
+ *   新按下保留（工具条不闪）；滤空、失配、收空、跨页即撤。
+ * - full(fromMouseUp)（settle/mouseup）：身份命中且已落定的 settle 幂等跳过；
+ *   fromMouseUp=true 恒执行=工具条与提示的单一出口。绘制只发生在未画过的
+ *   状态（复用已画帧，停顿与松手零重画）；待确认锚直接用求解结果的锚（不读
+ *   DOM 装配）。
+ * - 资格面（结果、已绘制、工具条可见性三态分离）：
+ *   · ready：pending=求解结果的真正锚（分段=partsToAnchor 逐段原文、单段即
+ *     连续锚；连续=文本三元组+项几何 rects）；候选不产生写入——只有用户选择
+ *     高亮/下划线/备注才冻结交给原写入链。
+ *   · unreliable(parts)：分段证据不全——不画包围范围、无保存入口，松手提示
+ *     「选文无法可靠定位」；unreliable(geometry)：G2 降级门——拖选期与 settle
+ *     静默抑制（防拖选中途刷屏），mouseup 时刻 toast 拒绝（INV-02）。
+ *   · display-only：项几何链缺席——DOM 量测形状仅显示不入库（F-GEOM-01-G2
+ *     保存门），告警单源=itemChainFor，普通连续原文的回退不重吸附。
+ *   · filtered-empty：两端只夹住对栏——只收层，无提示。
+ *   · empty / page-unavailable：静默收层收候选。
+ *   · cross-page：mouseup 时刻 toast（INV-02 禁静默）。
+ * - 失效点=save 清选区（invalidate）+mousedown 新会话+页层未就绪+守卫评估
+ *   （真实清空/跨页/页外）一并释放旧范围与结果；跨挂载与跨页的旧记录经身份
+ *   失配失效（身份含本次挂载根、实际页盒与页号）。invalidate 同时清空挂载期
+ *   原段记录（复制域同源失效）。仅改变 zoom 不换身份——同一身份不强制重画
+ *   （§4.2）。
+ * - 保留的既有保护（无证据表明失效，不顺带删除）：[F-RDR-01 B] S5 冗余重绘
+ *   短路窗；[F-A9] 预览带渲染时刻校准；[RW2] 分段落定语义。
  *
- * ── 接口层 ── / ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
- * - export function createEvaluate(ctx)：工厂返回 {visual, full} 双路径闭包
- *   （ctx=组件状态写口+挂载盒+文献 id——纯函数域件零 React 依赖）；
- *   PaintSelection/PendingSelection 类型随迁（SelectionLayer 消费）
+ * ── 接口层 ──
+ * - export function createEvaluate(ctx)：工厂返回 {visual, full, isCurrent, invalidate}
+ *   （ctx=组件状态写口+挂载盒+文献 id+可选挂载期原段域——纯函数域件零
+ *   React 依赖）；PaintSelection/PendingSelection 类型随迁（SelectionLayer
+ *   消费）。
  * - [F-RDR-01 B] module-level 导出三函数 markAffinityShortcutFlushed/
  *   shouldSkipVisual/clearAffinityShortcut（S5 短路窗——selection-events
- *   mouseup mark/mousedown clear 接线消费〔宿主自 SelectionLayer 迁出，
- *   RR2 批门一 k1-W1 锤出改实〕）；docOrderPair/effectiveRangeOf 已迁
- *   selection-effective-range（[F-VISFB-53CI-02 拆件——行数闸门兑现：
- *   A1 镜像+A2 增量使本件超 500 红线余量不足，eff 边界域整体拆出；
- *   docOrderPair 经本件 re-export 保持 W-4 回炉单测消费面）；A 吸附经
- *   anchor-blank-snap.snapVisualBoundary（新件内——interact→anchors 方向既有）
+ *   mouseup mark/mousedown clear 接线消费）；docOrderPair 经本件 re-export
+ *   保持 W-4 回炉单测消费面。
  * - 依赖单向：本件→anchor-serialize/annotation-anchor/annotation-resolve/
- *   pdf-item-geometry/page-items.store/reader.store/selection-geometry/
- *   selection-effective-range（零环）
- * - probeTextLength 消费自 anchor-serialize 导出面单源（F-GEOM-01-G2 收敛，
- *   本域复刻已删；[53CI-02] 起消费点迁至 selection-effective-range.
- *   normalizedOffsetsOf——visual 探针段归一化镜像内）
- * - tests/unit/renderer/selection-layer.test.tsx（既有行为面——G2 起含页项桩
- *   〔对账表 A——回退态不挂工具条〕）+
- *   selection-item-chain.test.tsx（F-A6-b2 接线面）+selection-evaluate.test.tsx
- *   （F-A6-c 快慢等价/同帧覆盖/快路径守卫三锚）+selection-geometry.test.ts
- *   （调度器直测——rAF 合帧去重/防抖保持/cancel）
+ *   annotation-band-calibrate/selection-geometry/selection-drag-controller/
+ *   selection-page-context/selection-effective-range（身份与原段域）/
+ *   selection-result（零环）。
+ * - tests/unit/renderer/selection-evaluate.test.tsx（快慢等价/A1-A2 同源/守卫/
+ *   W1 顺序锚）+selection-flicker.test.tsx（同签名禁重复 paint/竞态面）+
+ *   selection-parts.test.tsx（分段落定与拒存面）+selection-result.test.tsx
+ *   （一次求解计数面：复制/换代/清空/重挂）+selection-layer*.test.tsx（接线面）。
  */
 import type { AnnotationRect } from '@shared/models/annotation'
 import { showToast } from '../../../shared/ui/Toast'
-import { rangeToAnchor, type SelectionAnchor } from '../anchors/anchor-serialize'
-import { findRangeAtOffset, fullTextOf, pixelBoxOf } from '../anchors/annotation-anchor'
+import type { SelectionAnchor } from '../anchors/anchor-serialize'
+import { findRangeAtOffset, pixelBoxOf } from '../anchors/annotation-anchor'
 import { bandsForTextNodes, type RowBand } from '../anchors/annotation-resolve'
 import { calibrateBandsWithSpans } from '../anchors/annotation-band-calibrate'
-import { clampScale, itemSelectionGeometry, reconcileItemsWithDom } from '../anchors/pdf-item-geometry'
 import type { ItemSelectionGeometry } from '../anchors/pdf-item-geometry'
-import { usePageItemsStore } from '../anchors/page-items.store'
-import { useReaderStore } from '../state/reader.store'
-import { canonicalSignatureEquals, canonicalSignatureOf, type CanonicalSignature } from './selection-drag-controller'
-import { effectiveRangeOf, normalizedOffsetsOf } from './selection-effective-range'
-import { closestPageRoot, pageIndexOf, toolbarMountPos } from './selection-geometry'
+import type { BoundRect } from '../anchors/geometry-types'
+import { readSelectionPage, type SelectionPageContext } from './selection-page-context'
+import { identityMatches, rangeIdentityOf, type RangeIdentity, type SelectionScope } from './selection-effective-range'
+import { closestPageRoot, toolbarMountPos } from './selection-geometry'
+import { solveSelection, type SelectionSolved } from './selection-result'
 
 // [F-VISFB-53CI-02 拆件] docOrderPair 迁至 selection-effective-range——re-export
 // 保持 W-4 回炉单测消费面（visual-snap-shortcut.test）零改
@@ -124,9 +85,12 @@ const CROSS_PAGE_HINT = '选区跨页，不支持创建标注'
  *  真实健康页 0~0.12% 永不触发，INV-02 禁静默） */
 const GEOMETRY_REJECT_HINT = '选区几何异常，无法创建标注'
 
+/** [RW2] 同栏交错流的分段选文无法可靠落定时的拒绝提示（项几何链缺席、几何
+ *  异常、某段无正文或无有效项盒——INV-02 禁静默；只挂松手时刻） */
+const UNRELIABLE_PARTS_HINT = '选文无法可靠定位，不能保存为一条标注，仍可复制'
+
 /** [F-RDR-01 B] S5 冗余重绘短路窗（毫秒）：mouseup 的 full(true) 已同帧渲染
  *  正确帧（S4），其后异步排队的 selectionchange→visual 属同态冗余重绘——
- *  visual 快路径对末行下方空白标记边界的几何差即「mouseup 后弹回闪烁」源。
  *  TTL 窗=S4 帧保持期（经验值 100ms；R1 校准条款：探针实测 selectionchange
  *  迟到 >100ms 时仅调本常量不动结构）。释放两径=TTL 到期兜底+mousedown 硬清 */
 const AFFINITY_SHORTCUT_TTL_MS = 100
@@ -152,18 +116,15 @@ export function clearAffinityShortcut(): void {
   affinityFlushedAt = null
 }
 
-/** [F-A4 a 面] 自绘并集层状态（页盒+归并 rects+F-A5 行簇字形带；清除=层卸载） */
+/** [F-A4 a 面] 自绘并集层状态（页盒+归并 rects+F-A5 行簇字形带；清除=层卸载）。
+ *  [P4b②] bound=分栏权威绑定（在场=SelectionPaint 按绑定渲染——与标注层同
+ *  基准；rects 观察面保留，bands 空=无窗口二次校准面）。 */
 export interface PaintSelection {
   root: HTMLElement
   rects: AnnotationRect[]
   bands: RowBand[]
+  bound?: BoundRect[]
 }
-
-/** [回炉轮1 W2] 签名缓存槽位：真实签名 | 空选区 null | 未评估哨兵（三分） */
-type SignatureSlot = CanonicalSignature | null | typeof UNEVALUATED
-
-/** [回炉轮1 W2] 未评估哨兵（模块级唯一符号——恒不等任何真实签名含 null） */
-const UNEVALUATED: unique symbol = Symbol('f-visfb-53-unevaluated')
 
 /** 待确认的划选（锚定结果+选区所在页 0 基+工具条挂载盒本地落点） */
 export interface PendingSelection {
@@ -174,274 +135,224 @@ export interface PendingSelection {
 }
 
 /** evaluate 的组件状态写口（工厂 ctx——SelectionLayer 挂载 effect 在 pageRoot
- *  非空守卫后传入，故挂载盒类型收窄为非空） */
+ *  非空守卫后传入，故挂载盒类型收窄为非空）。scope=wireSelectionEvents 注册
+ *  的挂载期原段域（复制与求解共用；直接 createEvaluate 的桩面无此域——
+ *  求解各自现算范围，不持有） */
 export interface EvaluateContext {
   pageRoot: HTMLElement
   paperId: string
   setPaint(p: PaintSelection | null): void
   setPending(p: PendingSelection | null): void
+  scope?: SelectionScope
 }
 
-/** [F-A6-b2] 项几何链（R-迁移主链）：页项注册表按选区所在页动态取（evaluate
- *  时刻 getState 直读——zoom 现读/viewport 现构，项几何不随 zoom 缓存）。
- *  回退触发面（收敛后三因）：页项缺失/偏移对账失败/计算异常——null=回退
- *  DOM 量测链；回退不静默（console.warn——真实装配中 textLayer 在场蕴含
- *  注册表条目在场[同源]，warn 只在异常态出现） */
-function itemChainFor(pageNo: number, paperId: string, start: number, end: number, textLayer: HTMLElement): ItemSelectionGeometry | null {
-  const entry = usePageItemsStore.getState().pages[pageNo + 1]
-  if (entry === undefined) {
-    console.warn('[SelectionLayer] 项几何链回退：页项数据缺失（page-items 注册表无该页条目）')
-    return null
-  }
-  if (!reconcileItemsWithDom(entry.text.items, fullTextOf(textLayer))) {
-    console.warn('[SelectionLayer] 项几何链回退：偏移对账失败（items 拼接≠DOM 全文）')
-    return null
-  }
-  try {
-    const zoom = useReaderStore.getState().tabs[paperId]?.zoom ?? 1
-    return itemSelectionGeometry({
-      items: entry.text.items,
-      styles: entry.text.styles,
-      viewport: {
-        scale: clampScale(zoom),
-        rotate: entry.geometry.rotate,
-        view: entry.geometry.view
-      },
-      start,
-      end,
-      base: pixelBoxOf(textLayer)
-    })
-  } catch (e) {
-    console.warn('[SelectionLayer] 项几何链回退：计算异常', e)
-    return null
-  }
-}
-
-/** [F-A6-c] evaluate 双路径句柄：visual=拖选期快路径（rAF 帧点消费——项几何链
- *  直取 INV-58 后半）；full=settle/mouseup 全量（保存与最终视觉的单一权威）；
- *  invalidate=[F-VISFB-53] 签名缓存失效（save 清选区/mousedown 新会话——跨
- *  会话域零残留） */
+/** [F-A6-c] evaluate 句柄：visual=拖选期快帧（rAF 帧点消费）；full=settle/
+ *  mouseup（保存资格与最终视觉的单一权威）；invalidate=求解状态与挂载期
+ *  原段记录一并失效（save 清选区/mousedown 新会话——跨会话域零残留） */
 export interface EvaluateHandle {
   visual(): void
   full(fromMouseUp: boolean): void
+  isCurrent(candidate: PendingSelection): boolean
   invalidate(): void
 }
 
-/** evaluate 工厂：评估选区（动态锚定根）——快路径+四守卫+产链双路+G2 门+工具条落点 */
+/** 当前求解状态（挂载期一份；守卫结果不落状态）：身份=可复用输入唯一判据，
+ *  settled=该输入的候选已写（settle 幂等依据） */
+interface SelectionState {
+  identity: RangeIdentity
+  solved: SelectionSolved
+  settled: boolean
+}
+
+/** [F-A9] 项几何帧装配：项几何 rects+预览带渲染时刻校准（span 盒实测；量测退化/
+ *  窗不命中=派生 band 原样）——快帧、settle 与松手同款 */
+function frameOf(root: HTMLElement, layer: HTMLElement, item: ItemSelectionGeometry): PaintSelection {
+  return { root, rects: item.rects, bands: calibrateBandsWithSpans(layer, item.bands, pixelBoxOf(layer)) }
+}
+
+/** [F-GEOM-01-G2 保存门] 回退显示帧：仅显示不入库——DOM 量测形状+行带；
+ *  pending 无保存入口（告警单源=itemChainFor） */
+function displayFrame(root: HTMLElement, layer: HTMLElement, anchor: SelectionAnchor): PaintSelection {
+  const range = findRangeAtOffset(layer, anchor.start, anchor.end)
+  return {
+    root,
+    rects: anchor.rects,
+    bands: range !== null ? bandsForTextNodes(range.textNodes.map((t) => t.node), pixelBoxOf(layer)) : []
+  }
+}
+
+/** evaluate 工厂：一套当前状态调度快帧与 settle/mouseup（求解单源=selection-result） */
 export function createEvaluate(ctx: EvaluateContext): EvaluateHandle {
   const { pageRoot, paperId, setPaint, setPending } = ctx
+  const scope = ctx.scope ?? null
 
-  // [F-VISFB-53] 同签名禁重复 paint（W-4）：visual/settle 两路各自记录已评估的
-  // canonical signature（52 号四元组域单源）；同签名重复到达的 selectionchange
-  // 零 paint 零校准重排。分路径缓存=同帧覆盖语义保持（zoom 差分形态 full 首见
-  // 恒执行覆盖快帧）；fromMouseUp=true 恒执行（终局权威——跨页/G2 toast 门
-  // 与工具条落地的单一出口）。
-  // [回炉轮1 W2] 未评估哨兵（模块级唯一——永不等于任何真实签名含 null）：
-  // null 双义修复——「尚未评估」与「空选区签名 null」分离，invalidate 后到达
-  // 的空选区事件走守卫路径正常清 paint/pending（旧帧/旧工具条残留窗消除）
-  let lastVisualSig: SignatureSlot = UNEVALUATED
-  let lastFullSig: SignatureSlot = UNEVALUATED
+  let state: SelectionState | null = null
+  /** 在场候选（工具条）的身份归属；invalidate 不清——mousedown/保存清的是
+   *  求解域，工具条在场状态由实际 pending 写口与 Escape/save 自身清理负责 */
+  let candidate: { identity: RangeIdentity; value: PendingSelection } | null = null
 
-  /** 命中判定：哨兵恒不命中（空选区 null 与未评估区分） */
-  function absorbed(slot: SignatureSlot, sig: CanonicalSignature | null): boolean {
-    return slot !== UNEVALUATED && canonicalSignatureEquals(slot, sig)
+  /** P1：有容器不等于本次文字层已完成。未就绪不能占用状态，否则同一选区在
+   *  文字层完成后会被当作已绘制、已落定。挂载归属不在 DOM 包含上判：身份
+   *  （mountRoot/页盒/页号）随 solveFor 记录，跨挂载与跨页的旧记录经身份
+   *  失配一并失效——挂载盒≠选区页仍正确（P1 契约）。 */
+  function pageFor(root: HTMLElement | null): SelectionPageContext | null {
+    const layer = root?.querySelector<HTMLElement>('.textLayer')
+    if (!layer) return null
+    const page = readSelectionPage(layer)
+    if (page === null) invalidate()
+    return page
   }
 
-  /** [F-A6-c] 快路径：项几何链直取。四道守卫前置（裁决 2-§5①）→轻量 probe→
-   *  page-items.store 直读→项几何→setPaint；失败（probe/页项/对账/计算/退化
-   * 区间）回退=全量视觉评估（evaluateCore(false,true)——DOM 量测回退链在位，
-   * 不动 pending）。守卫与 G2 命中均 setPaint(null)（跨页/G2 拖选期静默——
-   * toast 门=fromMouseUp 属全量路，S5/G2 既有形态）。
-   * [F-RDR-01] 插桩序（终裁修正 1）：B 守卫在前（S5 短路——TTL 窗内直接
-   * return 保留 S4 帧，零绘制）→四道守卫→A 吸附在后（末行下方 eff 边界
-   * 替换原始边界进几何计算） */
+  /** 当前选区的求解上下文：复用判断与本次求解共用同一份身份，不再分别取原生端点。 */
+  function contextOf(sel: Selection | null) {
+    if (sel === null || sel.rangeCount === 0) return { identity: null, page: null, anchorRoot: null }
+    const anchorRoot = closestPageRoot(sel.anchorNode)
+    const page = anchorRoot === null ? null : pageFor(anchorRoot)
+    const identity = page && rangeIdentityOf(pageRoot, page, sel, scope)
+    return { identity, page, anchorRoot }
+  }
+
+  /** 当前状态命中判定：原生端点之外，接续还须是本次范围对象与逻辑端点。 */
+  function stateMatches(identity: RangeIdentity | null): boolean {
+    return state !== null && identity !== null && identityMatches(state.identity, identity)
+  }
+
+  /** 释放挂载期原段记录（真实清空、跨页、离页、未就绪、脱离挂载的评估侧出口） */
+  function releaseRange(): void {
+    if (scope === null) return
+    scope.record = null
+    scope.intent.clear()
+  }
+
+  /** 求解当前选区：清空上一份状态；守卫（空选区/跨页/页未就绪）不落状态并
+   *  一并释放旧范围记录——真实收回、取消选择、离页使结果失效；可求解才调用
+   *  selection-result（其范围段可命中先复制的记录） */
+  function solveFor(sel: Selection | null, page: SelectionPageContext | null, anchorRoot: HTMLElement | null, identity: RangeIdentity | null): SelectionSolved {
+    state = null
+    if (sel === null || sel.rangeCount === 0 || (sel.isCollapsed && !identity?.intent)) {
+      releaseRange()
+      return { kind: 'empty' }
+    }
+    const focusRoot = closestPageRoot(sel.focusNode)
+    if (anchorRoot === null) {
+      // 两端都在页外：静默收起，与页列无关；一端在页外=跨页（松手提示）
+      releaseRange()
+      return focusRoot === null ? { kind: 'page-unavailable' } : { kind: 'cross-page' }
+    }
+    if (anchorRoot !== focusRoot) {
+      releaseRange()
+      return { kind: 'cross-page' }
+    }
+    if (page === null || identity === null) {
+      releaseRange()
+      return { kind: 'page-unavailable' }
+    }
+    const solved = solveSelection({ sel, page, paperId, mountRoot: pageRoot, scope, identity })
+    state = { identity, solved, settled: false }
+    return solved
+  }
+
+  /** 绘制装配：ready=项几何帧（[P4b②] 分栏=绑定帧整装——逐组校准与 matchBand
+   *  已在求解时按来源偏移完成，不再走窗口二次校准）；display-only=DOM 回退形状；
+   *  其余收层 */
+  function paintOf(solved: SelectionSolved, page: SelectionPageContext | null, anchorRoot: HTMLElement | null): PaintSelection | null {
+    if (page === null || anchorRoot === null) return null
+    if (solved.kind === 'ready') {
+      if (solved.bound !== undefined) {
+        return { root: anchorRoot, rects: solved.item.rects, bands: [], bound: solved.bound }
+      }
+      return frameOf(anchorRoot, page.layer, solved.item)
+    }
+    if (solved.kind === 'display-only') return displayFrame(anchorRoot, page.layer, solved.anchor)
+    return null
+  }
+
+  /** 撤/写在场候选的公共口（工具条候选只属于其身份来源） */
+  function dropCandidate(): void {
+    candidate = null
+    setPending(null)
+  }
+
+  /** [F-A6-c] 快帧：S5 短路窗→身份命中即返回（零写口）→新输入求解一次→
+   *  一次替换灰块+按规则撤旧候选 */
   function visual(): void {
     // [F-RDR-01 B] S5 冗余重绘短路：TTL 窗（=S4 帧保持期）内直接丢弃——
-    // 窗内 A 不执行=设计意图（S4 正确帧无需重算）
+    // 窗内不求解不撤候选（S4 正确帧与工具条语义保持）
     if (shouldSkipVisual()) return
-    // [F-VISFB-53] 同签名禁重复 paint：echo/重复事件同签名零重排
-    // （[回炉轮1 W2] absorbed 哨兵判定——空选区 null 与未评估分离）
-    const sig = canonicalSignatureOf(window.getSelection())
-    if (absorbed(lastVisualSig, sig)) return
-    lastVisualSig = sig
     const sel = window.getSelection()
-    // 守卫 (i)：sel 空/rangeCount 0/坍缩
-    if (sel === null || sel.rangeCount === 0 || sel.isCollapsed) {
-      setPaint(null)
-      return
-    }
-    // 守卫 (ii)：跨页/跨出页盒——静默收层（无守卫时跨页偏移会被归一化进单页
-    // 项几何=新 D1 同族错乱源，裁决 2-§5① 强制条款）
-    const anchorRoot = closestPageRoot(sel.anchorNode)
-    const focusRoot = closestPageRoot(sel.focusNode)
-    if (anchorRoot !== focusRoot) {
-      setPaint(null)
-      return
-    }
-    // 守卫 (iii)：页外/textLayer 缺
-    const pageNo = anchorRoot === null ? null : pageIndexOf(anchorRoot)
-    const textLayer = anchorRoot?.querySelector('.textLayer') as HTMLElement | null
-    if (pageNo === null || textLayer === null) {
-      setPaint(null)
-      return
-    }
-    const range = sel.getRangeAt(0)
-    // 守卫 (iv)：零宽盒（零文本/纯元素选区）
-    const box = range.getBoundingClientRect()
-    if (box.width === 0 && box.height === 0) {
-      setPaint(null)
-      return
-    }
-    // [F-RDR-01 A→F-VISFB-53] eff 边界（末行下方吸附+文档序定序——快慢共用
-    // 单源 effectiveRangeOf）：替换原始边界进几何计算（空守卫 fallback=原始
-    // 边界；双侧同钳位目标，方向对称由 docOrderPair 承担）
-    const effRange = effectiveRangeOf(sel)
-    // [F-VISFB-53CI-02 A1] 区间推导同源：eff 边界双侧经 snapBlankBoundary 归一化
-    // +翻转兜底（normalizedOffsetsOf——与慢路 rangeToAnchor :205-206 同根同侧同调
-    // 一次=构造性等价，不依幂等性；等价链=新件头注）
-    const entry = usePageItemsStore.getState().pages[pageNo + 1]
-    let item: ItemSelectionGeometry | null = null
-    if (entry !== undefined) {
-      const domText = fullTextOf(textLayer)
-      const offsets = reconcileItemsWithDom(entry.text.items, domText) ? normalizedOffsetsOf(textLayer, effRange, domText) : null
-      if (offsets !== null) {
-        try {
-          const zoom = useReaderStore.getState().tabs[paperId]?.zoom ?? 1
-          item = itemSelectionGeometry({
-            items: entry.text.items,
-            styles: entry.text.styles,
-            viewport: { scale: clampScale(zoom), rotate: entry.geometry.rotate, view: entry.geometry.view },
-            start: offsets.start,
-            end: offsets.end,
-            base: pixelBoxOf(textLayer)
-          })
-        } catch {
-          item = null // 计算异常→回退（诊断单源=evaluateCore 链内 warn）
+    const { identity, page, anchorRoot } = contextOf(sel)
+    if (stateMatches(identity)) return
+    const solved = solveFor(sel, page, anchorRoot, identity)
+    // 分段快帧沿 [RW2] 语义恒清待确认锚（快帧只预览）；其余仅在确有在场候选
+    // 且其身份不再命中当前输入时撤（同源同签名新按下保留——工具条不闪；
+    // 换页项、新端点、换代即撤；滤空、失配、收空、跨页即撤）
+    const isParts = solved.kind === 'ready' && solved.parts !== null
+    const keep = solved.kind === 'ready' && candidate !== null && identity !== null
+      && identityMatches(candidate.identity, identity)
+    if (isParts || (candidate !== null && !keep)) dropCandidate()
+    setPaint(paintOf(solved, page, anchorRoot))
+  }
+
+  /** settle/mouseup 路：身份命中且已落定的 settle 幂等跳过；fromMouseUp=true
+   *  恒执行（工具条与提示的单一出口）。绘制只发生在未画过的状态（复用已画
+   *  帧——停顿与松手零重画），待确认锚直接用求解结果的锚 */
+  function full(fromMouseUp: boolean): void {
+    const sel = window.getSelection()
+    const { identity, page, anchorRoot } = contextOf(sel)
+    const reuse = stateMatches(identity)
+    if (!fromMouseUp && reuse && state!.settled) return
+    const solved = reuse ? state!.solved : solveFor(sel, page, anchorRoot, identity)
+    if (solved.kind === 'ready') {
+      if (sel === null || page === null || identity === null) {
+        dropCandidate()
+        return
+      }
+      const box = sel.getRangeAt(0).getBoundingClientRect()
+      let target = { x: box.x, y: box.y, width: box.width, height: box.height }
+      if (identity.intent && (sel.isCollapsed || box.width === 0)) {
+        // S6 的原生范围可能没有面积。用当次结果的阅读首块定位，不再按原生范围选字。
+        const first = solved.item.rects[0]!
+        const layer = page.layer.getBoundingClientRect()
+        target = {
+          x: layer.left + first.x * layer.width, y: layer.top + first.y * layer.height,
+          width: first.w * layer.width, height: first.h * layer.height
         }
       }
-    }
-    if (item === null) {
-      // 快路径失败→回退=全量视觉评估（层级声明见头注；不动 pending）
-      evaluateCore(false, true)
+      // [F-A4 c 面] 工具条挂载盒本地落点（翻转+夹取+÷有效 zoom——geometry 域）
+      const { x, y } = toolbarMountPos(pageRoot, target)
+      if (!reuse) setPaint(paintOf(solved, page, anchorRoot))
+      candidate = { identity: state!.identity, value: { anchor: solved.anchor, pageNo: solved.pageNo, x, y } }
+      state!.settled = true
+      setPending(candidate.value)
       return
     }
-    // G2 同门：拖选期抑制渲染（静默——拖选中途不刷屏，INV-02 只挂完成时刻）
-    if (item.health.unhealthy) {
-      setPaint(null)
+    if (!reuse) setPaint(paintOf(solved, page, anchorRoot))
+    dropCandidate()
+    if (solved.kind === 'unreliable') {
+      if (fromMouseUp) showToast(solved.reason === 'parts' ? UNRELIABLE_PARTS_HINT : GEOMETRY_REJECT_HINT, 'info')
       return
     }
-    // [F-A9] 预览带垂直几何渲染时刻校准（方案 A——DOM span 盒实测；量测退化/
-    // 窗不命中=派生 band 原样，img1 灰带偏移消）
-    setPaint({ root: anchorRoot!, rects: item.rects, bands: calibrateBandsWithSpans(textLayer, item.bands, pixelBoxOf(textLayer)) })
-  }
-
-  /** 全量（settle/mouseup 路——现行逻辑零变，visualOnly 仅剩快路径回退一个活调用方）。
-   *  [F-VISFB-53] settle 路（fromMouseUp=false）同签名幂等；mouseup 终局
-   *  （fromMouseUp=true）恒执行 */
-  function full(fromMouseUp: boolean): void {
-    const sig = canonicalSignatureOf(window.getSelection())
-    if (!fromMouseUp && absorbed(lastFullSig, sig)) return
-    // [F-VISFB-53CI-02 A2] 慢路零重画判定（同步前捕获）：该 canonical 签名快路
-    // 已画（visual 侧已评估该签名）→settle/mouseup 均不再 setPaint（paint 保持
-    // 快路帧）；pending/工具条/G2 toast/跨页拒绝门照常执行；mouseup 终局改写
-    // （enforce/release-affinity）使签名≠快路已画签名时=false→慢路画终态帧
-    const paintedByVisual = absorbed(lastVisualSig, sig)
-    // [回炉轮1 B→微回炉 W-1] 终局与 settle 两路完成后均同步 visual 签名缓存：
-    // full 产物=该签名的权威渲染——mouseup 的 releaseAffinity/enforce 改写使终局
-    // 签名 A≠拖选期 visual 已评估的 R 时（终局面），以及 S5 窗内改选 B 被
-    // shouldSkipVisual 吞而 settle full(false) 完成 B 渲染时（settle 面，W-1），
-    // 后续窗外同签名 echo 在 visual 路命中吸收（否则快路径重画覆盖权威帧、
-    // settle 路又被 lastFullSig 吸收无法纠正）。复审论证无害：lastFullSig 本就
-    // 独立记录、同步不致 full 首见自吸收（sig 读取在 absorbed 判定之后）
-    lastFullSig = sig
-    lastVisualSig = sig
-    evaluateCore(fromMouseUp, false, paintedByVisual)
-  }
-
-  /** [F-VISFB-53] 签名缓存失效：save 清选区时刻（SelectionLayer.save）与
-   *  mousedown 新会话（selection-events——52 回炉 B-1 纪隔离同精神）；
-   *  [回炉轮1 W2] 置未评估哨兵（非 null——invalidate 后空选区事件不被吞） */
-  function invalidate(): void {
-    lastVisualSig = UNEVALUATED
-    lastFullSig = UNEVALUATED
-  }
-
-  function evaluateCore(fromMouseUp: boolean, visualOnly: boolean, preservePaint = false): void {
-    // [F-VISFB-53CI-02 A2] preservePaint=true（该签名快路已画）时一切 setPaint
-    // 调用跳过（守卫路径 setPaint(null) 跳过无害——同签名同守卫结果 paint 已是
-    // null）；pending/工具条/toast 语义不受影响
-    const sel = window.getSelection()
-    if (sel === null || sel.rangeCount === 0 || sel.isCollapsed) {
-      if (!visualOnly) setPending(null)
-      if (!preservePaint) setPaint(null)
-      return
-    }
-    const anchorRoot = closestPageRoot(sel.anchorNode)
-    const focusRoot = closestPageRoot(sel.focusNode)
-    if (anchorRoot !== focusRoot) {
-      // 跨页/跨出页盒：不创建+toast（INV-02 禁静默——仅挂 mouseup 时刻，
-      // 防抖路径静默防拖选中途刷屏）
+    if (solved.kind === 'cross-page') {
       if (fromMouseUp) showToast(CROSS_PAGE_HINT, 'info')
-      if (!visualOnly) setPending(null)
-      if (!preservePaint) setPaint(null)
-      return
     }
-    // 两边界同盒（同为 null=页外选区——静默收起，与页列无关）
-    const pageNo = anchorRoot === null ? null : pageIndexOf(anchorRoot)
-    const textLayer = anchorRoot?.querySelector('.textLayer') as HTMLElement | null
-    // [F-VISFB-53] 统一快慢 effective boundary：全量锚定消费 eff 边界 Range
-    // （effectiveRangeOf——与 visual 快路径同一吸附链）→ quote/paint/anchor
-    // 三通道同源（双栏哨兵面）；无标记命中形态 eff=raw 边界（行为零变）
-    const effRange = pageNo === null || textLayer === null ? null : effectiveRangeOf(sel)
-    const anchor = effRange === null || textLayer === null ? null : rangeToAnchor(textLayer, effRange)
-    // textLayer 非空由 anchor 非空蕴含——并列检查保留防御语义
-    if (anchor === null || textLayer === null) {
-      if (!visualOnly) setPending(null)
-      if (!preservePaint) setPaint(null)
-      return
-    }
-    const box = sel.getRangeAt(0).getBoundingClientRect()
-    if (box.width === 0 && box.height === 0) {
-      if (!visualOnly) setPending(null)
-      if (!preservePaint) setPaint(null)
-      return
-    }
-    // [F-A6-b2] rects 产链切换：项几何链为主（R-迁移）——rects/bands 同由项
-    // 声明几何+styles 派生（C5）；失败（null）回退现行 DOM 量测链原样
-    // （rects=anchor.rects[mLR 链]、bands=[F-A5 a/b] 节点口径——选区自身
-    // textNodes，免疫 CSS 行盒整体偏移错绑上一行；退化空数组=行盒原样回退）
-    const item = itemChainFor(pageNo!, paperId, anchor.start, anchor.end, textLayer)
-    if (item !== null && item.health.unhealthy) {
-      // G2 降级门（active——头注声明）：拖选期抑制渲染；toast 门=fromMouseUp
-      // （门一 W2 口径——对齐跨页拒绝既有形态：settle 防抖路径静默防拖选中途
-      // 刷屏，完成时刻可见=INV-02；pending 清面保持 !visualOnly 不动）
-      if (!preservePaint) setPaint(null)
-      if (!visualOnly) setPending(null)
-      if (fromMouseUp) showToast(GEOMETRY_REJECT_HINT, 'info')
-      return
-    }
-    if (item !== null) {
-      // [F-A9] 同 visual 快路径——预览带渲染时刻校准（快慢两路同款=INV-58 快慢等价保持）
-      if (!preservePaint) setPaint({ root: anchorRoot!, rects: item.rects, bands: calibrateBandsWithSpans(textLayer, item.bands, pixelBoxOf(textLayer)) })
-    } else {
-      // [F-GEOM-01-G2 保存门] item 链失败＝仅显示不入库（设计书 §2.4）：paint 照渲
-      // DOM 回退形状（视觉连续）；pending=null 不挂工具条＝无保存入口（「所见≠所存
-      // 时不给保存入口」）；诊断单源＝itemChainFor 三因 warn（零新增 warn 位）
-      const range = findRangeAtOffset(textLayer, anchor.start, anchor.end)
-      if (!preservePaint) setPaint({ root: anchorRoot!, rects: anchor.rects, bands: range !== null ? bandsForTextNodes(range.textNodes.map((t) => t.node), pixelBoxOf(textLayer)) : [] })
-      if (!visualOnly) setPending(null)
-      return
-    }
-    if (visualOnly) {
-      return
-    }
-    // [F-A4 c 面] 工具条挂载盒本地落点（翻转+夹取+÷有效 zoom——geometry 域）；
-    // [F-A6-b2] pending.anchor.rects 切项几何链产物=保存链与视觉同一来源
-    // （save() 落库 rects 即 pending.anchor.rects——INV-58 前半；G2 保存门后本段
-    // 仅项链成功可达——pending.anchor.rects 恒为项族形状）
-    const { x, y } = toolbarMountPos(pageRoot, { x: box.x, y: box.y, width: box.width, height: box.height })
-    setPending({ anchor: { ...anchor, rects: item.rects }, pageNo: pageNo!, x, y })
+    // empty / page-unavailable / filtered-empty / display-only：无保存入口，
+    // 滤空与页外不提示（提示只挂松手时刻的明确拒绝面）
   }
 
-  return { visual, full, invalidate }
+  /** 失效：求解状态与挂载期原段记录一并清空（save 清选区时刻、mousedown 新
+   *  会话、页层未就绪或脱离本挂载同口）。在场候选身份不动——工具条清理由
+   *  实际写口与 Escape/save 负责 */
+  function invalidate(): void {
+    state = null
+    releaseRange()
+  }
+
+  // [P5 / INV-197] 用户可能在下一帧撤下工具条之前换选区。只核实已落定的候选，
+  // 不替本笔重新求解；等待、派发和回显时都用这同一判据。
+  function isCurrent(value: PendingSelection): boolean {
+    return candidate?.value === value && state?.solved.kind === 'ready'
+      && stateMatches(candidate.identity) && stateMatches(contextOf(window.getSelection()).identity)
+  }
+
+  return { visual, full, isCurrent, invalidate }
 }

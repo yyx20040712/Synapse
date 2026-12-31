@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * [F-NOTESRAW-01 N4] 失败可见与重试（差距 4）：同代裸预写真实拒绝时——面板「保存
- * 失败」恰一次可见错误（无叠发 toast、准入拒绝/换代取消不误发）；命令失败、逆写
+ * [F-NOTESRAW-01 N4] 失败可见与重试（差距 4）：同代裸预写未取得原号终态时，面板
+ * 只显示一次「笔记保存结果待确认」（无叠发 toast、准入拒绝/换代取消不误发）；命令失败、逆写
  * 零、H/R 不移、P/U 保留、savedAt 不前移；跨数个 idle 周期同修订零偷补写（遗留
  * idle 被撤）；用户重按命令/显式定稿才重试成功；失败后新输入按正常 idle 落库。
  * 真实 service/DB 世界见 tests/utils/reader-note-raw-world（gates=reader-note-raw-gates）。
@@ -12,13 +12,13 @@ import { makeApiStub, toastSpy } from '../../utils/api-client-mock'
 const mocks = vi.hoisted(() => ({ notesGet: vi.fn(), notesSave: vi.fn(), updateAnnotation: vi.fn() }))
 makeApiStub({ reader: { updateAnnotation: mocks.updateAnnotation }, notes: { get: mocks.notesGet, save: mocks.notesSave } })
 
-import { blockLane, deferred, evCount, openRawWorld, type RawWorld } from '../../utils/reader-note-raw-world'
+import { blockLane, deferred, evCount, openRawWorld, TOPIC_NOTE_CALL, type RawWorld } from '../../utils/reader-note-raw-world'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { stackDepth, peekRedo } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { bumpReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 
-const MODE = process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off'
+const MODE = 'reader'
 const A = 'A基线'
 const S = 'S起步待写'
 const N = 'N后继输入'
@@ -36,18 +36,18 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-/** 基线：A 落库后注入「下一次 notes.save 真实拒绝」（真实 ok:false IPC 形状） */
+/** 基线：A 落库后在协调器外返回 ok:false（[02b] 正向写=topic；同号再发也未取得终态） */
 async function baselineWithFailure(): Promise<void> {
   w.mount()
   await w.tick(0)
   w.typeInto(A)
   await w.tick(IDLE_FLUSH_MS)
-  expect(evCount(w, 'committed', 'notes.save', A)).toBe(1)
+  expect(evCount(w, 'committed', TOPIC_NOTE_CALL, A)).toBe(1)
   w.failNextNoteSave(S)
 }
 
 describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
-  it('textarea 触发：裸预写失败——面板保存失败、零逆写、P/U 保留、savedAt 不前移、零偷补写', async () => {
+  it('textarea 触发：裸预写失败——面板报告结果待确认、零逆写、P/U 保留、savedAt 不前移、零偷补写', async () => {
     await baselineWithFailure()
     w.typeInto(S)
     const savedAtBefore = w.draft()?.savedAt
@@ -59,16 +59,22 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     expect([w.draft()?.saveFailed, w.draft()?.pending]).toEqual([true, true])
     expect(w.draft()?.savedAt).toBe(savedAtBefore)
     expect(w.body().value).toBe(S)
-    expect(document.body.textContent).toContain('保存失败')
+    // R21：传输失败不等于已确认回滚。原件仍在，正文和重试入口必须保留。
+    expect(useNotesStore.getState().noteSaveAwaitingVerify(w.P)).toBe(true)
+    expect(w.dbNote()).toBe(A)
+    const feedback = document.querySelectorAll('[data-testid="reader-notes-panel"] [aria-live="polite"]')
+    expect(Array.from(feedback, (node) => node.textContent)).toEqual(['笔记保存结果待确认'])
+    expect(document.body.textContent).not.toContain('保存失败')
     expect(toastSpy.mock.calls.length).toBe(toastBefore)
     // 零逆写（反向写与重复预写均为零）
     expect(evCount(w, 'request', 'reader.updateAnnotation', 'old')).toBe(0)
-    expect(evCount(w, 'request', 'notes.save', S)).toBe(1)
-    const totalSavesAtFailure = w.events.filter((e) => e.call === 'notes.save' && e.phase === 'request').length
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(1)
+    // 失败请求的物理写总量（[02b] 正向=topic＋逆写=notes.save 双路合计——零偷补写判据）
+    const totalSavesAtFailure = w.events.filter((e) => (e.call === 'notes.save' || e.call === TOPIC_NOTE_CALL) && e.phase === 'request').length
     // 跨数个 idle 周期同修订零偷补写（遗留 idle 被撤，重试只归用户/收口）
     await w.tick(3 * IDLE_FLUSH_MS)
-    expect(evCount(w, 'request', 'notes.save', S)).toBe(1)
-    expect(w.events.filter((e) => e.call === 'notes.save' && e.phase === 'request').length).toBe(totalSavesAtFailure)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(1)
+    expect(w.events.filter((e) => (e.call === 'notes.save' || e.call === TOPIC_NOTE_CALL) && e.phase === 'request').length).toBe(totalSavesAtFailure)
     // 文本栈不动（失败两栈不变）
     expect(w.draft()?.pending).toBe(true)
     // 用户重按命令重试成功：预写＋反向写落地
@@ -76,8 +82,9 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     await w.tick(0)
     await w.tick(0)
     await w.tick(IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBe(1)
     expect(w.dbNote()).toBe(A)
+    expect(useNotesStore.getState().noteSaveAwaitingVerify(w.P)).toBe(false)
     expect([w.body().value, w.draft()?.pending, w.draft()?.saveFailed]).toEqual([A, false, false])
   })
 
@@ -91,10 +98,10 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     expect([stackDepth(w.P), peekRedo(w.P)]).toEqual([1, null])
     // 跨数个 idle 周期零偷补写
     await w.tick(3 * IDLE_FLUSH_MS)
-    expect(evCount(w, 'request', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(1)
     // 用户重按命令：预写重试成功，随后逆写恰一笔
     expect(await w.undoOp()).toBe(true)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBe(1)
     expect(evCount(w, 'request', 'reader.updateAnnotation', 'old')).toBe(1)
     expect(w.dbAnno()).toBe('old')
     expect([w.draft()?.pending, w.draft()?.saveFailed]).toEqual([false, false])
@@ -109,7 +116,7 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     w.typeInto(N)
     expect(w.draft()?.saveFailed).toBe(false)
     await w.tick(IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', N)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, N)).toBe(1)
     expect([w.dbNote(), w.draft()?.pending]).toEqual([N, false])
     // 另起一次失败：显式定稿（Ctrl+S）经收口重试成功，retryFailed 语义不混
     w.failNextNoteSave('定稿前输入')
@@ -118,11 +125,11 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     await w.tick(0)
     await w.tick(0)
     expect(w.draft()?.saveFailed).toBe(true)
-    expect(evCount(w, 'committed', 'notes.save', '定稿前输入')).toBe(0)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, '定稿前输入')).toBe(0)
     expect(w.press({ key: 's', ctrlKey: true })).toBe(true)
     await w.tick(0)
     await w.tick(0)
-    expect(evCount(w, 'committed', 'notes.save', '定稿前输入')).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, '定稿前输入')).toBe(1)
     expect(w.dbNote()).toBe('定稿前输入')
   })
 
@@ -144,7 +151,7 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     await w.tick(0)
     // 新修订的 idle 调度不被旧回执偷走：同值普通写照常落库（当前树 cancelIdle 只比正文→红）
     await w.tick(2 * IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBeGreaterThanOrEqual(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBeGreaterThanOrEqual(1)
     expect(w.dbNote()).toBe(S)
     expect(evCount(w, 'request', 'reader.updateAnnotation', 'old')).toBe(0)
   })
@@ -167,9 +174,9 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     await w.tick(0)
     // ②轮到：裸写 S 恰一笔真实失败（失败可见）；新修订 idle 不被旧回执撤（缺陷树 committed=0→红）
     expect(w.draft()?.saveFailed).toBe(true)
-    expect(evCount(w, 'request', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(1)
     await w.tick(2 * IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBe(1)
     expect(w.dbNote()).toBe(S)
     expect(evCount(w, 'request', 'reader.updateAnnotation', 'old')).toBe(0)
   })
@@ -206,7 +213,7 @@ describe('F-NOTESRAW-01 N4 失败可见与重试', () => {
     await w.tick(0)
     await w.tick(0)
     await w.tick(IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBe(1)
     expect(w.dbNote()).toBe(S)
     const draft = useNotesStore.getState().noteByPaper[w.P]
     expect([draft?.pending, draft?.saveFailed]).toEqual([false, false])

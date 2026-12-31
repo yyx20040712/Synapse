@@ -12,7 +12,7 @@ import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contrac
 import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import {
   count, createViaHistory, edgeLabelPayload, makeHarness,
-  probe, seedPaperRow, undoTop, type Harness
+  probe, seedPaperRow, undoTop, WS, type Harness
 } from './w7-delete-boundary-fixture'
 
 beforeEach(() => {
@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
   it('正侧：W2 建批注撤到 future＋邻端存活边改名在 past→删篇双侧清除、邻端单元原序可撤、级联/FTS/删事件落账、标签定义保留', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ folderId: 'f-a' })
     h.db.prepare("INSERT INTO collections (id, name, position) VALUES ('f-a','甲夹',1)").run()
     seedPaperRow(h, 'p-a', 'f-a', '文献p-a')
     seedPaperRow(h, 'p-keep', 'f-a')
@@ -44,7 +44,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
       forward: edgeLabelPayload('f-a', keepEdge, '存活改名'),
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 9, unit: keepUnit })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 9, unit: keepUnit, source: h.source, originInstance: 'graph-a' })).status).toBe('committed')
     // W2 真建批注→真撤到 future
     const createId = await createViaHistory(h, 1, 'p-a')
     expect((await undoTop(h, 2, createId)).status).toBe('committed')
@@ -91,7 +91,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
       forward: { kind: 'annotation-comment-save', workspaceId: 'default', paperId: 'p-c', annotationId: before.id, before, after: { ...before, comment: '二评' } },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 2, unit: commentUnit })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 2, unit: commentUnit, source: h.source, originInstance: 'tab-p-c' })).status).toBe('committed')
     // 只撤 comment-save 层（批注行在场=删除事务实读可取 annotation/comment 键）
     expect((await undoTop(h, 3, 'u-comment')).status).toBe('committed')
     expect(count(h, 'annotations')).toBe(1)
@@ -108,6 +108,7 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
   it('未入库边照样清：边行已撤出库后，合成历史单元（两端 node 声明与 N 相交）随篇删命中', async () => {
     const h = makeHarness({ probeReader: true })
     seedPaperRow(h, 'p-e')
+    seedPaperRow(h, 'paper-1') // 合成单元归另一篇，不能靠删除该篇命中。
     const nA = h.repos.lineage.upsertNode({ paperId: 'p-e', title: '节点E', year: null, x: 1, y: 1, folderId: '__main__' })
     const nB = h.repos.lineage.upsertNode({ paperId: null, title: '主题B', year: null, x: 2, y: 2, folderId: '__main__' })
     const edge = h.repos.lineage.upsertEdge({ fromNode: nA.id, toNode: nB.id, label: '先撤边' })
@@ -122,12 +123,48 @@ describe('W7a 篇删：冻结集＋提交后清史＋拒绝复活', () => {
       forward: { id: 'ghost-edge', value: 'GHOST', expectedValue: null },
       inverse: { undo: { id: 'ghost-edge', value: null, expectedValue: 'GHOST' }, redo: { id: 'ghost-edge', value: 'GHOST', expectedValue: null } }
     }
-    expect((await h.coordinator.submit(h.generation, { requestId: 1, unit: ghost })).status).toBe('committed')
+    expect((await h.coordinator.submit(h.generation, { requestId: 1, unit: ghost, source: h.source, originInstance: 'tab-paper-1' })).status).toBe('committed')
     await expect(h.papers.delete({ paperId: 'p-e' })).resolves.toEqual({ ok: true })
     expect(h.evictOutcomes[0]).toMatchObject({ status: 'evicted', removedPastUnitIds: ['ghost-edge'] })
     expect(h.coordinator.getSnapshot(h.generation).past).toHaveLength(0)
     // 存活对端主题节点未入冻结集：B 节点行仍在（删除事务只按 paper 路取数）
     expect(count(h, 'lineage_nodes', ' WHERE id=?', nB.id)).toBe(1)
+    h.db.close()
+  })
+
+  it('正式删乙篇只淘汰乙删点顶：甲单元保持原顶且可按原 id 撤销恢复', async () => {
+    const h = makeHarness()
+    seedPaperRow(h, 'p-d3-a')
+    seedPaperRow(h, 'p-d3-b')
+    const a = h.repos.lineage.upsertNode({ paperId: 'p-d3-a', title: '正式淘汰甲', year: 2024, x: 1, y: 1, folderId: '__main__' })
+    const b = h.repos.lineage.upsertNode({ paperId: 'p-d3-b', title: '正式淘汰乙', year: 2024, x: 2, y: 2, folderId: '__main__' })
+    const remove = (nodeId: string, unitId: string, requestId: number) => h.coordinator.submit(h.generation, {
+      requestId, source: h.source, originInstance: 'graph-main',
+      unit: {
+        unitId, domain: 'lineage', scopeId: ['__main__'], command: 'remove-node',
+        forward: {
+          kind: 'remove-node', workspaceId: WS, folderId: '__main__', nodeId,
+          frame: { year: 2024, month: null }, expectedCascadeEdges: [], expectedSurvivingViaEdges: []
+        },
+        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
+      }
+    })
+    expect((await remove(a.id, 'd3-remove-a', 1)).status).toBe('committed')
+    expect((await remove(b.id, 'd3-remove-b', 2)).status).toBe('committed')
+    expect(h.coordinator.getSnapshot(h.generation).past.map((u) => u.unitId)).toEqual(['d3-remove-a', 'd3-remove-b'])
+    expect(count(h, 'lineage_nodes', ' WHERE id IN (?,?)', a.id, b.id)).toBe(0)
+
+    await expect(h.papers.delete({ paperId: 'p-d3-b' })).resolves.toEqual({ ok: true })
+
+    expect(h.evictOutcomes.at(-1)).toMatchObject({ status: 'evicted', removedPastUnitIds: ['d3-remove-b'], removedFutureUnitIds: [] })
+    const afterDelete = h.coordinator.getSnapshot(h.generation)
+    expect(afterDelete.version).toBe(3)
+    expect(afterDelete.past.map((u) => u.unitId)).toEqual(['d3-remove-a'])
+    expect(afterDelete.future).toEqual([])
+    expect((await undoTop(h, 3, 'd3-remove-a')).status).toBe('committed')
+    expect(h.repos.lineageHistory.getNode(a.id)).toMatchObject({ id: a.id, paperId: 'p-d3-a', title: '正式淘汰甲' })
+    expect(h.coordinator.getSnapshot(h.generation).version).toBe(4)
+    expect(h.coordinator.getSnapshot(h.generation).future.map((u) => u.unitId)).toEqual(['d3-remove-a'])
     h.db.close()
   })
 

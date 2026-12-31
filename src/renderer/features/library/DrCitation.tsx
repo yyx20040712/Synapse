@@ -108,17 +108,17 @@ export function DrCitation(props: { paperId: string }): JSX.Element {
 
   return (
     <div data-testid="dr-citation" className="lib-dr-citation flex flex-col gap-1.5">
-      <div className="flex items-center gap-1" role="group" aria-label="引用格式">
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="引用格式">
         {FORMATS.map((f) => (
           <button
             key={f.id}
             type="button"
             aria-pressed={format === f.id}
             title={f.label}
-            className="lib-dr-cit-fmt rounded border px-1.5 py-0.5"
+            className="lib-dr-cit-fmt rounded border px-1.5 py-0.5 text-sm"
             style={{
               borderColor: format === f.id ? 'var(--accent)' : 'var(--border)',
-              color: format === f.id ? 'var(--accent)' : 'var(--text-dim)'
+              background: format === f.id ? 'var(--accent-soft)' : undefined
             }}
             onClick={() => {
               preferredFormat = f.id
@@ -146,17 +146,17 @@ export function DrCitation(props: { paperId: string }): JSX.Element {
       )}
       {phase.kind === 'ready' && (
         <>
-          {/* 预览文本：等宽可换行（BibTeX 多行——pre-wrap 保留换行） */}
+          {/* 仅 BibTeX 源码使用等宽字体；所有格式保留换行。 */}
           <p
             data-testid="citation-text"
-            className="m-0 whitespace-pre-wrap break-words rounded border px-2 py-1.5 font-mono text-xs"
+            className="m-0 whitespace-pre-wrap break-words rounded border px-2 py-1.5 text-xs"
             style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}
           >
             {phase.text}
           </p>
           <button
             type="button"
-            className="lib-dr-cit-copy self-start rounded border px-2 py-0.5 text-xs"
+            className="lib-dr-cit-copy self-start rounded border px-2 py-0.5 text-sm"
             style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
             onClick={() => copyCitation(phase.text)}
           >

@@ -11,11 +11,7 @@ import {
   type TopicHistoryEvictedEvent
 } from '../../../shared/history/topic-isolation-surface'
 import { unwrap } from '../../api/client'
-import {
-  api,
-  peekTopicHistorySession,
-  topicBusinessAssemblyActive
-} from './topic-history-client'
+import { api, peekTopicHistorySession } from './topic-history-client'
 
 let unsubscribe: (() => void) | null = null
 /** 已处理的最近事件版本（事件序去重；权威版本单调由投影 refresh 二次保证）。 */
@@ -46,14 +42,13 @@ async function refreshOnEvicted(event: TopicHistoryEvictedEvent): Promise<void> 
   }
 }
 
-/** 组合根（topic-business-assembly）安装；幂等。桥缺席/backend off=零通道静默
- * 不装（W11 片 A：业务面由业务装配态驱动，不读测试构建开关——桥在场而同会话
- * 测试开关缺席=两端不同档，api() 装配失败即抛，不在同一会话试另一写路）。 */
+/** 组合根（topic-business-assembly）安装；幂等。W12-E2 02a：缺桥/缺口不能静默
+ * return——桥缺席（api() 抛）与 onEvicted 缺失/非函数均抛装配失败（不把档位当
+ * 安装门：唯一路由不读测试构建开关与 backend）。 */
 export function installTopicLifecycleEvictions(): void {
-  if (!topicBusinessAssemblyActive()) return
   if (unsubscribe !== null) return
   const bridge = api()
-  if (bridge.onEvicted === undefined) {
+  if (typeof bridge.onEvicted !== 'function') {
     throw new Error('课题历史隔离传输不可用')
   }
   lastHandledVersion = 0

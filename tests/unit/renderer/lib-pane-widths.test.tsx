@@ -53,7 +53,7 @@ stubApiEvents({
   onFoldersChanged: vi.fn(() => () => undefined)
 })
 
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
 
 // act() 环境声明（library-cards 同口径）
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -111,7 +111,7 @@ async function mountPage(): Promise<void> {
   document.body.appendChild(host)
   root = createRoot(host)
   await act(async () => {
-    root?.render(<LibraryPage />)
+    root?.render(<LibraryPageWithFolderRows />)
   })
 }
 const text = (tid: string): string => host?.querySelector(`[data-testid="${tid}"]`)?.textContent ?? ''

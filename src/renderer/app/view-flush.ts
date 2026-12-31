@@ -19,12 +19,14 @@
  * 句柄——落位数据写落原会话，组件卸载不丢布局意向）；随后有未落定写的会话 fire
  * flush（不等回执不阻路由——§2.5 #30「离场先提交并 fire flush」）；历史/U/focusSet
  * 保留（返回既有会话不重建）；flushing 窗 fire
- * no-op=登记边界（T10——视图切换本身无提示面）；不阻路由（同 reader 形）。
+ * no-op=登记边界（T10）。若已接纳正文或清空仍需在原图可见时交付，只等它派发；
+ * 已派发的命令、普通队列和阅读器写链均不阻塞路由。
  */
 import type { ViewId } from './Rail'
 import { fireAllDraftFlushes } from '../features/reader/interact/annotation-draft-registry'
 import { fireLineageNoteCommit } from '../features/lineage/lineage-note-draft'
 import { lineageRegistry } from '../features/lineage/lineage-session-registry'
+import { awaitLineageForwardWrites } from '../features/lineage/lineage-forward-exit'
 
 /** 视图切换包装：离场 'reader'/'lineage' 先立存再落 view 状态（App 组合根单点消费） */
 export function switchViewWithFlush(from: ViewId, to: ViewId, setView: (v: ViewId) => void): void {
@@ -43,7 +45,13 @@ export function switchViewWithFlush(from: ViewId, to: ViewId, setView: (v: ViewI
           .filter((entry) => entry.data.queue.length > 0 || entry.data.inflight !== null)
           .map((entry) => entry.lane.save())
       )
+      await awaitLineageForwardWrites()
     })()
+    const handoff = lineageRegistry.entry(lineageRegistry.activeFolder())?.lane.noteHandoff()
+    if (handoff) {
+      void handoff.then((sent) => { if (sent) setView(to) })
+      return
+    }
   }
   setView(to)
 }

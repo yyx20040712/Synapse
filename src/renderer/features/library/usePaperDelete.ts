@@ -17,7 +17,9 @@
  *   paperId——同 id 再点=静默早退；异 id=info toast「上一次删除仍在进行」
  *   +不执行；全部出口复位 null。[RR1-1] 保护分支 ref 释放点=onProtect 前
  *   （folders.list 窗受守卫；confirming 期不设流级 ref=主控裁定——Dialog
- *   模态遮罩拦列表交互+本地 busy 守卫已足）
+ *   模态遮罩拦列表交互+本地 busy 守卫已足）。[T6.3] confirming 期=级联等待
+ *   后按 onProtect 传入的 stillCurrent 复核发起来源（弹窗路径），实删两支路
+ *   均 observePreparingWrite 登记
  * - 成功收尾（§2.3 同型）：await load() 重载→被删行不在列表且=当前选中→
  *   selectPaper(null)（抽屉随 selectedId 同源清空）；他行选中→保持；
  *   [RR1-2] 收尾异常独立捕获——「列表刷新失败」专用文案（删除已成列表未刷，
@@ -40,8 +42,9 @@
  */
 import { useRef } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
-import { useLibraryStore } from './library.store'
+import { canUseLibraryRows, useLibraryStore } from './library.store'
 
 /** 预检失败兜底（fail-closed——不删不弹，动作型告知） */
 const PAPER_PRECHECK_FAILED = '无法确认该文献的脉络图状态，已取消删除'
@@ -69,8 +72,10 @@ export interface PaperDeletePrompt {
 }
 
 export function usePaperDeleteFlow(props: {
-  /** 有连线→宿主挂 PaperDeleteDialog（计数=预检提示值） */
-  onProtect(payload: PaperDeletePrompt): void
+  /** 有连线→宿主挂 PaperDeleteDialog（计数=预检提示值）。[T6.3] 第二参=
+   *  发起来源复核器（预检 stillCurrent 原闭包）——弹窗确认支路在级联等待后
+   *  复核「真实同一列表目标」，甲→乙→甲旧意图拒绝（失败自带 info toast） */
+  onProtect(payload: PaperDeletePrompt, stillCurrent: () => boolean): void
   /** [F-DBCAMP-01 U6] 静默路径级联门（宿主注入 useCascadeGuard.runWithCascade
    *  ——paper 无图有 AI 资源形态可达，静默直删前同预览：合计>0 第二窗直出；
    *  preview 失败 fail-closed。设计 §1.6+N-4 诚实计数） */
@@ -98,12 +103,30 @@ export function usePaperDeleteFlow(props: {
       }
       return
     }
+    // 预检期间用户仍可选夹。只有最初那次进入的列表还能继续确认或发起删除；
+    // 已发出的写不撤回。换走再回来即使夹 ID 相同，也不是原来的范围实例。
+    const source = useLibraryStore.getState().ctx
+    function stillCurrent(): boolean {
+      const s = useLibraryStore.getState()
+      if (s.ctx === source && canUseLibraryRows(s) && s.papers.some((p) => p.id === paperId)) return true
+      showToast('文献列表已变化，已取消本次删除', 'info')
+      return false
+    }
     deletingIdRef.current = paperId
     let detail
     try {
       detail = await unwrap(api.library.detail({ paperId }))
     } catch (e) {
       showToast(e instanceof ApiClientError ? e.message : PAPER_PRECHECK_FAILED, 'error')
+      deletingIdRef.current = null
+      return
+    }
+    if (!stillCurrent()) {
+      deletingIdRef.current = null
+      return
+    }
+    if (detail.id !== paperId || detail.folderId !== source?.folderId) {
+      showToast(PAPER_PRECHECK_FAILED, 'error')
       deletingIdRef.current = null
       return
     }
@@ -126,7 +149,8 @@ export function usePaperDeleteFlow(props: {
       //（prechecking 相位连续）；confirming 期不设流级 ref=主控裁定（Dialog
       // 模态遮罩拦列表交互+弹窗本地 busy 守卫已足）
       deletingIdRef.current = null
-      onProtect({ paperId, graphName, edgeCount: detail.lineage?.edgeCount ?? 0 })
+      if (!stillCurrent()) return
+      onProtect({ paperId, graphName, edgeCount: detail.lineage?.edgeCount ?? 0 }, stillCurrent)
       return
     }
     // [F-DBCAMP-01 U6] 静默路径级联门：直删前 preview（合计=0 既有静默直删
@@ -137,8 +161,11 @@ export function usePaperDeleteFlow(props: {
         scope: 'paper',
         anchorId: paperId,
         onProceed: async () => {
+          if (!stillCurrent()) return
           try {
-            await unwrap(api.papers.delete({ paperId }))
+            // [T6.3 增强与离夹] 级联门静默直删无模态窗——实删在途登记离夹检查
+            // （收尾 handleDeleted 重载=只读刷新不计入）
+            await observePreparingWrite(unwrap(api.papers.delete({ paperId })))
           } catch (e) {
             showToast(e instanceof ApiClientError ? e.message : PAPER_DELETE_FAILED, 'error')
             throw e

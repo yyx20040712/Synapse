@@ -33,23 +33,27 @@
 }
 .panel-star:hover { color: var(--accent); }
 .panel-star.on { color: var(--accent); }
+/* [UI01] 题名与编号和文献库详情抽屉同档，编号用等宽数字；跳转按钮用按钮档。
+   论文信息 .pi-* 由两个面板共用。长英文题名允许在行内断开。 */
 .insp-cap {
   display: flex;
   justify-content: space-between;
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   letter-spacing: 3px;
-  color: var(--faint);
-  font-family: var(--mono);
+  color: var(--dim);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
 }
 .insp-title {
-  font-size: var(--fs-title);
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
   color: var(--ink);
   line-height: 1.55;
   margin: 9px 0 8px;
-  font-weight: 600;
+  font-weight: var(--fw-regular);
 }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-.badge { font-size: var(--fs-tl-hint); padding: 2.5px 8px; border-radius: 99px; font-family: var(--mono); }
+.badge { font-size: var(--fs-body); padding: 2.5px 8px; border-radius: 99px; font-family: inherit; font-variant-numeric: tabular-nums; }
 /* [回炉 R10] core 徽章类死样式删除（core UI 全退役——消费面恒 plain 变体；
    负锚=lineage-detail-panel.test CSS 断言） */
 .badge.plain { color: var(--dim); border: 1px solid var(--line); }
@@ -61,13 +65,14 @@
 .s-jump {
   flex: 1;
   font-family: inherit;
-  font-size: var(--fs-tl-hint);
-  line-height: 1.6;
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
+  line-height: 1.5;
   padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid var(--accent);
   background: var(--panel);
-  color: var(--accent);
+  color: var(--ink);
   cursor: pointer;
 }
 .s-jump:hover { background: var(--accent-soft); }
@@ -77,7 +82,7 @@
 /* [A3 F-CONTRACTA-01 2026-10-04] .idea-cap/.idea 死样式删除（核心 idea 区随
    核心想法域全退役——消费面 LineageSidePanel idea 区已删；死代码即删） */
 .sec-cap {
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   letter-spacing: 3px;
   color: var(--faint);
   margin: 2px 0 7px;
@@ -86,24 +91,31 @@
   gap: 7px;
 }
 .sec-cap::after { content: ''; flex: 1; height: 1px; background: var(--line-soft); }
-/* 后置章虚线徽标（mockup L311——--fs-nano 值源；原 library.css .lib-postpone 同族——该侧已随 F-LIBUI-01 ⑤ 退役，本侧脉络检查面板自用） */
-.postpone { font-size: var(--fs-nano); color: var(--faint); border: 1px dashed var(--line); border-radius: 4px; padding: 0 5px; letter-spacing: 1px; }
+/* 后置章虚线徽标仅供脉络检查面板使用。 */
+.postpone { font-size: var(--fs-body); color: var(--faint); border: 1px dashed var(--line); border-radius: 4px; padding: 0 5px; letter-spacing: 1px; }
 /* ══ [F-LGRAPH-01②U4] 卡三层族（mockup §3.4 二轮定案——L1 高 18 星标+标签+
-   骑缝号/L2 题名两行 9.3px/L3 高 12 期刊+IF+被引；旧 .c-head/.c-idea/.c-meta/
+   骑缝号/L2 题名两行/L3 高 16 期刊+IF+被引；旧 .c-head/.c-idea/.c-meta/
    .mb core 样式族随三层重整退役——退役行 8/9，方案切换=删旧）══
    [INV-111 耦合声明·用户裁决 2026-10-06] 三层钳制（L1 h18+overflow/L2
-   line-clamp:2/L3 h12+overflow）合围=时间线卡片恒等高 72px 前提（地板=
+   line-clamp:2/L3 h16+overflow）合围=时间线卡片恒等高 72px 前提（地板=
    theme-lineage.css .tl-card min-height:72）——任一钳制单独放宽即破坏
    等高 ⟹ 连带 F-ROUTE-02 槽位几何假设与「侧挂第三卡不可达」结论失效
-   （改此处必同步核 F-ROUTE-02 设计书 §9 勘误注+invariants.md INV-111）══ */
+   （改此处必同步核 F-ROUTE-02 设计书 §9 勘误注+invariants.md INV-111）
+   [UI02 专项 4、F-WINCARD-01] 三层都用正文档。Windows 底行字形需要超过 12px 的空间。
+   128×72 减内边距、边框后高 65；首行 18、两行题名各 14、下间距 2、底行 16，
+   共 64，留 1px 舍入余量。编号、计数和指标
+   不可缩，标签与期刊允许省略。保持锚点、落槽及避障几何（INV-111）。══ */
 /* L1：星标命中区 14×14（T2×T3 星标域优先——click stopProp 隔离）+标签 ≤2+
-   「+N」+骑缝号右贴（margin-left:auto）；标签=8px 级 pill（--fs-tl-idea 同值
-   映射——零新 token 先例） */
+   「+N」+骑缝号右贴（margin-left:auto）。
+   [UI02 专项 4] 行宽不够时先省略标签、保留计数：星标、「+N」、骑缝号不可
+   缩也不得裁；标签 overflow:hidden 使最小宽归 0，溢出只由标签吸收并以省略
+   号收尾。gap 与 pill 横 padding 取小值，把宽度让给标签文字。 */
 .c-l1 {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 1px;
   height: 18px;
+  line-height: 15px;
   overflow: hidden;
   flex: none;
 }
@@ -114,64 +126,69 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  cursor: pointer; /* [F-STAR-01 A3] DB-4 点亮——三模式 toggle */
+  cursor: pointer; /* [F-STAR-01 A3] DB-4 点亮——独立切换星标 */
 }
 .c-star:hover path { stroke: var(--accent); } /* [回炉 r1-R5 补正——delta 复审 N-1] hover 反馈落点=path stroke（StarGlyph 显式 var 内联不吃 span color——原 color 规则确死；.lib-r-star/.panel-star 对称）；.on 规则已删（fill/stroke 内联定色） */
 .c-tag {
-  font-size: var(--fs-tl-idea);
+  font-size: var(--fs-body);
   color: var(--dim);
   border: 1px solid var(--line);
   border-radius: 3px;
-  padding: 0 3px;
-  line-height: 1.4;
+  padding: 0 1px;
+  line-height: 15px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 44px;
 }
-.c-tag-more { font-size: var(--fs-tl-idea); color: var(--faint); white-space: nowrap; }
-.c-no { font-family: var(--mono); font-size: var(--fs-tl-meta); color: var(--faint); margin-left: auto; white-space: nowrap; }
-/* L2 题名：两行 9.3px 截断（-webkit-line-clamp 2——二轮定案两行版） */
+.c-tag-more { font-size: var(--fs-body); color: var(--dim); white-space: nowrap; }
+.c-no { font-family: inherit; font-variant-numeric: tabular-nums; font-size: var(--fs-body); color: var(--dim); margin-left: auto; white-space: nowrap; }
+/* L2 题名：两行截断（-webkit-line-clamp 2——二轮定案两行版）。
+   [UI02 专项 4] overflow-wrap:anywhere 说明断行：只在单词放不进本行时才在
+   词内断，英文长词不再溢出行末被横裁。两行高度受上方尺寸约束。 */
 .c-title {
-  font-size: var(--fs-tl-title);
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
   color: var(--ink);
-  line-height: 1.35;
+  line-height: 14px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  margin-top: 1px;
+  overflow-wrap: anywhere;
 }
-/* L3：期刊缩写 faint（8px 级——--fs-tl-idea 同值映射）+IF mono accent+
-   被引 mono dim「被引 N」；三字段可选省略（缺席零渲染——组件面门控） */
+/* L3：期刊、IF、被引次数按字段是否存在分别显示。保留指标色。
+   [UI02 专项 4] 底行先给指标留位：IF/被引不可缩、不得裁，期刊 min-width:0
+   吃剩余宽后省略；gap 取小值，少占期刊的宽度。 */
 .c-l3 {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 12px;
+  gap: 2px;
+  line-height: 16px;
+  height: 16px;
   margin-top: 2px;
   overflow: hidden;
   flex: none;
 }
 .c-venue {
-  font-size: var(--fs-tl-idea);
-  color: var(--faint);
+  font-size: var(--fs-body);
+  color: var(--dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
 }
-.c-if { font-family: var(--mono); font-size: var(--fs-tl-meta); color: var(--accent); white-space: nowrap; }
-.c-cited { font-family: var(--mono); font-size: var(--fs-tl-meta); color: var(--dim); white-space: nowrap; }
+.c-if { font-family: inherit; font-size: var(--fs-body); color: var(--accent); white-space: nowrap; }
+.c-cited { font-family: inherit; font-size: var(--fs-body); color: var(--dim); white-space: nowrap; }
 
 
 /* ══ [F-UIRES-04 批 3b] 标签行+论文信息区皮肤（类名域中立 .tags-row/.pi-*
    ——PaperInfoSection 为 shared 中立件，批 3c 文献库面板同款消费；驻本件
    =main.tsx CSS 挂载点零新增行的既位通道）══ */
 .tags-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+/* [UI01] 作者、机构与摘要同档，机构位仍以浅灰字和虚线边区分。展开和收起使用按钮档。 */
 .pi-authors {
-  font-size: var(--fs-tl-hint);
+  font-size: var(--fs-body);
   color: var(--dim);
   line-height: 1.6;
   margin: 0;
@@ -181,8 +198,8 @@
   overflow: hidden;
 }
 .pi-abstract {
-  font-size: var(--fs-tl-hint);
-  color: var(--dim);
+  font-size: var(--fs-body);
+  color: var(--ink);
   line-height: 1.6;
   margin: 0;
   display: -webkit-box;
@@ -194,18 +211,19 @@
 .pi-toggle {
   align-self: flex-start;
   font-family: inherit;
-  font-size: var(--fs-tl-hint);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
   line-height: 1.5;
   padding: 1px 7px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--panel);
-  color: var(--dim);
+  color: var(--ink);
   cursor: pointer;
 }
 .pi-toggle:hover { color: var(--accent); border-color: var(--accent); }
 .pi-affil {
-  font-size: var(--fs-tl-hint);
+  font-size: var(--fs-body);
   color: var(--faint);
   margin: 0;
   padding: 0 6px;
@@ -225,5 +243,5 @@
   border-radius: 4px;
   border: 1px solid var(--line);
 }
-.pi-strip-fail { font-size: var(--fs-nano); color: var(--faint); flex-shrink: 0; }
-.pi-strip-failed { display: flex; align-items: center; gap: 6px; font-size: var(--fs-tl-hint); color: var(--faint); }
+.pi-strip-fail { font-size: var(--fs-body); color: var(--faint); flex-shrink: 0; }
+.pi-strip-failed { display: flex; align-items: center; gap: 6px; font-size: var(--fs-body); color: var(--faint); }

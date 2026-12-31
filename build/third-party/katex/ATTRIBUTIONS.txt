@@ -1,0 +1,190 @@
+KaTeX 0.19.2 · 第三方署名与改编说明
+
+KaTeX 主库
+===========
+主库的 MIT 许可和版权声明见 KATEX-MIT.txt。下列改编代码和字体材料分别适用所列许可。
+
+React 改编函数
+==============
+KaTeX 将 Facebook React 的 hyphenate 和 escapeTextForBrowser 改编为
+hyphenate 和 escape，调整了函数名称、封装和字符串转换。原始署名及许可声明如下，
+Apache License 2.0 全文见 REACT-APACHE-2.0.txt。
+
+Copyright 2013-2014 Facebook, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+KaTeX 字体与图形
+================
+字体和由字体改编的字形适用 SIL Open Font License 1.1。完整条款见 AMS-OFL.txt
+中的 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007；该文件开头是
+AMS 原始字体的署名和保留名，不是本软件所带字体的清单。KaTeX 字体保留上游名称。
+
+伸缩字形的声明：
+
+Many of the KaTeX SVG images have been adapted from glyphs in KaTeX fonts.
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2017 Khan Academy (<www.khanacademy.org>)
+Licensed under the SIL Open Font License, Version 1.1.
+
+字体中按字体族记录的声明：
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_AMS.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Caligraphic.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Fraktur.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Main.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Math.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_SansSerif.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Script.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Size1.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Size2.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Size3.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Size4.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Name KaTeX_Typewriter.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license available with a FAQ at:
+http://scripts.sil.org/OFL
+
+American Mathematical Society 字体来源
+========================================
+KaTeX 从 AMS 符号字体和 Euler Fraktur 取用字形，重新映射并以 KaTeX 字体名称发布。
+AMS 字体的 SIL Open Font License 1.1 及原始保留名见 AMS-OFL.txt。
+msam10.mf、msbm10.mf 及相关符号源文件（含 xbbold.mf）的署名如下。
+KaTeX 为避免溢出，改写了 xbbold.mf 中的阈值比较。
+
+Copyright 1995, 2009 American Mathematical Society,
+    with Reserved Font Name MSAM10.
+Copyright 1995, 2009 American Mathematical Society,
+    with Reserved Font Name MSBM10.
+Copyright 1995, 2009 American Mathematical Society.
+
+Euler Fraktur：
+Copyright (c) 1997, 2009, 2011 American Mathematical Society (<http://www.ams.org>), with Reserved Font Name EUFM10.
+Copyright (c) 1997, 2009, 2011 American Mathematical Society (<http://www.ams.org>), with Reserved Font Name EUFB10.
+
+Computer Modern
+===============
+Computer Modern 由 Donald E. Knuth 设计。KaTeX 取用字形并以不同名称发布。
+CTAN 对原始文件的说明（https://ctan.org/license/knuth）：
+
+This software is copyrighted. Unlimited copying and redistribution of this
+package and/or its individual files are permitted as long as there are no
+modifications. Modifications, and redistribution of modifications, are also
+permitted, but only if the resulting package and/or files are renamed.
+
+Ralph Smith's Formal Script Symbol Fonts (RSFS)
+===============================================
+KaTeX_Script-Regular 的大写字母取自 Ralph Smith 的 rsfs10，已重新命名。
+原作者声明（https://ctan.org/tex-archive/fonts/rsfs）：
+
+You are welcome to use and distribute these files; if you modify them,
+please change the name but give credit to the original author!
+- Ralph Smith
+
+MnSymbol
+========
+KaTeX 的 overgroup、tilde 和 widehat 路径使用或改编了 MnSymbol 的字形；
+widecheck 对 widehat 做了翻转。MnSymbol 作者 Achim Blumensath 的 README
+另列 PostScript 字体贡献者 Michael Zedler。以下声明只指 MnSymbol 原归档
+（https://ctan.org/tex-archive/fonts/mnsymbol），不改变 KaTeX 改编部分的许可：
+
+All files in this archive are in the public domain.
+
+内置反应箭头
+============
+Ron Kok 为 KaTeX 实现了 xrightleftarrows、xrightequilibrium 和 xleftequilibrium。
+箭头与鱼叉形箭头的轮廓取自 KaTeX 字体，包括 KaTeX_Main 的左右箭头。
+程序及字体改编字形分别沿用上述 KaTeX 主库和伸缩字形声明。
+间距参考 Martin Hensel 的 LaTeX mhchem（垂直偏移 0.22ex、短端留白 0.5em）。
+这些内置字形不同于单独的 mhchem 化学式解析扩展。
+来源：https://github.com/KaTeX/KaTeX/pull/1078#issuecomment-359285098

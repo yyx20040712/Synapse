@@ -1,6 +1,6 @@
 // b3: P7-G
 /**
- * [SR2-AI-02] CorpusExtractor —— 全文/图提取器（工单：open / strong）
+ * [SR2-AI-02] CorpusExtractor —— 全文/图提取器
  *
  * ── 行为层 ──
  * - App 层监听 exportCorpus 事件（useExportCorpusEvents 挂载，AI-04 交付），
@@ -20,22 +20,10 @@
  *   {kind:'complete'}｜失败 {kind:'error', reason}
  * - 事件桥**单向**（R3）：本模块只消费 main→renderer 事件（progress 载荷
  *   忽略——UI 面）；renderer→main 一律常规 invoke（sendItem 注入）
- * - 状态机（renderer 侧提取器；会话全表母本=ai-plan-review §6，main 侧会话
- *   态归 AI-03——两层互指单源，禁两处复写全表）态空间×事件迁移全表：
- *   | 当前态 | 事件 | 迁移 | 动作/守卫 |
- *   | --- | --- | --- | --- |
- *   | idle | extract-request | →extracting | getDocument(url) 起拉；sessionId 记录 |
- *   | extracting | fulltext 页数据就绪 | extracting | sendItem fulltext，await ack 后再取下页（背压） |
- *   | extracting | figure 就绪（页快照/anno 裁剪） | extracting | sendItem figure 同上背压 |
- *   | extracting | 篇毕（末页 ack 完成） | →done | sendItem complete；destroy；→idle |
- *   | extracting | 文档加载失败 | →failed | sendItem error+reason；loadingTask.destroy 在加载器内终接清理——worker 线程不泄漏（F-R3）；→idle |
- *   | extracting | invoke 折叠错误/提取异常 | →failed | sendItem error+reason；doc.destroy 归 finally——失败也释放；→idle |
- *   | extracting | 第二 extract-request 到达 | extracting（忽略） | 防御分支——main 编排保证串行（上一篇 complete/error 后才发下一篇），该分支仅防事件重发；sessionId 不同=日志+忽略 |
- *   | done/failed | （瞬时态） | →idle | 上报后立即回 idle（无驻留终态——终态语义在 main 侧会话） |
- *   跨格序列（审计面）：①篇失败→error 上报→idle→main 下一篇请求正常接续
- *   ②destroy 两面不阻断：加载失败面=loadingTask.destroy 自身拒绝被终接吞并
- *   （原错误优先重抛——F-R3）；提取面=doc.destroy 尽力而为+console 日志（无
- *   UI 面——文档对象已 detach 即可）③全链多篇=extracting↔idle 交替，无跨篇状态残留
+ * - [INV-18] 主进程决定会话和篇序。本件只处理收到的那一篇：加载失败由
+ *   settleLoadTask 释放加载任务并保留原错误（F-R3）；加载成功后无论提取结果，
+ *   都先等文档释放，再上报 complete 或 error。销毁异常仅记录，不改写提取结果。
+ *   主进程收到终局即可继续下一篇，无须猜测渲染进程是否还在清理。
  *
  * ── 接口层 ──
  * - export function createCorpusExtractor(deps): CorpusExtractor（deps 注入
@@ -54,10 +42,8 @@
  * ── 架构层 ──
  * - renderer/features/reader 域（pdfjs 消费惯例域）；零 React 组件面（纯
  *   TS 模块——监听归 App 层 hook）
- * - IPC 契约 [受锁]（本单已落）：api-surface export_ 域 corpusItem 通道+
- *   EVENT_CHANNELS.exportCorpus+schemas corpusItemReqSchema/事件两载荷；
- *   preload onExportCorpus 桥；main 侧 handler=stub（NOT_IMPLEMENTED 随
- *   AI-03 落地——真回传消费/落盘随其工单）
+ * - IPC 契约：preload 的 onExportCorpus 分发 EVENT_CHANNELS.exportCorpus，
+ *   提取结果经 export_.corpusItem 返回，由主进程的语料导出服务核对会话和文献后落盘。
  *
  * ── 生命周期层 ──
  * - 不做：取消 UI（v1 极简——会话单飞拒绝归 AI-03）；阅读器句柄复用（R2
@@ -66,10 +52,8 @@
  * ── 文化层 ──
  * - 错误反馈两型：提取失败=error 载荷上抛 main 会话（会话 toast 归 AI-04）；
  *   本模块无独立 UI 面
- * - 测试：tests/unit/renderer/corpus-extractor.test.ts：多页页序/背压 max
- *   in-flight/anno 分页匹配与裁剪数学/failed 跨格接续/加载失败/destroy 尽力
- *   而为/防御分支/事件契约三面/settleLoadTask 失败终接三径（F-R3）
- * - 完成后：删除 STUB → npm run verify 绿 → 人工审查 git diff → 翻 registry
+ * - 测试：tests/unit/renderer/corpus-extractor.test.ts 验证逐项背压、标注裁剪、
+ *   多篇接续、加载和销毁失败、事件契约与加载任务释放（F-R3）。
  */
 import type { Result } from '../../../../shared/app-error'
 import type { CorpusItemReq, ExportCorpusEvent, ExtractRequestEvent } from '../../../../shared/ipc/schemas'
@@ -184,7 +168,7 @@ export interface PdfjsLoadTaskLike<T> {
 /**
  * 取 settle 后文档；加载失败即销毁 loadingTask（终止其专属 worker 线程）后
  * 原样重抛——失败路径 task 句柄不可达则 worker 泄漏（F-R3 排查 P6 实锤）。
- * 成功路径不调 destroy（doc.destroy 归 runExtraction finally——与
+ * 成功路径不调 destroy（doc.destroy 归 extractPaper finally——与
  * PdfDocProvider 句柄生命周期语义一致）；destroy 自身拒绝被吞并（原错误优先）。
  */
 export async function settleLoadTask<T>(task: PdfjsLoadTaskLike<T>): Promise<T> {
@@ -222,18 +206,16 @@ export function createCorpusExtractor(deps: {
   createCanvas?: CreateCanvas
 }): CorpusExtractor {
   const createCanvas = deps.createCanvas ?? createDomCanvas
-  let extracting = false
 
-  async function runExtraction(req: ExtractRequestEvent): Promise<void> {
+  async function extractPaper(req: ExtractRequestEvent): Promise<void> {
     const base = { sessionId: req.sessionId, paperId: req.paperId }
     /** 回传+ack 校验单点（折叠错误→throw→failed 路径——多调用面共用） */
     const sendChecked = async (item: CorpusItemReq): Promise<void> => {
       const ack = await deps.sendItem(item)
       if (!ack.ok) throw new Error('回传被拒绝（会话侧错误）')
     }
-    let doc: PdfjsDocumentLike | null = null
+    const doc = await deps.loadDocument(req.url)
     try {
-      doc = await deps.loadDocument(req.url)
       for (let n = 1; n <= doc.numPages; n += 1) {
         const page = await doc.getPage(n)
         const text = (await page.getTextContent()).items
@@ -269,43 +251,34 @@ export function createCorpusExtractor(deps: {
           })
         }
       }
-      // 终局同走 ack 校验（INV-13 消费方分支）：complete 被拒=会话侧已不认
-      // 本笔提取 → throw → catch 发 error 上报（会话 failed），不静默吞掉
-      await sendChecked({ ...base, kind: 'complete' })
+    } finally {
+      // INV-18：主进程收到本篇结果即可派下一篇。先释放文档，失败也不覆盖原提取结果。
+      try {
+        await doc.destroy()
+      } catch (destroyErr) {
+        console.warn('CorpusExtractor destroy 失败（已忽略）', destroyErr)
+      }
+    }
+    // INV-13：complete 被拒也进入原错误上报路径。
+    await sendChecked({ ...base, kind: 'complete' })
+  }
+
+  async function runExtraction(req: ExtractRequestEvent): Promise<void> {
+    try {
+      await extractPaper(req)
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e)
-      // failed→idle 前置上报（sendItem 自身失败不再追报——避免错误循环）
       try {
-        await deps.sendItem({ ...base, kind: 'error', reason })
+        await deps.sendItem({ sessionId: req.sessionId, paperId: req.paperId, kind: 'error', reason })
       } catch (sendErr) {
         console.error('CorpusExtractor error 上报失败', sendErr)
       }
-    } finally {
-      if (doc !== null) {
-        try {
-          await doc.destroy()
-        } catch (destroyErr) {
-          // 尽力而为面：文档对象已 detach 即可，失败仅日志不阻断
-          console.warn('CorpusExtractor destroy 失败（已忽略）', destroyErr)
-        }
-      }
-      extracting = false
     }
   }
 
   return {
     handleEvent(e: ExportCorpusEvent): void {
-      if (e.type !== 'extract-request') return
-      if (extracting) {
-        // 防御分支：main 编排保证串行（上一篇 complete/error 后才发下一篇），该分支仅防事件重发；
-        // 串行不死锁的时序前提=main 侧 complete/error 的篇推进延后至 invoke 回复之后
-        // （corpus.export.service deferOutcome——事件先于回复到达时本分支会永久丢请求，
-        // e2e 多篇序列 2026-08-27 实证）；sessionId 不同=日志+忽略
-        console.warn('CorpusExtractor 忽略在途期间的 extract-request', e.sessionId)
-        return
-      }
-      extracting = true
-      void runExtraction(e)
+      if (e.type === 'extract-request') void runExtraction(e)
     }
   }
 }

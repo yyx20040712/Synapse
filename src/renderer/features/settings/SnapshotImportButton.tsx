@@ -10,14 +10,16 @@
  *   映射>」（十码全映射——枚举单源=shared schemas SNAPSHOT_IMPORT_REJECT_REASONS，
  *   中文文案单源=本件映射表）；幂等 no-op=info toast；CANCELLED=info「已取消
  *   导入」（exportSnapshot 取消同族语义）。
- * - importing 守卫（连点零重入）。
+ * - [R13/D8] 从核实工作到导入返回期间禁用按钮。离开设置取消尚未打开的对话框，
+ *   不打断已交给主进程的导入。
  *
  * ── 文化层 ──
  * - 测试：tests/unit/renderer/sync-key-section.test.tsx（经 SyncKeySection 挂载面）。
  */
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
 import { Button } from '../../shared/ui/Button'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import type { SnapshotImportRejectReason } from '@shared/ipc/schemas'
 
@@ -36,34 +38,44 @@ export const IMPORT_REASON_ZH: Record<SnapshotImportRejectReason, string> = {
   counts_mismatch: '快照行数校验不符'
 }
 
-export function SnapshotImportButton({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
+export interface SnapshotImportProps {
+  guardSnapshotImport?: (start: () => Promise<void>, onBlocked: (reason?: string) => void) => Promise<void>
+}
+
+export function SnapshotImportButton({ guardSnapshotImport }: SnapshotImportProps = {}): JSX.Element {
   const [importing, setImporting] = useState(false)
+  const pending = useRef(false)
+  useLayoutEffect(() => () => { pending.current = false }, [])
+
+  async function startImport(): Promise<void> {
+    if (!pending.current) return
+    // [T6.3 增强与离夹] 只登记实际导入；前置核实是只读操作，不能把自己计为在途写。
+    const r = await observePreparingWrite(unwrap(api.snapshot.importFromFile({})))
+    if (r.outcome === 'rejected') {
+      showToast(`导入被拒：${IMPORT_REASON_ZH[r.reason ?? 'struct_invalid']}`, 'error')
+      return
+    }
+    if (r.noop === true) {
+      showToast(`第 ${r.snapshotSeq ?? '?'} 卷此前已导入，本次未重复应用`, 'info')
+      return
+    }
+    const s = r.stats
+    let text = `已导入第 ${r.snapshotSeq ?? '?'} 卷：新 ${s?.inserted ?? 0} 改 ${s?.updated ?? 0} 删 ${s?.deleted ?? 0}`
+    if ((s?.a7Conflicts ?? 0) > 0) {
+      text += `，冲突 ${s?.a7Conflicts} 行（首例 ${s?.a7FirstEntity ?? '?'}/${s?.a7FirstId ?? '?'}）`
+    }
+    showToast(text, 'success')
+  }
 
   async function importSnapshot(): Promise<void> {
-    if (importing) {
-      return
-    }
-    if (snapshotImportBlocked?.()) {
-      showToast('请先定稿保存，再导入快照', 'info')
-      return
-    }
+    if (pending.current) return
+    pending.current = true
     setImporting(true)
     try {
-      const r = await unwrap(api.snapshot.importFromFile({}))
-      if (r.outcome === 'rejected') {
-        showToast(`导入被拒：${IMPORT_REASON_ZH[r.reason ?? 'struct_invalid']}`, 'error')
-        return
-      }
-      if (r.noop === true) {
-        showToast(`第 ${r.snapshotSeq ?? '?'} 卷此前已导入，本次未重复应用`, 'info')
-        return
-      }
-      const s = r.stats
-      let text = `已导入第 ${r.snapshotSeq ?? '?'} 卷：新 ${s?.inserted ?? 0} 改 ${s?.updated ?? 0} 删 ${s?.deleted ?? 0}`
-      if ((s?.a7Conflicts ?? 0) > 0) {
-        text += `，冲突 ${s?.a7Conflicts} 行（首例 ${s?.a7FirstEntity ?? '?'}/${s?.a7FirstId ?? '?'}）`
-      }
-      showToast(text, 'success')
+      if (!guardSnapshotImport) return await startImport()
+      await guardSnapshotImport(startImport, (reason) => {
+        if (pending.current) showToast(reason ?? '请先定稿保存，再导入快照', 'info')
+      })
     } catch (e) {
       if (e instanceof ApiClientError && e.code === 'CANCELLED') {
         showToast('已取消导入', 'info')
@@ -71,6 +83,7 @@ export function SnapshotImportButton({ snapshotImportBlocked }: { snapshotImport
         showToast(e instanceof ApiClientError ? e.message : '快照导入失败', 'error')
       }
     } finally {
+      pending.current = false
       setImporting(false)
     }
   }

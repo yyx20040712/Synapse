@@ -6,6 +6,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import {
+  createAnnotationReconcileRequestBuilder,
+  readerHistoryPorts,
+  readerHistorySource
+} from './reader-history-scope-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
@@ -25,6 +31,8 @@ let nextRequestId: number
 let publishCount: number
 const workspace = 'default'
 const paperId = 'p-cap'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const activeSource = (): FolderContext => readerHistorySource(workspace, generation)
 
 function annotationInput(comment: string): AnnotationInput {
   return {
@@ -53,7 +61,8 @@ beforeEach(() => {
     processEpoch: 'w11-capacity-epoch',
     domainAdapters: new Map([['reader', adapter], ['lineage', lineageAdapter]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...readerHistoryPorts(repos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
   coordinator.subscribe(generation, () => {
@@ -97,7 +106,8 @@ async function saveComment(beforeRow: Annotation, afterComment: string): Promise
       },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     } satisfies TopicHistoryUnit,
-    originInstance: 'tab-cap'
+    originInstance: 'tab-cap',
+    source: activeSource()
   })
   if (response.status !== 'committed') throw new Error(`comment 保存失败：${response.status}`)
   return unitId
@@ -121,31 +131,20 @@ async function fillSaves(from: number, to: number, startRow: Annotation): Promis
   }
 }
 
-function reconcileRequest(body: {
-  annotationId: string
-  relatedUnitId: string
-  source: 'local-undo' | 'local-redo'
-  actualEndRow: Annotation
-  expectedHistoryVersion: number
-  remount?: { anchor: { side: 'past'; predecessorUnitId: string | null }; unit: TopicHistoryUnit }
-}): TopicHistoryRequest {
-  const requestId = nextRequestId
-  nextRequestId += 1
-  return {
-    requestId,
-    reconcile: {
-      kind: 'text-local-reconcile',
-      workspaceId: workspace,
-      paperId,
-      annotationId: body.annotationId,
-      relatedUnitId: body.relatedUnitId,
-      source: body.source,
-      actualEndRow: body.actualEndRow,
-      expectedHistoryVersion: body.expectedHistoryVersion,
-      ...(body.remount === undefined ? {} : { remount: body.remount })
-    }
-  }
-}
+// [T6.3-B] 和解请求构造器迁 reader-history-scope-fixture（信封补顶层
+// originInstance='tab-cap'（原件实例——和解门核 sourceInstance 等值）与
+// source=已安装 C；requestId 经共享计数器分配，本件行数与原 builder 等价）
+const reconcileRequest = createAnnotationReconcileRequestBuilder({
+  workspaceId: workspace,
+  paperId,
+  originInstance: 'tab-cap',
+  allocateRequestId: () => {
+    const requestId = nextRequestId
+    nextRequestId += 1
+    return requestId
+  },
+  current: activeSource
+})
 
 describe('W11 片 K 满额和解与重挂（真实 reader 域）', () => {
   it('满额重挂经同一容量裁决：重挂者保原位，最老身份被截，单次版本/发布', async () => {
@@ -197,7 +196,8 @@ describe('W11 片 K 满额和解与重挂（真实 reader 域）', () => {
         forward: { kind: 'annotation-create', workspaceId: workspace, paperId, input: annotationInput('独立批注') },
         inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
       },
-      originInstance: 'tab-cap'
+      originInstance: 'tab-cap',
+      source: activeSource()
     })
     expect(created.status).toBe('committed')
     // 局部撤销 B→A：完全抵消最老项 unit1（null 锚资格）

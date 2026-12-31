@@ -9,21 +9,23 @@
 import { useEffect, type RefObject } from 'react'
 import { notesInteractive, toOwnPt } from './lineage-note-geom'
 import type { NoteMenu } from './LineageNoteMenu'
+import { useLineageStore } from './lineage.store'
+import { noteNewInteractionBlocked } from './use-note-write-handoff'
 
 export function useNoteCreateMenu(
   contentRef: RefObject<HTMLDivElement | null>,
-  commitRef: RefObject<() => void>,
+  commitRef: RefObject<() => boolean | void>,
   setMenu: (menu: NoteMenu | null) => void
 ): void {
   useEffect(() => {
     const el = contentRef.current
     if (el === null) return
     const onCtx = (e: MouseEvent): void => {
-      if (!notesInteractive()) return
+      if (!notesInteractive() || noteNewInteractionBlocked(useLineageStore.getState())) return
       const t = e.target as HTMLElement | null
       if (t === null || t.closest('.tl-card, .tl-note, .tl-edge-hit, .tl-edge-hits, .edge-handle') !== null) return
       e.preventDefault()
-      commitRef.current?.()
+      if (commitRef.current?.() === false) return
       setMenu({
         kind: 'create',
         anchor: { x: e.clientX, y: e.clientY },

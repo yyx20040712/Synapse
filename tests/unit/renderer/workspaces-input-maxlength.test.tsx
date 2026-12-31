@@ -1,35 +1,32 @@
 // @vitest-environment jsdom
 /**
- * [W3 小挂账] 课题名输入框 maxLength 兑现锁定测试（always-active）——
- * workspaces-page.test.tsx 姊妹件（受锁既有件零改动先例族；mock 配方同型）。
- *
- * 锁行为面（v87 P2-W3）：WORKSPACE_NAME_MAX 注释宣称「schema 校验与 WS2
- * 输入框 maxLength 同源消费」未兑现——41 字名收英文 zod 报错。本件锁两输入
- * 框（新建/行内改名）maxLength=WORKSPACE_NAME_MAX（shared 常量单源——断言
- * 面同源引用，两处字面量对齐禁）。
+ * [UI01 / v87 P2-W3] 目录新建与行内改名均取 schema 的 WORKSPACE_NAME_MAX，
+ * 避免超长名称提交后才显示英文校验错误。
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
-import { WORKSPACE_NAME_MAX } from '../../../src/shared/ipc/schemas'
 
 const stubApi = makeApiStub({
   workspaces: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), switch: vi.fn() }
 })
 
-import { WorkspacesPage } from '../../../src/renderer/features/workspaces/WorkspacesPage'
+import { WORKSPACE_NAME_MAX } from '../../../src/shared/ipc/schemas'
+import { DirectoryWithFolder } from './workspace-directory-fixture'
 import { useWorkspaceStore } from '../../../src/renderer/features/workspaces/workspace.store'
+import { openTopicCreate, openTopicRename } from './workspace-directory-commands'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 
-function mount(element: JSX.Element): void {
+/** 常规态挂载（库页同形：当前课题挂夹子树、提供新建文件夹入口→标题行分体「新建」） */
+function mountDirectory(): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
-    root?.render(element)
+    root?.render(<DirectoryWithFolder dirty={false} />)
   })
 }
 
@@ -61,22 +58,21 @@ afterEach(() => {
 
 describe('W3 课题名输入框 maxLength=WORKSPACE_NAME_MAX（schema 同源兑现）', () => {
   it('新建输入框（aria-label=新课题名称）携带 maxLength=WORKSPACE_NAME_MAX', () => {
-    mount(<WorkspacesPage dirty={false} />)
+    mountDirectory()
+    openTopicCreate()
     const input = document.querySelector('input[aria-label="新课题名称"]') as HTMLInputElement | null
-    expect(input, '新建输入框在场').not.toBeNull()
+    expect(input === null, '新建输入框在场').toBe(false)
     expect(input!.maxLength, `maxLength=${WORKSPACE_NAME_MAX}（shared 常量单源）`).toBe(WORKSPACE_NAME_MAX)
   })
 
   it('行内改名输入框（aria-label=课题名称）携带 maxLength=WORKSPACE_NAME_MAX', () => {
-    mount(<WorkspacesPage dirty={false} />)
-    const renameBtn = Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent === '重命名'
-    )
-    act(() => {
-      renameBtn!.click()
-    })
+    mountDirectory()
+    const row = document.querySelector<HTMLButtonElement>('.ws-tree-topic')
+    if (row === null) throw new Error('课题行不在场')
+    // 旧件点铅笔钮（textContent=重命名）；入口改为行右键菜单「重命名」真实点击
+    openTopicRename(row)
     const input = document.querySelector('input[aria-label="课题名称"]') as HTMLInputElement | null
-    expect(input, '改名编辑器已开（行内输入框在场）').not.toBeNull()
+    expect(input === null, '改名编辑器已开（行内输入框在场）').toBe(false)
     expect(input!.maxLength, `maxLength=${WORKSPACE_NAME_MAX}（shared 常量单源）`).toBe(WORKSPACE_NAME_MAX)
   })
 })

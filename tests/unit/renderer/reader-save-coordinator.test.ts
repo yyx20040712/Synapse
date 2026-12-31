@@ -17,8 +17,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation } from '../../../src/shared/models/annotation'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 function ann(id: string): Annotation {
@@ -41,13 +39,14 @@ function ann(id: string): Annotation {
 }
 
 const NOTE_KEY = { paperId: 'p-1', kind: 'paper-note' } as const
-const OK = { ok: true as const, data: undefined as never }
+// [W12-E2 02b] 独立删除回包=trueAck（data:{ok:true}——data:undefined 会在 op rewrite 'id' in echo TypeError）
+const OK = { ok: true as const, data: { ok: true as const } }
 
 type World = Awaited<ReturnType<typeof loadWorld>>
 
 async function loadWorld() {
   vi.resetModules()
-  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off') // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义，重钉
+  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('reader'); (await import('../../../src/renderer/shared/history/reader-history-backend')).setReaderHistoryWorkspaceId('default')
   const api = {
     reader: {
       open: vi.fn(async (req: { paperId: string }) => ({
@@ -203,10 +202,12 @@ describe('B4-A R1 reader-save-coordinator —— tab 级 finalize', () => {
   it('显式保存结束批注编辑合并会话（§4.2）：定稿后的新输入开启新操作项', async () => {
     const w = await loadWorld()
     const first = w.undoMod.recordCommentEdit('p-1', ann('a-1'), { ...ann('a-1'), comment: '一' })
-    // 同会话续写：只推进 after，不新建条目
-    w.undoMod.recordCommentEdit('p-1', ann('a-1'), { ...ann('a-1'), comment: '一二' })
+    // 同会话续写：只推进 after，不新建条目（共享栈合并=同 unitId 换新对象——
+    // after 推进经续写返回值与条目身份断言，不依赖旧引用原地变异）
+    const merged = w.undoMod.recordCommentEdit('p-1', ann('a-1'), { ...ann('a-1'), comment: '一二' })
     expect(w.undoMod.stackDepth('p-1')).toBe(1)
-    expect(first).toMatchObject({ kind: 'comment-edit', after: { comment: '一二' } })
+    expect(merged).toMatchObject({ kind: 'comment-edit', after: { comment: '一二' } })
+    expect(merged.id).toBe(first.id)
     expect(await w.coord.finalizeTab('p-1')).toBe(true)
     // 定稿后的新输入：新操作项
     const second = w.undoMod.recordCommentEdit('p-1', { ...ann('a-1'), comment: '一二' }, { ...ann('a-1'), comment: '三' })

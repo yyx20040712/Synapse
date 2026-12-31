@@ -1,8 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Annotation } from '../../../src/shared/models/annotation'
 import { guardedDescribe } from '../../utils/guard'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 function ann(id: string, paperId = 'p-1', comment = ''): Annotation {
@@ -29,7 +27,12 @@ function ann(id: string, paperId = 'p-1', comment = ''): Annotation {
  *  [B4-A R1 迁移] undo/redo 执行自 annotation-undo 外迁驻 reader-history-commands */
 async function loadModule(api: unknown) {
   vi.resetModules()
-  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off') // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义，重钉
+  // [W12-E2 02b] resetModules 后模块态为全新实例——workspace 重钉必须在同一动
+  // 态 import 链上（静态绑定指向旧实例，写入不可见）；执行体严格 expected 携
+  // 此 workspaceId（下方 expected 字面量与本钉同源）。
+  const backend = await import('../../../src/renderer/shared/history/reader-history-backend')
+  backend.configureReaderHistoryBackend('reader')
+  backend.setReaderHistoryWorkspaceId('default')
   vi.stubGlobal('window', { api })
   const undoMod = await import('../../../src/renderer/features/reader/state/annotation-undo')
   const cmdMod = await import('../../../src/renderer/features/reader/state/reader-history-commands')
@@ -41,7 +44,21 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
 
-const OK_REMOVE = { ok: true as const, data: undefined as never }
+/** [W12-E2 02b] 真实 Result 形状：reader/deleteAnnotation Res=trueAckSchema
+ *  （register 层 ok(data) 包裹——data={ok:true}），echo 供 rewrite/applyOf 的
+ *  in 判定；data:undefined 会在 rewrite 'id' in echo 处 TypeError。 */
+const OK_REMOVE = { ok: true as const, data: { ok: true as const } }
+
+/** [W12-E2 02b] 02b 起反向写携带 strict expected（annotationExpected 构造同
+ *  形：workspace+paper+annotation+row）；桩断言与产品契约逐字段对齐。 */
+function undoExpected(annotationId: string, row: Annotation | null, paperId = 'p-1') {
+  return { workspaceId: 'default', paperId, annotationId, row }
+}
+
+/** 真实失败 Result：executeEntry 经 conflictOutcome 折叠为 conflict，命令层
+ *  投影 'api-failed'（空壳 {ok:false} 会因 error 缺席 TypeError 折成
+ *  'write-failed'——非真实契约形状）。 */
+const FAIL_RESULT = { ok: false as const, error: { code: 'SERVER', message: '写失败' } }
 
 guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三逆操作/深度截断/失败不弹栈/空栈/隔离）', () => {
   it('create 逆操作：undo → deleteAnnotation(id) → apply remove + 弹栈', async () => {
@@ -49,14 +66,15 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     const m = await loadModule({ reader: { deleteAnnotation: del } })
     m.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })
     const out = await m.undo('p-1')
-    expect(del).toHaveBeenCalledWith({ annotationId: 'a-1' })
+    // [W12-E2 02b] 逆写携带 strict expected（row=删除前整行）
+    expect(del).toHaveBeenCalledWith({ annotationId: 'a-1', expected: undoExpected('a-1', ann('a-1')) })
     expect(out).toEqual({ done: true, apply: { type: 'remove', id: 'a-1' } })
     expect(m.stackDepth('p-1')).toBe(0)
   })
 
   it('delete 逆操作：undo → saveAnnotation（input 去 id/paperId/时间戳——repo 不收显式 id，re-create 用新 id）→ apply upsert', async () => {
     const saved = ann('a-new')
-    const save = vi.fn(async (_req: { paperId: string; annotation: Record<string, unknown> }) => ({
+    const save = vi.fn(async (_req: { paperId: string; annotation: Record<string, unknown>; expected: unknown }) => ({
       ok: true as const,
       data: saved
     }))
@@ -72,6 +90,8 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     expect(req!.annotation).not.toHaveProperty('createdAt')
     expect(req!.annotation).not.toHaveProperty('updatedAt')
     expect(req!.annotation).toMatchObject({ quoteText: 'q', kind: 'highlight' })
+    // [W12-E2 02b] 重建（re-create）expected row=null（目标已删，缺行合法 null）
+    expect(req!.expected).toEqual(undoExpected('a-1', null))
     expect(out).toEqual({ done: true, apply: { type: 'upsert', annotation: saved } })
   })
 
@@ -84,7 +104,8 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     const m = await loadModule({ reader: { updateAnnotation: update } })
     m.pushUndo('p-1', { kind: 'comment-edit', before, after })
     const out = await m.undo('p-1')
-    expect(update).toHaveBeenCalledWith({ annotation: before })
+    // [W12-E2 02b] comment-edit 逆写 expected row=after（undo 方向：以落库新值判冲突）
+    expect(update).toHaveBeenCalledWith({ annotation: before, expected: undoExpected('a-1', after) })
     expect(out).toEqual({ done: true, apply: { type: 'upsert', annotation: restored } })
   })
 
@@ -94,7 +115,7 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     m.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })
     m.pushUndo('p-1', { kind: 'create', annotation: ann('a-2') })
     const out = await m.undo('p-1')
-    expect(del).toHaveBeenCalledWith({ annotationId: 'a-2' })
+    expect(del).toHaveBeenCalledWith({ annotationId: 'a-2', expected: undoExpected('a-2', ann('a-2')) })
     expect(out).toEqual({ done: true, apply: { type: 'remove', id: 'a-2' } })
     expect(m.stackDepth('p-1')).toBe(1)
   })
@@ -121,7 +142,7 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
   it('api 失败：不弹栈（深度不变）+ done:false；恢复后重试成功', async () => {
     let fail = true
     const del = vi.fn(async () =>
-      fail ? { ok: false as const } : { ok: true as const, data: undefined as never }
+      fail ? FAIL_RESULT : { ok: true as const, data: { ok: true as const } }
     )
     const m = await loadModule({ reader: { deleteAnnotation: del } })
     m.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })
@@ -171,7 +192,10 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
       apply: { type: 'upsert', annotation: expect.objectContaining({ id: 'a-new-1' }) }
     })
     const out2 = await m.undo('p-1')
-    expect(del).toHaveBeenLastCalledWith({ annotationId: 'a-new-1' })
+    expect(del).toHaveBeenLastCalledWith({
+      annotationId: 'a-new-1',
+      expected: undoExpected('a-new-1', ann('a-new-1'))
+    })
     expect(out2).toEqual({ done: true, apply: { type: 'remove', id: 'a-new-1' } })
     expect(m.stackDepth('p-1')).toBe(0)
   })
@@ -198,7 +222,11 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     expect(update.mock.calls[0]?.[0].annotation.id).toBe('a-new')
     // 撤 create：delete 新 id
     expect(await m.undo('p-1')).toMatchObject({ done: true })
-    expect(del).toHaveBeenLastCalledWith({ annotationId: 'a-new' })
+    expect(del).toHaveBeenLastCalledWith({
+      annotationId: 'a-new',
+      // remap 只改 id/归属字段——comment 沿原条目（旧批注）
+      expected: undoExpected('a-new', { ...ann('a-new'), comment: '旧批注' })
+    })
     expect(m.stackDepth('p-1')).toBe(0)
   })
 
@@ -206,8 +234,8 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     const releases: (() => void)[] = []
     const del = vi.fn(
       (_req: { annotationId: string }) =>
-        new Promise<{ ok: true; data: undefined }>((res) => {
-          releases.push(() => res({ ok: true, data: undefined }))
+        new Promise<{ ok: true; data: { ok: true } }>((res) => {
+          releases.push(() => res({ ok: true, data: { ok: true } }))
         })
     )
     const m = await loadModule({ reader: { deleteAnnotation: del } })
@@ -234,8 +262,8 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     const releases = new Map<string, () => void>()
     const del = vi.fn(
       (req: { annotationId: string }) =>
-        new Promise<{ ok: true; data: undefined }>((res) => {
-          releases.set(req.annotationId, () => res({ ok: true, data: undefined }))
+        new Promise<{ ok: true; data: { ok: true } }>((res) => {
+          releases.set(req.annotationId, () => res({ ok: true, data: { ok: true } }))
         })
     )
     const m = await loadModule({ reader: { deleteAnnotation: del } })
@@ -262,8 +290,8 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     let release: (() => void) | undefined
     const del = vi.fn(
       (_req: { annotationId: string }) =>
-        new Promise<{ ok: true; data: undefined }>((res) => {
-          release = () => res({ ok: true, data: undefined })
+        new Promise<{ ok: true; data: { ok: true } }>((res) => {
+          release = () => res({ ok: true, data: { ok: true } })
         })
     )
     const m = await loadModule({ reader: { deleteAnnotation: del } })
@@ -316,8 +344,8 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— 操作级撤销栈（三�
     let release: (() => void) | undefined
     const del = vi.fn(
       (_req: { annotationId: string }) =>
-        new Promise<{ ok: true; data: undefined }>((res) => {
-          release = () => res({ ok: true, data: undefined })
+        new Promise<{ ok: true; data: { ok: true } }>((res) => {
+          release = () => res({ ok: true, data: { ok: true } })
         })
     )
     const m = await loadModule({ reader: { deleteAnnotation: del } })
@@ -374,7 +402,10 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— B4-A R1 redo 三类型/�
     m.pushUndo('p-1', { kind: 'delete', annotation: ann('d-1') })
     expect(await m.undo('p-1')).toMatchObject({ done: true, apply: { type: 'upsert' } })
     expect(await m.redo('p-1')).toEqual({ done: true, apply: { type: 'remove', id: 're-2' } })
-    expect(del).toHaveBeenLastCalledWith({ annotationId: 're-2' })
+    expect(del).toHaveBeenLastCalledWith({
+      annotationId: 're-2',
+      expected: undoExpected('re-2', ann('re-2'))
+    })
   })
 
   it('redo→undo 往返不落空：create 经 redo 重建换 id 后条目自身改指新 id，再撤命中新 id', async () => {
@@ -387,14 +418,17 @@ guardedDescribe('SR2-UNDO-01', 'annotation-undo —— B4-A R1 redo 三类型/�
     await m.redo('p-1')
     // 往返后栈内条目=「重建所得新 id 的 create」——第二次撤删除新 id（不是已失效的旧 id）
     expect(await m.undo('p-1')).toEqual({ done: true, apply: { type: 'remove', id: 're-1' } })
-    expect(del).toHaveBeenLastCalledWith({ annotationId: 're-1' })
+    expect(del).toHaveBeenLastCalledWith({
+      annotationId: 're-1',
+      expected: undoExpected('re-1', ann('re-1'))
+    })
     expect(m.stackDepth('p-1')).toBe(0)
   })
 
   it('redo 失败不弹 redo 栈（可重试）；恢复后重做成功', async () => {
     let fail = true
     const del = vi.fn(async () => OK_REMOVE)
-    const save = vi.fn(async () => (fail ? { ok: false as const } : { ok: true as const, data: ann('re-1') }))
+    const save = vi.fn(async () => (fail ? FAIL_RESULT : { ok: true as const, data: ann('re-1') }))
     const m = await loadModule({ reader: { saveAnnotation: save, deleteAnnotation: del } })
     m.pushUndo('p-1', { kind: 'create', annotation: ann('a-1') })
     expect(await m.undo('p-1')).toMatchObject({ done: true })

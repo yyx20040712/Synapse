@@ -1,0 +1,87 @@
+/* 未核实范围时只有课题清单和故障信息，不使用正文的工具栏。 */
+.workspace-boot > .lib-fnav { border-right: 1px solid var(--line); }
+.workspace-boot-error {
+  align-self: center;
+  margin: 0 auto;
+  padding: 24px;
+  max-width: 38em;
+  font-size: var(--fs-body);
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.workspace-boot-error strong { color: var(--ink); font-size: var(--fs-body); font-weight: var(--fw-regular); }
+.workspace-boot-error .ws-retry.syn-icon-btn { padding: 6px 12px; }
+
+/* 只有阅读器和图页另留上沿，文献库工具位随筛选区布局。 */
+.workspace-main:not([hidden]):has(> .workspace-page > .workspace-bar) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+/* 选夹被拒时，提示不能盖住它所指的定稿按钮或右下角的切换确认。 */
+.app-shell:has(.workspace-main:not([hidden])) > .toast-stack {
+  inset: auto auto 1rem calc(72px * var(--ui-scale, 1) + 1rem);
+}
+.workspace-bar {
+  min-width: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-body);
+}
+.workspace-line,
+.workspace-path,
+.workspace-controls,
+.workspace-progress,
+.workspace-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-line { min-height: 38px; padding: 4px 14px; }
+.workspace-path { flex: 1; min-width: 0; }
+.workspace-path svg { flex: none; color: var(--faint); }
+.workspace-path span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-progress { color: var(--dim); white-space: nowrap; gap: 12px; }
+.workspace-folder-state { color: var(--ink); }
+.workspace-progress > span + .workspace-folder-state { padding-left: 12px; border-left: 1px solid var(--line); }
+.workspace-actions { gap: 3px; margin-left: 4px; }
+.workspace-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--ink);
+}
+.workspace-actions button:last-of-type {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.workspace-actions button:enabled:hover { background: var(--line-soft); }
+.workspace-actions button:disabled { color: var(--faint); cursor: not-allowed; }
+.workspace-tools { flex: 1 1 auto; min-width: 0; font-size: var(--fs-body); color: var(--ink); }
+.workspace-tools .workspace-line { flex-wrap: wrap; min-height: 0; padding: 0; gap: 4px 10px; }
+.workspace-tools .workspace-path { flex: 1 1 238px; }
+.workspace-tools .workspace-path span { white-space: normal; overflow-wrap: anywhere; }
+.workspace-tools .workspace-path span:first-child { flex: none; max-width: 40%; }
+.workspace-tools .workspace-controls { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.workspace-tools .workspace-issues { padding: 4px 0 0; }
+:is(.workspace-bar, .workspace-tools) button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-issues {
+  max-height: 22vh;
+  overflow: auto;
+  color: var(--danger);
+  padding: 4px 14px 8px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.workspace-issues button,
+.workspace-progress button { color: var(--ink); font-weight: var(--fw-regular); text-decoration: underline; margin-left: 8px; }

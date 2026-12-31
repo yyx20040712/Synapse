@@ -28,7 +28,9 @@ import {
  *  月框（CHECK 1..12 在 DDL）、slot NULL=防御面兜底（迁移回填/service 新写恒
  *  有序）；folder_id=012 迁移列——DDL 可空（design-final 修订二：SQLite ADD
  *  COLUMN 静态禁 REFERENCES+非空 DEFAULT——NOT NULL DEFAULT 安全网移 repo 读
- *  写边界），toNode 归一非空见映射注 */
+ *  写边界），toNode 归一非空见映射注；slot_width=029 迁移列——[UI02-6 月内
+ *  占槽] 月组手调排布的网格基准（两行容量对应最小内容宽 228+100k），NULL=
+ *  自动组（存量行恒 NULL；toNode 读面 NULL 时省略键，见映射注） */
 export interface LineageNodeRow {
   id: string
   paper_id: string | null
@@ -42,6 +44,8 @@ export interface LineageNodeRow {
   tags: string | null
   month: number | null
   slot: number | null
+  /** [UI02-6] 月组手调网格基准；NULL=自动组 */
+  slot_width: number | null
   folder_id: string | null
   created_at: string
   updated_at: string
@@ -49,9 +53,10 @@ export interface LineageNodeRow {
 
 /** lineage_nodes 读面显式列清单（与 LineageNodeRow 字段集一一对应——
  *  [db-C3] SELECT * 收口：防后续迁移加列致行形状漂移（papers.repo 头注纪律）；
- *  lineage.repo/ai-context.repo 两读面共享单源，列集变更须两文件同步对账） */
+ *  lineage.repo/ai-context.repo 两读面共享单源，列集变更须两文件同步对账）
+ *  [UI02-6] 末列 slot_width=029 迁移列 */
 export const LINEAGE_NODE_COLS =
-  'id, paper_id, title, core_idea, year, x, y, tags, month, slot, folder_id, created_at, updated_at'
+  'id, paper_id, title, core_idea, year, x, y, tags, month, slot, folder_id, created_at, updated_at, slot_width'
 
 /** lineage_edges 读面显式列清单（与 LineageEdgeRow 字段集一一对应；共享单源同上） */
 export const LINEAGE_EDGE_COLS =
@@ -101,7 +106,7 @@ function parseViaTolerant(raw: string | null): LineageViaPoint[] | undefined {
 }
 
 export function toNode(row: LineageNodeRow): LineageNode {
-  return {
+  const node: LineageNode = {
     id: row.id,
     paperId: row.paper_id,
     title: row.title,
@@ -119,6 +124,10 @@ export function toNode(row: LineageNodeRow): LineageNode {
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
+  // [UI02-6 月内占槽] slot_width（029 列）读面：NULL=自动组——整键省略（不写
+  // undefined 键），自动节点对象形状与 029 前逐键一致（旧投影不变）；手调组=值域内整数
+  if (row.slot_width !== null) node.slotWidth = row.slot_width
+  return node
 }
 
 /**

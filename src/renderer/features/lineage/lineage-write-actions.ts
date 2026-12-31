@@ -17,21 +17,20 @@
  * - fullPatchBody/lazyInput：patch-node 执行时点合成（白名单六字段防半更新清字段
  *   ——身份/图归属/时间戳不在白名单，沿用库行）。
  * - lineTypeTypesRequest：[D2 §5.4 签名链第 2 段] upsert-line-type-names 请求的
- *   **单一适配函数**——queue action 的 input 保持 names 数组（RecoveryPayload.queue
- *   不扩字段），IPC 发起时注入 folderId：renderer 发起取会话 folderId；崩溃重放
- *   的 payload.queue 经 applyRecoverySession 载入后 folderId 已=RecoveryPayload.
- *   folderId——两处走同一函数同一读点，禁手写两份注入逻辑。
+ *   **单一适配函数**——queue action 的 input 保持 names 数组（不扩字段），IPC 发起时
+ *   注入 folderId：lineage-write-executor 发起时取会话 folderId（本链已 remap 主图时取
+ *   remap 目标键）——单一注入点，禁手写两份注入逻辑。
  *
  * ── 接口层 ──
  * - export function applyOptimistic/withLocalId/normalizeEdgeInput/materializeEdgeInput
  *   /fullPatchBody/lazyInput/lineTypeTypesRequest/upsertEdgeRequest
  *
  * ── 架构层 ──
- * - 纯函数件：只依赖 shared 模型与 recovery WriteAction 类型。
+ * - 纯函数件：只依赖 shared 模型（models/lineage 与 models/lineage-edit 的 WriteAction 类型）。
  */
 import { LINE_TYPE_COLORS, lineageOrder } from '@shared/models/lineage'
 import type { FloatingNote, LineageEdge, LineageEdgeUpsert, LineageNode } from '@shared/models/lineage'
-import type { WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import type { LineageUpsertEdgeReq } from '@shared/ipc/schemas'
 
 /** [F-ALIGN-01] patch-node 白名单载荷面（=IPC lineagePatchNodeReqSchema 去 id
@@ -44,7 +43,7 @@ export type LineageNodePatchBody = Partial<
 
 /** [F-VISFB-65] patch 懒载荷形（WriteAction 判别联合 patch-node 臂——shared
  *  单源迁移后本地别名保持消费面零 churn；语义轴整替〔后到胜出〕注释随迁
- *  shared/recovery/schemas.ts） */
+ *  shared/models/lineage-edit.ts〔自 shared/recovery/schemas.ts 迁出〕） */
 export type LazyNodePatch = Extract<WriteAction, { kind: 'patch-node' }>
 
 /** 乐观图态四面（applyOptimistic 的宿主面） */
@@ -154,7 +153,7 @@ export function withLocalId(a: WriteAction): WriteAction {
 
 /** [F-VISFB-66] upsert-edge 载荷归一化（undefined≡缺席——设计书 §D.4-3）：
  *  via/fromAnchor/toAnchor/dashed/color 的 undefined 键一律剥除（缺省与
- *  undefined 在队列载荷内等价——合并整替与 flush 载荷拼装面零 undefined
+ *  undefined 在队列载荷内等价——合并整替零 undefined
  *  残留；null=显式清除意图保留透传） */
 export function normalizeEdgeInput(input: LineageEdgeUpsert): LineageEdgeUpsert {
   return {

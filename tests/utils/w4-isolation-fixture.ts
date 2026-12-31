@@ -28,7 +28,12 @@ import { resetCommentIsolationForTests } from '../../src/renderer/features/reade
 // W11 片 A：业务面（总评 tab 实例桥）不再随测试驱动安装函数附带——夹具与生产
 // 组合根同形，显式经业务装配单件安装
 import { installNoteTopicBridgeFromAssembly } from '../../src/renderer/features/reader/state/note-topic-bridge-assembly'
+// [T6.3-B 旧合约补接线] 真实协调器补写前来源核端口＋已核活动夹 C（真实会话代
+// ＋固定主图夹；装配单源=renderer-fixture-folder——严格四字段比较＋live 仓储）
+import { fixtureSource } from './history-folder-fixture'
+import { installFixtureFolder, rendererFixtureFolderPorts, resetFixtureFolder } from './renderer-fixture-folder'
 import type { TopicHistoryRequest } from '../../src/shared/history/topic-contract'
+import type { TopicHistoryEvictedEvent } from '../../src/shared/history/topic-isolation-surface'
 import type { Annotation } from '../../src/shared/models/annotation'
 
 export interface W4SubmitGate {
@@ -39,6 +44,8 @@ export interface W4SubmitGate {
 
 /** 测试自持旋钮：桩经取值函数读当前绑定（各文件 beforeEach 自行重置）。 */
 export interface W4IsolationKnobs {
+  /** 只有执行带定位的逆向命令且不挂 App 的宿主显式提供。 */
+  bindReaderEntry?(database: Db, generation: string): () => void
   workspaceRef: { current: string }
   submitCalls(): number[]
   submitCommands(): string[]
@@ -49,10 +56,16 @@ export interface W4IsolationKnobs {
 export const paperId = 'p-1'
 export const tabInstanceId = 'tab-w4'
 
+let releaseReaderEntry: (() => void) | undefined
 export let db: Db
 export let repos: Repos
 export let generation: string
 export let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
+
+/** W4 真实单夹库的直接定稿请求，随本次安装的代绑定。 */
+export function w4Finalize(requestId: number, expectedHistoryVersion: number): TopicHistoryRequest {
+  return { requestId, source: fixtureSource('default', generation, '__main__'), finalize: { kind: 'finalize-folder', expectedHistoryVersion } }
+}
 
 export function insertAnnotation(comment: string): Annotation {
   return repos.annotations.insert(paperId, {
@@ -71,7 +84,7 @@ export function insertAnnotation(comment: string): Annotation {
 
 export function seedStoreRow(row: Annotation): void {
   useReaderStore.setState({
-    tabs: { [paperId]: makeTab(paperId, { instanceId: tabInstanceId, annotations: [row] }) },
+    tabs: { [paperId]: makeTab(paperId, { folderId: '__main__', instanceId: tabInstanceId, annotations: [row] }) },
     activeId: paperId
   })
 }
@@ -80,6 +93,14 @@ export function dbRow(annotationId: string): Annotation {
   const row = repos.annotations.findById(annotationId)
   if (row === null) throw new Error('标注行缺失')
   return row
+}
+
+/** [W12-E2 02a] 夹具 evicted 订阅注册表（onEvicted 配对退订；G 收口测试经
+ *  fireW4Evicted 自行发帧——事件源在测试世界静默）。teardown 清空。 */
+const evictedListeners: Array<(event: TopicHistoryEvictedEvent) => void> = []
+
+export function fireW4Evicted(event: TopicHistoryEvictedEvent): void {
+  for (const listener of [...evictedListeners]) listener(event)
 }
 
 export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
@@ -95,13 +116,18 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
     processEpoch: 'w4-renderer-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction,
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    // [T6.3-B] 非定稿请求写前来源核（生产缺失按 source-missing 拒——夹具同形装配）
+    ...rendererFixtureFolderPorts(repos)
   })
   generation = coordinator.newSession('default').sessionGeneration
+  // [T6.3-B] 已核活动夹 C 按真实会话代安装（renderer 来源读口经 library.store 读同值）
+  installFixtureFolder('default', generation)
+  releaseReaderEntry = knobs.bindReaderEntry?.(db, generation)
   window.apiHistoryIsolation = {
     start: async () => ({
       ok: true as const,
-      data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) }
+      data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) }
     }),
     submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
       knobs.submitCalls().push(req.request.requestId)
@@ -133,6 +159,20 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
       ok: true as const,
       data: topicHistoryCancelResSchema.parse(coordinator.cancelRequest(req.generation, req.request))
     }),
+    // [W12-E2 02a] 组合根完整验桥要求七方法在场（requireTopicHistoryBridge）——
+    // 补 scopeBoundary/onEvicted 两成员使夹具桥=完整真桥：scopeBoundary 本夹具
+    // 消费面不触（触达即抛暴露误用）；onEvicted 提供可观察订阅注册（配对退订，
+    // 事件源缺省静默——G 投影缺口收口测试自行 fire）。
+    scopeBoundary: async () => {
+      throw new Error('w4 夹具不触 scopeBoundary')
+    },
+    onEvicted: (listener: (event: TopicHistoryEvictedEvent) => void) => {
+      evictedListeners.push(listener)
+      return () => {
+        const index = evictedListeners.indexOf(listener)
+        if (index >= 0) evictedListeners.splice(index, 1)
+      }
+    }
   }
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
@@ -145,8 +185,37 @@ export function setupW4IsolationFixture(knobs: W4IsolationKnobs): void {
   installNoteTopicBridgeFromAssembly()
 }
 
+/**
+ * [W12-E2 02b] 便捷真桥世界：默认旋钮＋setup 一口——02b 去档位后的 reader/notes
+ * 测试经本口获得真实 coordinator＋reader adapter＋七方法桥＋tab 实例（组合端口）。
+ * 返回默认旋钮（数组+取值函数两用——各文件 beforeEach 自行清数组）。
+ * teardown 用 teardownW4IsolationFixture。
+ */
+export function setupTopicWorld(): W4IsolationKnobs & { workspaceRef: { current: string }; submitCallsArr: number[]; submitCommandsArr: string[] } {
+  const submitCallsArr: number[] = []
+  const submitCommandsArr: string[] = []
+  const knobs = {
+    workspaceRef: { current: 'default' },
+    submitCalls: () => submitCallsArr,
+    submitCommands: () => submitCommandsArr,
+    submitGate: () => null as W4SubmitGate | null,
+    failRequestIds: () => new Set<number>(),
+    submitCallsArr,
+    submitCommandsArr
+  }
+  setupW4IsolationFixture(knobs)
+  configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('default')
+  return knobs
+}
+
 export function teardownW4IsolationFixture(): void {
+  releaseReaderEntry?.()
+  releaseReaderEntry = undefined
+  evictedListeners.length = 0
   resetCommentIsolationForTests()
+  // [T6.3-B] 已核 C 随夹具拆装复位（初始无夹——不跨题保留默认核实）
+  resetFixtureFolder()
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')

@@ -12,7 +12,7 @@
  *
  * 落地方式（plan §4.3）：实现批把本文件红用例转绿；守卫用例全程保持绿。
  * mock 面申报：makeApiStub（api/client 展开型）+apiEvents.onFoldersChanged
- * （nav-graph-picker 订阅面——lineage-timeline-page.test.tsx 配方同族）。
+ * （use-lineage-graph-name 订阅面——lineage-timeline-page.test.tsx 配方同族）。
  * always-active（ADR-0017 裁决 3——不经 guardedDescribe）。
  */
 import { act } from 'react'
@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { makeFolderContext } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: { graph: vi.fn() },
@@ -122,7 +123,6 @@ beforeEach(() => {
     flushing: false
   })
   useLineageViewStore.setState({
-    mode: 'browse',
     focusSet: [],
     navCollapsed: false,
     navWidth: 208,
@@ -130,6 +130,13 @@ beforeEach(() => {
     activeFrameKey: null
   })
   useLibraryStore.setState({ query: { sort: 'added_desc', offset: 0, limit: 50 } })
+  // [T6.1 局部夹具] 已核主图夹安装（生产换装单点 installActiveContext；显式
+  // makeFolderContext，C.folderId='__main__' 与本件 lineage 投影/节点实际归属
+  // 完全一致）——LineagePage 首帧渲染门按已核 C 判读，挂载/重挂取数语义仍由
+  // 下方断言照旧核（不全局默认放行；未核场景负例不在本件）
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-b2', generation: 'gen-b2', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(() => {
@@ -161,6 +168,11 @@ describe('[B2] LineagePage 返回既有 ready 同图——挂载同步重取跳�
     useLibraryStore.setState({
       query: { sort: 'added_desc', offset: 0, limit: 50, folderScope: { kind: 'folder', folderId: 'f-x' } }
     })
+    // [T6.1 局部夹具] 独立单测切夹同步：本例图归属=f-x——已核 C 同批换装（图
+    // 挂载依据=ctx.folderId 单点，与投影/取数载荷一致）
+    useLibraryStore.getState().installActiveContext(
+      makeFolderContext({ workspaceId: 'ws-b2', generation: 'gen-b2', folderId: 'f-x', folderEpoch: 0 })
+    )
     mount(<LineagePage />)
     await flush()
     expect(stubApi.lineage.graph).toHaveBeenCalledTimes(1)
@@ -216,6 +228,7 @@ describe('[B2] 同图跳过判据的互斥守卫（全程保持绿——实现�
       edges: chain().edges,
       needsReload: true
     })
+    useLineageViewStore.setState({ tool: 'draw-dashed', paletteFor: 'dashed' })
     mount(<LineagePage />)
     await flush()
     expect(
@@ -223,6 +236,8 @@ describe('[B2] 同图跳过判据的互斥守卫（全程保持绿——实现�
       'needsReload 未清=图态与库态偏离待和解——同图也不跳过（清位唯二=load 应用分支+discardSession）'
     ).toHaveBeenCalledTimes(1)
     expect(stubApi.lineage.graph).toHaveBeenCalledWith({ folderId: '__main__' })
+    const { tool, paletteFor } = useLineageViewStore.getState()
+    expect([tool, paletteFor], '同图和解不取消线型，只收起色板').toEqual(['draw-dashed', null])
   })
 
   it('saveStatus 非 clean（dirty 会话）挂载零取数——暂存图保留（既有 P-2 语义，本批不动）', async () => {
@@ -243,10 +258,13 @@ describe('[B2] 同图跳过判据的互斥守卫（全程保持绿——实现�
     // error 态返回：重试径=挂载取数单点（lineage-timeline-page.test「error：取数失败
     // 呈错误条+重试」同族——重试钮与挂载效应都走 load）
     useLineageStore.setState({ status: 'error', error: 'db locked', folderId: '__main__' })
+    useLineageViewStore.setState({ tool: 'draw-solid', paletteFor: 'solid' })
     stubApi.lineage.graph.mockResolvedValue({ ok: true, data: chain() })
     mount(<LineagePage />)
     await flush()
     expect(stubApi.lineage.graph, 'error 态挂载=仍取数（跳过只适用 ready 同图）').toHaveBeenCalledTimes(1)
     expect(host?.textContent).toContain('扩散模型起点')
+    const { tool, paletteFor } = useLineageViewStore.getState()
+    expect([tool, paletteFor], '同图重试不取消线型，只收起色板').toEqual(['draw-solid', null])
   })
 })

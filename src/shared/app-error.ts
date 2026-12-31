@@ -25,6 +25,9 @@ export type AppErrorCode =
   | 'EXPORT_BUSY' // 导出会话单飞：进行中拒绝第二会话（INV-18，AI-03 落地）
   | 'INTERNAL' // 未预期错误（兜底）
 
+/** [F-FOLDERFLOW-01] 导入因来源失效中止，但已有文献入库。仅作为 AppError.reason 传递。 */
+export const IMPORT_PARTIAL = 'IMPORT_PARTIAL'
+
 export interface AppError {
   code: AppErrorCode
   /** 面向用户的中文消息（可直接展示） */

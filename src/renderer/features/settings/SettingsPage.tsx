@@ -32,6 +32,7 @@ import { useSettingsStore } from './settings.store'
 import { AiCategory } from './AiCategory'
 import { AppearanceCategory } from './AppearanceCategory'
 import { DataCategory } from './DataCategory'
+import type { SnapshotImportProps } from './SnapshotImportButton'
 import { GeneralCategory } from './GeneralCategory'
 import { ReadingCategory } from './ReadingCategory'
 import {
@@ -44,10 +45,8 @@ import { SettingsNav } from './SettingsNav'
 import type { AppSettings } from '@shared/ipc/schemas'
 import { AI_BUDGET_DEFAULTS, aiBudgetsSchema } from '@shared/models/ai-domain'
 
-const SAVE_OK = '设置已保存'
-
-/** F-STRUCTGATE-01：快照导入沿用 App 的保存状态，设置页向数据与网络分类传递检查。 */
-export function SettingsPage({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
+/** F-STRUCTGATE-01：将 App 的快照导入检查传给数据与网络分类，不在设置页另判工作状态。 */
+export function SettingsPage(props: SnapshotImportProps = {}): JSX.Element {
   const settings = useSettingsStore((s) => s.settings)
   const saving = useSettingsStore((s) => s.saving)
   const load = useSettingsStore((s) => s.load)
@@ -100,7 +99,6 @@ export function SettingsPage({ snapshotImportBlocked }: { snapshotImportBlocked?
       uiScale: settings?.uiScale ?? 'small',
       aiBudgets: settings?.aiBudgets ?? aiBudgetsSchema.parse(AI_BUDGET_DEFAULTS)
     })
-      .then(() => showToast(SAVE_OK, 'success'))
       .catch((e: unknown) => {
         showToast(e instanceof ApiClientError ? e.message : OP_FAILED, 'error')
       })
@@ -139,7 +137,7 @@ export function SettingsPage({ snapshotImportBlocked }: { snapshotImportBlocked?
           {category === 'ai' && (
             <AiCategory settings={settings} saving={saving} onSave={(payload) => save(payload)} />
           )}
-          {category === 'data' && <DataCategory snapshotImportBlocked={snapshotImportBlocked} />}
+          {category === 'data' && <DataCategory {...props} />}
         </div>
       </div>
     </div>

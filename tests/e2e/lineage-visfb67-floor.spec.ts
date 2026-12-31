@@ -51,6 +51,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { installTopicGate, topicGateSnapshot, topicGateTrace } from './helpers/topic-submit-gate'
 import { partitionRows } from '../../src/renderer/features/lineage/capacity'
 
 /** 地板目标=1280 默认档首月框 computed width 读数（border-box——U0 钉死口径） */
@@ -355,7 +356,7 @@ test.describe('F-VISFB-67 窄视口地板（min-width 577+flex-shrink:0+overflow
     await expect
       .poll(() => rowsOf(win, '2020|4'), { timeout: 5_000 })
       .toEqual([3, 1])
-    await win.getByTestId('lineage-mode-edit').click()
+    await installTopicGate(app) // [#28 §3.1 J] 写观测门（零写/实变对照）
     const card = (n: number) => win.locator('.month-frame[data-frame-key="2020|4"] .tl-card').nth(n - 1)
 
     // D（row1）原位中心松手=零写（[C-01 定谳] 实测机理=**下拉带 extend 支抢占
@@ -372,7 +373,15 @@ test.describe('F-VISFB-67 窄视口地板（min-width 577+flex-shrink:0+overflow
       await win.mouse.move(db.x + db.width / 2, db.y + db.height / 2, { steps: 3 })
       await win.mouse.up()
       await expect.poll(() => orderOf(win), { timeout: 10_000 }).toEqual([1, 2, 3, 4])
-      await expect(win.getByTestId('lineage-save-btn')).toBeDisabled()
+      // [#28 §4.1] 不点保存：J 锁 D 原位零 slot 写（slot-reroute 零提交）+权威版本不变
+      const vBefore = await topicGateSnapshot(app)
+      const trace = await topicGateTrace(app)
+      expect(
+        trace.filter((e) => e.op === 'slot-reroute' && e.where === 'receive'),
+        'D 原位松手=零 slot 写（[C-01 定谳] extend 支抢占——零提交非按钮锚）'
+      ).toHaveLength(0)
+      const vAfter = await topicGateSnapshot(app)
+      expect(vAfter.v, 'D 原位松手权威版本不变').toBe(vBefore.v)
     }
 
     // A（row0 col0）跨行拖至 row1 D 位中心（**grid 径判别锚**——raw/归一化
@@ -390,6 +399,12 @@ test.describe('F-VISFB-67 窄视口地板（min-width 577+flex-shrink:0+overflow
       await win.mouse.move(db2.x + db2.width / 2 + 8, db2.y + db2.height / 2, { steps: 6 })
       await win.mouse.up()
       await expect.poll(() => orderOf(win), { timeout: 10_000 }).toEqual([2, 3, 4, 1])
+      // [#28 §4.1] A 跨行实变：slot-reroute 恰一笔提交且 committed（正格对照 D 零写）
+      await expect
+        .poll(async () => (await topicGateTrace(app)).filter((e) => e.op === 'slot-reroute' && e.where === 'result').length, { timeout: 10_000 })
+        .toBe(1)
+      const reroute = (await topicGateTrace(app)).find((e) => e.op === 'slot-reroute' && e.where === 'result')!
+      expect(reroute.status, 'A 跨行拖真实终态 committed').toBe('committed')
     }
     await app.close()
   })
@@ -469,9 +484,7 @@ test.describe('F-VISFB-67 窄视口地板（min-width 577+flex-shrink:0+overflow
     expect(geo.cR, `空图画布层右界 ${geo.cR.toFixed(1)} 落 scrollport 右界 ${geo.tlR}`).toBeLessThanOrEqual(geo.tlR + 0.5)
     // 零横滚（空图无内容溢出——铺宽态 spill>0 即红）
     expect(geo.scrollW, `空图零横滚（scrollWidth ${geo.scrollW}==clientWidth ${geo.clientW}）`).toBeLessThanOrEqual(geo.clientW)
-    // 笔记层在场（真实交互）：edit 态右键画布空白出「新建悬浮笔记」菜单——空图笔记层不随文案节点删除
-    await win.getByTestId('lineage-mode-edit').scrollIntoViewIfNeeded()
-    await win.getByTestId('lineage-mode-edit').click()
+    // 笔记层在场（真实交互）：右键画布空白出「新建悬浮笔记」菜单——空图笔记层不随文案节点删除
     const canvas = win.locator('.tl-content')
     await canvas.click({ button: 'right', position: { x: 8, y: 60 } })
     await expect(win.getByTestId('note-anchor-menu').getByRole('menuitem', { name: '新建悬浮笔记' })).toBeVisible({

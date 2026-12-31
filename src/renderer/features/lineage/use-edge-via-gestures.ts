@@ -28,7 +28,6 @@ import type { EdgeHitGestureApi } from './use-edge-hit-gestures'
 type EdgeLookup = () => { edges: LineageEdge[] }
 
 export function useEdgeViaGestures(args: {
-  enabledRef: React.MutableRefObject<boolean>
   stateRef: React.MutableRefObject<EdgeEditState>
   store: EdgeLookup
   /** [②U5/RR8] 卡 rect 采集面（宿主持有，本件只读） */
@@ -54,7 +53,7 @@ export function useEdgeViaGestures(args: {
   onVertexContext(idx: number, clientX: number, clientY: number): void
   onSegDown(pt: Pt, button: number): void
 } {
-  const { enabledRef, store, stateRef, cardsRef, pathsRef, linesRef, ptHook, hostRef, setState, runDragSession, setMenu, gestures } = args
+  const { store, stateRef, cardsRef, pathsRef, linesRef, ptHook, hostRef, setState, runDragSession, setMenu, gestures } = args
 
   /** 当前边工作形（selected/dragging 通用：锚=selectAnchor 派生自卡 rect） */
   const polylineOf = useCallback(
@@ -88,10 +87,10 @@ export function useEdgeViaGestures(args: {
   const nearestSegment = useCallback((pl: EditPolyline, p: Pt): number => nearestSegmentIdx(pl, p), [])
 
   /** 加点/物化（双击段——§2.3-3；自动线=首 via 落位转 manual-override）；
-   *  [F-LANEGRID-01 B3b] 插入点=无条件最近车道交点（段中点未必在格上） */
+   *  [F-LANEGRID-01 B3b] 插入点=无条件最近车道交点（段中点未必在格上）。
+   *  [UI02] 入口不随线型或模式启停——可否写入只由提交门判定 */
   const onEdgeHitDbl = useCallback(
     (edgeId: string, pt: Pt): void => {
-      if (!enabledRef.current) return
       const e = store().edges.find((x) => x.id === edgeId)
       const pl = polylineOf(edgeId, e?.via)
       if (e === undefined || pl === null) return
@@ -101,7 +100,7 @@ export function useEdgeViaGestures(args: {
       commitEdgeVia({ host: hostRef.current, edge: e, via: out.via })
       setState({ phase: 'selected', edgeId })
     },
-    [store, polylineOf, nearestSegment, enabledRef, linesRef, hostRef, setState]
+    [store, polylineOf, nearestSegment, linesRef, hostRef, setState]
   )
 
   const onVertexContext = useCallback((idx: number, clientX: number, clientY: number): void => {
@@ -212,7 +211,7 @@ export function useEdgeViaGestures(args: {
       }
       runDragSession(onMove, () => {
         const s = stateRef.current
-        // [P8 返工] 会话未正常落定（Esc/切模式等已置 idle 的中断残余 up）：
+        // [P8 返工] 会话未正常落定（Esc 等已置 idle 的中断残余 up）：
         // 不写不复活 selected——保持中断末态 idle（INV-80/RR2·W-5）
         if (s.phase !== 'dragging' && s.phase !== 'selected') return
         if (s.phase === 'dragging' && s.kind === 'segment') {
@@ -224,15 +223,10 @@ export function useEdgeViaGestures(args: {
         } else if (mat !== null) {
           // [ln-C3] 零位移（无 move 即松手）=物化转换恒写（经 [R2-C3] 提交门）
           const ok = commitEdgeVia({ host: hostRef.current, edge: e, via: base.via })
-          // [F-EDGEDBL-01] 凭据只在提交门接受且 store 实际前进时给一次局部
-          // 结果（不能只看 commitEdgeVia 的非拒绝返回——门后仍有 store 闸）
-          if (ok) {
-            gestures.noteZeroMoveCommit(
-              e.id,
-              base.via,
-              store().edges.find((x) => x.id === e.id)?.via ?? []
-            )
-          }
+          // [E2 回炉 r1-F3] 凭据在提交门接受时记「已接纳」目标 via（不读 store——
+          // 课题链回显异步，门后同步读数恒为起始 via=记账恒败的旧缺陷；回执
+          // 确认由 resolveDbl 消费时按权威 store 判定）
+          if (ok) gestures.noteAcceptedCommit(e.id, base.via)
         }
         setState({ phase: 'selected', edgeId: cur.edgeId })
       })

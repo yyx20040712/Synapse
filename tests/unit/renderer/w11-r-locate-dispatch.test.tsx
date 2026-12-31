@@ -11,7 +11,7 @@
  *   不闪已删 rect，readerHistoryLocateTopic Q4 双向表）；
  * - note·undo/redo=篇级 anchor:null（不捏造批注锚）。
  * 真 SQLite＋真 W1 协调器沿 w4 夹具；删除走 deleteAnnotationFlow 直调（真实
- * confirm 菜单删流程，hook 面 w9③ 已证等价）；总评走 notes store 真实 blur 收口
+ * 菜单直接删除流程，hook 面 w9③ 已证等价）；总评走 notes store 真实 blur 收口
  * 同链（persistNow）。
  */
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
@@ -53,11 +53,9 @@ const readerPort = {
 }
 const runKeyboard = (direction: 'undo' | 'redo') => runGlobalHistory(direction, { reader: readerPort })
 
-/** 真实菜单删（deleteAnnotationFlow 直调——confirm 页内桩；w9③ hook 面已证等价）。 */
+/** 真实菜单删（deleteAnnotationFlow 直调；w9③ hook 面已证等价）。 */
 async function menuDelete(row: Annotation): Promise<void> {
-  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
   await deleteAnnotationFlow({ annotation: row, busy: false, setBusy: () => undefined, closeEditing: () => undefined, closeMenu: () => undefined, onChanged: () => undefined })
-  confirmSpy.mockRestore()
 }
 
 beforeEach(() => {

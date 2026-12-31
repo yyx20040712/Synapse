@@ -120,7 +120,10 @@ export async function runSharedTextHistory(args: SharedTextRunArgs): Promise<His
           currentRow = { kind: 'present', row: preflightEcho.row }
         }
       }
-      if (currentRow?.kind !== 'present') {
+      // 只有总评空后值的缺行确认能代替物理行；pending、普通读取和空回执都不是证明。
+      const confirmedMissing = args.target.kind === 'paper-note' && args.direction === 'undo' &&
+        currentRow?.kind === 'missing' && unit.changes.afterText === '' && args.valueAtStart === '' && expected !== ''
+      if (currentRow?.kind !== 'present' && !confirmedMissing) {
         const startSnapshotCovered =
           args.pendingAtStart === unit.changes.afterText
         if (!startSnapshotCovered) {
@@ -142,12 +145,15 @@ export async function runSharedTextHistory(args: SharedTextRunArgs): Promise<His
         ledger.setRow(unit.scope, unit.unitId, 'after', { kind: 'present', row: bareEcho.row })
         currentRow = { kind: 'present', row: bareEcho.row }
       }
-      const reverseContext = currentRow.kind === 'present'
-        ? { ...(boundContext ?? args.commandContext)!, expectedRow: currentRow.row }
-        : boundContext ?? args.commandContext
+      const reverseContext = {
+        ...(boundContext ?? args.commandContext)!,
+        expectedRow: currentRow?.kind === 'present' ? currentRow.row : null
+      }
       const written = await args.reverseWrite(expected, reverseContext).catch(() => false)
       const reverseEcho = normalizeTextRawWriteResult(written)
       if (!reverseEcho.ok) return { status: 'failed', reason: 'write-failed', message: '文本反向写失败' }
+      // 连续撤销时，下一笔物理写不能早于本笔的版本重试和原锚回填。
+      if (reverseEcho.reconciliation !== undefined) await reverseEcho.reconciliation
       outcomeRows = textHistoryEchoLedger.get(unit.scope, unit.unitId)
       const endpoint = args.direction === 'undo' ? outcomeRows?.beforeRow : outcomeRows?.afterRow
       if (endpoint?.kind !== 'present' && reverseEcho.row === null) {

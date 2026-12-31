@@ -63,9 +63,6 @@ function mount(nodes: LineageNode[]): void {
       <LineageTimeline nodes={nodes} edges={[]} onNodeClick={onNodeClick} onReorderMonthSlots={reorder} />
     )
   })
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
 }
 
 /** W 注入（frame inline width→会话/computed 同源读+渲染 partitionRows 双消费） */
@@ -112,7 +109,7 @@ let rafs: FrameRequestCallback[] = []
 beforeEach(() => {
   reorder.mockClear()
   onNodeClick.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
   // [B3 §9 新增行] rAF 捕获队列（b3 守卫同族）：pMove 后即时断言先 flushRaf（两态兼容冲洗）
   rafs = []
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => {

@@ -1,4 +1,4 @@
-/** 隔离构建专用的最小课题历史桥；常规构建不调用本装配。 */
+/** 课题历史专用桥。常规启动即装配，不向页面开放任意通道。 */
 import { ipcRenderer } from 'electron'
 import type { TopicHistoryIsolationApi } from '../shared/history/topic-isolation-surface'
 import {

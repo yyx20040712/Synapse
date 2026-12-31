@@ -36,9 +36,6 @@ import { ReaderPage } from '../../../src/renderer/features/reader/view/ReaderPag
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import type { Annotation } from '../../../src/shared/models/annotation'
 
-// jsdom 无 scrollIntoView（FragmentNotesList 高亮滚动宿主 API 缺位）
-Element.prototype.scrollIntoView = () => undefined
-
 function ann(id: string, page: number): Annotation {
   return {
     id,
@@ -149,8 +146,8 @@ describe('B1 审查回炉 B-1 —— noteHighlight 自动展开驻常挂载层�
       host?.querySelector('[data-fragment-id="a-x"]')?.getAttribute('data-highlight'),
       '高亮片段在场'
     ).toBe('true')
-    // 让位锁：恢复不发生——笔记滚动容器不得被拉回记忆位 500（高亮滚动由
-    // FragmentNotesList scrollIntoView 后到胜出；jsdom 桩为 no-op=恒 0）
+    // 让位锁：FragmentNotesList 定位时不恢复旧滚动位 500。
+    // jsdom 无布局，条目定位不产生位移，列表应保持在 0。
     const body = host?.querySelector('.rdr-research-body') as HTMLElement
     const list = body?.querySelector('[data-testid="fragment-list"]')
     expect((list?.parentElement as HTMLElement)?.scrollTop ?? body.scrollTop, '不被恢复覆盖').toBe(0)

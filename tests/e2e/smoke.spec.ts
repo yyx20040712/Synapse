@@ -1,3 +1,4 @@
+import { expectSetting } from './helpers/settings-on-disk'
 import { test, expect } from '@playwright/test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -180,7 +181,7 @@ test('R2-SET1 界面缩放：点「大 125%」→rail 首项 rect ×1.25（±2px
   await win.getByRole('button', { name: '设置' }).click()
   await win.getByRole('button', { name: '外观' }).click()
   await win.getByRole('button', { name: '大 125%' }).click()
-  await expect(win.getByText('界面缩放已保存')).toBeVisible()
+  await expectSetting(userData, (settings) => settings.uiScale, 'large')
 
   // rail 首项 ×1.25±2px（内容行缩放生效——rail+main 同入 .app-content-row zoom）；
   // header 恒 38（结构性豁免）

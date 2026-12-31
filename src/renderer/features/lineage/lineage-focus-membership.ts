@@ -2,7 +2,7 @@
  * [B5 设计稿 §5 C3 图态写点收口剪枝、§2.1 成员有效性不变量、§5.2 落点；B5-D03=甲]
  * lineage-focus-membership —— 聚焦集成员剪枝纯件。
  *
- * 背景（B4 遗留缺陷 C3）：toggleFocus/clearFocus/setMode 与 graph·history 的图态回写都不按图
+ * 背景（B4 遗留缺陷 C3）：toggleFocus/clearFocus 与 graph·history 的图态回写都不按图
  * 成员剪枝——聚焦已恢复的卡后重做删除，会把已不存在的 node id 留在集合中，计数与 .focused
  * 投影失真。
  *
@@ -16,8 +16,8 @@
  * - normalizeFocusInPatch(current, patch)：会话 patch 归一化助手——patch 写 nodes 时以 **patch
  *   后的 nodes** 为准剪枝 focusSet；集合读源=patch 显式携带的 focusSet，否则取该会话现集合
  *   current（活动会话=lineage-view.store 现集合；挂起会话=entry.data.focusSet）。patch 不写
- *   nodes=原样返回（无图态写点不剪）。所有 entry 写（lineage-session-projection 的 apply 与
- *   replace 入口）经本助手——普通删卡、graph load、权威和解、history 回写只是触发源，剪枝
+ *   nodes=原样返回（无图态写点不剪）。所有 entry 写（lineage-session-projection 的 apply
+ *   入口）经本助手——普通删卡、graph load、权威和解、history 回写只是触发源，剪枝
  *   不散加到这些表面调用点。
  * - 剪枝只在图态写点发生，不在每次 render 扫描 nodes（§4.3）。
  *

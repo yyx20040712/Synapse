@@ -18,6 +18,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedFolder, seedPaper, tombstonesOf, type Db, type Repos } from '../../utils/lineage-history-db'
+import { lineageDenials } from './lineage-rejection-fixture'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { topicHistoryRequestSchema, topicHistoryResponseSchema, topicHistorySubmitReqSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -30,6 +32,7 @@ let db: Db
 let realRepos: Repos
 let repos: Repos
 let generation: string
+let source: ReturnType<typeof fixtureSource>
 let coordinator: ReturnType<typeof createTopicHistoryCoordinator>
 let nextRequestId: number
 let outerTxCount: number
@@ -105,6 +108,7 @@ beforeEach(() => {
   } as unknown as Repos
   const adapter = createLineageTopicAdapter({ repos, currentWorkspaceId: () => WS })
   coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => source),
     domainAdapters: new Map([['lineage', adapter]]),
     withTransaction: <T>(fn: () => T): T => {
       if (txDepth === 0) outerTxCount += 1 // 只计协调器外层（嵌套 unit()=savepoint 不计）
@@ -117,6 +121,7 @@ beforeEach(() => {
     }
   })
   generation = coordinator.newSession(WS).sessionGeneration
+  source = fixtureSource(WS, generation, FOLDER)
   nextRequestId = 1
 })
 
@@ -136,7 +141,7 @@ function submitParsed(request: TopicHistoryRequest) {
 
 function removeRequest(forward: TopicHistoryUnit['forward'], unitId: string, requestId = nextRequestId++, scopeId = FOLDER): TopicHistoryRequest {
   return {
-    requestId, originInstance: String(generation),
+    requestId, originInstance: String(generation), source,
     unit: { unitId, domain: 'lineage', command: 'remove-node', scopeId: [scopeId], forward, inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } } } satisfies TopicHistoryUnit
   }
 }
@@ -144,7 +149,7 @@ function removeRequest(forward: TopicHistoryUnit['forward'], unitId: string, req
 async function submitReverse(direction: 'undo' | 'redo', unitId: string) {
   return submitParsed({
     requestId: nextRequestId++, direction, expectedUnitId: unitId,
-    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation)
+    expectedHistoryVersion: coordinator.getSnapshot(generation).version, originInstance: String(generation), source
   })
 }
 
@@ -324,6 +329,76 @@ describe('W9⑧ 删节点级联合约（复合项往返面）', () => {
     expect(CASCADE.map((id) => tombstonesOf(db, 'lineage_edges', id).length)).toEqual(replaysBefore)
   })
 
+  it('D3 双向同顶重复拒绝：同连接 total_changes/完整行/删除事件/版本双侧均不动；修复后原顶到旧项依次成功', async () => {
+    seedPaper(db, 'p-d3-x', FOLDER)
+    seedPaper(db, 'p-d3-y', FOLDER)
+    node('n-d3-x', 'p-d3-x', '双向拒绝甲', 0, 2030, 1)
+    node('n-d3-y', 'p-d3-y', '双向拒绝乙', 1, 2030, 1)
+    const originalX = nodeRow('n-d3-x')!
+    const originalY = nodeRow('n-d3-y')!
+    const removeSimple = async (nodeId: string, unitId: string): Promise<void> => {
+      const response = await submitParsed(removeRequest({
+        kind: 'remove-node', workspaceId: WS, folderId: FOLDER, nodeId,
+        frame: { year: 2030, month: 1 }, expectedCascadeEdges: [], expectedSurvivingViaEdges: []
+      }, unitId))
+      expect(response.status).toBe('committed')
+    }
+    await removeSimple('n-d3-x', 'd3-x')
+    await removeSimple('n-d3-y', 'd3-y')
+    const sides = () => ({
+      v: version(), p: pastIds(), f: coordinator.getSnapshot(generation).future.map((u) => u.unitId)
+    })
+    const witness = () => ({
+      nodes: db.prepare('SELECT * FROM lineage_nodes WHERE id IN (?, ?) ORDER BY id').all('n-d3-x', 'n-d3-y'),
+      events: db.prepare("SELECT * FROM deletion_events WHERE entity = 'lineage_nodes' AND id IN (?, ?) ORDER BY seq").all('n-d3-x', 'n-d3-y')
+    })
+    const changes = (): number => (db.prepare('SELECT total_changes() AS c').get() as { c: number }).c
+    const expectRejected = async (direction: 'undo' | 'redo', unitId: string): Promise<void> => {
+      const before = { sides: sides(), witness: witness(), changes: changes() }
+      const response = await submitReverse(direction, unitId)
+      expect(response).toMatchObject({ status: 'rejected', reason: 'conditional-write-conflict' })
+      expect(changes(), `${direction} 同连接零业务写`).toBe(before.changes)
+      expect(witness(), `${direction} 完整行与删除事件不变`).toEqual(before.witness)
+      expect(sides(), `${direction} 版本与双侧不越顶`).toEqual(before.sides)
+    }
+
+    // 撤销顶=d3-y；测试层外部恢复乙制造 after=null 与实体在场的分叉。
+    realRepos.lineageHistory.putNodeExact(originalY)
+    const undoSides = sides()
+    expect(undoSides).toEqual({ v: 2, p: ['d3-x', 'd3-y'], f: [] })
+    await expectRejected('undo', 'd3-y')
+    await expectRejected('undo', 'd3-y')
+    // 显式夹具修复段：再删乙恢复逆向前提；此写自身追一条乙删除事件。
+    expect(realRepos.lineageHistory.removeNode('n-d3-y')).toBe(1)
+    const repairedUndoWitness = witness()
+    expect((await submitReverse('undo', 'd3-y')).status).toBe('committed')
+    expect((await submitReverse('undo', 'd3-x')).status).toBe('committed')
+    expect(witness().events, '成功撤销不追加删除事件').toEqual(repairedUndoWitness.events)
+    expect(nodeRow('n-d3-x')).toMatchObject({ id: originalX.id, paperId: originalX.paperId, title: originalX.title })
+    expect(nodeRow('n-d3-y')).toMatchObject({ id: originalY.id, paperId: originalY.paperId, title: originalY.title })
+    expect(sides()).toEqual({ v: 4, p: [], f: ['d3-x', 'd3-y'] })
+
+    // 重做取首=d3-x；只外改甲标题，连续两次拒绝不得改分叉标题或越到乙。
+    realRepos.lineageHistory.putNodeExact({ ...nodeRow('n-d3-x')!, title: '双向拒绝甲（外改）' })
+    const redoSides = sides()
+    await expectRejected('redo', 'd3-x')
+    await expectRejected('redo', 'd3-x')
+    expect(sides()).toEqual(redoSides)
+    expect(nodeRow('n-d3-x')!.title).toBe('双向拒绝甲（外改）')
+    expect(nodeRow('n-d3-y')).not.toBeNull()
+    // 精确恢复甲原标题后，先重删甲再重删乙；成功段各新增一条对应删除事件。
+    realRepos.lineageHistory.putNodeExact({ ...nodeRow('n-d3-x')!, title: originalX.title })
+    expect((await submitReverse('redo', 'd3-x')).status).toBe('committed')
+    expect(nodeRow('n-d3-x')).toBeNull()
+    expect(nodeRow('n-d3-y')).not.toBeNull()
+    expect(sides()).toEqual({ v: 5, p: ['d3-x'], f: ['d3-y'] })
+    expect((await submitReverse('redo', 'd3-y')).status).toBe('committed')
+    expect(nodeRow('n-d3-y')).toBeNull()
+    expect(sides()).toEqual({ v: 6, p: ['d3-x', 'd3-y'], f: [] })
+    expect(tombstonesOf(db, 'lineage_nodes', 'n-d3-x')).toHaveLength(2)
+    expect(tombstonesOf(db, 'lineage_nodes', 'n-d3-y')).toHaveLength(3)
+  })
+
   it('正向/undo/redo 各只一次外层事务（嵌套 unit()=savepoint）；strict 未知键/集合重叠/workspace/scope 拒', async () => {
     const P = removePayload()
     await commitRemove('u-tx-rm')
@@ -337,10 +412,11 @@ describe('W9⑧ 删节点级联合约（复合项往返面）', () => {
     expect(() => topicHistoryRequestSchema.parse(removeRequest({ ...P, dashed: true }, 'u-x1'))).toThrow()
     // 集合重叠（级联边同时列入存留集——superRefine 拒）
     expect(() => topicHistoryRequestSchema.parse(removeRequest({ ...P, expectedSurvivingViaEdges: [P.expectedCascadeEdges[0]!] }, 'u-x2'))).toThrow()
+    const expectBoth = lineageDenials({ db, repos, source, snapshot: () => coordinator.getSnapshot(generation), submitParsed })
     // workspace 终检
-    expect((await submitParsed(removeRequest({ ...P, workspaceId: 'other' }, 'u-x3'))).status).toBe('rejected')
+    expect((await expectBoth(removeRequest({ ...P, workspaceId: 'other' }, 'u-x3'), 'workspace-stale')).status).toBe('rejected')
     // scope 终检（scopeId≠载荷 folderId）
-    expect((await submitParsed(removeRequest(P, 'u-x4', nextRequestId++, FOLDER_B))).status).toBe('rejected')
+    expect((await expectBoth(removeRequest(P, 'u-x4', nextRequestId++, FOLDER_B), 'scope-conflict')).status).toBe('rejected')
     expect(version()).toBe(base)
   })
 })

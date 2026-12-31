@@ -3,17 +3,19 @@
  * 红线；R9 拆件预案）：分隔线/文件夹列表（含行内重命名编辑行）/底部新建
  * 内联输入。行为与皮肤零变（拆件纯搬家——注释契约在 FolderNav 头）。
  * [批 α 2026-10-03] ①新建钮文字去「+」前缀（svg 加号承载语义——双加号
- * 视觉修复）；②文件夹行双击进重命名（用户裁决翻转——与课题卡/WorkspacesPage
- * 范式统一；「全部文献」行在 FolderNav 头）。
+ * 视觉修复）；②文件夹行双击进重命名（用户裁决翻转——与课题行
+ * 范式统一）。仅渲染目录中的真实文件夹。
  * [F-ALIGN-01 D5 2026-10-04] 第三筛选态虚拟行随 D5 退役删除；分隔线保留
- * （「全部文献」与文件夹列表的视觉分隔语义不随行消亡）。
+ * （列表段与新建入口的视觉分隔语义不随行消亡）。
+ * [T6.1-B] 行点击改走 onSelectFolder 上抛（app/folder-navigation 唯一请求入口
+ * ——核夹 CAS select+W6a 门+连续选夹合并收口在编排，不在行内判）；W6a 行内
+ * 门与 onChange 随范围收紧退役（scope 只作选中显示）。
  */
 import type { DragEvent } from 'react'
 import type { Folder } from '@shared/models/folder'
 import type { LibraryQuery } from '@shared/models/paper'
 import type { DndTarget } from './library-dnd.store'
 import { inlineKeyDown } from '../../shared/inline-keys'
-import { blockFolderScopeSwitchUnlessFinalized } from '../../app/topic-finalize/switch-gate'
 
 /** 行内重命名在途态（value 持父态——外部重拉不卸载不丢输入） */
 export interface RenameState {
@@ -30,14 +32,14 @@ export function FolderNavRows(props: {
   dndOver: DndTarget | null
   setRenaming(state: RenameState | null): void
   setCreating(v: boolean): void
-  /** [RR2-4] 会话开口版（清 skipBlur 标记）——F2/底部入口进入编辑用 */
+  /** [RR2-4] 会话开口版（清 skipBlur 标记）——F2 进入编辑用，新建由目录头触发。 */
   openRenaming(state: RenameState): void
-  openCreating(): void
   /** [RR1-4] 提交回调（viaBlur：Enter 直提=false/失焦过标记门=true） */
   submitCreate(name: string, viaBlur: boolean): void
   submitRename(state: RenameState, viaBlur: boolean): void
   skipBlur(): void
-  onChange(patch: Partial<LibraryQuery>): void
+  /** [T6.1-B] 行点击=选夹意图上抛（唯一请求入口——核夹/W6a/合并收口在编排） */
+  onSelectFolder(folderId: string): void
   onFolderContextMenu(folder: Folder, pos: { x: number; y: number }): void
   onRowDragOver(e: DragEvent<HTMLButtonElement>, target: DndTarget): void
   onRowDragLeave(e: DragEvent<HTMLButtonElement>): void
@@ -86,15 +88,20 @@ export function FolderNavRows(props: {
             data-folder-id={f.id}
             disabled={importBusy}
             onClick={() => {
-              // [F-UNDOHIST-02 W6] 定稿门（W6a 用户点——同值豁免在守卫内；被拒零 store 写）
-              if (blockFolderScopeSwitchUnlessFinalized({ kind: 'folder', folderId: f.id }, scope)) return
-              props.onChange({ folderScope: { kind: 'folder', folderId: f.id } })
+              // [T6.1-B] 选夹意图上抛（核夹 CAS select+W6a 门+同值豁免在编排——
+              // 被拒零 store 写零广播）
+              props.onSelectFolder(f.id)
             }}
             onContextMenu={(e) => {
               e.preventDefault()
               props.onFolderContextMenu(f, { x: e.clientX, y: e.clientY })
             }}
             onKeyDown={(e) => {
+              if (!importBusy && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+                e.preventDefault()
+                const rect = e.currentTarget.getBoundingClientRect()
+                props.onFolderContextMenu(f, { x: rect.left + 12, y: rect.bottom })
+              }
               if (!importBusy && e.key === 'F2') {
                 e.preventDefault()
                 props.openRenaming({ folderId: f.id, value: f.name })
@@ -124,8 +131,8 @@ export function FolderNavRows(props: {
           </button>
         )
       })}
-      <div className="lib-fn-new">
-        {creating ? (
+      {creating && (
+        <div className="lib-fn-new">
           <div className="lib-fn-edit">
             <input
               aria-label="新文件夹名"
@@ -145,20 +152,8 @@ export function FolderNavRows(props: {
               ↵ 确定 · Esc 取消
             </span>
           </div>
-        ) : (
-          <button
-            type="button"
-            className="lib-fn-new-btn"
-            disabled={importBusy}
-            onClick={props.openCreating}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            新建文件夹
-          </button>
-        )}
-      </div>
+        </div>
+      )}
     </>
   )
 }

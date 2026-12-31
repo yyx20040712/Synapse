@@ -7,7 +7,7 @@
  * 聚焦全选+‹›× 三按钮；SearchHighlightLayer done 态按页过滤渲染+active 强调
  * 属性+几何样式（Range.getClientRects 桩——clientRects 零长面=渲染存在性与
  * px 样式断言，真几何归 e2e）+idle/searching 零渲染+span 数不符跳过；
- * ReaderToolbar slot 传/不传两态（缺席=旧占位 span 兜底）。
+ * ReaderToolbar searchBox slot 渲染（必传 slot——装配面 useReaderSearch 产出恒传）。
  * 形态 crib selection-mode.test.tsx（store setState 直植/mount/remount）。
  */
 import { act } from 'react'
@@ -17,6 +17,7 @@ import { defineRangeClientRects, domRect } from '../../utils/geometry'
 import { ReaderSearchBox } from '../../../src/renderer/features/reader/view/ReaderSearchBox'
 import { SearchHighlightLayer } from '../../../src/renderer/features/reader/view/SearchHighlightLayer'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import {
   createReaderSearchInitialState,
   useReaderSearchStore
@@ -422,26 +423,9 @@ describe('P7E-03 SearchHighlightLayer —— 渲染面', () => {
 })
 
 describe('P7E-03 ReaderToolbar —— searchBox slot', () => {
-  function toolbarProps(): Parameters<typeof ReaderToolbar>[0] {
-    return {
-      page: 0,
-      totalPages: 10,
-      zoom: 1,
-      color: 'yellow',
-      onNavigate: () => undefined,
-      onZoom: () => undefined,
-      onColor: () => undefined
-    }
-  }
-
-  it('不传 searchBox：旧占位 span 兜底（受锁测试夹具路径零破坏）', () => {
-    mount(<ReaderToolbar {...toolbarProps()} />)
-    expect(host!.textContent).toContain('全库检索请回文献库')
-  })
-
-  it('传 searchBox：渲染 slot 内容+占位缺席（生产装配面恒传）', () => {
+  /** 直植 props 夹具（searchBox 必传——基线给空内容，用例按需覆盖槽节点） */
+  it('传 searchBox：渲染 slot 内容（必传 slot——生产装配面恒传 useReaderSearch 产出）', () => {
     mount(<ReaderToolbar {...toolbarProps()} searchBox={<b data-testid="slot-probe">搜索面板</b>} />)
     expect(host!.querySelector('[data-testid="slot-probe"]')).not.toBeNull()
-    expect(host!.textContent).not.toContain('全库检索请回文献库')
   })
 })

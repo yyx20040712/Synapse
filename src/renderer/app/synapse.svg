@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <defs>
+    <linearGradient id="ink" x1="18" y1="0" x2="98" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#207783"/><stop offset=".55" stop-color="#105563"/><stop offset="1" stop-color="#093946"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="65" x2="65" y1="60" y2="110" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9cdbdc"/><stop offset="1" stop-color="#e3f6f2"/>
+    </linearGradient>
+    <mask id="gate"><rect width="128" height="128" fill="white"/><g fill="black"><circle cx="91.5" cy="41" r="13"/><circle cx="36.5" cy="87" r="13"/></g></mask>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="23" fill="url(#ink)"/>
+  <rect x="3" y="3" width="122" height="122" rx="22" fill="none" stroke="#fff" stroke-opacity=".13"/>
+  <path fill="#f9fdfc" mask="url(#gate)" d="M94 35C81 17 54 15 36 30 19 45 27 67 48 72 60 75 73 73 81 84 81 70 68 66 54 62 37 57 37 42 48 34 59 26 76 29 85 43Z"/>
+  <path fill="url(#leaf)" mask="url(#gate)" d="M34 93C47 111 74 113 92 98 109 83 101 61 80 56 68 53 55 55 47 44 47 58 60 62 74 66 91 71 91 86 80 94 69 102 52 99 43 85Z"/>
+  <circle cx="91.5" cy="41" r="9.5" fill="#ffda91"/>
+  <circle cx="36.5" cy="87" r="9.5" fill="#d3f4ed"/>
+</svg>

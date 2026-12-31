@@ -2,7 +2,7 @@
  * W8 隔离 e2e 公共夹具（仅测试辅助件，不命名 spec；w7-lifecycle-env 同型单源）：
  * 隔离构建 launch＋每例迁移→seed→再启动三步＋PDF/图种子＋真实高亮/批注文字助
  * 手＋隔离桥快照（双侧完整单元顺序）＋高位探针直发（W7 900003 先例：正向
- * edge-label 注入与原号撤销核账；旁路注入终态未 ack 由调用方不定稿兜底）＋活库
+ * edge-label 跨夹拒写；旁路请求终态未 ack，调用方不定稿）＋活库
  * 查态。R10：本件无 suite 级钩子——一切 mkdtemp/launch 只在 spec test 体内启
  * 用守卫之后经本件执行；普通构建下 spec 在首条守卫即 skip，不会到达启动语句。
  */
@@ -16,19 +16,20 @@ import { createTinyPdf, PDF_KNOWN_TEXT } from '../../utils/pdf-factory'
 import { liveDbScript, seedLineageGraph, seedPaperRow } from '../e2e-env'
 import { launchSynapse } from '../../utils/e2e-launch'
 import { historyActiveRuntime } from '../../utils/history-e2e-case'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import type { LineageEdgeState } from '../../../src/shared/history/lineage-edge-contract'
+import { annotationCommentOf, expectAnnotationSaved, firstAnnotationId } from './save-feedback'
 
 export async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
-  // 隔离档口径保留：cwd＋args:['.']、rollout=reader、退出确认 seam 默认开、首
-  // 窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目录由选择协议固定布局派
-  // 生（historyActiveRuntime——守卫通过后才到达）。
+  // 缺省启动不注入 rollout（W12-E3 §6.1：撤销历史恒交付）；cwd＋args:['.']、
+  // 退出确认 seam 默认开、首窗显式 show 兜底＋DOMContentLoaded 等待。③-B：包目
+  // 录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才到达）。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout: 'reader',
     waitDomContentLoaded: true
   })
 }
@@ -77,8 +78,12 @@ export async function highlightOnce(win: Page, title: string, pdfText = PDF_KNOW
   await expect(win.getByText(/标注 \d+ 条/)).toBeVisible({ timeout: 10_000 })
 }
 
-/** 真实批注文字保存（W4 链：菜单添加笔记→editor fill→blur→saved-flag→Escape）。 */
-export async function saveComment(win: Page, comment: string): Promise<void> {
+/** 真实批注文字保存（W4 链：菜单添加笔记→editor fill→blur→落定→Escape）。
+ *  R21 后成功无标记（原锚=saved-flag 可见）：落定正证=编辑器自身 data-save-state=
+ *  saved 且 annotation-saved-flag 不在场，不以标记消失为据。给 paperId 时在 Escape
+ *  前按标注 ID 读回 reader.listAnnotations 实际正文（静默不是成功凭据）；缺省不读回
+ *  ——调用方同案自读，签名向后兼容。 */
+export async function saveComment(win: Page, comment: string, paperId?: string): Promise<void> {
   await win.getByTestId('annotation-rect').first().click()
   await win.getByTestId('annotation-menu').getByRole('button', { name: '添加笔记' }).click()
   const editor = win.getByTestId('annotation-editor')
@@ -86,7 +91,11 @@ export async function saveComment(win: Page, comment: string): Promise<void> {
   const ta = editor.getByRole('textbox', { name: '批注内容' })
   await ta.fill(comment)
   await ta.blur()
-  await expect(editor.getByTestId('annotation-saved-flag')).toBeVisible({ timeout: 10_000 })
+  await expectAnnotationSaved(editor, 10_000)
+  if (paperId !== undefined) {
+    const annotationId = await firstAnnotationId(win)
+    await expect.poll(() => annotationCommentOf(win, paperId, annotationId), { timeout: 10_000 }).toBe(comment)
+  }
   await ta.press('Escape')
   await expect(win.getByTestId('annotation-editor')).toHaveCount(0)
 }
@@ -135,24 +144,21 @@ export async function scalarQuery(userData: string, sql: string, params: unknown
   return row === null ? 0 : row.c
 }
 
-/** 高位探针直发：正向 edge-label 注入（W7 900003 先例——与 renderer 低位序列
- *  隔离；originInstance=探针身份，不属于真实图会话、不参与截止集匹配；返回
- *  main 终态）。[W12-E1① 批三] 载荷 node-move→保留成员 edge-label（W8 错图
- *  undo/redo 两格受控前置例外的唯一注入口；expected=B 边冻结业务形状 9 字段
- *  ——错值由 main 语义比对拒绝，红证须红在 committed 前置；pending 逆side由
- *  main 结算面从实际行重建）。 */
+/** [W12-E1① / V02b] 保留 edge-label 的 9 字段真实旧值。身份取自原图，
+ *  只有请求目标和旧值指向另一图；高位号与 renderer 的低位序列分开。 */
 export async function submitForwardEdgeLabelProbe(
-  win: Page, generation: string, requestId: number, originInstance: string,
-  intent: { unitId: string; workspaceId: string; folderId: string; edgeId: string; expected: LineageEdgeState; label: string }
-): Promise<{ status: string; reason?: string; committedVersion?: number }> {
+  win: Page, source: FolderContext, requestId: number, originInstance: string,
+  intent: { unitId: string; folderId: string; edgeId: string; expected: LineageEdgeState; label: string }
+): Promise<{ status: string; reason?: string }> {
   const request = {
     requestId,
+    source,
     originInstance,
     unit: {
       unitId: intent.unitId, domain: 'lineage' as const, command: 'edge-label' as const,
       scopeId: [intent.folderId],
       forward: {
-        kind: 'edge-label' as const, workspaceId: intent.workspaceId, folderId: intent.folderId,
+        kind: 'edge-label' as const, workspaceId: source.workspaceId, folderId: intent.folderId,
         edgeId: intent.edgeId, expected: intent.expected, label: intent.label
       },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
@@ -163,25 +169,6 @@ export async function submitForwardEdgeLabelProbe(
     if (api === undefined) throw new Error('隔离桥缺失')
     const res = await api.submit({ generation: payload.generation, request: payload.request })
     if (!res.ok) throw new Error(res.error.message)
-    return {
-      status: res.data.status,
-      ...(res.data.reason === undefined ? {} : { reason: res.data.reason }),
-      ...(res.data.committedVersion === undefined ? {} : { committedVersion: res.data.committedVersion })
-    }
-  }, { generation, request })
-}
-
-/** 高位探针直发：原号撤销核账（W7 submitRedoViaBridge 同型；终态未 ack 不定稿兜底）。 */
-export async function submitUndoProbe(
-  win: Page, generation: string, requestId: number, originInstance: string,
-  expectedUnitId: string, expectedHistoryVersion: number
-): Promise<{ status: string; reason?: string }> {
-  const request = { requestId, direction: 'undo' as const, expectedUnitId, expectedHistoryVersion, originInstance }
-  return win.evaluate(async (payload) => {
-    const api = window.apiHistoryIsolation
-    if (api === undefined) throw new Error('隔离桥缺失')
-    const res = await api.submit({ generation: payload.generation, request: payload.request })
-    if (!res.ok) throw new Error(res.error.message)
     return { status: res.data.status, ...(res.data.reason === undefined ? {} : { reason: res.data.reason }) }
-  }, { generation, request })
+  }, { generation: source.generation, request })
 }

@@ -3,6 +3,8 @@
    不新造）。分域拆件自 library.css（CSS 450 行上限——F-CSS-01 口径）：
    FolderNav 左栏/星标占位列/导入条/行拖拽与命中高亮（标签下拉 dd 族随
    F-UIRES-03 B1 分域拆往 tags/tag-dropdown.css）。由 LibraryPage.tsx import。══ */
+/* [UI01 第 3 项] 选中夹行的文字用 --ink，选中底 --accent-soft 与图标 --accent
+   各自独立；夹计数改用界面字体（tabular-nums 对位）。宽度载体与间距未动。 */
 
 /* ── FolderNav 左栏（mockup .fnav 族逐值；宽=变量载体——[F-VISFB-41]
    --lib-fnav-w 页根单点写，缺省 224 视觉零变；右缘 border 迁 .lib-sep::after
@@ -17,20 +19,20 @@
   overflow-y: auto;
 }
 .lib-fnav-head {
-  padding: 12px 14px 8px;
-  font-size: var(--fs-micro);
-  color: var(--faint);
-  letter-spacing: 2px;
+  min-height: 42px;
+  padding: 7px 10px;
+  font-size: var(--fs-body);
+  color: var(--dim);
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
-.lib-fnav-hint { letter-spacing: 0; font-size: var(--fs-micro); }
 .lib-fn-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px 7px 14px;
+  gap: 7px;
+  padding: 7px 10px 7px 12px;
+  border-radius: var(--radius-s);
   position: relative;
   color: var(--ink);
   font-family: inherit;
@@ -44,39 +46,13 @@
 .lib-fn-row:hover { background: var(--line-soft); }
 .lib-fn-row:focus-visible { outline: 1px solid var(--accent); }
 .lib-fn-row.sel { background: var(--accent-soft); }
-.lib-fn-row.sel::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent);
-}
 .lib-fn-row.sel svg { stroke: var(--accent); }
-.lib-fn-row.sel .lib-fn-nm { color: var(--accent); font-weight: 600; }
+.lib-fn-row.sel .lib-fn-nm { color: var(--ink); }
 .lib-fn-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-fn-ct { font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); flex: none; }
-.lib-fn-sep { height: 1px; background: var(--line); margin: 6px 14px; flex: none; }
-.lib-fn-new { margin-top: auto; border-top: 1px solid var(--line); padding: 6px 8px; flex: none; }
-.lib-fn-new-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-  border: none;
-  border-radius: var(--radius-s);
-  background: transparent;
-  color: var(--dim);
-  font-family: inherit;
-  font-size: var(--fs-body);
-  width: 100%;
-  text-align: left;
-}
-.lib-fn-new-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
-.lib-fn-new-btn:hover { color: var(--accent); background: var(--accent-soft); }
-.lib-fn-new-btn:disabled, .lib-fn-row:disabled { opacity: 0.5; cursor: default; }
+.lib-fn-ct { font-family: inherit; font-size: var(--fs-body); color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
+.lib-fn-sep { height: 3px; flex: none; }
+.lib-fn-new { padding: 2px; flex: none; }
+.lib-fn-row:disabled { opacity: 0.5; cursor: default; }
 /* 行内编辑（新建/重命名共通——mockup .fn-input 语汇） */
 .lib-fn-edit { display: flex; align-items: center; gap: 8px; padding: 5px 12px; }
 .lib-fn-edit input {
@@ -91,10 +67,13 @@
   background: var(--panel);
   font-family: inherit;
 }
-.lib-fn-kb { font-size: var(--fs-micro); color: var(--faint); white-space: nowrap; }
-/* 右键菜单行内子标注/分隔（FolderMenu——mockup .mi .sub/.msep 语汇） */
+.lib-fn-kb { font-size: var(--fs-body); color: var(--faint); white-space: nowrap; }
+/* 右键菜单行内子标注/分隔/对象行（FolderMenu 与 PaperRowMenu——mockup .mi .sub/.msep
+   语汇）。UI01 第 3 项：对象行与子标注承载操作对象和「空夹直删」等说明，字色用
+   --dim、字号取 --fs-* 单源，不在 TSX 写 arbitrary 字号。 */
+.lib-menu-head { padding: 4px 12px; font-size: var(--fs-body); letter-spacing: 0.025em; color: var(--dim); }
 .lib-menu-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
-.lib-menu-sub { color: var(--faint); font-size: var(--fs-micro); }
+.lib-menu-sub { color: var(--dim); font-size: var(--fs-body); }
 .lib-menu-sep { height: 1px; background: var(--line); margin: 4px 8px; }
 /* 拖入候选态（mockup .fn-row.drop：dashed 轮廓+accent-soft 底+「移入 ↩」徽标） */
 .lib-fn-row.drop {
@@ -111,7 +90,7 @@
   transform: translateY(-50%);
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   border-radius: 4px;
   padding: 1px 6px;
 }
@@ -120,7 +99,7 @@
    accent 高亮；列宽对齐同步扩 INV-73——表头与行同 30px）── */
 .lib-c-star { width: 30px; flex: none; text-align: center; }
 .lib-r-star {
-  width: 30px; flex: none; text-align: center; font-size: var(--fs-strong);
+  width: 30px; flex: none; text-align: center; font-size: var(--fs-body);
   color: var(--line); cursor: pointer; line-height: 1;
 }
 .lib-r-star:hover { color: var(--accent); }
@@ -149,13 +128,27 @@
 }
 .lib-dropzone-dragging { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 3px var(--accent-soft); }
 .lib-ibar-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.lib-ibar-hint { color: var(--dim); font-size: var(--fs-body); }
+.lib-ibar-main button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 30px;
+  padding-inline: 10px;
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
+}
+.lib-ibar-hint {
+  color: var(--dim);
+  font-size: var(--fs-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .lib-ibar-progress {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  font-size: var(--fs-caption);
+  font-size: var(--fs-body);
   color: var(--dim);
   background: var(--panel);
   padding: 2px 10px;
@@ -166,7 +159,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 目标徽标（mockup .target 逐值：右对齐胶囊+金色文件夹图标+粗体名） */
+/* 导入目标是只读状态，不以加粗或操作色强调。 */
 .lib-import-target {
   margin-left: auto;
   display: flex;
@@ -178,11 +171,12 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 3px 12px;
-  flex: none;
+  max-width: 45%;
+  min-width: 0;
   white-space: nowrap;
 }
-.lib-import-target svg { width: 13px; height: 13px; fill: none; stroke: var(--gold); stroke-width: 1.6; }
-.lib-import-target b { color: var(--ink); font-weight: 600; }
+.lib-import-target svg { flex: none; width: 13px; height: 13px; fill: none; stroke: var(--dim); stroke-width: 1.6; }
+.lib-import-target b { color: var(--ink); font-weight: var(--fw-regular); overflow: hidden; text-overflow: ellipsis; }
 
 /* ── 行拖拽/命中高亮/移动子面（§2.3/§2.5）── */
 .lib-row.dragging { opacity: 0.3; outline: 2px dashed var(--accent); outline-offset: -3px; }

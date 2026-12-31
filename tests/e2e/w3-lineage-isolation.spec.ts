@@ -30,14 +30,14 @@ const NODE_B_TITLE = 'W3 隔离落点卡'
 async function launchIsolation(userData: string): Promise<ElectronApplication> {
   // [F-TESTSYS-01 T2] 生命周期迁驻统一启动器（单源=tests/utils/e2e-launch.ts）。
   // ③-B：包目录由选择协议固定布局派生（historyActiveRuntime——守卫通过后才到
-  // 达）。隔离档口径保留：cwd＋args:['.']、rollout=reader、退出确认 seam 默认
-  // 开、首窗显式 show 兜底＋DOMContentLoaded 等待。
+  // 达）。缺省启动不注入 rollout（W12-E3 §6.1：撤销历史恒交付，缺省 launch 不
+  // 传旧参数）；cwd＋args:['.']、退出确认 seam 默认开、首窗显式 show 兜底＋
+  // DOMContentLoaded 等待。
   const active = historyActiveRuntime()
   return launchSynapse<ElectronApplication>({
     userData,
     groupPhase: active.groupPhase,
     buildDir: active.buildDir,
-    rollout: 'reader',
     waitDomContentLoaded: true
   })
 }
@@ -123,8 +123,6 @@ test('W3 隔离真实图位移与批注保持同一权威顺序', async () => {
     expect(nodeId).toBeTruthy()
     // [W12-E1① 批一] 正向位移迁真实拖卡：编辑态拖目标卡至落点卡右半（W9⑦ :430-436
     // 同型 mouse 链）→恰一 slot-reroute（图帧无边——无伴随单元，版本算术不变）。
-    // 拖卡为编辑态专属（browse pointerdown 即拒），先真实入编辑态。
-    await win.getByTestId('lineage-mode-edit').click()
     const boxOf = async (title: string): Promise<{ x: number; y: number; width: number; height: number }> => {
       const c = win.locator('.tl-card[data-node-id]').filter({ hasText: title })
       await c.scrollIntoViewIfNeeded()
@@ -216,8 +214,7 @@ test('W9④ 隔离真实边编辑删除与双击加点（菜单实字＋SQLite �
     await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
     await win.getByRole('button', { name: '脉络', exact: true }).click()
     await expect(win.locator('.tl-card[data-node-id]').filter({ hasText: NODE_A })).toBeVisible({ timeout: 10_000 })
-    // 编辑模式开命中层（.timeline.editing）——右键菜单/双击加点为真实手势
-    await win.getByTestId('lineage-mode-edit').click()
+    // 连线命中层——右键菜单/双击加点为真实手势
     const hit = win.locator('[data-testid="tl-edge-hits"] path[data-edge-id]').first()
     await expect(hit).toBeAttached({ timeout: 10_000 })
     await win.locator('.tl-card[data-node-id]').first().scrollIntoViewIfNeeded()

@@ -70,6 +70,7 @@ export function createEnrichService(deps: {
   repos: Repos
   providers: EnrichProviders
   contactEmail: () => string
+  beginEnrichment?: (paperId: string) => () => void
   /** 时间源（ENR-01——citedBy fetchedAt；corpus.export deps.now 同型先例） */
   now?: () => string
 }): { enrichPaper(paperId: string): Promise<PaperDetail> } {
@@ -83,6 +84,7 @@ export function createEnrichService(deps: {
         throw new EnrichDomainError('NOT_FOUND', `文献不存在：${paperId}`)
       }
 
+      const recheck = deps.beginEnrichment?.(paperId)
       let work: Candidate | null = null
       let source: PaperSource = row.source
       try {
@@ -131,6 +133,8 @@ export function createEnrichService(deps: {
         { cited_by_count: row.cited_by_count },
         now
       )
+      // 网络失败也会写增强状态；来源复核不能被网络异常分支捕获。
+      recheck?.()
       repos.papers.applyEnrichment(
         paperId,
         {

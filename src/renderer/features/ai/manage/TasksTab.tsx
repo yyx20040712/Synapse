@@ -169,11 +169,11 @@ export function TasksTab(): JSX.Element {
         <table className="text-xs" aria-label="AI 任务列表">
           <thead>
             <tr style={{ color: 'var(--text-dim)' }}>
-              <th className="py-1 pr-3 text-left font-normal">动作</th>
-              <th className="py-1 pr-3 text-left font-normal">档</th>
-              <th className="py-1 pr-3 text-left font-normal">目标</th>
-              <th className="py-1 pr-3 text-left font-normal">状态</th>
-              <th className="py-1 text-left font-normal">时间</th>
+              <th className="py-1 pr-3 text-left">动作</th>
+              <th className="py-1 pr-3 text-left">档</th>
+              <th className="py-1 pr-3 text-left">目标</th>
+              <th className="py-1 pr-3 text-left">状态</th>
+              <th className="py-1 text-left">时间</th>
             </tr>
           </thead>
           <tbody>

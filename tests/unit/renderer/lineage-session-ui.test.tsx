@@ -1,26 +1,28 @@
 // @vitest-environment jsdom
-/**
- * [F-LGRAPH-01②U1] 编辑会话 UI 接线锁定合约面——dirty 切图两分支（NavGraphPicker
- * 确认对话框）/LineagePage 挂载 scope 同步跳过（dirty 保留暂存图）/Ctrl+Z/Y
- * 键盘撤销重做（mockup §2.2/§2.6+A7）。
- * always-active 裸 describe（K3）。
- */
+/** [F-LGRAPH-01②U1] 目录准入、图会话离场与页面键盘接线分别验证。 */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({
-  lineage: { graph: vi.fn(), upsertNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn(), patchNode: vi.fn(), historyUnit: vi.fn() },
+  lineage: { graph: vi.fn(), upsertNode: vi.fn(), removeNode: vi.fn(), upsertEdge: vi.fn(), removeEdge: vi.fn(), upsertLineTypes: vi.fn(), patchNode: vi.fn(), historyUnit: vi.fn(), upsertFloatingNote: vi.fn(), removeFloatingNote: vi.fn() },
   folders: { list: vi.fn() },
   library: { list: vi.fn() }
 })
 
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { NavGraphPicker } from '../../../src/renderer/features/lineage/nav-graph-picker'
+import { useLineageViewStore, type LineageTool } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
+import { toastStoreSpy } from '../../utils/api-client-mock'
+import { resetLineageSessionsForTests } from './lineage-test-session-reset'
+import { bindGraphFolderBridge, verifyGraphFolder } from './lineage-folder-bridge'
+import { requestFolderNavigation } from '../../../src/renderer/app/folder-navigation'
+import { TOPIC_SWITCH_FINALIZE_REQUIRED } from '../../../src/renderer/app/topic-finalize/switch-gate'
+import { resetTopicFinalizeCoordinatorForTests } from '../../../src/renderer/app/topic-finalize/finalize-coordinator'
+import { resetTopicHistoryClientForTests } from '../../../src/renderer/shared/history/topic-history-client'
+import { resetReaderHistoryBackendForTests } from '../../../src/renderer/shared/history/reader-history-backend'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -53,17 +55,10 @@ function mount(element: JSX.Element): void {
   act(() => { root?.render(element) })
 }
 
-const q = (sel: string): Element | null => host?.querySelector(sel) ?? null
-const req = (sel: string): Element => {
-  const el = q(sel)
-  if (el === null) throw new Error(`元素未渲染：${sel}`)
-  return el
-}
-const click = (el: Element): void => {
-  act(() => { ;(el as HTMLElement).click() })
-}
-
-beforeEach(() => {
+beforeEach(async () => {
+  resetLineageSessionsForTests()
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeCoordinatorForTests()
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.folders.list.mockReset()
   stubApi.library.list.mockReset()
@@ -72,6 +67,11 @@ beforeEach(() => {
     data: { nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }
   })
   stubApi.lineage.upsertEdge.mockImplementation(async (req: { id?: string; from: string; to: string }) => ({ ok: true, data: edge(req.id ?? `e-${req.from}-${req.to}`, req.from, req.to) }))
+  // 定稿收口径（settleParticipants drain——U03 门族格的真实写链落库观察点）
+  stubApi.lineage.upsertFloatingNote.mockImplementation(async (req: { id?: string; folderId: string; x: number; y: number; content: string }) => ({
+    ok: true,
+    data: { id: req.id ?? 'x', folderId: req.folderId, x: req.x, y: req.y, content: req.content, createdAt: 'srv-c', updatedAt: 'srv-u' }
+  }))
   stubApi.folders.list.mockResolvedValue({
     ok: true,
     data: [{ id: '__main__', name: '主图' }, { id: 'f-x', name: '图乙' }]
@@ -81,7 +81,10 @@ beforeEach(() => {
     status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
     queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
   })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  // [T6.1] 已核来源与实际节点同夹，严格桥不默认放行异夹。
+  bindGraphFolderBridge({ generation: 'session-ui-gate:1', folders: ['__main__', 'f-x'], folderId: '__main__' })
+  await verifyGraphFolder('__main__')
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null, navCollapsed: false, navWidth: 208 })
 })
 
 afterEach(() => {
@@ -89,70 +92,70 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
+  delete window.apiHistoryIsolation
+  resetLineageSessionsForTests()
+  resetTopicHistoryClientForTests()
+  resetTopicFinalizeCoordinatorForTests()
+  resetReaderHistoryBackendForTests()
 })
 
-describe('F-LGRAPH-01②U1 NavGraphPicker 切图（[B4 L2] dirty 弃改确认框退役——§2.5 #32 flush-first 挂起）', () => {
-  const pick = (folderId: string): void => {
-    click(req('[data-testid="lineage-nav-graph"]')) // 开下拉
-    click(req(`[data-folder-id="${folderId}"]`)) // 选行
-  }
-
-  it('clean 切图=直切（无确认弹层）', async () => {
-    mount(<NavGraphPicker />)
-    await settle()
-    pick('f-x')
-    await settle()
-    expect(useLineageStore.getState().folderId).toBe('f-x')
-    expect(q('[role="dialog"]')).toBeNull()
+describe('[B4 L2] 目录进图与离场写入', () => {
+  const state = () => useLineageStore.getState()
+  beforeEach(() => {
+    stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) =>
+      ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
   })
 
-  it('[B4 L2 断言翻转] dirty 切图=flush-first：不弹弃改框——activeFolder 即切+原会话暂存落库；每图历史/U 驻留（返回恢复）', async () => {
-    stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
-    mount(<NavGraphPicker />)
+  it('目录拒绝原图两笔待写，不代交稿或弃稿；会话单独离场时两笔各交一次，返回保留历史与未定稿标记', async () => {
+    state().moveNode('A', 11, 11)
+    state().addFloatingNote(30, 40, '门族草稿')
+    expect(state().queue).toHaveLength(2)
+    expect(state().undoStack).toHaveLength(2)
+    expect(await requestFolderNavigation({ kind: 'lineage', targetFolderId: 'f-x' })).toBe('blocked')
+    expect(toastStoreSpy).toHaveBeenCalledWith(TOPIC_SWITCH_FINALIZE_REQUIRED, 'info')
+    expect(state().folderId).toBe('__main__')
+    expect(state().queue).toHaveLength(2)
+    expect(state().undoStack).toHaveLength(2)
+    expect(stubApi.lineage.patchNode).not.toHaveBeenCalled()
+    expect(stubApi.lineage.upsertFloatingNote).not.toHaveBeenCalled()
+    expect(stubApi.lineage.graph).not.toHaveBeenCalled()
+
+    // 下段只测 store 的 flush-first 与每图历史，不是通过导航继续刚才的请求。
+    state().setFolder('f-x')
+    expect(state().folderId).toBe('f-x')
     await settle()
-    useLineageStore.getState().moveNode('A', 11, 11)
-    useLineageStore.getState().drawEdge('A', 'Z', { dashed: false, color: '#1e3a8a', label: '', fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    expect(useLineageStore.getState().queue).toHaveLength(2)
-    pick('f-x')
-    // 同步段：不弹框+activeFolder 即切（不等回执）
-    expect(q('[role="dialog"]')).toBeNull() // 「放弃修改」确认框退役（§6.1 删除面）
-    expect(useLineageStore.getState().folderId).toBe('f-x')
-    await settle()
-    // flush-first：原会话（__main__）暂存全部落库（含画线）
-    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
-    expect(stubApi.lineage.upsertEdge).toHaveBeenCalledTimes(1)
-    expect(useLineageStore.getState().folderId).toBe('f-x')
     expect(stubApi.lineage.graph).toHaveBeenLastCalledWith({ folderId: 'f-x' })
-    expect(useLineageStore.getState().queue).toHaveLength(0) // 新会话自身队列空
-    expect(useLineageStore.getState().saveStatus).toBe('clean')
-    // 返回 __main__：历史/U 驻留恢复（未被弃置）
-    useLineageStore.getState().setFolder('__main__')
+    expect(state().queue).toHaveLength(0)
+    expect(state().saveStatus).toBe('clean')
+    expect(state().undoStack).toHaveLength(0)
+    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
+    expect(stubApi.lineage.upsertFloatingNote).toHaveBeenCalledTimes(1)
+    state().setFolder('__main__')
     await settle()
-    expect(useLineageStore.getState().undoStack).toHaveLength(2)
-    expect(useLineageStore.getState().unfinalized).toBe(true)
-    expect(useLineageStore.getState().nodes[0]).toMatchObject({ id: 'A', x: 11, y: 11 })
+    expect(state().undoStack).toHaveLength(2)
+    expect(state().unfinalized).toBe(true)
+    expect(state().nodes[0]).toMatchObject({ id: 'A', x: 11, y: 11 })
+    expect(state().floatingNotes[0]?.content).toBe('门族草稿')
+    expect(state().queue).toHaveLength(0)
+    expect(stubApi.lineage.graph).toHaveBeenCalledTimes(1)
   })
 
-  it('[B4 L2] dirty 同图重选=既有会话不双取（A2「同值重选=切图」原语义退役——§8.3）', async () => {
-    stubApi.lineage.patchNode.mockImplementation(async (req: Partial<LineageNode>) => ({ ok: true, data: { ...node(String(req.id)), ...req, updatedAt: 'server' } }))
-    mount(<NavGraphPicker />)
+  it('显式 setFolder 同图只交一次待写，不重读或清历史', async () => {
+    state().moveNode('A', 12, 12)
+    const undoBefore = state().undoStack.length
+    state().setFolder('__main__')
     await settle()
-    useLineageStore.getState().moveNode('A', 12, 12)
-    const undoBefore = useLineageStore.getState().undoStack.length
-    const calls = stubApi.lineage.graph.mock.calls.length
-    pick('__main__') // 同值重选
-    await settle()
-    expect(q('[role="dialog"]')).toBeNull()
-    expect(useLineageStore.getState().folderId).toBe('__main__')
-    expect(stubApi.lineage.graph.mock.calls.length).toBe(calls) // 零 graph IPC
-    expect(useLineageStore.getState().undoStack).toHaveLength(undoBefore) // 暂存驻留
-    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1) // flush-first 落库
+    expect(state().folderId).toBe('__main__')
+    expect(stubApi.lineage.graph).not.toHaveBeenCalled()
+    expect(state().undoStack).toHaveLength(undoBefore)
+    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1)
   })
 })
 
-describe('F-LGRAPH-01②U1 Ctrl+Z/Y 键盘接线（LineagePage 挂载——§2.2 撤销/重做）', () => {
-  // [B4 L1 §10.3 迁移——主控终裁 5] edit/browse/focus 三模式统一生效（原「仅 edit」
-  // mode 门退役）；undo/redo=async history-unit（await 真实链结果）。
+describe('F-LGRAPH-01②U1 键盘接线（LineagePage 挂载——W12-E2 02d 唯一键面）', () => {
+  // [W12-E2 02d] Z/Y 本域监听退役：三键唯一拥有者=App keymap topic-history-global
+  // ——本页挂载零注册零拦截（无第二拥有者）；Ctrl+S=课题定稿单飞（缺传输=不可用
+  // 零写，零旧 fire/save 旁路）。原 B8 本域 z/y 与旧 Ctrl+S 语义随表行 5 删除。
   // 切图两分支（flush-first 挂起）属 L2 registry 面——本件不迁。
   async function mountPage(): Promise<void> {
     const { LineagePage } = await import('../../../src/renderer/features/lineage/LineagePage')
@@ -160,11 +163,13 @@ describe('F-LGRAPH-01②U1 Ctrl+Z/Y 键盘接线（LineagePage 挂载——§2.2
     await settle()
   }
 
-  const key = async (k: string, opts: KeyboardEventInit = {}): Promise<void> => {
+  const key = async (k: string, opts: KeyboardEventInit = {}): Promise<KeyboardEvent> => {
+    const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...opts })
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...opts }))
+      document.dispatchEvent(ev)
     })
     await settle()
+    return ev
   }
   /** 键盘面数据：节点 A+两次移动（甲 21、乙 22）+history-unit/patch-node 回显桩 */
   const seedKeys = (): void => {
@@ -178,16 +183,17 @@ describe('F-LGRAPH-01②U1 Ctrl+Z/Y 键盘接线（LineagePage 挂载——§2.2
     expect(useLineageStore.getState().nodes[0]?.x).toBe(22)
   }
 
-  it('edit 模式 Ctrl+Z=undo / Ctrl+Y=redo；输入焦点内不拦截（文本编辑原生撤销）', async () => {
+  it('[02d] 本页零注册 Z/Y：Ctrl+Z/Y 零派发零拦截（B8 store 历史不动——App keymap 唯一拥有者）', async () => {
     await mountPage()
-    useLineageViewStore.getState().setMode('edit')
     seedKeys()
-    await key('z', { ctrlKey: true })
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(21) // 撤销一步
-    await key('y', { ctrlKey: true })
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(22) // 重做
-    // 输入焦点内=原生文本撤销（textarea 内 Ctrl+Z 不接管图历史）
-    useLineageViewStore.getState().setMode('browse')
+    const ev1 = await key('z', { ctrlKey: true })
+    expect(ev1.defaultPrevented).toBe(false) // 零拦截（无第二拥有者）
+    expect(useLineageStore.getState().nodes[0]?.x).toBe(22) // B8 历史未动
+    const ev2 = await key('y', { ctrlKey: true })
+    expect(ev2.defaultPrevented).toBe(false)
+    expect(useLineageStore.getState().nodes[0]?.x).toBe(22)
+    // 输入焦点内同理（textarea 原生文本撤销——本页零接管）；[UI02] 已选线型同样不接管
+    useLineageViewStore.setState({ tool: 'draw-dashed' })
     const ta = document.createElement('textarea')
     document.body.appendChild(ta)
     try {
@@ -202,44 +208,43 @@ describe('F-LGRAPH-01②U1 Ctrl+Z/Y 键盘接线（LineagePage 挂载——§2.2
     }
   })
 
-  it('[B4 L1 翻转] browse/focus 模式 Ctrl+Z/Y 同样生效（三模式统一——原「非 edit 不接」退役）', async () => {
+  it('[02d] 各线型与聚焦态下 Z/Y 同样零派发零拦截（键面无视图态分域——[UI02] 原三模式对照等强迁移）', async () => {
     await mountPage()
     seedKeys()
-    useLineageViewStore.getState().setMode('browse')
-    await key('z', { ctrlKey: true })
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(21) // browse 下撤销一步（原断言=保持 22）
-    useLineageViewStore.getState().setMode('focus')
-    await key('z', { ctrlKey: true })
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(null) // focus 下再撤销一步（回夹具初值）
-    await key('y', { ctrlKey: true })
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(21) // focus 下重做
+    // 原 browse/focus 两格改为现存视图态：三种线型，后两种带聚焦标记；不建兼容模式
+    const VIEW_STATES: Array<{ tool: LineageTool; focusSet: string[] }> = [
+      { tool: 'select', focusSet: [] },
+      { tool: 'draw-solid', focusSet: ['A'] },
+      { tool: 'draw-dashed', focusSet: ['A'] }
+    ]
+    for (const { tool, focusSet } of VIEW_STATES) {
+      useLineageViewStore.setState({ tool, focusSet })
+      const z = await key('z', { ctrlKey: true })
+      expect([z.defaultPrevented, useLineageStore.getState().nodes[0]?.x], `${tool}：Ctrl+Z 零拦截、B8 历史未动`).toEqual([false, 22])
+      const y = await key('y', { ctrlKey: true })
+      expect([y.defaultPrevented, useLineageStore.getState().nodes[0]?.x], `${tool}：Ctrl+Y 零拦截、B8 历史未动`).toEqual([false, 22])
+    }
   })
 
-  it('edit 模式 Ctrl+Shift+Z=redo（ln-W3b-2——与阅读器 AnnotationEditor 同语义约定）', async () => {
+  it('[02d] Ctrl+Shift+Z 零本域派发（ln-W3b-2 面=App keymap 承载——本页零注册）', async () => {
     await mountPage()
-    useLineageViewStore.getState().setMode('edit')
     seedKeys()
-    await key('z', { ctrlKey: true })
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(21) // 撤销一步
-    await key('Z', { ctrlKey: true, shiftKey: true }) // Ctrl+Shift+Z
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(22) // =重做（HEAD 误落 undo 即红）
+    const ev = await key('Z', { ctrlKey: true, shiftKey: true })
+    expect(ev.defaultPrevented).toBe(false)
+    expect(useLineageStore.getState().nodes[0]?.x).toBe(22) // B8 历史未动
   })
 
-  it('[B4 L1] Ctrl+S=显式保存（finalize）：落库+清 redo+U 清、undo 保留；悬浮笔记编辑焦点内同样接管', async () => {
+  it('[02d] Ctrl+S=课题定稿单飞：缺传输不可用零写；悬浮笔记编辑焦点内同样接管（零旧主保存旁路）', async () => {
     await mountPage()
     seedKeys()
-    useLineageViewStore.getState().setMode('browse')
-    await key('z', { ctrlKey: true }) // 产生 redo 分支
-    expect(useLineageStore.getState().redoStack).toHaveLength(1)
+    expect(useLineageStore.getState().redoStack).toHaveLength(0)
     expect(useLineageStore.getState().unfinalized).toBe(true)
     await key('s', { ctrlKey: true })
-    expect(stubApi.lineage.patchNode).toHaveBeenCalledTimes(1) // drain 落库
-    expect(useLineageStore.getState().saveStatus).toBe('clean')
-    expect(useLineageStore.getState().unfinalized).toBe(false) // 定稿清 U
-    expect(useLineageStore.getState().redoStack).toHaveLength(0) // 清 redo
-    expect(useLineageStore.getState().undoStack).toHaveLength(1) // undo 保留（甲单元；乙已 undo 入 redo 后被清）
-    await key('z', { ctrlKey: true }) // 定稿后仍可继续 undo（对 DB 的新反向写）
-    expect(useLineageStore.getState().nodes[0]?.x).toBe(null)
-    expect(useLineageStore.getState().unfinalized).toBe(true) // undo 重新置 U
+    // 缺传输：定稿单飞折叠 unavailable——零旧 saveActiveFolder 落库、零清账
+    expect(stubApi.lineage.patchNode).not.toHaveBeenCalled()
+    expect(useLineageStore.getState().saveStatus).toBe('dirty')
+    expect(useLineageStore.getState().unfinalized).toBe(true) // U 不清（旧主保存旁路退役）
+    expect(useLineageStore.getState().redoStack).toHaveLength(0)
+    expect(useLineageStore.getState().undoStack).toHaveLength(2) // B8 历史原样
   })
 })

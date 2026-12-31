@@ -59,6 +59,7 @@ export function PaperRow(props: {
   paper: PaperSummary
   ordinal: number
   selected: boolean
+  disabled?: boolean
   /** [F-UIRES-01] 右键命中高亮（菜单开=按下即高亮） */
   hit?: boolean
   onClick: () => void
@@ -68,7 +69,7 @@ export function PaperRow(props: {
   /** [F-TAGS-01] name→color 映射（缺省/未命中=默认态徽标，INV-86 三面之三） */
   tagColorByName?: ReadonlyMap<string, string | null>
 }): JSX.Element {
-  const { paper, selected } = props
+  const { paper, selected, disabled } = props
   const importBusy = useImportBusyStore((s) => s.busy)
   const dragging = useLibraryDnd((s) => s.drag?.paperId === paper.id)
   // [F-TAGS-02 ⑥ B] 标签拖放目标高亮（dragover 进入/dragleave+drop 清除）
@@ -104,6 +105,7 @@ export function PaperRow(props: {
   // [F-STAR-01 A1] 星标切换（乐观本地态——paper-star.ts 收口；stopPropagation
   // 星标域优先：不触发行选中/双击链——卡面星标域同款隔离口径）
   function handleStarClick(): void {
+    if (disabled) return
     void togglePaperStar(paper.id, !paper.isStarred)
   }
   function handleStarKeyDown(e: KeyboardEvent<HTMLSpanElement>): void {
@@ -126,19 +128,20 @@ export function PaperRow(props: {
   return (
     <button
       type="button"
-      draggable
-      onDragStart={handleDragStart}
+      disabled={disabled}
+      draggable={!disabled}
+      onDragStart={disabled ? undefined : handleDragStart}
       onDragEnd={() => useLibraryDnd.getState().end()}
       aria-current={selected ? 'true' : undefined}
       title={title}
       onClick={props.onClick}
       onDoubleClick={props.onOpen}
-      onContextMenu={handleContextMenu}
+      onContextMenu={disabled ? undefined : handleContextMenu}
       className={cls}
       onDragOver={(e) => {
         // [F-TAGS-02 ⑥ B] 标签拖放目标面：仅响应 TAG MIME（与 PAPER_DRAG_MIME/
         // OS Files 族互斥——useFolderDrop types 判别仿体）
-        if (!e.dataTransfer.types.includes(TAG_DRAG_MIME)) return
+        if (disabled || !e.dataTransfer.types.includes(TAG_DRAG_MIME)) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'link'
         setTagOver(true)
@@ -149,7 +152,7 @@ export function PaperRow(props: {
         setTagOver(false)
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes(TAG_DRAG_MIME)) return
+        if (disabled || !e.dataTransfer.types.includes(TAG_DRAG_MIME)) return
         e.preventDefault()
         e.stopPropagation()
         setTagOver(false)
@@ -168,7 +171,8 @@ export function PaperRow(props: {
       <span
         className={`lib-r-star${paper.isStarred ? ' on' : ''}`}
         role="button"
-        tabIndex={0}
+        tabIndex={disabled ? -1 : 0}
+        aria-disabled={disabled || undefined}
         aria-pressed={paper.isStarred}
         title={paper.isStarred ? '取消星标' : '星标'}
         data-testid="lib-row-star"

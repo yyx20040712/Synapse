@@ -8,15 +8,18 @@
  * 滚动，e2e 探针 winY 70→130）与 main（溢出时）——TabBar 被顶出视口且无自愈。
  *
  * 本件=INV-34 声明处：程序滚动只滚目标的**最近滚动祖先**（差值法+显式夹取），
- * 更外层滚动面永不被触碰。消费方：PageColumn 段⑤（页盒 'start'）与
- * anchor-locate flashElement（闪烁目标 'center'）——同一不变量同一实现。
+ * 更外层滚动面永不被触碰。消费方：PageColumn 段⑤（页盒 'start'）、
+ * anchor-locate flashElement（闪烁目标 'center'）与 FragmentNotesList 高亮
+ * 条目（'nearest'——点标注只把条目滚入片段列表可见区）——同一不变量同一实现。
  * 纯 DOM 工具（不 import 组件/store），与 page-column-geometry 同层级的
  * 「DOM 几何件」；测试=tests/unit/renderer/scroll-converge.test.ts
- * （always-active）；行为终审=tests/e2e/reader-scroll.spec.ts F-05 test。
+ * （always-active），条目滚入可见区的组件面=tests/unit/renderer/
+ * reader-notes-panel.test.tsx；行为终审=tests/e2e/reader-scroll.spec.ts
+ * F-05 test 与 reader-fragment-journey.spec.ts（V08j）。
  */
 
-/** 对齐语义（原 scrollIntoView block 单容器语义的等价收敛） */
-export type ScrollAlign = 'start' | 'center'
+/** 对齐语义（原 scrollIntoView block 单容器语义的等价收敛；nearest=只移刚好可见的距离） */
+export type ScrollAlign = 'start' | 'center' | 'nearest'
 
 /** 最近滚动祖先：自 el.parentElement 向上首个 overflowY∈{auto,scroll} 的祖先
  *  （hidden/visible 不入选——hidden 可被程序滚=泄漏面；到根无→null 不滚） */
@@ -56,8 +59,12 @@ export function effectiveZoom(scroller: HTMLElement): number {
  * 程序滚动收敛：只滚 el 的最近滚动祖先（更外层零位移）。
  * - 'start'：scrollTop += (elRect.top − scrollerRect.top) / z（盒顶对齐视口顶）
  * - 'center'：scrollTop += (elRect.top+h/2 − scrollerRect.top) / z − clientH/2
- * elRect 侧=gBCR 视觉空间，除 z 折算回本地；clientHeight/scrollTop/clamp
- * 均=本地空间不动（F-R2 量纲修正，INV-34 语义原样）。显式夹取
+ * - 'nearest'：只移刚好可见的距离。toTop/toBottom=把条目顶/底边对到滚动视口
+ *   顶/底边的本地有符号位移（视口自 scrollerRect.top+clientTop·z 起、高
+ *   clientHeight·z；gBCR 差除 z）。两者同号=恰一边越界，取绝对值较小的一个；
+ *   含 0（贴边）或异号（完整可见、已跨视口两边）直接返回不写。
+ * elRect 侧=gBCR 视觉空间，除 z 折算回本地；clientHeight/clientTop/
+ * scrollTop/clamp 均=本地空间不动（F-R2 量纲修正，INV-34 语义原样）。显式夹取
  * [0, scrollHeight−clientHeight]（浏览器对赋值自动夹取；jsdom 不模拟——
  * 显式=单测可锚，浏览器内幂等）。无滚动祖先→不滚（原 scrollIntoView
  * 对无滚动容器元素同为无操作）。
@@ -68,9 +75,19 @@ export function scrollIntoNearestScroller(el: HTMLElement, align: ScrollAlign): 
   const elRect = el.getBoundingClientRect()
   const scRect = scroller.getBoundingClientRect()
   const z = effectiveZoom(scroller)
-  const raw =
-    align === 'start'
-      ? scroller.scrollTop + (elRect.top - scRect.top) / z
-      : scroller.scrollTop + (elRect.top + elRect.height / 2 - scRect.top) / z - scroller.clientHeight / 2
+  let raw: number
+  if (align === 'nearest') {
+    const portTop = scRect.top + scroller.clientTop * z
+    const portBottom = portTop + scroller.clientHeight * z
+    const toTop = (elRect.top - portTop) / z
+    const toBottom = (elRect.bottom - portBottom) / z
+    if (toTop === 0 || toBottom === 0 || (toTop < 0) !== (toBottom < 0)) return
+    raw = scroller.scrollTop + (Math.abs(toTop) < Math.abs(toBottom) ? toTop : toBottom)
+  } else {
+    raw =
+      align === 'start'
+        ? scroller.scrollTop + (elRect.top - scRect.top) / z
+        : scroller.scrollTop + (elRect.top + elRect.height / 2 - scRect.top) / z - scroller.clientHeight / 2
+  }
   scroller.scrollTop = Math.min(Math.max(raw, 0), Math.max(0, scroller.scrollHeight - scroller.clientHeight))
 }

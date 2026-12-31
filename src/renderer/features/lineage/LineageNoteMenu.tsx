@@ -51,9 +51,7 @@ export function LineageNoteMenu(props: {
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-3 py-1 text-[10px] tracking-wide" style={{ color: 'var(--faint)' }}>
-          {props.title}
-        </div>
+        <div className="lg-menu-cap px-3 py-1 tracking-wide">{props.title}</div>
         <button
           type="button"
           role="menuitem"

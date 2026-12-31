@@ -30,7 +30,9 @@ import {
   setReaderHistoryWorkspaceId
 } from '../../../src/renderer/shared/history/reader-history-backend'
 import { makeApiStub } from '../../utils/api-client-mock'
-import { makeAnnotation, makeTab } from '../../utils/factories'
+import { makeTab } from '../../utils/factories'
+import { seedPaper } from '../../utils/lineage-history-db'
+import { setupTopicWorld, teardownW4IsolationFixture, db, repos } from '../../utils/w4-isolation-fixture'
 import type { Annotation, AnnotationRect } from '../../../src/shared/models/annotation'
 
 const mocks = vi.hoisted(() => ({ updateAnnotation: vi.fn(), deleteAnnotation: vi.fn() }))
@@ -141,9 +143,11 @@ function makeWorld(): {
 let created: TextController[] = []
 let root: Root | null = null
 let host: HTMLDivElement | null = null
+/** [W12-E2 02b] 批注宿主格真桥世界旗标——afterEach 收口（控制器桩格零世界） */
+let laneWorldUp = false
 
 beforeEach(() => {
-  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('ws-dual-mode')
 
   vi.useFakeTimers()
@@ -176,6 +180,10 @@ afterEach(() => {
   clearAllTextHistory()
   clearStack(ANNO_PAPER)
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
+  if (laneWorldUp) {
+    laneWorldUp = false
+    teardownW4IsolationFixture()
+  }
 })
 
 describe('文本 history 写的链位 —— 命令起步即入链占位（§4.3/§2.5 #13-#16b）', () => {
@@ -385,22 +393,39 @@ describe('R5 × 批注宿主真实适配链（AnnotationPopups：普通写自入
   }
 
   it('a → 旧任务阻塞 → undo → 窗内 y+blur → 切目标 → history 回执：DB 终值 y', async () => {
-    const annotation = { ...makeAnnotation(''), id: ANNO_ID, paperId: ANNO_PAPER }
+    // [W12-E2 02b] 普通写唯一路由=topic 正向：真桥世界＋真实 DB 行（store 行与
+    // 冻结载荷同对象）；updateAnnotation 桩只承载反向写（严格条件写），普通写
+    // 观察点=桥 submit 包装（annotation-comment-save 的 forward.after.comment），
+    // 「DB」=真实库行（反向写为纯观察桩不落库——终值由后续普通写落定）
+    const knobs = setupTopicWorld()
+    laneWorldUp = true
+    seedPaper(db, ANNO_PAPER)
+    const annotation = repos.annotations.insert(ANNO_PAPER, {
+      page: 0, kind: 'highlight', color: 'yellow', quoteText: 'q', prefixText: '',
+      suffixText: '', startOffset: 1, endOffset: 10, rects: [RECT], comment: ''
+    })
+    const dbValue = (): string => repos.annotations.findById(annotation.id)?.comment ?? ''
     useReaderStore.setState({
-      tabs: { [ANNO_PAPER]: makeTab(ANNO_PAPER, { annotations: [annotation] }) },
+      tabs: { [ANNO_PAPER]: makeTab(ANNO_PAPER, { annotations: [annotation], instanceId: 'tab-lane' }) },
       order: [ANNO_PAPER],
       activeId: ANNO_PAPER
     })
-    let db = ''
     const order: string[] = []
     const reverse = deferred<{ ok: true; data: Annotation }>()
     mocks.updateAnnotation.mockImplementation((arg: { annotation: Annotation }) => {
       order.push(arg.annotation.comment)
       // 反向写（空串）回执挂起到切目标之后
       if (arg.annotation.comment === '') return reverse.promise
-      db = arg.annotation.comment
       return Promise.resolve({ ok: true, data: arg.annotation })
     })
+    const bridge = window.apiHistoryIsolation!
+    const realSubmit = bridge.submit.bind(bridge)
+    bridge.submit = async (req) => {
+      const unit = (req.request as { unit?: { command?: string; forward?: { after?: { comment?: string } } } }).unit
+      if (unit?.command === 'annotation-comment-save') order.push(unit.forward?.after?.comment ?? '')
+      void knobs
+      return realSubmit(req)
+    }
     editing = { annotation, rect: RECT }
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -410,7 +435,7 @@ describe('R5 × 批注宿主真实适配链（AnnotationPopups：普通写自入
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(db).toBe('a')
+    expect(dbValue()).toBe('a')
 
     let releaseBlocker!: () => void
     const blocker = new Promise<void>((r) => {
@@ -448,7 +473,7 @@ describe('R5 × 批注宿主真实适配链（AnnotationPopups：普通写自入
     })
     await settle()
     expect(order).toEqual(['a', '', 'y'])
-    expect(db).toBe('y')
+    expect(dbValue()).toBe('y')
     expect(useReaderStore.getState().tabs[ANNO_PAPER]?.annotations[0]?.comment).toBe('y')
     expect(takeAnnotationDraft(ANNO_ID)).toBeNull() // 新值已落库：卸载残留面自清
   })

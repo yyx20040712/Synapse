@@ -15,6 +15,7 @@
  */
 import { api, unwrap, ApiClientError } from '../api/client'
 import { currentReaderHistoryWorkspaceId } from './history/reader-history-backend'
+import { observePreparingWrite } from './navigation-input'
 export type PaperStarOrigin = 'library' | 'lineage'
 /** 带类型的本窗按键通知（SL/SG 投影适配器的采用/失效信号）。kind：intent=手势起步、
  *  settled=回执结算（outcome：confirmed=最新 r 成功确认／rolled-back=明确失败回滚原
@@ -76,8 +77,17 @@ export function subscribePaperStarWrites(cb: (e: PaperStarWriteEvent) => void): 
   return () => { listeners.delete(cb) }
 }
 
-/** 星标手势结算入口（同步段：目标推导→原即时翻转→一次起步派发） */
-export async function submitPaperStarIntent(input: StarInput): Promise<void> {
+/**
+ * 星标手势结算入口（同步段：目标推导→原即时翻转→一次起步派发）。
+ * [T6.3 增强与离夹] 起步写与批末核实各经 observePreparingWrite 登记离夹在途
+ * （R14：星标即时写在途与既有批末 verifyByDetail 结束前不换夹；结算/回执
+ * 语义零变——同步段先行次序保持，错误按原入口传播）。
+ */
+export function submitPaperStarIntent(input: StarInput): Promise<void> {
+  return observePreparingWrite(submitStarIntent(input))
+}
+
+async function submitStarIntent(input: StarInput): Promise<void> {
   const workspace = workspaceOf()
   const k = `${workspace}\u0000${input.paperId}`
   let st = keys.get(k)
@@ -133,7 +143,7 @@ function finalizeBatch(st: KeyState, paperId: string): void {
   st.unknownOutcome = false
   if (count === 0 || st.workspace !== workspaceOf()) return
   if (count === 1 && !unknown) return
-  void verifyByDetail(st, paperId)
+  void observePreparingWrite(verifyByDetail(st, paperId))
 }
 
 /** 相交/未知批末核实：读 isStarred 权威值按来源准入采用；新点击使读失效；读失败不确认猜值不重试 */

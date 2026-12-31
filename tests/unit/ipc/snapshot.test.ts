@@ -127,7 +127,7 @@ it('importFromFile 成功：openFile（过滤器形态）→真读文件字节�
   const openFile = vi.fn(async () => target)
   const ipc = createSnapshotIpc(
     makeIpcDeps({
-      services: { snapshotImport: importer as never },
+      services: { snapshotImport: importer as never, beginImport: () => () => undefined },
       dialogs: { openFile: openFile as never }
     })
   )
@@ -142,7 +142,7 @@ it('importFromFile 取消：openFile=null→code=CANCELLED+importFromBuffer 未�
   const importer = makeImportService()
   const ipc = createSnapshotIpc(
     makeIpcDeps({
-      services: { snapshotImport: importer as never },
+      services: { snapshotImport: importer as never, beginImport: () => () => undefined },
       dialogs: { openFile: async () => null }
     })
   )
@@ -154,7 +154,7 @@ it('importFromFile 读失败：不存在路径→INVALID_REQUEST 中文消息+im
   const importer = makeImportService()
   const ipc = createSnapshotIpc(
     makeIpcDeps({
-      services: { snapshotImport: importer as never },
+      services: { snapshotImport: importer as never, beginImport: () => () => undefined },
       dialogs: { openFile: async () => '/synapse-u3-nonexistent-dir/x.synsnap' }
     })
   )

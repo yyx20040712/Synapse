@@ -55,7 +55,12 @@ export function applyTopicRemoveNodeEcho(
 ): boolean {
   const echo = removeNodeEchoOf(unit)
   if (echo === null) return false
-  if (echo.nodes.length === 0 && echo.edges.length === 0 && echo.removedEdges.length === 0) return false
+  // 族判定=schema 解析单源（removeNodeEchoOf——非本族单元=null）；三集合全空的
+  // 端态是合法家族成员：remove-node-result 契约（lineage-remove-node-contract）
+  // 明载 redo 方向 nodes=∅、removedEdges=级联全集——无级联边的节点 redo 端态
+  // 恒全空，节点删除本身由 nodeId+nodes=∅ 传达。[E2 回炉 r1 申报10] 旧全空早退
+  // 把该合法端态按「非本族」拒绝→store 漏删与 DB 发散（undo 恒携恢复行故未暴露；
+  // 探针实测：redo 提交 DB 已删、回显拒绝、store 仍存 A）——早退删除，门序不变。
   if (!topicEchoAdmitted(deps, folderId, generation, committedVersion, epochAtFreeze)) return false
   const restoredNode = echo.nodes.find((n) => n.id === echo.nodeId)
   const removedEdge = new Set(echo.removedEdges)

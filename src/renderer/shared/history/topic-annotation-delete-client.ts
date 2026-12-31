@@ -9,6 +9,7 @@ import type { Annotation } from '../../../shared/models/annotation'
 import type { TopicHistoryIpcUnit } from '../../../shared/history/topic-isolation-surface'
 import type { TopicHistoryRequest, TopicHistoryUnit } from '../../../shared/history/topic-contract'
 import { unwrap } from '../../api/client'
+import { currentRendererHistorySource } from './renderer-history-source'
 import {
   acknowledgeReady,
   allocateTopicHistoryRequestId,
@@ -62,6 +63,7 @@ export function resetRetainedTopicAnnotationDeletesForTests(): void {
 /**
  * 分配请求号即冻结独立删除载荷（expected=冻结整行——删除发起前的实读快照）；
  * 后续同号重试必须复用返回请求。
+ * [T6.3-B] 接纳刻冻结已核实的活动夹上下文（第一次等待之前）；缺失=取号前拒绝。
  */
 export async function prepareTopicAnnotationDelete(input: {
   workspaceId: string
@@ -71,7 +73,9 @@ export async function prepareTopicAnnotationDelete(input: {
   row: Annotation
   /** W7d/R3-补编：意图创建时绑定的来源实例（TabState.instanceId；strict 必填）。 */
   originInstance: string
-}): Promise<{ done: true; prepared: PreparedTopicAnnotationDelete } | { done: false; reason: TopicHistoryFailureReason }> {
+}): Promise<{ done: true; prepared: PreparedTopicAnnotationDelete } | { done: false; reason: TopicHistoryFailureReason; detail?: string }> {
+  const source = currentRendererHistorySource()
+  if (source === null) return failure('unavailable', 'history-source-missing')
   const session = await ensureTopicHistorySession()
   if (session.workspaceId !== input.workspaceId) return failure('stale')
   const requestId = allocateTopicHistoryRequestId(session)
@@ -93,7 +97,7 @@ export async function prepareTopicAnnotationDelete(input: {
     done: true,
     prepared: {
       session,
-      request: { generation: session.generation, request: { requestId, unit, originInstance: input.originInstance } },
+      request: { generation: session.generation, request: { requestId, unit, originInstance: input.originInstance, source } },
       unitId: unit.unitId
     }
   }

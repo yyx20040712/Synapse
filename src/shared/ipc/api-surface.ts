@@ -24,15 +24,11 @@ import {
 } from '../models/lineage'
 import { folderSchema } from '../models/folder'
 import {
-  recoveryPeekReqSchema,
-  recoveryPeekResSchema,
-  recoveryReadReqSchema,
-  recoveryReadResSchema,
-  recoveryReleaseReqSchema,
-  recoveryReleaseResSchema,
-  recoverySaveReqSchema,
-  recoverySaveResSchema
-} from '../recovery/schemas'
+  folderContextRequestSchema,
+  folderContextSchema,
+  folderWorkRequestSchema,
+  folderWorkSchema
+} from '../history/folder-context'
 import * as S from './schemas'
 import * as AI from './ai-schemas'
 import { lineageHistoryUnitReqSchema, lineageHistoryUnitResSchema } from './lineage-history.schemas'
@@ -152,7 +148,7 @@ export const API_SURFACE = {
   },
   tags: {
     // [F-TAGS-02 / DB-1 U4] list Req=folderId 必填（域内列表——无全域并集消费面；
-    // Req 形状变通道数不变：本域八通道（沿革注：立项时全表 pin=62，现行全表=94））
+    // Req 形状变通道数不变：本域八通道（沿革注：立项时全表 pin=62，现行全表以 api-surface-closure 契约的通道数 pin 为准））
     list: { channel: 'tags/list', Req: S.tagListReqSchema, Res: z.array(S.tagWithCountSchema) },
     upsert: { channel: 'tags/upsert', Req: S.tagNameReqSchema, Res: tagSchema },
     attach: { channel: 'tags/attach', Req: S.attachTagReqSchema, Res: S.trueAckSchema },
@@ -166,8 +162,7 @@ export const API_SURFACE = {
   },
   notes: {
     get: { channel: 'notes/get', Req: S.paperIdReqSchema, Res: S.noteGetResSchema },
-    save: { channel: 'notes/save', Req: S.noteSaveReqSchema, Res: noteSchema },
-    remove: { channel: 'notes/remove', Req: S.noteIdReqSchema, Res: S.trueAckSchema }
+    save: { channel: 'notes/save', Req: S.noteSaveReqSchema, Res: noteSchema }
   },
   settings: {
     get: { channel: 'settings/get', Req: S.voidReqSchema, Res: S.appSettingsSchema },
@@ -182,13 +177,22 @@ export const API_SURFACE = {
     // [F-VISFB-14] 退出握手 flush 回执（renderer→main；请求沿=quitFlush 事件通道）
     reportQuitFlush: { channel: 'system/report-quit-flush', Req: S.quitFlushReportReqSchema, Res: S.trueAckSchema }
   },
-  // workspaces 域（R1-WS1，ADR-0018 课题隔离）：四通道。switch 返回后 renderer
-  // reload 归 R1-WS2——本域 handlers 由 bootstrap 组合注入（见 ComposedHandlerDomains）
+  // workspaces 域（R1-WS1，ADR-0018 课题隔离）：switch 返回后 renderer
+  // reload 归 R1-WS2——本域 handlers 由 bootstrap 组合注入（见 ComposedHandlerDomains）。
+  // [T6.1-A] +folderContext（workspaces/folder-context）：活动夹范围查询与选择
+  //（普通白名单桥——不扩 start() 或历史命令；契约=shared/history/folder-context，
+  // 严格判别联合 resolve/select，成功数据严格为 C；服务返回前与客户端解包后均再解析）
   workspaces: {
     list: { channel: 'workspaces/list', Req: S.voidReqSchema, Res: S.workspaceListResSchema },
     create: { channel: 'workspaces/create', Req: S.workspaceCreateReqSchema, Res: S.workspaceCreateResSchema },
     rename: { channel: 'workspaces/rename', Req: S.workspaceRenameReqSchema, Res: S.trueAckSchema },
-    switch: { channel: 'workspaces/switch', Req: S.workspaceSwitchReqSchema, Res: S.trueAckSchema }
+    switch: { channel: 'workspaces/switch', Req: S.workspaceSwitchReqSchema, Res: S.trueAckSchema },
+    folderContext: {
+      channel: 'workspaces/folder-context',
+      Req: folderContextRequestSchema,
+      Res: folderContextSchema
+    },
+    folderWork: { channel: 'workspaces/folder-work', Req: folderWorkRequestSchema, Res: folderWorkSchema }
   },
   // folders 域（[F-FOLDER-01] 文件夹×脉络图绑定——design-final §2.1）：四通道。
   // kebab-case 命名门先例=tags/set-color；CRUD 编排+事件广播在 folders.service
@@ -264,15 +268,8 @@ export const API_SURFACE = {
   ai_cascade: {
     preview: { channel: 'ai-cascade/preview', Req: AI.aiCascadePreviewReqSchema, Res: AI.aiCascadePreviewResSchema }
   },
-  // recovery 域（[F-VISFB-65] 恢复副本四通道——设计书 §2；全 invoke、请求显式
-  // 携 workspaceId（main 校验≠当前工作区=INVALID_REQUEST 拒）；服务=bootstrap
-  // 应用级单例（IpcDeps.recovery——工作区隔离目录编排，不入课题容器）
-  recovery: {
-    peek: { channel: 'recovery/peek', Req: recoveryPeekReqSchema, Res: recoveryPeekResSchema },
-    save: { channel: 'recovery/save', Req: recoverySaveReqSchema, Res: recoverySaveResSchema },
-    read: { channel: 'recovery/read', Req: recoveryReadReqSchema, Res: recoveryReadResSchema },
-    release: { channel: 'recovery/release', Req: recoveryReleaseReqSchema, Res: recoveryReleaseResSchema }
-  },
+  // [Task 4 I] recovery 域四通道退役（[F-VISFB-65] 恢复副本 peek/save/read/release——脉络图
+  // 恢复副本停止磁盘读写；旧恢复文件不读、不迁、不清，不设替代通道）
   // snapshot 域（[F-DBCAMP-01 DB-3 U2] 快照导出面——设计书 §13.6 E2E/§13.8 U2；
   // [DB-3 U3] +importFromFile 六闸导入合并面——通道 5→6/域 21 不变）：
   // getSyncKey=本库密钥显形（§13.9-1 b 案——密钥不出「用户显式打开设置页」面，

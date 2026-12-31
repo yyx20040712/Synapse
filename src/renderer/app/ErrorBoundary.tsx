@@ -25,8 +25,8 @@ export class ErrorBoundary extends Component<
     if (this.state.message !== null) {
       return (
         <div className="flex h-full items-center justify-center p-8">
-          <div className="max-w-md rounded-lg border p-4 text-sm" style={{ borderColor: 'var(--danger)' }}>
-            <p className="mb-2 font-medium">页面出现错误</p>
+          <div className="max-w-md rounded-lg border p-4 text-xs" style={{ borderColor: 'var(--danger)' }}>
+            <p className="mb-2">页面出现错误</p>
             <p className="text-xs" style={{ color: 'var(--text-dim)' }}>
               {this.state.message}
             </p>

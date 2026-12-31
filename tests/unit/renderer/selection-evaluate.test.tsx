@@ -33,6 +33,13 @@ import { createReaderStoreInitialState, useReaderStore } from '../../../src/rend
 
 const saveMock = vi.fn()
 makeApiStub({ reader: { saveAnnotation: saveMock } })
+import {
+  setupSelectionTopicWorld,
+  teardownSelectionTopicWorld,
+  type SelectionTopicWorld
+} from '../../utils/selection-topic-world'
+
+let selWorld: SelectionTopicWorld | null = null
 // unwrap 透传 Result.data（成功路径——失败路径不经组件分支外的形态）
 stubUnwrap(async (p: Promise<{ ok: boolean; data: unknown }>): Promise<unknown> => {
   const r = await p
@@ -143,6 +150,10 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
   vi.useRealTimers()
+  if (selWorld !== null) {
+    selWorld = null
+    teardownSelectionTopicWorld()
+  }
 })
 
 describe('F-A6-c 快路径 evaluateVisual（rAF 帧×项几何链直取）', () => {
@@ -419,6 +430,7 @@ describe('F-VISFB-53CI-02 A1/A2（区间推导同源+慢路零重画）', () => 
     rects.set(textLayer, { x: 0, y: 0, width: 612, height: 792 })
     rects.set(page, { x: 0, y: 0, width: 612, height: 792 })
     seedRegistry(1, mkText([mkItem(' ', 10, 700), mkItem(' ', 18, 700), mkItem('bb', 26, 700)]))
+    selWorld = setupSelectionTopicWorld()
     await mountLayer(page)
     // start=X 空白文本内（浏览器空白区解析形态）→end=N 尾 → 归一化 [1,4)
     selectRange(document.getElementById('X')!.firstChild!, 0, document.getElementById('N')!.firstChild!, 2)
@@ -438,10 +450,12 @@ describe('F-VISFB-53CI-02 A1/A2（区间推导同源+慢路零重画）', () => 
     expect(toolbar()).not.toBeNull()
     expect(parseFloat(firstRect()!.style.left), 'A2：终局 paint 保持快路帧').toBeCloseTo((18 / 612) * 100, 2)
     await clickSave()
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { quoteText: string; startOffset: number; endOffset: number } }
-    expect(arg.annotation.startOffset).toBe(1)
-    expect(arg.annotation.endOffset).toBe(4)
-    expect(arg.annotation.quoteText).toBe(' bb')
+    // [W12-E2 02b] 入参区间=提交单元 forward.input（慢路同区间恒等投影）
+    const arg = selWorld?.createInputs[0] ?? {}
+    expect(arg.startOffset).toBe(1)
+    expect(arg.endOffset).toBe(4)
+    expect(arg.quoteText).toBe(' bb')
+    expect(saveMock).not.toHaveBeenCalled()
   })
 
   it('A2 终局改写分支：mouseup 时刻选区被改写（enforce/release-affinity 形态）→终局签名≠快路已画签名→慢路照常画终态帧', async () => {

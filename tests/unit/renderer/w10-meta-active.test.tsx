@@ -32,9 +32,11 @@ import {
   FOLDERS, ListProbe, PID, QUERY, dbRow, env, fireFoldersChanged, foldersChangedCbs,
   lineageChangedCbs, resetEnv, seedPaper, stubApi, wireLibraryStubs
 } from './library-meta-reload-fixture'
+import { makeFolderContext } from './folder-scope-fixture'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
 import { makeTab } from '../../utils/factories'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
+import { folderRowsOnly } from './library-directory-fixture'
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
@@ -42,6 +44,7 @@ import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.
 import { bindStructureEvents } from '../../../src/renderer/app/structure-events'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { resetReaderStructureReconcileForTests } from '../../../src/renderer/features/reader/state/reader-structure-reconcile'
+import { installNoteTopicBridgeFromAssembly, resetNoteTopicBridgeForTests } from '../../../src/renderer/features/reader/state/note-topic-bridge-assembly'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { resetNotesAuthoritativeLoadForTests } from '../../../src/renderer/features/notes/notes-authoritative-load'
 import {
@@ -52,8 +55,21 @@ import { createRepos } from '../../../src/main/db/repos'
 import { createLibraryService } from '../../../src/main/services/library.service'
 import { createNotesService } from '../../../src/main/services/notes.service'
 import { createReaderService } from '../../../src/main/services/reader.service'
+import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
+import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
+import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import {
+  topicHistoryCancelResSchema,
+  topicHistoryResponseSchema,
+  topicHistorySnapshotSchema
+} from '../../../src/shared/history/topic-isolation-surface'
+import type { TopicHistoryRequest } from '../../../src/shared/history/topic-contract'
 import { readLineageGraph } from '../../../src/main/services/lineage/lineage-graph-read.service'
 import type { PaperMetaPatch } from '@shared/models/paper'
+// [T6.3-B 旧合约接线·B-fixture-3b] 主端半：四字段核实＋live repos（renderer 半
+// 已在 beforeEach 经真实 store 公布通道安装已核 ws-meta 主图夹——种子行同夹）。
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 let reposInst: ReturnType<typeof createRepos>, notesSvc: ReturnType<typeof createNotesService>, readerSvc: ReturnType<typeof createReaderService>
@@ -90,7 +106,7 @@ async function mountSurface(surface: 'library' | 'lineage'): Promise<void> {
   root = createRoot(host)
   const library = (
     <>
-      <FolderNav query={QUERY} onChange={() => undefined} onMutated={() => { void useLibraryStore.getState().load() }} />
+      <FolderNav query={QUERY} onMutated={() => { void useLibraryStore.getState().load() }} renderDirectory={folderRowsOnly} />
       <ListProbe />
       <PaperDetailPanel paperId={PID} />
     </>
@@ -120,6 +136,44 @@ const clickButton = async (text: string): Promise<void> => {
   await act(async () => { btn.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
 }
 const ANNO = { page: 0, kind: 'highlight' as const, color: 'yellow' as const, quoteText: '引文', prefixText: '前', suffixText: '后', startOffset: 0, endOffset: 3, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }] }
+
+// [W12-E2 02b] reader 侧显式保存唯一路由=topic 正向：真桥（w4 夹具同构——
+// 真实 W1 协调器＋reader adapter，库=本件真实 reposInst；七方法桥），观察点=
+// 桥 submit 包装（命令名＋forward 载荷）
+let metaSubmitCommands: string[] = []
+let metaSubmitForwards: Array<Record<string, unknown>> = []
+let metaBridgeUp = false
+function installMetaTopicBridge(workspace: string): void {
+  const adapter = createReaderTopicAdapter({ repos: reposInst, currentWorkspaceId: () => workspace })
+  const coord = createTopicHistoryCoordinator({
+    processEpoch: 'w10-meta-renderer-epoch',
+    domainAdapters: new Map([['reader', adapter]]),
+    withTransaction: <T,>(fn: () => T): T => reposInst.withTransaction(fn),
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...fixtureFolderPorts(reposInst, () => fixtureSource(workspace, gen, '__main__'))
+  })
+  const gen = coord.newSession(workspace).sessionGeneration
+  installFixtureFolder(workspace, gen)
+  window.apiHistoryIsolation = {
+    start: async () => ({ ok: true as const, data: { workspaceId: workspace, acknowledgedRequestId: coord.getAcknowledgedRequestId(gen)!, snapshot: topicHistorySnapshotSchema.parse(coord.getSnapshot(gen)) } }),
+    submit: async (req: { generation: string; request: TopicHistoryRequest }) => {
+      metaSubmitCommands.push('unit' in req.request ? req.request.unit.command : 'direction' in req.request ? req.request.direction : 'reconcile')
+      const unit = ('unit' in req.request ? req.request.unit : undefined) as { forward?: Record<string, unknown> } | undefined
+      if (unit?.forward !== undefined) metaSubmitForwards.push(unit.forward)
+      const data = topicHistoryResponseSchema.parse(await coord.submit(req.generation, req.request))
+      return { ok: true as const, data }
+    },
+    snapshot: async (req: { generation: string }) => ({ ok: true as const, data: topicHistorySnapshotSchema.parse(coord.getSnapshot(req.generation)) }),
+    acknowledge: async (req: { generation: string; requestId: number }) => ({ ok: true as const, data: { ok: coord.acknowledgeThrough(req.generation, req.requestId) } }),
+    cancel: async (req: { generation: string; request: TopicHistoryRequest }) => ({ ok: true as const, data: topicHistoryCancelResSchema.parse(coord.cancelRequest(req.generation, req.request)) }),
+    scopeBoundary: async () => { throw new Error('w10-meta 桥不触 scopeBoundary') },
+    onEvicted: () => () => undefined
+  }
+  // 与生产组合根同形：总评 tab 实例桥随业务装配态安装（writeNoteViaTopic 的
+  // originInstance 唯一来源）
+  installNoteTopicBridgeFromAssembly()
+  metaBridgeUp = true
+}
 beforeEach(async () => {
   vi.clearAllMocks()
   resetLineageSessionsForTests()
@@ -149,6 +203,12 @@ beforeEach(async () => {
   listAnnoStub.mockImplementation((req: { paperId: string }) => gatedWith(readerSvc.listAnnotations(req).then((d) => ({ ok: true as const, data: d })), listGate))
   getGate = mkGate(); listGate = mkGate()
   useLibraryStore.setState(useLibraryStore.getInitialState())
+  // [T6.1 局部夹具] 显式安装已核实主图夹（C.folderId=种子行与节点同夹 '__main__'）：
+  // 库面 load 出站门与图面（LineagePage 按已核 C 挂载）由此放行；workspaceId 与
+  // notesSvc/reader 侧 'ws-meta' 一致，reader 历史注入面零冲突
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-meta', generation: 'gen-meta', folderId: '__main__', folderEpoch: 0 })
+  )
   // 活动投影复位（植入建同键新会话；status=loading 强制挂载走 reload——防同图 ready 缓存分支吃旧投影）
   useLineageStore.setState({
     nodes: [], edges: [], paperMetrics: {}, pubNos: {}, tagNames: {}, status: 'loading', error: null,
@@ -165,6 +225,14 @@ afterEach(async () => {
   vi.useRealTimers()
   resetLineageSessionsForTests()
   resetReaderHistoryBackendForTests()
+  if (metaBridgeUp) {
+    metaBridgeUp = false
+    resetNoteTopicBridgeForTests()
+    resetFixtureFolder()
+    delete window.apiHistoryIsolation
+  }
+  metaSubmitCommands = []
+  metaSubmitForwards = []
 })
 
 describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
@@ -245,12 +313,14 @@ describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
     seedWorld()
       configureReaderHistoryBackend('reader')
       setReaderHistoryWorkspaceId('ws-meta')
+      installMetaTopicBridge('ws-meta')
       resetReaderStructureReconcileForTests()
       resetNotesAuthoritativeLoadForTests()
-      useReaderStore.setState({ tabs: { [PID]: makeTab(PID) }, order: [PID], activeId: PID })
+      useReaderStore.setState({ tabs: { [PID]: makeTab(PID, { instanceId: 'tab-meta' }) }, order: [PID], activeId: PID })
       await act(async () => {
-        await notesSvc.save({ paperId: PID, contentMd: '权威V1' }) // 真实写来源：notes.service 落权威行
-        await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A1' } })
+        // 真实写来源（条件写，T6.3 A2）：expected 声明缺行后落权威行
+        await notesSvc.save({ paperId: PID, contentMd: '权威V1', expected: { workspaceId: 'ws-meta', paperId: PID, row: null } })
+        await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A1' }, expected: { workspaceId: 'default', paperId: PID, annotationId: 'w12-meta-anno', row: null } })
       })
       getGate.next = 1
       await meta({ title: '题B' })
@@ -263,14 +333,23 @@ describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS + 100)
       expect(noteSaveStub, '自动口零写').not.toHaveBeenCalled()
       await act(async () => { await useNotesStore.getState().saveNow(PID) })
-      const saveReq = noteSaveStub.mock.calls[0]?.[0] as { paperId: string; contentMd: string; expected?: { row: { contentMd: string } } }
-      expect(saveReq, '显式保存=草稿D、expected=最新权威行').toMatchObject({ paperId: PID, contentMd: '草稿D', expected: { row: { contentMd: '权威V1' } } })
+      // [W12-E2 02b] 显式保存唯一路由=topic 正向：提交恰一且命令=paper-note-save，
+      // forward=草稿D（扁平 contentMd）、expectedRow=最新权威行（真实库行——执行体
+      // 核账）；旧普通写零降级
+      expect(metaSubmitCommands, '显式保存恰一 paper-note-save').toEqual(['paper-note-save'])
+      const forward = metaSubmitForwards[0] as { contentMd?: string; expectedRow?: { contentMd: string } | null }
+      expect(forward, '显式保存=草稿D、expectedRow=最新权威行').toMatchObject({ contentMd: '草稿D', expectedRow: { contentMd: '权威V1' } })
+      expect(noteSaveStub, '旧普通写零降级').not.toHaveBeenCalled()
       expect((await notesSvc.get({ paperId: PID }))?.contentMd, '真落库草稿 D').toBe('草稿D')
       getGate.next = 1 // 跨第二次事件：老权威读弃、尾随最新采用（读#2 在扣期间真库行前移=真实写来源）
       await meta({ venue: '另刊' })
       await settle()
       expect(noteGetStub.mock.calls).toHaveLength(2)
-      await act(async () => { await notesSvc.save({ paperId: PID, contentMd: '权威V2' }) })
+      await act(async () => {
+        // 权威行前移（条件写，T6.3 A2）：expected=当前真实库行（草稿D）
+        const authoritative = await notesSvc.get({ paperId: PID })
+        await notesSvc.save({ paperId: PID, contentMd: '权威V2', expected: { workspaceId: 'ws-meta', paperId: PID, row: authoritative } })
+      })
       await meta({ doi: '10.0/b' })
       await settle()
       await release(getGate)
@@ -279,7 +358,7 @@ describe('W10-MA 原活动图在场联验（库↔图条件挂载）', () => {
       listGate.next = 1 // 批注面：第一读在扣期间真实落库新批注——晚回旧读不回写，尾随读带新行集
       await meta({ venue: '又刊' })
       await settle()
-      await act(async () => { await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A2' } }) })
+      await act(async () => { await readerSvc.saveAnnotation({ paperId: PID, annotation: { ...ANNO, comment: '批注A2' }, expected: { workspaceId: 'default', paperId: PID, annotationId: 'w12-meta-anno', row: null } }) })
       expect(useReaderStore.getState().tabs[PID]?.annotations.map((a) => a.comment)).toEqual(['批注A1'])
       await release(listGate)
       await settle()

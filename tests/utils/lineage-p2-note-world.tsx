@@ -39,7 +39,7 @@ export function resetNoteStores(notes: FloatingNote[]): void {
     nodes: [], edges: [], floatingNotes: notes, status: 'ready', error: null, saveStatus: 'clean',
     lastWriteError: null, queue: [], flushing: false, inflight: null, undoStack: [], redoStack: [], folderId: '__main__'
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ tool: 'select', zoom: 1 })
   document.documentElement.style.removeProperty('--ui-scale')
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [], floatingNotes: [] } })

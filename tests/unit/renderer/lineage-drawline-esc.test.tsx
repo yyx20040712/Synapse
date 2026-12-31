@@ -3,6 +3,7 @@
  * [回炉 R19] 画线 dragging 期 Esc 族（U-DL-06 Esc 口径——自 drawline 主件
  * 拆出：主件 500 行红线收纳）。always-active（K3）。
  */
+import { approachAnchor } from './lineage-approach-anchor'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,6 +51,7 @@ function mockGeometry(): void {
 }
 
 const pointer = (el: Element, type: string, x: number, y: number): void => {
+  if (type === 'pointerdown') approachAnchor(el, x, y)
   act(() => {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }))
   })
@@ -82,7 +84,7 @@ beforeEach(() => {
     queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select', currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] }, paletteFor: null
   })
 })

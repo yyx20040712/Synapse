@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isTicketDone } from '../../tickets/registry'
+import { newCaseDirectory } from '../utils/g0-scratch'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
 
 /**
@@ -22,7 +23,7 @@ test('zcode 联动：未发现→装 zcode→技能未装→一键装技能→fs
   test.skip(pending.length > 0, `延期：依赖工单未完成 [${pending.join(', ')}]`)
 
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ai10-'))
-  const fakeHome = await mkdtemp(join(tmpdir(), 'zcode-home-'))
+  const fakeHome = await newCaseDirectory('zcode', test.info())
   // [F-WS-02] 种子破引导态（设置钮在引导态禁用——smoke.spec 同配方）
   await bootstrapMigrations(userData)
   const sha = 'c'.repeat(64)

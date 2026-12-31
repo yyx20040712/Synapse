@@ -18,6 +18,7 @@
  */
 import type { DragEvent } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import { TAG_DRAG_MIME, TAG_DRAG_FOLDER_MIME } from '../../shared/tag-dnd'
 import { useLibraryStore } from './library.store'
@@ -39,7 +40,8 @@ export async function dropTagOnPaper(paper: PaperSummary, ev: DragEvent<HTMLElem
     return
   }
   try {
-    await unwrap(api.tags.attach({ paperId: paper.id, tagId }))
+    // [T6.3 增强与离夹] 拖放挂接在途登记离夹检查（成功后的 library load=只读刷新不计入）
+    await observePreparingWrite(unwrap(api.tags.attach({ paperId: paper.id, tagId })))
   } catch (e) {
     showToast(e instanceof ApiClientError ? e.message : TAG_DROP_FAILED, 'error')
     return

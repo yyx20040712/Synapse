@@ -5,12 +5,20 @@
  * B 可撤→重开 A 旧撤不可用/新建可撤）与独立重启例（同一临时库新进程：业务
  * 行在、history 空、旧代命令 stale——真进程重启非页面重载）。[W11-T] 逆向走
  * 真实用户路径（真实 U钮/U键——w11-t-history-controls 单源）。断言一律真实
- * 文本＋真实库回读＋隔离桥权威快照。
+ * 文本＋真实库回读＋隔离桥权威快照。[T6.3-B] 重启例 undo 信封=重启前冻结的
+ * 原顶/真实实例/真实夹 C（旧顶核实为 A），重启后只换新请求号直发。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { guardHistoryCase } from '../utils/history-e2e-case'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
-import { annotationRowsOf, launchIsolation, seedPaperPdf, setupStage } from './w7-lifecycle-env'
+import {
+  annotationRowsOf,
+  freezeReverseTarget,
+  launchIsolation,
+  seedPaperPdf,
+  setupStage,
+  submitFrozenReverse
+} from './w7-lifecycle-env'
 import { expectStackCounts, pressReaderUndoKey, readerUndoButton } from './helpers/w11-t-history-controls'
 
 const PAPER_A = 'w7c-paper-a'
@@ -67,14 +75,15 @@ test('W7d 关页旅程：先取消一次历史不变→真关 A→B 可撤→重
     await gotoLibrary(win)
     await highlightOnce(win, TITLE_A)
     expect(await readStackCounts(win)).toEqual({ past: 2, future: 0 })
-    // 先取消一次：A 关闭叉→确认窗→「否」——A 仍在且历史不变
+    // 先取消一次：A 关闭叉→确认窗→「取消」——A 仍在且历史不变
     await clickTabClose(win, TITLE_A)
-    await expect(win.getByText('当前文件未被标记为已保存，是否确认关闭？')).toBeVisible({ timeout: 5_000 })
-    await win.getByRole('button', { name: '否', exact: true }).click()
+    await expect(win.getByText('修改已自动保存。关闭后，将无法撤销或重做本次打开期间对该文献批注和笔记的修改。', { exact: true })).toBeVisible({ timeout: 5_000 })
+    await win.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toBeVisible({ timeout: 5_000 })
     expect(await readStackCounts(win)).toEqual({ past: 2, future: 0 })
-    // 真关 A：确认窗→「是」→store 移除后单相 commit boundary
+    // 真关 A：确认窗→「关闭」→store 移除后单相 commit boundary
     await clickTabClose(win, TITLE_A)
+    await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
     await expect(win.getByTestId('close-tab-confirm-yes')).toBeVisible({ timeout: 5_000 })
     await win.getByTestId('close-tab-confirm-yes').click()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toHaveCount(0)
@@ -124,15 +133,12 @@ test('W7d 独立重启例：同库新进程业务行在、history 空、旧代�
     await highlightOnce(win, TITLE_B)
     await gotoLibrary(win)
     await highlightOnce(win, TITLE_A)
-    const oldGeneration = await win.evaluate(async () => {
-      const api = window.apiHistoryIsolation
-      if (api === undefined) throw new Error('隔离桥缺失')
-      const started = await api.start()
-      if (!started.ok) throw new Error(started.error.message)
-      return started.data.snapshot.generation
-    })
-    // 真关 A（确认窗→「是」）
+    // [T6.3-B] 重启前冻结原顶与真实来源；代际单源=source.generation（原变量名）
+    const frozenUndo = await freezeReverseTarget(win, 'undo', PAPER_A)
+    const oldGeneration = frozenUndo.source.generation
+    // 真关 A（确认窗→「关闭」）
     await clickTabClose(win, TITLE_A)
+    await expect(win.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })).toBeVisible({ timeout: 5_000 })
     await expect(win.getByTestId('close-tab-confirm-yes')).toBeVisible({ timeout: 5_000 })
     await win.getByTestId('close-tab-confirm-yes').click()
     await expect(win.locator('.rdr-tab', { hasText: TITLE_A })).toHaveCount(0)
@@ -164,23 +170,8 @@ test('W7d 独立重启例：同库新进程业务行在、history 空、旧代�
       expect(counts.past).toBe(0)
       expect(counts.future).toBe(0)
       expect(counts.generation).not.toBe(oldGeneration)
-      // 旧代命令 stale：重启前代际的逆向信封直接拒绝
-      const stale = await win2.evaluate(async (gen) => {
-        const api = window.apiHistoryIsolation
-        if (api === undefined) throw new Error('隔离桥缺失')
-        const res = await api.submit({
-          generation: gen,
-          request: {
-            requestId: 900003,
-            direction: 'undo' as const,
-            expectedUnitId: 'w7d-old-unit',
-            expectedHistoryVersion: 1,
-            originInstance: 'e2e-bridge-probe'
-          }
-        })
-        if (!res.ok) throw new Error(res.error.message)
-        return { status: res.data.status, reason: res.data.reason }
-      }, oldGeneration)
+      // 旧代信封 stale：冻结值携新号直发
+      const stale = await submitFrozenReverse(win2, frozenUndo, 900003)
       expect(stale.status).toBe('stale')
     } finally {
       await restarted.close()

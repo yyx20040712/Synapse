@@ -1,60 +1,30 @@
 // b3: P7-H
 /**
- * [F-LGRAPH-01①U3] lineage-view.store —— 脉络页模式态单源（zustand；
- * mockup §2.1/§2.3/§3.1——P-1/P-3/T1/T2 定案；[B5 设计稿 §2.2 全表、§14] P-1/P-3
- * 翻案——见「迁移」节）。
- *
- * ── 态空间（宪法状态纪律）──
- * mode ∈ {edit, browse, focus}（互斥单选，页面级）× focusSet: string[]
- * （focus 模式内 toggle 多卡集——T2 再点同卡取消；[B4 L2 §2.3/§14 终裁 2]
- * **按 folder 挂起**：本件的 focusSet=活动会话聚焦集的存储/适配面，切图时由
- * lineage-session-registry 挂起到离场会话、返回时恢复——切图不清其他图；课题
- * 切换全清；页面切换保留）× navCollapsed × navWidth
- * （导航窗格 P-17：缺省 208 可调 160–320——U4 消费）× [F-UIRES-03 C1] 编辑
- * 工具态三维正交：tool ∈ {select, draw-solid, draw-dashed} × paletteFor ∈
- * {null, solid, dashed}（kind 归属维——色板挂载面）× currentLineColor:
- * LineTypeColorPair（per-kind 双值——INV-108 线色双值）。[F-VISFB-66 裁定 2]
- * 点两卡链锚维（C2·P5 迁驻态族）已随唯一建边径=锚点显式拖拽整体退役删除
- * （锚维写口/清锚写点/源卡高亮消费链同批消亡）。
+ * [F-LGRAPH-01①U3 / UI02] 脉络图工具、聚焦集与导航状态。线型不独占画布。
+ * focusSet 按加入顺序记录当前图的标记，不代表选中。切图由 lineage-session-registry
+ * 挂起、恢复并按现存节点剪枝（[B4 L2 §2.3、B5 §5]）；不写磁盘。
+ * [F-UIRES-03 C1] tool、色板归属 paletteFor 与实虚线各自的颜色独立。
+ * [F-VISFB-66 裁定 2] 起终点只在单次手势内有效，不随工具保存。
  *
  * ── 迁移（C1 状态机——设计稿 v1.9 §2 C1）──
- * - select+点 kind 图标→draw-X 且 paletteFor 归 null（切模式即收板——
- *   delta-W5 防「虚线模式开实线色板」错位态）；draw-X+点另一 kind 图标→
+ * - select+点 kind 图标→draw-X 且 paletteFor 归 null（切换线型即收板——
+ *   delta-W5 防「选虚线时残留实线色板」错位态）；draw-X+点另一 kind 图标→
  *   draw-Y 且 paletteFor 归 null；draw-X+再点同图标=无操作〔N9 非双击退出〕。
  * - 任意 tool+点 kind K 展开钮→paletteFor=K（toggle：再点同钮→null）。
  * - paletteFor=K+点色行→paletteFor=null+写 currentLineColor[K]（per-kind
  *   独立互不影响——INV-108；localStorage 双键持久化，读写钳回色板值域）。
- * - Esc 分层退出（delta-W3a→[F-VISFB-66 删锚层后两层面层序）：INPUT/IME
- *   （原生优先）＞菜单层（EdgeMenu 两态+LineageNodeMenu 自治 Esc，单口让
- *   路）＞paletteFor≠null 只关板＞退画线（→select）——键盘接线=use-lineage-
- *   esc（edit 模式+输入焦点外+菜单让路探测；E-ESC-01：armed idle Esc 单层
- *   直达〔锚层删除后〕；dragging 期 Esc=**取消会话且工具保持**〔R19 终裁
- *   翻案——会话级一次性消费，不达本单口〕）。
- * - 挂载（[B5 设计稿 §2.2 #1/#2/#5、§14 决策 1] 原 P-1「进页缺省 browse」退役）：仅应用
- *   冷启动缺省 browse；resetForMount 只收 tool/paletteFor，**不读写 mode/focusSet**——页面
- *   卸载、重挂、folder 切换保留 mode（跨视图、跨图的工作上下文不丢；色值同理不重置）。
- *   挂载流程对活动集合的恒等防御剪枝属 registry 的活动投影同步口，不塞回本 action。
- * - 模式切换（[B5 §2.2 #6-#8、§14 决策 2] 原 P-3「退出聚焦清集」退役）：不同模式切换保
- *   focusSet（edit↔browse↔focus 全组合不清——再进 focus 恢复同一集合，不重建第二份），
- *   工具态归 select/null；同值 setMode=完全 no-op（集合与工具态均不变——T1 再点聚焦
- *   no-op 沿承）。
- * - 清空聚焦=唯一用户显式清空当前图的入口（LineageFocusClearButton——点击后停留 focus，
- *   空聚焦合法）；clearFocus 动作本身不带模式语义。
- * - focus 中切图=显示目标图自身的聚焦集（模式保持 focus——图域隔离，空集
- *   合法）；clearFocus=显式清空，只清当前图（恢复载入/ghost 降级消费面）。集合成员
- *   有效性（只含该图现存 id）由 registry 的图态写点剪枝保证（[B5 §5]）——本件不扫 nodes。
- * - 课题切换成功=resetForWorkspace：mode 归 browse、集合清空、工具态归位（[B5 §2.2 #26、
- *   §14 决策 3]；navWidth/线色/zoom 驻留不变——INV-177）；切换失败保留旧态（#25）。
- * - 模式切换不丢编辑会话暂存（P-2：queue/saveStatus 驻 lineage.store 不清
- *   ——写队列天然满足，跨 store 零耦合）。
+ * - [UI02] draw-X 是下一笔线型，不代表正在拖线。Esc 按 use-lineage-esc
+ *   分层：INPUT/IME 与对话框、菜单先处理；在手手势自行取消（R19），
+ *   其余依次收色板、选线、选卡，不复位样式。选卡不改聚焦，专用按钮切换标记，清空只影响当前图。
+ * - [B5 §2.2 #2/#5] 同图重挂仅收色板，保留所选线型与聚焦集。切图另由 setFolder 复位工具。
+ * - [B5 §2.2 #25/#26、INV-177] 切换课题成功清空集合、复位工具，保留导航宽度、线色与缩放；
+ *   失败保留旧态。图的写队列与保存状态由 lineage.store 持有，不随工具操作改变（P-2）。
  *
  * 本件=renderer 本地 UI 态（非数据域：零 IPC——与 lineage.store 数据单源
  * 分工；「禁双取」约=window.api.lineage.graph 数据面，本件不涉）。
  */
 import { create } from 'zustand'
 import { LINE_TYPE_COLORS, type LineTypeColorPair } from '@shared/models/lineage'
-
-export type LineageViewMode = 'edit' | 'browse' | 'focus'
 
 /** [F-LGRAPH-01②U2] 编辑工具态（§3.3——select=小手选择/draw-*=画线 armed） */
 export type LineageTool = 'select' | 'draw-solid' | 'draw-dashed'
@@ -96,8 +66,7 @@ function storeColor(kind: LineTypeKind, color: string): void {
 }
 
 export interface LineageViewStore {
-  mode: LineageViewMode
-  /** 聚焦卡集（加入序；focus 模式 toggle 语义——mockup §2.3） */
+  /** 当前图的聚焦卡集，按加入顺序排列。 */
   focusSet: string[]
   navCollapsed: boolean
   navWidth: number
@@ -120,8 +89,8 @@ export interface LineageViewStore {
   zoomStep(dir: 1 | -1): void
   /** [②U7/T9] 复位 100%（缩放角标单动作） */
   resetZoom(): void
-  /** [F-UIRES-03 C1] 图标本体点击：进/切 draw-X 且 paletteFor 归 null（切模式
-   *  即收板——delta-W5）；draw-X 再点同图标=无操作〔N9——退出径=小手钮/Esc〕 */
+  /** [F-UIRES-03 C1] 图标本体点击：进/切 draw-X 且 paletteFor 归 null（切换线型
+   *  即收板——delta-W5）；draw-X 再点同图标=无操作〔N9——小手钮取消线型选择〕 */
   toggleLineTool(kind: LineTypeKind): void
   /** [F-UIRES-03 C1] 展开钮点击：paletteFor toggle（同钮→null；异钮→随迁） */
   togglePalette(kind: LineTypeKind): void
@@ -130,27 +99,20 @@ export interface LineageViewStore {
   /** [F-UIRES-03 C1] 选色行：写 currentLineColor[kind]（per-kind）+paletteFor
    *  归 null+localStorage 持久化 */
   pickLineColor(kind: LineTypeKind, color: string): void
-  /** [F-UIRES-03 C1→F-VISFB-66] Esc 分层退出单口（两层面层序——锚层随点两卡
-   *  链退役删）：paletteFor≠null 只关板→退画线（→select）；菜单层让路探测
-   *  驻接线层（use-lineage-esc——store 零 DOM）。键盘接线=LineagePage */
-  escapeStep(): void
-  /** [②U2] 工具态中止（切模式/切图/进入 select——画线中止无残留） */
+  /** [UI02] 只在色板打开时消费 Esc；其余层归页面和手势会话。 */
+  escapeStep(): boolean
+  /** [②U2] 工具态中止（切图/进入 select——画线中止无残留） */
   resetTool(): void
-  /** [F-LGRAPH-01②A1] 挂载 reset（[B5 设计稿 §2.2 #5、§14 决策 1——原 P-1 翻案] 只收 tool/paletteFor：
-   *  不读写 mode/focusSet——页面切换保留模式与聚焦集，mode 记忆即此；[B4 L2 §2.5 #30] 沿承；
-   *  [C1] per-kind 色不随挂载重置——跨挂载驻留同 P-17 语义） */
+  /** [F-LGRAPH-01②A1、B5 §2.2 #5] 页面重挂只收起色板。 */
   resetForMount(): void
-  /** [B5 设计稿 §2.2 #26、§5.2] 课题切换复位（独立动作——不复用 resetForMount，否则 mode 不复位）：
-   *  mode 归 browse、focusSet 清空、工具态归位；navWidth/线色/zoom 驻留不变（INV-177） */
+  /** [B5 §2.2 #26] 仅在课题切换成功后调用，区别于同图重挂。 */
   resetForWorkspace(): void
-  /** [B5 设计稿 §2.2 #6-#8——原 P-3 翻案] 不同模式切换保 focusSet、工具态归位；同值=完全 no-op */
-  setMode(mode: LineageViewMode): void
-  /** focus 模式内 toggle：加入/移出（非 focus 态 no-op） */
+  /** [UI02] 专用按钮切换所选卡的聚焦标记。 */
   toggleFocus(nodeId: string): void
   /** [W8/S4/R13] 历史定位聚焦置位：幂等 add（不 toggle 掉、不清其他用户聚焦——
-   *  双置位之一；数据三模式均写，仅 accent 显示受 focus 模式门控） */
+   *  双置位之一；不将已聚焦的卡反选） */
   addHistoryFocus(nodeId: string): void
-  /** 显式清空当前图的聚焦集（模式保持；只清活动图——其他图驻留） */
+  /** 显式清空当前图的聚焦集（其他图驻留） */
   clearFocus(): void
   setNavCollapsed(collapsed: boolean): void
   /** 钳 160–320（P-17 边界——越界回落边界值） */
@@ -168,7 +130,6 @@ export const NAV_WIDTH_MAX = 320
 export const NAV_WIDTH_DEFAULT = 208
 
 export const useLineageViewStore = create<LineageViewStore>()((set, get) => ({
-  mode: 'browse', // P-1 进页缺省
   focusSet: [],
   navCollapsed: false,
   navWidth: NAV_WIDTH_DEFAULT,
@@ -190,17 +151,10 @@ export const useLineageViewStore = create<LineageViewStore>()((set, get) => ({
     set({ zoom: 1 })
   },
 
-  setMode(mode) {
-    if (mode === get().mode) return // T1：再点当前模式段=完全 no-op（集合与工具态均不变）
-    // [B5 设计稿 §2.2 #7——原 P-3「退出聚焦即清集」翻案] 不同模式切换保集合（focusSet 不动）；
-    // [F-UIRES-03 C1] 模式切换=工具态中止（armed/色板无残留——§2.4 沿承）
-    set({ mode, tool: 'select', paletteFor: null })
-  },
-
   toggleLineTool(kind) {
     // [F-UIRES-03 C1] draw-X 再点同图标=无操作〔N9——非双击退出〕
     if (get().tool === (kind === 'solid' ? 'draw-solid' : 'draw-dashed')) return
-    // 切模式即收板（delta-W5：防「虚线模式开实线色板」错位态）
+    // 切换线型时收板，避免保留上一线型的色板（delta-W5）
     set({ tool: kind === 'solid' ? 'draw-solid' : 'draw-dashed', paletteFor: null })
   },
 
@@ -219,11 +173,9 @@ export const useLineageViewStore = create<LineageViewStore>()((set, get) => ({
   },
 
   escapeStep() {
-    if (get().paletteFor !== null) {
-      set({ paletteFor: null }) // Esc 分层①：只关板（画线态保持）
-      return
-    }
-    set({ tool: 'select' }) // Esc 分层②：退画线（→select）——[F-VISFB-66] 锚层删除后单层直达（E-ESC-01）
+    if (get().paletteFor === null) return false
+    get().closePalette()
+    return true
   },
 
   resetTool() {
@@ -231,23 +183,15 @@ export const useLineageViewStore = create<LineageViewStore>()((set, get) => ({
   },
 
   resetForMount() {
-    // [②A1] 挂载恒走（不与数据暂存互斥——P-2 脏态跳过面仅数据同步，view 态
-    // reset 恒定；navWidth/navCollapsed 个性化记忆不随挂载重置——P-17 语义；
-    // [C1] currentLineColor 同驻留——localStorage 单源）
-    // [B4 L2 §2.5 #30/§12.2] focusSet 不随挂载清：页面切换保留（注册表挂起图同）
-    // [B5 设计稿 §2.2 #5/§14 决策 1] mode 同样不随挂载覆写（原 P-1「进页缺省 browse」退役）——
-    // 本 action 只收工具态；活动集合的恒等防御剪枝=registry 的活动投影同步口
-    set({ tool: 'select', paletteFor: null })
+    // [B5 §2.2 #5] 集合剪枝在 registry 的活动投影同步口，不随页面重挂复位。
+    set({ paletteFor: null })
   },
 
   resetForWorkspace() {
-    // [B5 设计稿 §2.2 #26/§5.2] 课题切换成功：全部集合清空并归 browse（新课题不带旧 id）、工具态归位；
-    // navWidth/线色/zoom 驻留不变（INV-177）
-    set({ mode: 'browse', focusSet: [], tool: 'select', paletteFor: null })
+    set({ focusSet: [], tool: 'select', paletteFor: null })
   },
 
   toggleFocus(nodeId) {
-    if (get().mode !== 'focus') return // 模式级语义（非 focus 态不收）
     const cur = get().focusSet
     set({ focusSet: cur.includes(nodeId) ? cur.filter((id) => id !== nodeId) : [...cur, nodeId] })
   },
@@ -258,7 +202,7 @@ export const useLineageViewStore = create<LineageViewStore>()((set, get) => ({
   },
 
   clearFocus() {
-    set({ focusSet: [] }) // 模式保持（切图≠退出聚焦模式——mockup §2.7）
+    set({ focusSet: [] })
   },
 
   setNavCollapsed(collapsed) {

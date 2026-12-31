@@ -85,7 +85,7 @@ function makeController(stub: Partial<Stub>): {
 let ctl: TextController | null = null
 
 beforeEach(() => {
-  configureReaderHistoryBackend(process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off')
+  configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('ws-dual-mode')
 
   resetTabLanes()

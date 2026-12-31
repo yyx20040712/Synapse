@@ -3,10 +3,11 @@
  * 演进（W9 起在已登记 spec 内加例），不在此固定计数——以 manifest 登记的
  * 组档/spec 与 runner 实际执行数为准。
  *
- * 只登记「组 → 构建档 → spec 相对路径」：isolation=编入隔离功能的构建；
- * regular=未编入该功能的负向构建（不等于 rollout 一律 off）。文件选择
- * （historySpecPaths）与各文件合法档（historyPhasesForSpec）均由本表导出，
- * 不按文件名或标题猜分组；标题只活在各 spec 的 test() 里，本表不建标题映射。
+ * 只登记「组 → 构建档 → spec 相对路径」：isolation/regular 两个 phase 是历史
+ * 取件槽名（W12-E2/E3 后两 phase 均跑正常业务——撤销历史唯一交付档，缺省
+ * launch 不传 rollout、显式对照仅 lineage）。文件选择（historySpecPaths）与各
+ * 文件合法档（historyPhasesForSpec）均由本表导出，不按文件名或标题猜分组；
+ * 标题只活在各 spec 的 test() 里，本表不建标题映射。
  */
 
 export type HistoryGroup = 'w2' | 'w3' | 'w4' | 'w5' | 'w6' | 'w7' | 'w8'
@@ -33,14 +34,14 @@ export const HISTORY_E2E_SPECS: readonly HistorySpecEntry[] = [
   { group: 'w6', phase: 'regular', spec: 'tests/e2e/w6-switch-gate-regular.spec.ts' },
   { group: 'w7', phase: 'isolation', spec: 'tests/e2e/w7-close-isolation.spec.ts' },
   { group: 'w7', phase: 'isolation', spec: 'tests/e2e/w7-delete-isolation.spec.ts' },
-  { group: 'w7', phase: 'isolation', spec: 'tests/e2e/w7-recovery-isolation.spec.ts' },
+  { group: 'w7', phase: 'isolation', spec: 'tests/e2e/w7-graph-reader-isolation.spec.ts' },
   { group: 'w7', phase: 'isolation', spec: 'tests/e2e/w7-snapshot-isolation.spec.ts' },
   { group: 'w7', phase: 'regular', spec: 'tests/e2e/w7-lifecycle-regular.spec.ts' },
   { group: 'w7', phase: 'regular', spec: 'tests/e2e/w7-snapshot-regular.spec.ts' },
   { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-global-history-isolation.spec.ts' },
   { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-graph-scope-isolation.spec.ts' },
-  // [W12-E1① 批三拆件申报] 错图注入两格自 w8-graph-scope-isolation.spec 迁出
-  // （原件 498/500 行硬上限，错图前置例外必增行）；tests/CI 变更随批申报理由。
+  // [W12-E1① 批三拆件申报] 从 w8-graph-scope-isolation.spec 拆出的两格仍在隔离档，
+  // 按 V02b 验证异夹拒写不影响原图撤销和重做；tests/CI 变更随批申报理由。
   { group: 'w8', phase: 'isolation', spec: 'tests/e2e/w8-wrong-graph-isolation.spec.ts' }
 ]
 

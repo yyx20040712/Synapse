@@ -9,6 +9,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeLineageDb, seedPaper, type Db, type Repos } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -29,6 +31,8 @@ let nextRequestId: number
 
 const workspace = 'default'
 const paperId = 'p-1'
+// [T6.3-B] 已安装的活动夹 C（固定主图；实库行 beforeEach 造——不从请求反推许可）
+const activeSource = (): FolderContext => fixtureSource(workspace, generation, '__main__')
 
 function anchorInput(comment: string): AnnotationInput {
   return { page: 0, kind: 'highlight', color: 'yellow', quoteText: '删除探针引文', prefixText: '', suffixText: '', startOffset: 0, endOffset: 1, rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.02 }], comment }
@@ -44,7 +48,8 @@ beforeEach(() => {
     processEpoch: 'w9-del-journey-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...fixtureFolderPorts(repos, activeSource)
   })
   generation = coordinator.newSession(workspace).sessionGeneration
   nextRequestId = 1
@@ -64,6 +69,7 @@ async function submitCreate(comment: string, forceRequestId?: number, unitId?: s
   const response = await submitParsed({
     requestId,
     originInstance: 'tab-w9d',
+    source: activeSource(),
     unit: {
       unitId: unitId ?? `w9d-create-${requestId}`,
       domain: 'reader',
@@ -81,6 +87,7 @@ async function submitCommentSave(annotationId: string, before: Annotation, after
   const response = await submitParsed({
     requestId: nextRequestId++,
     originInstance: 'tab-w9d',
+    source: activeSource(),
     unit: {
       unitId: `w9d-save-${nextRequestId}`,
       domain: 'reader',
@@ -100,6 +107,7 @@ async function submitDelete(row: Annotation, forceRequestId?: number, unitId?: s
   return submitParsed({
     requestId,
     originInstance: 'tab-w9d',
+    source: activeSource(),
     unit: {
       unitId: unitId ?? `w9d-delete-${requestId}`,
       domain: 'reader',
@@ -117,7 +125,8 @@ async function submitReverse(direction: 'undo' | 'redo', expectedUnitId: string)
     direction,
     expectedUnitId,
     expectedHistoryVersion: coordinator.getSnapshot(generation).version,
-    originInstance: 'tab-w9d'
+    originInstance: 'tab-w9d',
+    source: activeSource()
   })
 }
 
@@ -199,6 +208,7 @@ describe('W9③ 独立批注删除合约（全旅程与边界）', () => {
     const fresh = await submitParsed({
       requestId: nextRequestId++,
       originInstance: 'tab-w9d',
+      source: activeSource(),
       unit: {
         unitId: `w9d-create-${nextRequestId}`,
         domain: 'reader',

@@ -1,115 +1,64 @@
 /**
- * W9⑦ 拖放重排意图件（renderer 冻结→W1 正向；执行体在 lineage-topic-slot-run，
- * 回显判读在 lineage-topic-slot-echo——分件申报：intent/run/echo 各≤190）。
- * - freeze：store.reorderMonthSlots 在落位准入已核、registry.dragEnd 唤醒等待者
- *   **之前**同步调用——从原 entry 数据冻结（不读执行时的活动图）：frame=变化帧
- *   （被拖卡年/月）、expectedSlots=月组全体成员冻结原 slot（含未变成员——完整
- *   性见证）、order=新序（月组全序透写）、expectedViaEdges=应清 via 边两端完整
- *   值（月域语义=端点卡落在变化帧的 manual via 边——frameViaClearEdges 同一
- *   纯函数，main 侧独立重算集合与每行）。dragId=手势身份（非 nodeId——连拖=
- *   独立意图）；nodeId=实际被拖卡（W8 逆向定位）。冻结形状不符（status 非
- *   ready/被拖卡缺席/order≠成员集）=null——落回既有 B8 settleEdit 路径。
- * - prepare：分配请求号即冻结载荷（同图族 prepare 形态；originInstance=图会话
- *   身份字符串形）；同号同载荷重试复用原冻结请求（structuredClone 深冻结）。
- * - submit：pending 逆side（main 结算面从实际行合成规范 delta 组）。
- * gates 在 lane 薄壳先判（内部 settle 写免用户闸——落位数据写同 B8 settleEdit
- * 语义）；本件只构造载荷与提交。
+ * [W9⑦ / UI02] 落位准入后、dragEnd 唤醒等待者之前，从被拖卡原会话冻结。
+ * dragId 标识手势（连拖独立），nodeId 供 W8 定位。月组全体的原槽和基准是
+ * 完整性见证，不能在排队后从活动图补取。跨月手调线也可能经过这次空出的格。
  */
-import type { LineageEdgeState } from '@shared/history/lineage-edge-contract'
 import { lineageEdgeStateOf } from '@shared/history/lineage-edge-contract'
-import type { LineageSlotRerouteIntent } from '@shared/history/lineage-slot-reroute-contract'
-import type { TopicHistoryRequest, TopicHistoryUnit } from '@shared/history/topic-contract'
-import {
-  acknowledgeReady,
-  allocateTopicHistoryRequestId,
-  api,
-  ensureTopicHistorySession,
-  observeAndRefresh,
-  type TopicHistoryClientState,
-  type TopicHistoryUnitOutcome
-} from '../../shared/history/topic-history-client'
-import { unwrap } from '../../api/client'
+import type { LineageSlotRerouteIntent, SlotLanding } from '@shared/history/lineage-slot-reroute-contract'
+import type { TopicHistoryRequest } from '@shared/history/topic-contract'
+import type { FolderContext } from '@shared/history/folder-context'
+import { slotRouteChanges } from '@shared/lineage/slot-route-changes'
+import { projectMonthLanding } from '@shared/lineage/month-slots'
+import type { TopicHistoryClientState } from '../../shared/history/topic-history-client'
 import { currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
-import { frameViaClearEdges } from './lineage-history-commands'
+import { currentRendererHistorySource } from '../../shared/history/renderer-history-source'
 import type { LineageSession } from './lineage-session-registry'
 
-/** 命令层手势原参（store.reorderMonthSlots 薄传——冻结在本件完成） */
 export interface SlotRerouteGesture {
   nodeIds: string[]
   draggedNodeId: string
   dragId: string
+  landing: SlotLanding
 }
 
-/** 冻结意图（payload=strict 正向载荷；epochAtFreeze=捕获的图结构失效代） */
 export interface FrozenTopicSlotRerouteIntent {
   payload: LineageSlotRerouteIntent
+  /** 仅用于接纳段投影；main 不接受此映射，按实际行重算。 */
+  slots: Map<string, number>
+  routes: NonNullable<ReturnType<typeof slotRouteChanges>>
   epochAtFreeze: number
   generation: number
   folderId: string
+  /** [T6.3-B] 接纳刻冻结的已核实活动夹上下文；null=未核实（提交面取号前拒绝）。 */
+  source: FolderContext | null
   session: TopicHistoryClientState | null
   request?: { generation: string; request: TopicHistoryRequest }
 }
 
-/** 冻结（原 entry 数据——见本件头注）。null=冻结形状不符（落回既有 B8 路径） */
 export function freezeTopicSlotRerouteIntent(gesture: SlotRerouteGesture, session: LineageSession): FrozenTopicSlotRerouteIntent | null {
   if (session.status !== 'ready') return null
   const dragged = session.nodes.find((n) => n.id === gesture.draggedNodeId)
   if (dragged === undefined) return null
   const members = session.nodes.filter((n) => n.folderId === session.folderId && n.year === dragged.year && n.month === dragged.month)
-  const memberIds = new Set(members.map((n) => n.id))
-  // order 必须恰为月组成员全集的重排（不符=冻结形状不成立——不造意图）
-  if (gesture.nodeIds.length !== members.length || gesture.nodeIds.some((id) => !memberIds.has(id))) return null
-  const expectedViaEdges: LineageEdgeState[] = frameViaClearEdges(session.edges, memberIds).map((e) => lineageEdgeStateOf(e))
+  const plan = projectMonthLanding(members, dragged.id, gesture.landing)
+  if (plan === null || plan.order.length !== gesture.nodeIds.length || plan.order.some((id, i) => id !== gesture.nodeIds[i])) return null
+  if (plan.before.slots[members.indexOf(dragged)] === gesture.landing.slot) return null
+  const expectedViaEdges = session.edges.filter((e) => e.via?.length).map(lineageEdgeStateOf)
+  const { width, slot } = gesture.landing
   const payload: LineageSlotRerouteIntent = {
     kind: 'slot-reroute',
     workspaceId: currentReaderHistoryWorkspaceId(),
     folderId: session.folderId,
     dragId: gesture.dragId,
-    nodeId: gesture.draggedNodeId,
+    nodeId: dragged.id,
     frame: { year: dragged.year, month: dragged.month },
-    expectedSlots: members.map((n) => ({ nodeId: n.id, slot: n.slot ?? null })),
-    order: [...gesture.nodeIds],
+    landing: expectedViaEdges.length === 0 ? { width, slot } : structuredClone(gesture.landing),
+    expectedSlots: members.map((n) => ({ nodeId: n.id, slot: n.slot ?? null, slotWidth: n.slotWidth ?? null })),
+    order: plan.order,
     expectedViaEdges
   }
-  return { payload, epochAtFreeze: session.invalidationEpoch, generation: session.sessionGeneration, folderId: session.folderId, session: null }
-}
-
-export type PreparedTopicSlotRerouteIntent = { done: true; prepared: FrozenTopicSlotRerouteIntent } | { done: false }
-
-export async function prepareTopicSlotRerouteIntent(intent: FrozenTopicSlotRerouteIntent): Promise<PreparedTopicSlotRerouteIntent> {
-  const frozen: FrozenTopicSlotRerouteIntent = { ...intent, payload: structuredClone(intent.payload) }
-  const session = await ensureTopicHistorySession()
-  if (session.workspaceId !== frozen.payload.workspaceId) return { done: false }
-  return { done: true, prepared: { ...frozen, session } }
-}
-
-export async function submitPreparedTopicSlotRerouteIntent(prepared: FrozenTopicSlotRerouteIntent): Promise<TopicHistoryUnitOutcome> {
-  const session = prepared.session!
-  const request = prepared.request ?? {
-    generation: session.generation,
-    request: {
-      requestId: allocateTopicHistoryRequestId(session),
-      originInstance: String(prepared.generation),
-      unit: {
-        unitId: crypto.randomUUID(),
-        domain: 'lineage',
-        command: prepared.payload.kind,
-        scopeId: [prepared.folderId],
-        forward: prepared.payload,
-        inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-      } satisfies TopicHistoryUnit
-    }
-  }
-  prepared.request = request
-  const response = await unwrap(api().submit(request))
-  await observeAndRefresh(session, response).catch(() => undefined)
-  if (response.currentGeneration !== session.generation) return { done: false, reason: 'stale' }
-  const confirmationOk = await acknowledgeReady(session).catch(() => false)
-  void confirmationOk
-  if (response.status === 'committed' || response.status === 'no_change') return { done: true, response }
-  return {
-    done: false,
-    reason: response.status === 'stale' || response.status === 'cancelled' ? 'stale' : response.status === 'rejected' ? 'rejected' : 'failed',
-    ...(response.reason === undefined ? {} : { detail: response.reason })
-  }
+  const slots = new Map(members.map((n, i) => [n.id, plan.after.slots[i]!]))
+  const routes = slotRouteChanges(session.nodes, members, plan, payload.expectedViaEdges, payload.landing.scene)
+  if (routes === null) return null
+  return { payload, slots, routes, epochAtFreeze: session.invalidationEpoch, generation: session.sessionGeneration, folderId: session.folderId, source: currentRendererHistorySource(), session: null }
 }

@@ -134,7 +134,7 @@ describe('F-ALIGN-01 D4 folders/delete 域删级联（INV-NEW-3——真库）',
     expect(foldersChanged).toHaveBeenCalledTimes(1)
   })
 
-  it('主图删恒拒：id=__main__ → CONFLICT（删主图=删全库恒禁——零库副作用零广播）', async () => {
+  it('主图删恒拒：id=__main__ → CONFLICT（零库副作用零广播）', async () => {
     seedPaper('p-main-guard')
     repos.papers.setFolderId('p-main-guard', MAIN_GRAPH_ID)
     await expect(svc.delete({ id: MAIN_GRAPH_ID })).rejects.toMatchObject({ code: 'CONFLICT' })

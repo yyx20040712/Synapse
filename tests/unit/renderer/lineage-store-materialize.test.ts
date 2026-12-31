@@ -5,7 +5,7 @@
  * 键缺省=清除」旧约定迁移为显式 via:null；drawEdge 可选参锚扩（向后兼容）；
  * linkNodes 物化 id（enqueue id 必填前置——构造层恒携 id）。always-active。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
@@ -22,6 +22,9 @@ const stubApi = makeApiStub({
 })
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { lineagePageMounted, lineagePageUnmounted } from '../../../src/renderer/features/lineage/lineage-page-presence'
+import { materializeEdgeInput } from '../../../src/renderer/features/lineage/lineage-write-actions'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 
 function node(id: string): LineageNode {
@@ -50,7 +53,14 @@ const settle = async (turns = 8): Promise<void> => {
 
 const state = () => useLineageStore.getState()
 
+/** [W12-E2 02c] 低层铺队（计划行 324）：边编辑命令已迁课题链——B8 保留面的队列
+ *  动作经既有低层 enqueue 铺真实待写（载荷单源=materializeEdgeInput）。 */
+const enqueueEdge = (input: ReturnType<typeof materializeEdgeInput>): void => {
+  lineageRegistry.ensure('__main__').lane.enqueue({ kind: 'upsert-edge', input })
+}
+
 beforeEach(() => {
+  lineagePageMounted() // [W12-E2 02c] 课题链薄壳页门（命令路由格需要——离页=busy 拒绝）
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.lineage.historyUnit.mockImplementation(echoHistoryUnit) // [B4 L1] undo/redo=async history-unit
   stubApi.lineage.graph.mockResolvedValue({ ok: true, data: { nodes: [], edges: [] } })
@@ -75,23 +85,27 @@ beforeEach(() => {
   })
 })
 
+afterEach(() => {
+  lineagePageUnmounted()
+})
+
 describe('F-VISFB-66·setEdgeVia 约定迁移（undefined=清除→显式 via:null）', () => {
-  it('setEdgeVia(id, null)=显式清除：enqueue 载荷 via:null 恒在（IPC 面 null 透传）', async () => {
+  it('显式 via:null 清除：物化载荷 via:null 恒在（IPC 面 null 透传——[W12-E2 02c] 命令路由课题链后本面=materializeEdgeInput 单源契约）', async () => {
     useLineageStore.setState({
       edges: [edge('e1', 'A', 'B', { via: [{ x: 10, y: 10 }, { x: 40, y: 10 }] })]
     })
-    state().setEdgeVia('e1', null)
-    const input = (state().queue[0] as { kind: string; input: LineageEdge & { via?: unknown } }).input
+    const input = materializeEdgeInput(useLineageStore.getState().edges[0]!, { via: null })
     expect(input.via).toBeNull()
+    enqueueEdge(input)
     state().save()
     await settle()
     const payload = stubApi.lineage.upsertEdge.mock.calls[0]![0] as Record<string, unknown>
     expect(payload.via).toBeNull()
   })
 
-  it('setEdgeVia(id, via)=值路径：全载荷含双锚 null 归一（未钉定边物化=NULL 幂等）', async () => {
+  it('via 值路径：全载荷含双锚 null 归一（未钉定边物化=NULL 幂等——[W12-E2 02c] 低层铺队）', async () => {
     useLineageStore.setState({ edges: [edge('e1', 'A', 'B')] })
-    state().setEdgeVia('e1', [{ x: 10, y: 10 }, { x: 40, y: 10 }])
+    enqueueEdge(materializeEdgeInput(useLineageStore.getState().edges[0]!, { via: [{ x: 10, y: 10 }, { x: 40, y: 10 }] }))
     state().save()
     await settle()
     const payload = stubApi.lineage.upsertEdge.mock.calls[0]![0] as Record<string, unknown>
@@ -111,14 +125,14 @@ describe('F-VISFB-66·style 类动作物化（editManualEdgeLabel/applyEdgeLineS
         })
       ]
     })
-    state().applyEdgeLineStyle('e1', true, '#c07a2a')
+    enqueueEdge(materializeEdgeInput(useLineageStore.getState().edges[0]!, { dashed: true, color: '#c07a2a' }))
     const input = (state().queue[0] as { input: Record<string, unknown> }).input
     expect(input.via).toEqual([{ x: 5, y: 5 }])
     expect(input.fromAnchor).toEqual({ side: 'bottom', slot: 1 })
     expect(input.toAnchor).toBeNull()
   })
 
-  it('[R14-④ 迁回] editManualEdgeLabel：保存回填+payload label（原 manual-edit 件用例补回）', async () => {
+  it('[R14-④ 迁回] edge-label 动作：保存回填+payload label（原 manual-edit 件用例补回——[W12-E2 02c] 低层铺队）', async () => {
     useLineageStore.setState({
       edges: [edge('e-man1', 'P1', 'B', { label: '旧说明' })]
     })
@@ -126,7 +140,7 @@ describe('F-VISFB-66·style 类动作物化（editManualEdgeLabel/applyEdgeLineS
       ok: true,
       data: { ...edge(req.id ?? 'e-x', req.from, req.to), label: req.label ?? '' }
     }))
-    state().editManualEdgeLabel('e-man1', '新说明')
+    enqueueEdge(materializeEdgeInput(useLineageStore.getState().edges[0]!, { label: '新说明' }))
     await state().save()
     await settle()
     expect(stubApi.lineage.upsertEdge).toHaveBeenCalledWith(
@@ -136,10 +150,9 @@ describe('F-VISFB-66·style 类动作物化（editManualEdgeLabel/applyEdgeLineS
     expect(state().edges).toHaveLength(1) // 更新非新建
   })
 
-  it('editManualEdgeLabel 同物化纪律（全载荷含 via/双锚）', () => {
+  it('edge-label 动作同物化纪律（全载荷含 via/双锚——materializeEdgeInput 单源）', () => {
     useLineageStore.setState({ edges: [edge('e1', 'A', 'B', { toAnchor: { side: 'top', slot: 0 } })] })
-    state().editManualEdgeLabel('e1', '新名')
-    const input = (state().queue[0] as { input: Record<string, unknown> }).input
+    const input = materializeEdgeInput(useLineageStore.getState().edges[0]!, { label: '新名' }) as unknown as Record<string, unknown>
     expect(input.label).toBe('新名')
     expect(input.fromAnchor).toBeNull()
     expect(input.toAnchor).toEqual({ side: 'top', slot: 0 })
@@ -147,7 +160,7 @@ describe('F-VISFB-66·style 类动作物化（editManualEdgeLabel/applyEdgeLineS
 })
 
 describe('F-VISFB-66·drawEdge 单径必携双锚（单元二签名重写——查重单点结果枚举）', () => {
-  it('携双锚：载荷透传 fromAnchor/toAnchor+构造层物化 id（A7 乐观一致性）', () => {
+  it('drawEdge 课题链路由：构造层物化 id 捕获一次、接纳终结、零旧写（同 ID 捕获与落库契约=w9-edge-isolation 真桥件）', () => {
     const r = state().drawEdge('A', 'B', {
       dashed: false,
       color: '#1e3a8a',
@@ -156,11 +169,8 @@ describe('F-VISFB-66·drawEdge 单径必携双锚（单元二签名重写——�
       toAnchor: { side: 'top', slot: 1 }
     })
     expect(r.ok).toBe(true)
-    const action = state().queue[0] as { kind: string; input: { id?: string; fromAnchor?: unknown; toAnchor?: unknown } }
-    expect(action.kind).toBe('upsert-edge')
-    expect(action.input.id).toBe(r.ok ? r.id : '')
-    expect(action.input.fromAnchor).toEqual({ side: 'bottom', slot: 1 })
-    expect(action.input.toAnchor).toEqual({ side: 'top', slot: 1 })
+    expect(state().queue).toHaveLength(0) // 零旧写（不排 B8 队列）
+    expect(state().undoStack).toHaveLength(0) // 零 B8 入栈
   })
 
   it('查重单点：同对再画=结果枚举 duplicate+零入队零 dirty 增量（toast 由调用面承载）', () => {
@@ -177,18 +187,16 @@ describe('F-VISFB-66·drawEdge 单径必携双锚（单元二签名重写——�
     expect(useLineageStore.getState().edges).toHaveLength(1)
   })
 
-  it('reconnectEdge end-导向签名（R3）：被抓端新锚+固定端保持现值（legacy NULL 边仍 NULL）+via 恒 null 清', () => {
+  it('换端动作物化（R3）：被抓端新锚+固定端保持现值（legacy NULL 边仍 NULL）+via 恒 null 清（[W12-E2 02c] B8 物化单源契约保留面）', () => {
     useLineageStore.setState({
       edges: [edge('e1', 'A', 'B', { via: [{ x: 5, y: 5 }] })]
     })
-    const r = state().reconnectEdge('e1', {
-      end: 'from',
-      from: 'C',
-      to: 'B',
-      anchor: { side: 'top', slot: 2 }
-    })
-    expect(r).toEqual({ ok: true })
-    const input = (state().queue[0] as { input: Record<string, unknown> }).input
+    const input = materializeEdgeInput(useLineageStore.getState().edges[0]!, {
+      fromNode: 'C',
+      toNode: 'B',
+      via: null,
+      fromAnchor: { side: 'top', slot: 2 }
+    }) as unknown as Record<string, unknown>
     expect(input.fromNode).toBe('C')
     expect(input.toNode).toBe('B')
     expect(input.via).toBeNull()
@@ -196,26 +204,24 @@ describe('F-VISFB-66·drawEdge 单径必携双锚（单元二签名重写——�
     expect(input.toAnchor).toBeNull() // 固定端保持现值（未钉定=NULL 派生）
   })
 
-  it('reconnectEdge 固定端已钉定→保持（R3：物化另端现值——null/?? 二义消除）', () => {
+  it('换端物化：固定端已钉定→保持（R3：物化另端现值——null/?? 二义消除）', () => {
     useLineageStore.setState({
       edges: [edge('e1', 'A', 'B', { toAnchor: { side: 'left', slot: 1 }, via: [{ x: 5, y: 5 }] })]
     })
-    const r = state().reconnectEdge('e1', {
-      end: 'from',
-      from: 'C',
-      to: 'B',
-      anchor: { side: 'bottom', slot: 0 }
-    })
-    expect(r).toEqual({ ok: true })
-    const input = (state().queue[0] as { input: Record<string, unknown> }).input
+    const input = materializeEdgeInput(useLineageStore.getState().edges[0]!, {
+      fromNode: 'C',
+      toNode: 'B',
+      via: null,
+      fromAnchor: { side: 'bottom', slot: 0 }
+    }) as unknown as Record<string, unknown>
     expect(input.fromAnchor).toEqual({ side: 'bottom', slot: 0 })
     expect(input.toAnchor).toEqual({ side: 'left', slot: 1 }) // 固定端钉定保持
     expect(input.via).toBeNull()
   })
 
-  it('reconnectEdge 被抓端新锚落库（flush 载荷直证）', async () => {
+  it('换端动作被抓端新锚落库（flush 载荷直证——[W12-E2 02c] 低层铺队；真桥手势面=w9-edge-isolation）', async () => {
     useLineageStore.setState({ edges: [edge('e1', 'A', 'B')] })
-    state().reconnectEdge('e1', { end: 'to', from: 'A', to: 'C', anchor: { side: 'top', slot: 1 } })
+    enqueueEdge(materializeEdgeInput(useLineageStore.getState().edges[0]!, { toNode: 'C', via: null, toAnchor: { side: 'top', slot: 1 } }))
     state().save()
     await settle()
     const payload = stubApi.lineage.upsertEdge.mock.calls[0]![0] as Record<string, unknown>
@@ -251,19 +257,11 @@ describe('F-VISFB-66·drawEdge 单径必携双锚（单元二签名重写——�
     expect(state().undoStack).toHaveLength(0) // 不入撤销栈
   })
 
-  it('drawEdge 新边载荷 via:null 显式（R23——INV-151「含 via」措辞对齐）', () => {
-    const r = state().drawEdge('A', 'B', {
-      dashed: false,
-      color: '#1e3a8a',
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })
-    expect(r.ok).toBe(true)
-    const input = (state().queue[0] as { input: Record<string, unknown> }).input
+  it('新边载荷 via:null 显式（R23——INV-151「含 via」措辞对齐；[W12-E2 02c] B8 物化单源契约保留面）', () => {
+    const input = materializeEdgeInput(edge('e-new', 'A', 'B'), {}) as unknown as Record<string, unknown>
     expect(input.via).toBeNull()
-    expect(input.fromAnchor).toEqual({ side: 'bottom', slot: 1 })
-    expect(input.toAnchor).toEqual({ side: 'top', slot: 1 })
+    expect(input.fromAnchor).toBeNull()
+    expect(input.toAnchor).toBeNull()
   })
 
 })
@@ -285,9 +283,15 @@ describe('F-VISFB-66·[定点修 W-01-r4] undo 快照五元组原值直断言（
       queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
     })
     // 编辑：换端（from 抓端换 C 卡顶中锚——双锚/via 全变）→undo→原值逐字段回归
+    // [W12-E2 02c] 低层单元铺态（换端命令已路由课题链——B8 历史恢复面经保留的
+    // editUnit+enqueue 铺真实单元）
     useLineageStore.setState({ nodes: [node('A'), node('B'), node('C')], edges: [e0] })
-    const r = useLineageStore.getState().reconnectEdge('e5', { end: 'from', from: 'C', to: 'B', anchor: { side: 'top', slot: 1 } })
-    expect(r.ok).toBe(true)
+    const lane = lineageRegistry.ensure('__main__').lane
+    const opened = lane.editUnit('reconnectEdge', (u) => {
+      u.watchEdge('e5')
+      lane.enqueue({ kind: 'upsert-edge', input: materializeEdgeInput(useLineageStore.getState().edges[0]!, { fromNode: 'C', toNode: 'B', via: null, fromAnchor: { side: 'top', slot: 1 } }) })
+    })
+    expect(opened).toBe(true)
     expect(useLineageStore.getState().edges[0]!.via).toBeUndefined()
     await useLineageStore.getState().undo()
     expect(useLineageStore.getState().edges[0]).toEqual(e0)

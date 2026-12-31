@@ -25,6 +25,7 @@ import {
   seedStoreRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 // [W11-T] W2 受控对象退役：undo 经 H=runGlobalHistorySurface（真实钮/键同一生产
 // 入场槽）——committed 早退出口的布尔/时序语义由同一共享执行体承载，不降强度。
 import { runGlobalHistorySurface, resetGlobalHistorySurfaceForTests } from '../../../src/renderer/app/topic-history/global-history-surface'
@@ -52,7 +53,7 @@ let failRequestIds: Set<number> = new Set()
 let holdDelete: ((settle: (ok: boolean) => void) => void) | null = null
 let host: HTMLElement
 let root: Root
-const dblClick = vi.fn()
+const locate = vi.fn()
 const invalidations = vi.fn()
 
 // B8 create-undo 的删行桩（提交窗即桩窗）：挂起后按 resolve(ok) 放行或失败
@@ -74,7 +75,7 @@ const armGate = (requestId: number): void => { submitGate = { requestId, release
 const w2Undo = (): Promise<boolean> => runGlobalHistorySurface('undo')
 
 const mountAt = async (id: string): Promise<void> => {
-  await act(async () => { root.render(<LineageSideFragments paperId={id} onFragmentDblClick={dblClick} />) })
+  await act(async () => { root.render(<LineageSideFragments paperId={id} onLocate={locate} />) })
 }
 const settle = async (): Promise<void> => {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -86,9 +87,10 @@ beforeEach(() => {
   submitGate = null
   failRequestIds = new Set()
   holdDelete = null
-  dblClick.mockReset()
+  locate.mockReset()
   invalidations.mockClear()
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => [],
     submitCommands: () => [],

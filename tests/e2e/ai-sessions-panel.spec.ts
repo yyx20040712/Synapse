@@ -5,6 +5,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { bootstrapMigrations, launch, seedPaperRow } from './e2e-env'
+import { switchGraphViaDirectory } from './helpers/directory-graph'
 import { createTinyPdf, PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 import { seedCollectionRow } from './ai-seed'
 
@@ -62,10 +63,7 @@ test('E1② lineage 档：脉络侧栏 AI 会话页签可达（文件夹图锚�
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(win.getByTestId('lineage-sidebar')).toBeVisible({ timeout: 10_000 })
-  // 脉络选图=NavGraphPicker 下拉选 seed 造的文件夹（缺省详情页签不动——
-  // lineage-sidebar.spec 断言锚零触碰）
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: folderName }).click()
+  await switchGraphViaDirectory(win, folderId, folderName)
   await expect(win.getByTestId('lineage-side-panel')).toBeVisible({ timeout: 10_000 })
   const sidebar = win.getByTestId('lineage-sidebar')
   await sidebar.getByRole('tab', { name: 'AI 会话' }).click()

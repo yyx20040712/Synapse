@@ -21,7 +21,11 @@ import {
   generation,
   coordinator
 } from '../../utils/w4-isolation-fixture'
+// [T6.3-B 旧合约补接线] 直接构造正向请求的信封来源 C 读取口（夹具已核 store 现值）
+import { currentFixtureFolder } from '../../utils/renderer-fixture-folder'
+import { makeTab } from '../../utils/factories'
 import { syncSnapshot } from '../../../src/renderer/shared/history/topic-history-client'
+import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import {
   dispatchNoteTextReconcile,
   listNoteAssociationUnitIds,
@@ -43,7 +47,10 @@ async function commitNoteSave(content: string, expectedRow: Note | null, unitId:
   directRequestId += 1
   const response = await coordinator.submit(generation, {
     requestId: directRequestId,
+    // [T6.3-B] 直接构造的正向请求补信封身份：实例=beforeEach 种子的真实 tab、
+    // 来源=夹具已核 C（store 现值——不从请求反推）
     originInstance: 'tab-note',
+    source: currentFixtureFolder(),
     unit: {
       unitId,
       domain: 'reader',
@@ -89,10 +96,18 @@ beforeEach(() => {
     submitGate: () => null,
     failRequestIds: () => new Set()
   })
+  // [T6.3-B] 局部和解经生产口取本篇 tab 实例为 originInstance——直连正向声明的
+  // 'tab-note' 须有真实 tab 在装（原实例真实匹配，不虚构身份）
+  useReaderStore.setState({
+    tabs: { [paperId]: makeTab(paperId, { instanceId: 'tab-note' }) },
+    order: [paperId],
+    activeId: paperId
+  })
 })
 
 afterEach(() => {
   resetNoteAssociationsForTests()
+  useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   teardownW4IsolationFixture()
 })
 
@@ -104,7 +119,10 @@ describe('W11 片 E 续跑：notes removed 死镜像清理', () => {
     recordNoteUnitAssociation(paperId, settledUnitId('note-2'), 2)
     expect(listNoteAssociationUnitIds()).toEqual(['note-2'])
     // 局部撤销 B→A（恰一次落库的载荷）：真实和解完全抵消 note-2→removed 镜像（锚=note-1）
+    // [T6.3-B] 和解前提=逆写已按严格整行落库（dispatchNoteTextReconcile 入参契约；
+    // main verifyReconcileEndRow 按实库行指纹核端态）——先按 repo 面落库逆写值再派发
     const rowB = noteRow()
+    repos.notes.upsert({ paperId, contentMd: 'A' })
     dispatchNoteTextReconcile({
       paperId,
       direction: 'undo',
@@ -150,7 +168,10 @@ describe('W11 片 E 续跑：notes removed 死镜像清理', () => {
     await commitNoteSave('A', null, 'note-first')
     recordNoteUnitAssociation(paperId, settledUnitId('note-first'), 1)
     // 局部撤销 A→空（首写前值=同 ID 空行指纹）：完全抵消，锚=null
+    // [T6.3-B] 和解前提=逆写已按严格整行落库（dispatchNoteTextReconcile 入参契约；
+    // main verifyReconcileEndRow 按实库行指纹核端态）——先按 repo 面落库逆写值再派发
     const rowA = noteRow()
+    repos.notes.upsert({ paperId, contentMd: '' })
     dispatchNoteTextReconcile({
       paperId,
       direction: 'undo',

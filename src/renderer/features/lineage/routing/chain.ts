@@ -9,6 +9,7 @@
  *    边 anchorMarks 回放 commit（集外边锚占用固定）→ 重排边按序 pick/commit；
  * 1. 车道表 buildLaneTable（布局派生——边集变化不重建，裁决②）+段级占用表：
  *    carried 边 pts 逐段预登记（§6.3 集外不动：早到重排边避让晚到固定边）；
+ *    [UX8] 重排集内手调线先算可见几何，仅供等价路径留道，不提前提交锚、错峰或硬占用；
  * 2. 逐边（输入序=DB created_at,rowid 沿承）：端点缺失防御早退（route='grid'
  *    空路径+overlapExempt+blocked）→ manual-override 早退（via 折线；〔B3b
  *    §11-1 甲〕锚占用 commit+净空段登记 LaneOccupancy——后续自动边避让，
@@ -161,8 +162,29 @@ function replaySegments(occ: LaneOccupancy, carried: ReadonlyArray<RoutedPath>):
   }
 }
 
+/** [UX8] 手调线不依赖自动分配结果，提前算一次。只把通过净空检查的线段用于留道。
+ *  终门同检第三方集（源/目标卡豁免——R2-C3 沿承：新 via 由提交门先行拦截，本门承接旧 via）。 */
+function projectManual(e: EdgeGeomInput, snap: LayoutSnapshot, all: readonly Rect[]): RoutedPath | undefined {
+  if (!e.via?.length) return undefined
+  const src = snap.cards.get(e.sourceId)
+  const tgt = snap.cards.get(e.targetId)
+  if (!src || !tgt) return undefined // 按原边序在 routeOne 报缺失
+  const a = e.fromAnchor ? pinnedPick(src, e.fromAnchor) : selectAnchor(src, e.via[0]!)
+  const b = e.toAnchor ? pinnedPick(tgt, e.toAnchor) : selectAnchor(tgt, e.via[e.via.length - 1]!)
+  const pts = [a.pt, ...e.via, b.pt]
+  const finalized = finalizePath(pts, [src, tgt], all.filter((o) => o !== src && o !== tgt))
+  return {
+    edgeId: e.edgeId,
+    d: finalized.d,
+    route: 'manual-override',
+    pts,
+    ...(finalized.clearance !== undefined ? { clearance: finalized.clearance } : {}),
+    anchorMarks: anchorMarksOf(e.sourceId, a, e.targetId, b)
+  }
+}
+
 /**
- * 单边编排（routeAll 内体）：端点防御→manual 早退→锚选择→分配→登记→终门。
+ * 自动边编排（routeAll 内体）：端点防御→锚选择→分配→登记→终门。
  * blocked 语义（§3.4 收窄）：分配器无解（端点封死族/布局性不可达）或终门
  * 三档均碰障——d=''、clearance='blocked'，anchorMarks/laneMarks 照透出
  * （锚已占、边数据保留，INV-79）。
@@ -185,38 +207,6 @@ function routeOne(
   }
   const fromPin = e.fromAnchor !== undefined ? pinnedPick(src, e.fromAnchor) : undefined
   const toPin = e.toAnchor !== undefined ? pinnedPick(tgt, e.toAnchor) : undefined
-  // manual-override 早退：via 在场（锚=端点卡按主向定边规则定/钉定直取）。
-  // [F-LANEGRID-01 B3b §11-1 甲] manual 线入网格——锚占用 commit（与 carried
-  // 回放对称：后续未钉定边散开避让）+净空路径段登记 LaneOccupancy（后续
-  // **自动**边避让；manual 边自身永不被占用阻塞——manual-manual 叠线放行
-  // =裁决甲承诺域；blocked 态不登记=不可见线不占道）。终门同检第三方集
-  // （源/目标卡豁免——R2-C3 沿承：新 via 由提交门先行拦截，本门承接旧 via
-  // 兜底）
-  if (e.via !== undefined && e.via.length > 0) {
-    const a = fromPin ?? selectAnchor(src, e.via[0]!)
-    const b = toPin ?? selectAnchor(tgt, e.via[e.via.length - 1]!)
-    use.commit(e.sourceId, a.side, a.slot)
-    use.commit(e.targetId, b.side, b.slot)
-    const skel: Pt[] = [a.pt, ...e.via, b.pt]
-    const finalized = finalizePath(skel, [src, tgt], all.filter((o) => o !== src && o !== tgt))
-    if (finalized.clearance === undefined) {
-      registerSegments(occ, skel, e.edgeId, true)
-      // 错峰计数对称（与 carried 预载/B3 replayStubSeq 同口径）：非直连 manual
-      // 边计入同锚计数——后续同源锚自动边指派 i 与全图边序对齐
-      if (skel.length > 2) {
-        const key = `${e.sourceId}|${a.side}|${a.slot}`
-        stubSeq.set(key, (stubSeq.get(key) ?? 0) + 1)
-      }
-    }
-    return {
-      edgeId: e.edgeId,
-      d: finalized.d,
-      route: 'manual-override',
-      pts: skel,
-      ...(finalized.clearance !== undefined ? { clearance: finalized.clearance } : {}),
-      anchorMarks: anchorMarksOf(e.sourceId, a, e.targetId, b)
-    }
-  }
   // 自动边：锚选择（钉定直取/主向定边+AnchorUse 散开）→胜出即 commit（沿承：
   // 各终态分支均落记；blocked 边锚数据保留）
   const sa = selectAnchor(src, center(tgt))
@@ -301,14 +291,33 @@ export function routeAll(
     frames: snap.frames,
     contentH: snap.contentH
   })
-  const occ = new LaneOccupancy()
+  const all = allObstacles(snap)
+  const manual = new Map<EdgeGeomInput, RoutedPath>()
+  for (const e of edges) {
+    if (carriedById.has(e.edgeId)) continue
+    const path = projectManual(e, snap, all)
+    if (path) manual.set(e, path)
+  }
+  const spacing = manual.size ? new LaneOccupancy() : undefined
+  if (spacing) replaySegments(spacing, [...manual.values()])
+  const occ = new LaneOccupancy(spacing)
   replaySegments(occ, carried)
   // 阶段 2 逐边（输入序）：carried 边直通（不重投影）；重排边同锚错峰计数
   // （首段指派 i）随编排序推进+carried 预载
   const stubSeq = new Map<string, number>()
   replayStubSeq(stubSeq, carried)
-  const all = allObstacles(snap)
-  return edges.map((e) => carriedById.get(e.edgeId) ?? routeOne(e, snap, all, use, occ, lanes, stubSeq, onWarn))
+  return edges.map((e) => {
+    const kept = carriedById.get(e.edgeId)
+    if (kept) return kept
+    const path = manual.get(e)
+    if (!path) return routeOne(e, snap, all, use, occ, lanes, stubSeq, onWarn)
+    // [F-LANEGRID-01 B3b §11-1 甲] 与 carried 回放对称：手调线不查占用，允许互叠。
+    // 受阻只登记锚；可见折线登记占用和非直连错峰计数，后续自动边按原序散开、避让。
+    replayAnchors(use, [path])
+    replaySegments(occ, [path])
+    replayStubSeq(stubSeq, [path])
+    return path
+  })
 }
 
 /**

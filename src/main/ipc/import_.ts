@@ -2,9 +2,11 @@
  * [SR-IPC-05] ipc/import_ —— 导入域装配（工单：done / weak）
  *
  * ── 行为层 ──
- * - fromDialog：deps.dialogs.pickPdfFiles() → null（用户取消）返回空结果
- *   { imported: [], duplicates: [], failed: [] }；有路径→ deps.services.import_.importFiles(paths, req.targetFolderId)
- * - fromFolder：pickFolder() 同上 → importFolder(folder, req.targetFolderId)
+ * - [T6.3] fromDialog：挑件前 deps.services.beginImport(req.targetFolderId) 固定
+ *   已安装原来源与合法落点 → pickPdfFiles() → null（用户取消）返回空结果
+ *   { imported: [], duplicates: [], failed: [] }（零复核零写）；有效回执后复核
+ *   （切夹/来源消失即拒，不落一物）→ deps.services.import_.importFiles(paths, req.targetFolderId)
+ * - [T6.3] fromFolder：pickFolder() 同上 → importFolder(folder, req.targetFolderId)
  * - fromPaths（P7E-02）：一行委托 importFiles(req.paths, req.targetFolderId)——路径由
  *   preload webUtils 桥（apiDrag.importDropped）解析产生，通道对 renderer 隐藏
  *   （INV-07 修订/INV-54）
@@ -36,16 +38,24 @@ const emptyImportResult = (): ImportResult => ({ imported: [], duplicates: [], f
 
 export function createImportIpc(deps: IpcDeps): ApiHandlers['import_'] {
   return {
-    // 对话框取消（null）不是错误：返回空结果，不触发导入、不上抛
+    // 对话框取消（null）不是错误：返回空结果，不触发导入、不上抛。
+    // [T6.3] 等待前固定原来源，有效回执后复核——不在等待结束后重抓新身份
     fromDialog: async (req) => {
+      const recheck = deps.services.beginImport(req.targetFolderId)
       const paths = await deps.dialogs.pickPdfFiles()
-      return paths === null ? emptyImportResult() : deps.services.import_.importFiles(paths, req.targetFolderId)
+      if (paths === null) return emptyImportResult()
+      recheck()
+      return deps.services.import_.importFiles(paths, req.targetFolderId)
     },
     fromFolder: async (req) => {
+      const recheck = deps.services.beginImport(req.targetFolderId)
       const folder = await deps.dialogs.pickFolder()
-      return folder === null ? emptyImportResult() : deps.services.import_.importFolder(folder, req.targetFolderId)
+      if (folder === null) return emptyImportResult()
+      recheck()
+      return deps.services.import_.importFolder(folder, req.targetFolderId)
     },
-    // 拖拽路径（P7E-02）：请求已过 preload 过滤（.pdf 后缀+数量上限）与 schema 双门
+    // 拖拽路径（P7E-02）：请求已过 preload 过滤（.pdf 后缀+数量上限）与 schema
+    // 双门；[T6.3] 无对话框等待——来源固定在服务入口（两参委托不变）
     fromPaths: (req) => deps.services.import_.importFiles(req.paths, req.targetFolderId)
   }
 }

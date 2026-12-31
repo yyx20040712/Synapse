@@ -30,6 +30,7 @@ function installApi(): void {
         ok: true as const,
         data: {
           workspaceId: 'default',
+          acknowledgedRequestId: 0,
           snapshot: {
             status: 'active' as const,
             generation,
@@ -131,18 +132,40 @@ describe('topic-lifecycle 投影缺口收口', () => {
     expect(snapshotCalls).toEqual([7])
   })
 
-  it('常规无桥零通道：api 缺席安装静默零订阅；订退成对后事件零拉取', async () => {
+  it('桥缺席安装：明确抛（W12-E2 02a——静默零订阅退役），零订阅零拉取', () => {
     delete window.apiHistoryIsolation
-    expect(() => installTopicLifecycleEvictions()).not.toThrow()
+    expect(() => installTopicLifecycleEvictions()).toThrow('课题历史隔离传输不可用')
     expect(evictedListener).toBeNull()
+  })
+
+  it('onEvicted 缺席/非函数：安装抛（缺桥/缺口不能静默 return）', () => {
+    delete (window.apiHistoryIsolation as unknown as Record<string, unknown>).onEvicted
+    expect(() => installTopicLifecycleEvictions()).toThrow('课题历史隔离传输不可用')
+    ;(window.apiHistoryIsolation as unknown as Record<string, unknown>).onEvicted = 'nope'
+    expect(() => installTopicLifecycleEvictions()).toThrow('课题历史隔离传输不可用')
+    expect(evictedListener).toBeNull()
+  })
+
+  it('恢复完整桥后幂等订退；退订成对、退后事件零拉取', async () => {
     installApi()
     await ensureTopicHistorySession()
     installTopicLifecycleEvictions()
     installTopicLifecycleEvictions() // 幂等：重复安装不重复订阅
+    expect(evictedListener).not.toBeNull()
     unbindTopicLifecycleEvictions()
+    expect(evictedListener).toBeNull()
+    unbindTopicLifecycleEvictions() // 幂等退订
+    expect(evictedListener).toBeNull()
+    installTopicLifecycleEvictions()
+    currentVersion = 6
     fireEvicted(6)
     await Promise.resolve()
-    expect(snapshotCalls).toEqual([])
-    expect(evictedListener).toBeNull()
+    await Promise.resolve()
+    expect(snapshotCalls).toEqual([6])
+    unbindTopicLifecycleEvictions()
+    currentVersion = 7
+    fireEvicted(7)
+    await Promise.resolve()
+    expect(snapshotCalls).toEqual([6]) // 退订后零拉取
   })
 })

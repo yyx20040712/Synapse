@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 import { topicEntityDepsSchema } from './topic-entity-deps'
+import { folderContextSchema } from './folder-context'
 
 export const topicHistoryChangeSchema = z.record(z.string(), z.unknown())
 export const topicHistoryUnitSchema = z
@@ -32,6 +33,20 @@ export const topicHistoryUnitSchema = z
  * 份字段，携带即 strict 拒绝）。omit 后该键对 strict 解析成为未知键。
  */
 export const topicForwardUnitBaseSchema = topicHistoryUnitSchema.omit({ sourceInstance: true })
+
+/**
+ * [T6.3-B] 非定稿正向请求信封基座（两域成员共用）：requestId+originInstance+
+ * 顶层严格必填 source（FolderContext——意图创建时绑定的已核实 C；不在 unit
+ * 或载荷内携带，strict 拒绝混形）。逆向与和解信封在 surface 顶层补充同一
+ * source 形状；定稿/start/ack/边界不扩来源。
+ */
+export const topicForwardRequestBaseSchema = z
+  .object({
+    requestId: z.number().int().min(1),
+    originInstance: z.string().min(1),
+    source: folderContextSchema
+  })
+  .strict()
 
 /** reader 正向请求共用 pending 逆side形状（真实逆side由 main 结算面按实读重建）。 */
 export const topicPendingInverseSchema = z.object({

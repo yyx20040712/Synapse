@@ -32,7 +32,7 @@ import type { PaperSummary } from '@shared/models/paper'
 import { PaperRow } from './PaperRow'
 
 /** 计算键盘导航的目标下标；返回 null 表示该按键不属于列表导航，交回默认行为 */
-function nextIndexForKey(key: string, currentIndex: number, lastIndex: number): number | null {
+export function nextIndexForKey(key: string, currentIndex: number, lastIndex: number): number | null {
   switch (key) {
     case 'ArrowDown':
       // 无选中时 ↓ 从首行开始；否则下移一格，到底不再移动
@@ -55,6 +55,8 @@ function nextIndexForKey(key: string, currentIndex: number, lastIndex: number): 
 
 export function PaperList(props: {
   papers: PaperSummary[]
+  /** 等待核夹或列表加载时可保留原行，但不能再操作原结果。 */
+  disabled?: boolean
   offset?: number
   selectedId: string | null
   onSelect: (id: string) => void
@@ -90,7 +92,7 @@ export function PaperList(props: {
     // [F-ALIGN-01 D5] 空态统一通用「暂无文献」引导（专属变体随 D5 退役删除）
     return (
       <div
-        className="flex h-full flex-col items-center justify-center gap-1 p-8 text-center text-sm"
+        className="flex h-full flex-col items-center justify-center gap-1 p-8 text-center text-xs"
         style={{ color: 'var(--text-dim)' }}
       >
         <p>暂无文献</p>
@@ -103,9 +105,10 @@ export function PaperList(props: {
     <div
       role="listbox"
       aria-label="文献列表"
-      tabIndex={0}
+      aria-disabled={props.disabled || undefined}
+      tabIndex={props.disabled ? -1 : 0}
       className="lib-listbox"
-      onKeyDown={handleKeyDown}
+      onKeyDown={props.disabled ? undefined : handleKeyDown}
     >
       <div className="lib-list">
         <div className="lib-cols" aria-hidden="true">
@@ -128,6 +131,7 @@ export function PaperList(props: {
             >
               <PaperRow
                 paper={paper}
+                disabled={props.disabled}
                 ordinal={index + offset + 1}
                 selected={selected}
                 hit={props.hitPaperId === paper.id}

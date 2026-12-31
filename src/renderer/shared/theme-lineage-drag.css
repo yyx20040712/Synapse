@@ -20,8 +20,9 @@
   pointer-events: none;
 }
 /* [T3-P8] 候选文献位虚线槽（B1——[F-LINEAGE-02 ①a] 128×72 dashed accent
-   accent-soft 底「置 入」letter-spacing 3px；opacity .2s 过渡；9px→--fs-micro
-   同值映射）。[B3 §6.7] 边界型对比（M3/M4 锁）：虚线=加深目标（target）
+   accent-soft 底「置 入」letter-spacing 3px；opacity .2s 过渡；置入字
+   按 UI01 使用与卡片相同的正文档）。
+   [B3 §6.7] 边界型对比（M3/M4 锁）：虚线=加深目标（target）
    专属、实线=空位候选（faded 覆写 border-style: solid）——不只靠文字辨认 */
 .drag-slot {
   width: 128px;
@@ -31,7 +32,7 @@
   background: var(--accent-soft);
   display: grid;
   place-items: center;
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
   color: var(--accent);
   letter-spacing: 3px;
   transition: opacity .2s;
@@ -52,13 +53,16 @@
 .drag-slot.target {
   background: var(--accent);
   color: var(--accent-ink);
+  /* UI02：中心抓取时拖影会盖住整个槽，外轮廓标出松手后的实际位置。 */
+  outline: 2px dashed var(--accent);
+  outline-offset: 7px;
 }
 /* [F-VISFB-22 C5→B3 §6.8] 候选槽提层：cand 族 z3（卡 z2 之上/连线命中层
    z4 与拖卡 z99 之下）——INV-145④ 层级契约保留（slot-visibility 测试锁）；
    旧覆盖病灶描述（faded 候选与流内卡 1:1 重合被整面覆盖）随 occupancy
-   mask 退役——候选=末行未占 cell，不再与卡同 cell，覆盖场景不存在 */
+   mask 退役——候选为源月全部未占格和下拉新增行的空格，不与目标或卡片重合 */
 .drag-slot.cand { z-index: 3; }
-/* [F-LGRAPH-01②U6] 框底缘下拉：拖过底缘=padding-bottom 增高腾新行（height
+/* [F-LGRAPH-01②U6] 框底缘下拉：整行由 .tl-row 撑开，padding-bottom 只承担跟随（height
    auto 不可插值——padding 变化承载 .38s 同曲线下拉动画；mockup §3.5 承载面
    申报：现行 height .38s 过渡字段保留不拆）。
    [F-VISFB-22 C6] 94=12+82 值耦合改 CSS 变量化（INV-100 在档可选项落法）：

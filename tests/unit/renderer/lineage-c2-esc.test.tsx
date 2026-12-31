@@ -3,9 +3,8 @@
  * [F-UIRES-03 C2·P5→F-VISFB-66] Esc 全局层序锁定：层序表=INPUT/IME（原生
  * 优先）＞对话框层（[role=dialog] 让路——Dialog 自治 Esc 承载）＞菜单层
  * （EdgeMenu 两态+LineageNodeMenu——自治 Esc 保留，单口让路）＞色板
- * paletteFor＞画线工具 tool（→select）——[F-VISFB-66 裁定 2] 画线锚层与
- * pendingLink 提示条层随点两卡链/右键链路退役删除（E-ESC-01：armed idle
- * Esc 单层直达）；一次 Esc 只关最上层，无面=no-op。always-active 裸
+ * paletteFor＞当前选择。[UI02] 线型不是独占工具；[F-VISFB-66] 点两卡链与
+ * pendingLink 提示条已退役。一次 Esc 只关最上层，无面=no-op。always-active 裸
  * describe（K3）。
  */
 import { act } from 'react'
@@ -44,7 +43,7 @@ beforeEach(() => {
     ok: true, data: { nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select', currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] }, paletteFor: null,
     zoom: 1
   })
@@ -111,10 +110,10 @@ describe('F-UIRES-03 C2·P5 Esc 全局层序（[F-VISFB-66] 锚层删除后四�
     expect(v.tool).toBe('draw-solid') // 画线保持
   })
 
-  it('工具层（E-ESC-01 单层直达）：板 null+armed→Esc 退画线（→select）', () => {
+  it('UI02：无当前操作或选择时 Esc 保留线型', () => {
     useLineageViewStore.setState({ tool: 'draw-dashed', paletteFor: null })
     esc()
-    expect(useLineageViewStore.getState().tool).toBe('select')
+    expect(useLineageViewStore.getState().tool).toBe('draw-dashed')
   })
 
   it('INPUT 让路：输入焦点内 Esc=原生优先（板/画线全保持）', () => {
@@ -127,7 +126,7 @@ describe('F-UIRES-03 C2·P5 Esc 全局层序（[F-VISFB-66] 锚层删除后四�
     expect(v.tool).toBe('draw-solid')
   })
 
-  it('组合跨格序列：菜单+板+armed 叠加→三连 Esc 逐层退全清（一次只关最上层）', () => {
+  it('组合跨格序列：菜单+板+armed 叠加→连续 Esc 逐层退出，保留样式（一次只关最上层）', () => {
     useLineageViewStore.setState({ tool: 'draw-solid', paletteFor: 'solid' })
     mountMenuDom()
     esc() // ①菜单层（让路——store 不动，菜单自治关闭=DOM 移除模拟）
@@ -139,10 +138,10 @@ describe('F-UIRES-03 C2·P5 Esc 全局层序（[F-VISFB-66] 锚层删除后四�
     v = useLineageViewStore.getState()
     expect(v.paletteFor).toBeNull()
     expect(v.tool).toBe('draw-solid')
-    esc() // ③工具层（[F-VISFB-66] 锚层删除后单层直达）
-    expect(useLineageViewStore.getState().tool).toBe('select')
-    esc() // ④空面 no-op（全退后再 Esc 无面可退）
-    expect(useLineageViewStore.getState().tool).toBe('select')
+    esc() // ③没有临时操作，不清线型
+    expect(useLineageViewStore.getState().tool).toBe('draw-solid')
+    esc() // ④重复 Esc 仍不改变线型
+    expect(useLineageViewStore.getState().tool).toBe('draw-solid')
   })
 })
 

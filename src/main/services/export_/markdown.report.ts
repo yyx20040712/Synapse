@@ -16,7 +16,7 @@
  * - export function buildReadingReport(data: ReportData): string
  *
  * ── 架构层 ──
- * - 纯函数；标注排序：page 升序、同页按 startOffset 升序
+ * - 纯函数；标注文档序与片段列表一致，同起点按创建时间和 id 排序（INV-24）
  * - 高亮正文超过 300 字符截断加 "…"；评论空则不输出评论行；空标注仍产出骨架
  *
  * ── 生命周期层 ──
@@ -25,6 +25,7 @@
  * ── 文化层 ──
  * - 测试：tests/unit/services/markdown.report.test.ts（已锁定，golden 比对）
  */
+import { sortByDocumentOrder } from '../../../shared/annotation-order'
 import type { Annotation } from '../../../shared/models/annotation'
 import type { PaperDetail } from '../../../shared/models/paper'
 import type { Note } from '../../../shared/models/note'
@@ -63,9 +64,7 @@ export function buildReadingReport(data: ReportData): string {
   lines.push(...meta, '')
 
   lines.push('## 高亮摘录', '')
-  const sorted = [...data.annotations].sort(
-    (a, b) => a.page - b.page || a.startOffset - b.startOffset
-  )
+  const sorted = sortByDocumentOrder(data.annotations)
   if (sorted.length === 0) {
     lines.push('（暂无高亮）', '')
   }

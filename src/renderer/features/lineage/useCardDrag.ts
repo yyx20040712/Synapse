@@ -10,10 +10,9 @@
  * 纯拖拽编排，改月注释典故随符号族清零。
  *
  * ── 态空间（宪法状态纪律）──
- * drag ∈ {idle, pending, dragging, settle(飞行过渡期)} × mode ∈ {view,edit}：
- * - **拖卡=edit 专属闸**（[F-LGRAPH-01①U5] 三模式）
- * - picker≠idle 禁拖（[②U3] 画线 armed 态——isPicking 形参语义=画线工具
- *   激活）；popover 开禁拖
+ * drag ∈ {idle, pending, dragging, settle(飞行过渡期)}：
+ * - [UI02] 本次正在拖线时不并行拖卡（isPicking）；选择线型本身不禁拖。
+ *   popover 开禁拖
  * - 跨格序列：拾取中拖禁/弹层开拖禁/拖中弹层不可触发（pointer 在飞）/
  *   settle 接新拖忽略/applyObstacleReroute 与同道写错峰=store 队列 FIFO 既有
  *
@@ -23,11 +22,11 @@
  * 本件只留 React／pointer 编排（ref 持有身份与 FlightJob、phase effect 调用镜像、
  * settledRef 的布局终局回调）。
  *
- * ── 写路径（无乐观写——P7B R5 同族）──
- * settle flight finish 清场后写 onReorderMonthSlots(月组全序, 身份)→
- * store.reorderMonthSlots→原会话 lane.applyObstacleReroute 复合单元；routeEpoch
- * bump 时点=布局终局 layoutFinishOnce（B3 §3.5.4）。写失败=error 保存态+toast+重试
- * 沿 store 既有，UI 位置不回滚。
+ * ── 写路径（飞行中只预览，接纳后乐观投影）──
+ * settle flight finish 清场后写 onReorderMonthSlots(月组全序, 被拖卡, 身份及落点)→
+ * store.reorderMonthSlots→原会话课题链 slot-reroute（[W12-E2 02c] 唯一路由——冻结
+ * null/拒绝=终止零写）；routeEpoch bump 时点=布局终局 layoutFinishOnce（B3 §3.5.4）。
+ * 明确拒绝按原图重读；传输未决保留原意图，重试用原号核账。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
@@ -37,14 +36,13 @@ import { createLayoutBarrier, type LayoutBarrier } from './drag-layout-barrier'
 import { useDragSession } from './card-drag-session'
 import type { DragPhase, DragSlotPreview } from './card-drag-session'
 import { lineageRegistry } from './lineage-session-registry'
-import type { LineageDragTarget } from './lineage-session-model'
+import type { LineageDragTarget, LineageLandingTarget } from './lineage-session-model'
 import { bridgeDragFlight, captureDragTarget, clearDragOnUnmount, mirrorDragPhase } from './card-drag-registry'
 
 export type { DragPhase, DragSlotPreview } from './card-drag-session'
 
 export function useCardDrag(args: {
   nodes: LineageNode[]
-  isEditing: boolean
   isPicking: boolean
   popOpen: boolean
   contentRef: RefObject<HTMLDivElement | null>
@@ -52,7 +50,7 @@ export function useCardDrag(args: {
   folderId: string
   generation: number
   /** [W9⑦] 第二参=实际被拖卡（W8 逆向定位身份透传）。 */
-  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string, target: LineageDragTarget) => void
+  onReorderMonthSlots?: (nodeIds: string[], draggedNodeId: string, target: LineageLandingTarget) => void
   /** [B3 §3.5.4] 布局终局 routeEpoch bump（layoutFinishOnce 触发——flight finish 不再直 bump） */
   onRouteRecalc(): void
   /** [B3 §3.5.4] 布局终局回调（layoutFinishOnce 恰一次——宿主 bump layoutEpoch 入 recomputeKey） */
@@ -86,7 +84,6 @@ export function useCardDrag(args: {
   }
   const { phase, slot, flightRef, handleCardPointerDown, consumeClickSuppress } = useDragSession({
     nodes,
-    dragEnabled: args.isEditing, // [U5] 拖卡=edit 专属闸
     isPicking: args.isPicking,
     popOpen: args.popOpen,
     contentRef,
@@ -96,9 +93,9 @@ export function useCardDrag(args: {
       const target = targetRef.current
       if (target !== null) bridgeDragFlight(target, job)
     },
-    onReorderMonthSlots: (nodeIds, draggedNodeId) => {
+    onReorderMonthSlots: (nodeIds, draggedNodeId, landing) => {
       const target = targetRef.current
-      if (target !== null) argsRef.current.onReorderMonthSlots?.(nodeIds, draggedNodeId, target)
+      if (target !== null) argsRef.current.onReorderMonthSlots?.(nodeIds, draggedNodeId, { ...target, landing })
     }
   })
   // [B3 §3.5] 屏障订阅+卸载清理（挂载一次——barrier 引用稳定）

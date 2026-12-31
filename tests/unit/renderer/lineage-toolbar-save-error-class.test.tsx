@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * [B5 设计稿 §3.2/§6.2/§6.3——wave C 2026-11-25；§11.4 断言翻转] 写失败告警=横滚容器的兄弟节点、
- * 三模式可达、不改变工具控件轨道。
+ * [B5 设计稿 §3.2/§6.2/§6.3——wave C 2026-11-25；§11.4 断言翻转；UI02 第 8 项等强迁移] 写失败告警=横滚容器的
+ * 兄弟节点、不依赖视图态、不改变工具控件轨道。
  *
  * 原合同（[回炉 W-C·R-D1 呈现修复]）：错误行与工具钮、drag-hint 同处一个不换行的 flex 行；消息含整段
  * UUID 很长→出口钮「丢弃这条过期历史」一字一行竖排、1024×768 下整行溢出到侧板之下不可点；修法=修饰类
@@ -12,7 +12,8 @@
  * 本文件锁三面（always-active 裸 describe）：
  * - 结构：告警只随 saveStatus==='error' 出现/消失；落在 .lg-toolbar-shell 内、.lg-toolbar-scroll 外；
  *   控件轨道根类名恒为 lg-toolbar（不随错误态挂修饰类）；
- * - 三模式可达（R4）：edit/browse/focus 下同一告警在场、动作钮条件只看失败来源（save=保存重试在场；
+ * - 告警可达不依赖视图态（R4；[UI02] 编辑/浏览/聚焦三模式入口已撤，原 edit/browse/focus 对照改为
+ *   线型与聚焦态＋工具栏重挂）：同一告警在场、动作钮条件只看失败来源（save=保存重试在场；
  *   history-undo/redo=无保存重试；缺源=无任何重试）；
  * - 样式合约（文本锚——jsdom 不做布局；几何面由 e2e lineage-conflict.spec 承担）：控件轨道 nowrap、
  *   基类规则不含 flex-wrap:wrap；告警自身可换行、长串可断；行内按钮不伸缩、不折行。
@@ -29,7 +30,7 @@ const stubApi = makeApiStub({
 })
 
 import { useLineageStore, type LineageStore } from '../../../src/renderer/features/lineage/lineage.store'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { useLineageViewStore, type LineageTool } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { LineageToolbar } from '../../../src/renderer/features/lineage/LineageToolbar'
 import type { LineagePaneControls } from '../../../src/renderer/features/lineage/use-lineage-pane-controls'
 
@@ -38,6 +39,13 @@ import type { LineagePaneControls } from '../../../src/renderer/features/lineage
 const css = readFileSync(join(process.cwd(), 'src/renderer/shared/theme-lineage-tools.css'), 'utf8')
 
 const RETIRED_MODIFIER = 'has-save-error'
+
+/** [UI02 等强迁移] 视图态对照=线型 × 聚焦集（原 edit/browse/focus 三格——三模式入口已撤，不建兼容模式） */
+const VIEW_STATES: Array<{ label: string; tool: LineageTool; focusSet: string[] }> = [
+  { label: 'select', tool: 'select', focusSet: [] },
+  { label: 'draw-solid＋聚焦非空', tool: 'draw-solid', focusSet: ['A'] },
+  { label: 'draw-dashed＋聚焦非空', tool: 'draw-dashed', focusSet: ['A'] }
+]
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -63,14 +71,18 @@ const PANES: LineagePaneControls = {
   }
 }
 
-function mount(mode: 'edit' | 'browse' | 'focus'): void {
-  useLineageViewStore.setState({ mode })
+function mount(): void {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
     root?.render(<LineageToolbar graphName="主图" panes={PANES} />)
   })
+}
+/** 按视图态挂载（[UI02] 原 edit/browse/focus 三格对照）；用后 unmountNow */
+function mountAt(view: (typeof VIEW_STATES)[number]): void {
+  useLineageViewStore.setState({ tool: view.tool, focusSet: view.focusSet })
+  mount()
 }
 function unmountNow(): void {
   act(() => { root?.unmount() })
@@ -100,11 +112,11 @@ beforeEach(() => {
   })
   useLineageStore.setState({
     nodes: [], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'],
-    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null,
+    status: 'ready', error: null, saveStatus: 'clean', lastWriteError: null, forwardWrite: null,
     queue: [], flushing: false, inflight: null, needsReload: false, undoStack: [], redoStack: [],
     unfinalized: false, editRevision: 0, folderId: '__main__'
   })
-  useLineageViewStore.setState({ mode: 'edit', focusSet: [], tool: 'select', paletteFor: null })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
 })
 
 afterEach(() => {
@@ -113,26 +125,26 @@ afterEach(() => {
 
 describe('[B5 §3.2/§6.2] 写失败告警只在 error 相位出现，且落在横滚容器之外', () => {
   it('saved 态（Q0 无在途 U0）：控件轨道根=lg-toolbar，无告警', () => {
-    mount('edit')
+    mount()
     expect(trackRoot().className).toBe('lg-toolbar')
     expect(alertEl()).toBeNull()
   })
 
   it('dirty 态（有未定稿编辑）：无告警', () => {
-    mount('edit')
+    mount()
     setState({ unfinalized: true, saveStatus: 'dirty' })
     expect(host?.querySelector('[data-testid="lineage-save-btn"]')).not.toBeNull()
     expect(alertEl()).toBeNull()
   })
 
   it('saving 态（普通写在途）：无告警', () => {
-    mount('edit')
+    mount()
     setState({ inflight: { kind: 'write' }, saveStatus: 'saving' })
     expect(alertEl()).toBeNull()
   })
 
   it('failed 态（save 来源）：告警在场=横滚容器的兄弟节点；控件轨道根类名不变（不挂任何错误态修饰类）', () => {
-    mount('edit')
+    mount()
     setState({ saveStatus: 'error', lastWriteError: '写入失败（单测夹具）', lastWriteErrorSource: 'save', queue: [] })
     const alert = alertEl()
     expect(alert, '告警在场').not.toBeNull()
@@ -146,7 +158,7 @@ describe('[B5 §3.2/§6.2] 写失败告警只在 error 相位出现，且落在�
   })
 
   it('failed→clean：告警消失（不残留）', () => {
-    mount('edit')
+    mount()
     setState({ saveStatus: 'error', lastWriteError: '写入失败（单测夹具）', lastWriteErrorSource: 'save', queue: [] })
     expect(alertEl()).not.toBeNull()
     setState({ saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null })
@@ -155,39 +167,57 @@ describe('[B5 §3.2/§6.2] 写失败告警只在 error 相位出现，且落在�
   })
 })
 
-describe('[B5 §6.3 R4] 三模式可达：同一告警在 edit/browse/focus 均在场，动作钮条件只看失败来源', () => {
-  it('save 来源：三模式告警在场＋保存重试在场（原「browse/focus slim 工具组无错误行」翻转）', () => {
+describe('[B5 §6.3 R4] 告警不依赖视图态：同一告警在各线型与聚焦态均在场，动作钮条件只看失败来源', () => {
+  it('R21 图正向写丢回执：保留原原因和重试原操作，不误报已回滚', () => {
+    const message = '创建回执未到'
+    setState({
+      saveStatus: 'error', lastWriteErrorSource: 'save', lastWriteError: message,
+      forwardWrite: { action: 'create', noteId: 'note-q', kind: 'unknown', message }
+    })
+    mountAt(VIEW_STATES[1]!)
+    expect(alertEl()?.querySelector('.lg-save-error-text')?.textContent).toBe('保存结果待确认：创建回执未到')
+    expect(alertEl()?.querySelector('[data-testid="lineage-save-retry"]')?.textContent).toBe('重试原操作')
+    expect(alertEl()?.textContent).not.toContain('保存失败')
+  })
+
+  it('save 来源：各视图态告警在场＋保存重试在场（原「browse/focus slim 工具组无错误行」翻转）；工具栏重挂后仍在场', () => {
     setState({ saveStatus: 'error', lastWriteError: '写入失败（单测夹具）', lastWriteErrorSource: 'save', queue: [] })
-    for (const mode of ['edit', 'browse', 'focus'] as const) {
-      mount(mode)
-      expect(trackRoot().className, `${mode}：同一控件轨道`).toBe('lg-toolbar')
-      expect(alertEl()?.textContent, `${mode}：告警在场`).toContain('保存失败：写入失败（单测夹具）')
-      expect(host?.querySelector('[data-testid="lineage-save-retry"]'), `${mode}：save 来源保留保存重试`).not.toBeNull()
+    for (const view of VIEW_STATES) {
+      mountAt(view)
+      expect(trackRoot().className, `${view.label}：同一控件轨道`).toBe('lg-toolbar')
+      expect(alertEl()?.textContent, `${view.label}：告警在场`).toContain('保存失败：写入失败（单测夹具）')
+      expect(host?.querySelector('[data-testid="lineage-save-retry"]'), `${view.label}：save 来源保留保存重试`).not.toBeNull()
       expect(host?.querySelector('[data-testid="lineage-save-error"]')?.getAttribute('role')).toBe('alert')
       unmountNow()
     }
+    // 重挂对照：告警与重试随会话态，不随工具栏组件实例
+    mount()
+    unmountNow()
+    mount()
+    expect(alertEl()?.textContent, '重挂：告警仍在场').toContain('保存失败：写入失败（单测夹具）')
+    expect(host?.querySelector('[data-testid="lineage-save-retry"]'), '重挂：保存重试仍在场').not.toBeNull()
   })
 
   it.each([
     ['history-undo', '撤销事务失败', '撤销失败：撤销事务失败', '重按撤销即可重试'],
     ['history-redo', '重做事务失败', '重做失败：重做事务失败', '重按重做即可重试']
-  ] as const)('%s 来源：三模式告警在场、方向文案、无保存重试', (source, message, title, hint) => {
+  ] as const)('%s 来源：各视图态告警在场、方向文案、无保存重试', (source, message, title, hint) => {
     setState({ saveStatus: 'error', lastWriteError: message, lastWriteErrorSource: source, queue: [] })
-    for (const mode of ['edit', 'browse', 'focus'] as const) {
-      mount(mode)
+    for (const view of VIEW_STATES) {
+      mountAt(view)
       const alert = alertEl()
-      expect(alert, `${mode}：告警在场`).not.toBeNull()
-      expect(alert!.textContent, `${mode}：方向文案`).toContain(title)
-      expect(alert!.textContent, `${mode}：指引文案`).toContain(hint)
-      expect(host?.querySelector('[data-testid="lineage-save-retry"]'), `${mode}：history 来源不渲染保存重试`).toBeNull()
+      expect(alert, `${view.label}：告警在场`).not.toBeNull()
+      expect(alert!.textContent, `${view.label}：方向文案`).toContain(title)
+      expect(alert!.textContent, `${view.label}：指引文案`).toContain(hint)
+      expect(host?.querySelector('[data-testid="lineage-save-retry"]'), `${view.label}：history 来源不渲染保存重试`).toBeNull()
       unmountNow()
     }
   })
 
   it('缺源非法态（error＋message＋source=null）：告警显示原始真实消息、不显示任何重试钮（UI fail closed）', () => {
     setState({ saveStatus: 'error', lastWriteError: '来源缺失的失败', lastWriteErrorSource: null, queue: [] })
-    for (const mode of ['edit', 'browse', 'focus'] as const) {
-      mount(mode)
+    for (const view of VIEW_STATES) {
+      mountAt(view)
       expect(alertEl()?.textContent).toContain('来源缺失的失败')
       expect(host?.querySelector('[data-testid="lineage-save-retry"]')).toBeNull()
       expect(host?.querySelector('[data-testid="lineage-stale-drop"]')).toBeNull()

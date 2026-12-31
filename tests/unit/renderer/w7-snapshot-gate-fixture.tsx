@@ -9,13 +9,23 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 import { makeApiStub, stubApiEvents, toastSpy, toastStoreSpy } from '../../utils/api-client-mock'
+import { makeFolderBridge } from './folder-scope-fixture'
 
 /** 文案 spy 转出口（两档测试断言面与夹具内清零引用同一 spy 实例）。 */
 export { toastSpy, toastStoreSpy }
 
 export const stubApi = makeApiStub({
   settings: { get: vi.fn(), set: vi.fn() },
-  workspaces: { list: vi.fn() },
+  workspaces: {
+    list: vi.fn(),
+    // [T6.1 局部夹具] 具名 folderContext 桥桩（makeFolderBridge 单点）：组合根
+    // ready 只能由真实核实链到达——设置页（Rail→设置→数据与网络）照旧可挂载。
+    // [T6.3-B] 夹代由各档 setup 经 resetGateCommonEnv 显式固定（缺省 host-gen），
+    // 不读 renderer 现值、不设回退成功。
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   library: { list: vi.fn() },
   tags: { list: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() },
@@ -67,14 +77,27 @@ export async function clickImport(): Promise<void> {
   await settle()
 }
 
-/** 两档共用的挂载环境复位（stub 默认值/window 面/store 复位/文案 spy 清零）。 */
-export function resetGateCommonEnv(): void {
+/** 两档共用的挂载环境复位（stub 默认值/window 面/store 复位/文案 spy 清零）；
+ *  宿主夹代由调用档显式传入固定（隔离档=其已知会话代，regular 缺省原值）。 */
+export function resetGateCommonEnv(hostGeneration = 'host-gen'): void {
   vi.clearAllMocks()
+  stubApi.workspaces.folderContext.mockImplementation(
+    makeFolderBridge({ workspaceId: 'default', generation: hostGeneration, folderId: '__main__', folderEpoch: 0 })
+  )
   stubApi.snapshot.importFromFile.mockResolvedValue(NOOP_OK)
   stubApi.snapshot.getSyncKey.mockResolvedValue({ ok: true, data: { bundle: 'owner:k'.repeat(4), fingerprint: 'f'.repeat(64) } })
   stubApi.snapshot.listPeerKeys.mockResolvedValue({ ok: true, data: { peers: [] } })
   stubApi.settings.get.mockResolvedValue({ ok: true, data: { contactEmail: '', theme: 'light', uiScale: 'small' } })
-  stubApi.workspaces.list.mockResolvedValue({ ok: true, data: { items: [], currentId: null } })
+  // [F-FOLDERFLOW-01] 组合根在课题清单就绪前不挂业务面：空清单桩会让壳层停在
+  // 等待面、设置页无法挂载（clickImport 走 Rail→设置）——给足合法非引导态
+  // default 清单（schema 字段+正篇数，paperCount>0 即非引导）。
+  stubApi.workspaces.list.mockResolvedValue({
+    ok: true,
+    data: {
+      items: [{ id: 'default', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 1 }],
+      currentId: 'default'
+    }
+  })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
   stubApi.tags.list.mockResolvedValue({ ok: true, data: [] })
   stubApi.system.setQuitDirty.mockResolvedValue({ ok: true, data: { ok: true } })

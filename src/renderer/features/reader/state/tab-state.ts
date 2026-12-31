@@ -39,7 +39,8 @@ export interface TabState {
   zoom: number
   color: AnnotationColor
   annotations: Annotation[]
-  status: 'loading' | 'ready' | 'error'
+  /** suspended：换夹使未完成的装载失效，回选并重新核属后再读取。 */
+  status: 'loading' | 'ready' | 'error' | 'suspended'
   /** 灰点信号位（TABS-03 写入；本单恒 false） */
   dirty: boolean
   /** 标注「选择模式」（F-A3/INV-42，per-tab 视图交互态）：true=两层标注渲染
@@ -92,13 +93,23 @@ export interface TabState {
    *  「保存期间有新编辑」的判据（§2.5 #22 revision>finalizeRevision） */
   editRevision?: number
   /** [B4-A R2 §2.1/§2.5 #24-#29] 关闭子态（closing 轴）：none=常规；flushing=关
-   *  闭预写在途（提交该 tab 文本并 flush）；confirm=flush 成功且 U=1 的二选
-   *  待决（是/否）；error=flush 失败（error=真实失败原因——只提供重试/留下）。
-   *  重入只返回同一关闭流程（closingTabs 锁在 reader-close-tab）。 */
+   *  闭预写在途（提交该 tab 文本并 flush）；confirm=flush 成功且 U=1 的关闭后果
+   *  确认待决（UI 按 R08 呈现，确认/取消）；error=flush 失败（error=真实失败
+   *  原因——只提供重试/留下；总评待核实时携 noteAwaitingVerify 供 UI 显示核实
+   *  说明）。重入只返回同一关闭流程（closingTabs 锁在 reader-close-tab）。 */
   closing?: TabClosingState
   /** W2 隔离历史回显绑定实例；同 paperId 关闭重开必得新值。可选字段保持
    *  既有测试夹具零破坏，消费方只在隔离构建读取。 */
   instanceId?: string
+  /** [T6.2/F-FOLDERFLOW-01] 本实例打开时的当次实核夹 ID（原实例身份——新开由
+   *  统一进入判定的核准提交段写入 ctx.folderId）。旧签切换/定位以该 ID 为目标
+   *  提示，不从当前夹重新签发、不据缓存放行；与当前已核夹不同=跨夹，须经核准。
+   *  生命周期：| openPaper（absent 新建，核准链） | 写入当次实核夹 ID |
+   *  | openPaper（error 重试） | 沿 prev（{...prev} 保留——重试不是重新核属） |
+   *  | closeOne(id)/close() | 随实例消失 |
+   *  可选字段=既有测试夹具零破坏；缺失≠当前夹（消费方不得以 undefined 兜底为
+   *  同夹放行——缺失身份不放行跨夹，也不从当前夹猜）。 */
+  folderId?: string
 }
 
 /** [B4-A R2 §2.1] reader tab 关闭子态四相（closing 轴投影类型） */
@@ -108,12 +119,17 @@ export type TabClosingPhase = 'none' | 'flushing' | 'confirm' | 'error'
 export interface TabClosingState {
   phase: TabClosingPhase
   error: string | null
+  /** error 相：总评保存结果待确认（原请求未决）——UI 据此显示核实说明；
+   *  仅该错误为 true，其余相位与错误不携带 */
+  noteAwaitingVerify?: true
+  /** 批注原请求未核实，不将传输中断判断为写入失败。 */
+  commentAwaitingVerify?: true
 }
 
 /** [B4-A R2 §10.1] tab 保存状态聚合的 IO 输入投影（U 另轴输入）：
  *  pending=有待写（notes pending/注册表草稿——Q 面）；busy=finalize/flush/
  *  history 在途；error=可重试 IO 错误（annotations 失败残留/notes saveFailed）。
- *  IO 不表示是否被用户显式标记为已保存（§2.1 术语表） */
+ *  IO 不表示用户是否主动确认本篇（§2.1 术语表） */
 export interface TabSaveIoProjection {
   pending: boolean
   busy: boolean
@@ -123,8 +139,10 @@ export interface TabSaveIoProjection {
 /** 新建 loading 态 tab（error 重试时沿用既有显示字段，status 归 loading；
  *  [B1 批] researchTab 两分支均不写——新建缺省 ai、重试沿 prev 字段；
  *  [B4-A R2] unfinalized/editRevision/closing 两分支均不写——新建缺省
- *  false/0/none（消费方 ?? 兜底），重试沿 prev（error 重试不是新编辑） */
-export function makeLoadingTab(paperId: string, prev: TabState | undefined): TabState {
+ *  false/0/none（消费方 ?? 兜底），重试沿 prev（error 重试不是新编辑）；
+ *  [T6.2] folderId 仅新建分支写入（核准链提交段的当次实核夹 ID——undefined
+ *  不写字段，缺失≠当前夹）；重试沿 prev 不收参（重试不是重新核属） */
+export function makeLoadingTab(paperId: string, prev: TabState | undefined, folderId?: string): TabState {
   if (prev !== undefined) {
     return { ...prev, status: 'loading' }
   }
@@ -142,6 +160,7 @@ export function makeLoadingTab(paperId: string, prev: TabState | undefined): Tab
     dirty: false,
     selectionMode: false,
     pageLayout: 'single',
-    instanceId: crypto.randomUUID()
+    instanceId: crypto.randomUUID(),
+    ...(folderId !== undefined ? { folderId } : {})
   }
 }

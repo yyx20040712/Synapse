@@ -9,13 +9,26 @@
  * 旧 via 自由坐标显示不改写（遗产面沿承）。期望值按车道锚定公式
  * 「锚定边±(10+8k)」手推，算式注于断言旁。always-active 裸 describe。
  */
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
 
 const stubApi = makeApiStub({ lineage: { graph: vi.fn() } })
 void stubApi
 
-import type { LineageAnchor, LineageEdge, LineageNode, LineageViaPoint } from '../../../src/shared/models/lineage'
+// [W12-E2 02c-tail] 世界迁移：setEdgeVia=用户语境→课题链——迁桥世界（同 edge-via-commit 配方）
+import {
+  dbEdge,
+  seedEdgeExact,
+  seedFrameNode,
+  seedFramePaper,
+  setupEdgeScope,
+  show,
+  snap,
+  teardownEdgeScope
+} from './w9-edge-scope-fixture'
+
+import type { LineageAnchor, LineageEdge, LineageViaPoint } from '../../../src/shared/models/lineage'
 import {
   laneSnapPoint,
   nearestLaneIntersection,
@@ -105,10 +118,6 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
   ]
   let content: HTMLElement | null = null
 
-  const node = (id: string): LineageNode => ({
-    id, paperId: `p-${id}`, title: id, year: 2022, x: null, y: null, month: 5, slot: null,
-    folderId: '__main__', createdAt: 't', updatedAt: 't'
-  })
   const edgeOf = (): LineageEdge => ({
     id: 'e1', fromNode: 'A', toNode: 'B', label: '', dashed: false, color: '#1e3a8a', createdAt: 't', updatedAt: 't'
   })
@@ -141,31 +150,34 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
     return host
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await setupEdgeScope()
     toastStoreSpy.mockClear()
-    useLineageStore.setState({
-      nodes: CARDS.map(([id]) => node(id)),
-      edges: [edgeOf()],
-      saveStatus: 'clean', queue: [], undoStack: [], redoStack: []
-    })
+    seedFramePaper('p-A')
+    seedFramePaper('p-B')
+    seedFramePaper('p-C')
+    for (const [id] of CARDS) seedFrameNode(id, `p-${id}`, id, 0)
+    seedEdgeExact('e1', 'A', 'B', '', undefined)
+    await act(async () => { show() })
   })
   afterEach(() => {
     content?.remove()
     content = null
-    useLineageStore.setState({ nodes: [], edges: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
+    teardownEdgeScope()
   })
 
-  it('格点正交 via 过检：写入+一撤销单元（302=238+8·8 行隙 v 道；136/336=A/B 锚 h 道）', () => {
+  it('格点正交 via 过检：写入+一课题链单元（302=238+8·8 行隙 v 道；136/336=A/B 锚 h 道）', async () => {
     const via: LineageViaPoint[] = [
       { x: 302, y: 136 },
       { x: 302, y: 336 }
     ]
-    const before = useLineageStore.getState().undoStack.length
+    const before = snap().past.length
     expect(commitEdgeVia({ host: mountHost(), edge: edgeOf(), via })).toBe(true)
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     const s = useLineageStore.getState()
     expect(s.edges[0]!.via).toEqual(via)
-    expect(s.undoStack.length).toBe(before + 1)
-    expect(s.saveStatus).toBe('dirty')
+    expect(snap().past.length).toBe(before + 1)
+    expect(dbEdge('e1')?.via).toEqual(via) // 提交落库
   })
 
   it('离格点拒绝：零写零单元零 dirty+toast「落点未在车道格点上」恰一次（与 blocked 同拦截面、文案分立）', () => {
@@ -205,7 +217,7 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
     expect(toastStoreSpy).toHaveBeenCalledWith('落点未在车道格点上，已回弹', 'error')
   })
 
-  it('[B3 回炉⑥] 近轴 0.4px 全链过门后写库=精确格点（GRID_TOL 仅判定容差）+占用生效（后继同道直连边冲突区间可观测）', () => {
+  it('[B3 回炉⑥] 近轴 0.4px 全链过门后写库=精确格点（GRID_TOL 仅判定容差）+占用生效（后继同道直连边冲突区间可观测）', async () => {
     // via=(164.4,136)/(164,336)：dx=0.4≤0.6 判「竖直」过门；写库钳制到
     // (164,136)/(164,336) 精确格点——chain 登记口径（CELL_EPS 整段）对精确
     // 轴对齐段全段生效（近轴斜段不入占用表的口径分裂绝源）
@@ -215,11 +227,13 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
     ]
     const host = mountHost()
     expect(commitEdgeVia({ host, edge: edgeOf(), via })).toBe(true)
+    await act(async () => { for (let i = 0; i < 24; i++) await Promise.resolve() })
     const written = useLineageStore.getState().edges[0]!.via
     expect(written).toEqual([
       { x: 164, y: 136 },
       { x: 164, y: 336 }
     ])
+    expect(dbEdge('e1')?.via).toEqual([{ x: 164, y: 136 }, { x: 164, y: 336 }]) // 提交落库
     // 占用生效：写库值（精确格点）作 manual 边参算 → 同道直连自动边
     // （A:b1(164,172)→B:t1(164,300) 直连 v164）冲突区间照记 overlapSpans
     const manual: EdgeGeomInput = {
@@ -247,7 +261,7 @@ describe('F-LANEGRID-01 B3b：提交门格点/正交校验（commitEdgeVia——
 
 describe('F-LANEGRID-01 B3b：manual 段占用登记+锚 commit（chain manual 分支——与 carried 回放对称）', () => {
   /** B2a 错峰手推基线：e0（S:b1→G:l0 钉定）= (76,90)(76,100)(150,100)(150,180)(212,180)；
-   *  e1（同源锚 b1 钉定、目标未钉）散开 G:l1+错峰 i=1 → (76,108)(158,108)(158,198)(212,198) */
+   *  e1（同源锚 b1 钉定、目标未钉）散开 G:l1+错峰 i=1 → (76,108)(198,108)(198,198)(212,198) */
   const E0: EdgeGeomInput = { edgeId: 'e0', sourceId: 'S', targetId: 'G', fromAnchor: an('bottom', 1), toAnchor: an('left', 0) }
   const E1: EdgeGeomInput = { edgeId: 'e1', sourceId: 'S', targetId: 'G', fromAnchor: an('bottom', 1) }
   /** manual e0 同形格点链（76/150 ∈ v、100/180 ∈ h——锚 b1/l0 钉定） */
@@ -257,14 +271,16 @@ describe('F-LANEGRID-01 B3b：manual 段占用登记+锚 commit（chain manual �
     via: [pt(76, 100), pt(150, 100), pt(150, 180)]
   }
 
-  it('占用等价：manual e0（via=同形格点链）与自动 e0 同锚同段登记——后续同源锚自动边 e1 逐字节同（让道 v158/散开 l1/错峰 i=1）', () => {
+  it('UX8 占用等价：同形手调与自动线都使后续边隔道、散开到 l1、首桩错峰到 i=1', () => {
     const runA = routeAll([E0, E1], F7, noop)
-    expect(runA[0]!.pts).toEqual([pt(76, 90), pt(76, 100), pt(150, 100), pt(150, 180), pt(212, 180)]) // B2a 基线锚
-    expect(runA[1]!.pts).toEqual([pt(76, 90), pt(76, 108), pt(158, 108), pt(158, 198), pt(212, 198)])
     const runB = routeAll([M0, E1], F7, noop)
+    expect(runA[0]!.pts).toEqual([pt(76, 90), pt(76, 100), pt(150, 100), pt(150, 180), pt(212, 180)])
+    // v198 与 v150 之间有可用道，且在等长三拐中与首线末桩并行的长度最短。
+    expect(runA[1]!.pts).toEqual([pt(76, 90), pt(76, 108), pt(198, 108), pt(198, 198), pt(212, 198)])
+    expect(runA[1]!.anchorMarks).toBe('S:b1,G:l1')
     expect(runB[0]!.route).toBe('manual-override')
-    expect(runB[0]!.pts).toEqual(runA[0]!.pts) // 同线：manual 渲染与自动分配同形
-    expect(runB[1]).toEqual(runA[1]) // 锚 commit（G:l0 占→散开 l1）+段登记（v150/h100 占→v158/h108）+错峰计数（i=1）全对称
+    expect(runB[0]!.pts).toEqual(runA[0]!.pts)
+    expect(runB[1]).toEqual(runA[1])
   })
 
   it('对照（不登记则冲突/直取）：e1 单独路由=撞道原路（v150 直取+G:l0 散开前原锚）——登记面使其让道', () => {
@@ -272,7 +288,7 @@ describe('F-LANEGRID-01 B3b：manual 段占用登记+锚 commit（chain manual �
     expect(alone[0]!.laneMarks).toContain('v150:') // 直取 e0 原道（无 manual 挡道）
     expect(alone[0]!.anchorMarks).toBe('S:b1,G:l0')
     const withWall = routeAll([M0, E1], F7, noop)
-    expect(withWall[1]!.laneMarks, 'manual 段登记→自动边让道（v150 让位 v158）').not.toContain('v150:')
+    expect(withWall[1]!.laneMarks, 'manual 段登记→自动边让道（v150 让位 v198）').not.toContain('v150:')
     expect(withWall[1]!.anchorMarks, 'manual 锚 commit→散开 G:l1').toBe('S:b1,G:l1')
   })
 

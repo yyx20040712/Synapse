@@ -2,7 +2,7 @@
  * [SR-UI-03] Toast —— 全局通知（已实现）
  *
  * 用法：任意组件 `showToast(err.message, 'error')`（err 为 ApiClientError 时
- * message 已是中文）；App 根部挂一次 `<ToastHost />` 负责渲染（右上角堆叠）。
+ * message 已是中文）；App 根部挂一次 `<ToastHost />` 负责渲染（默认右上角，业务页避开公共命令）。
  *
  * - info/success 3.5s 自动消失，error 6s（错误文案需要更长阅读时间）
  * - 同文案同 kind 在场折叠（INV-134）：重复弹不叠卡、重置全程停留计时
@@ -13,6 +13,7 @@
  * - 2026-08-25 拆分：队列纯逻辑移 toast-store.ts（.ts 消费方可导入，不被
  *   tsconfig.node 的 jsx 关卡拦）；本文件再导出 showToast，既有消费方零改动
  */
+import { commandLabel } from './command-label'
 import { type CSSProperties, useEffect, useState } from 'react'
 import { dismiss, getToastItems, subscribeToasts, type ToastItem, type ToastKind } from './toast-store'
 import { ICON_X } from '../icons'
@@ -36,7 +37,7 @@ const CARD_STYLE: CSSProperties = {
   boxShadow: 'var(--shadow-2)'
 }
 
-/** 挂在 App 根部：订阅通知队列，右上角堆叠渲染（可手动 × 关闭） */
+/** 挂在 App 根部：订阅通知队列，按当前页面堆叠渲染（可手动 × 关闭） */
 export function ToastHost(): JSX.Element {
   const [list, setList] = useState<ToastItem[]>(getToastItems)
 
@@ -45,9 +46,9 @@ export function ToastHost(): JSX.Element {
   if (list.length === 0) return <></>
 
   return (
-    // 容器穿透（pointer-events-none）：右上 320px 常驻区域不得拦截底层 UI 的点击
+    // 容器穿透（pointer-events-none）：320px 通知区不得拦截底层 UI 的点击
     // （此前无卡片处也挡），卡片自身恢复可交互（× 关闭按钮）
-    <div className="pointer-events-none fixed right-4 top-4 z-(--z-pop) flex w-80 flex-col gap-2">
+    <div className="toast-stack pointer-events-none fixed right-4 top-4 z-(--z-pop) flex w-80 flex-col gap-2">
       {list.map((item) => (
         <ToastCard key={item.id} item={item} onClose={() => dismiss(item.id)} />
       ))}
@@ -60,15 +61,14 @@ function ToastCard(props: { item: ToastItem; onClose: () => void }): JSX.Element
   return (
     <div
       role={item.kind === 'error' ? 'alert' : 'status'}
-      className="pointer-events-auto flex items-start gap-2 rounded border px-3 py-2 text-sm"
+      className="pointer-events-auto flex items-start gap-2 rounded border px-3 py-2 text-xs"
       style={{ ...CARD_STYLE, borderLeft: `3px solid ${KIND_COLOR[item.kind]}` }}
     >
       <span className="min-w-0 flex-1 break-words">{item.message}</span>
       {/* [F-UIRES-02 批 B] 关闭 X 图标化：ICON_X+title/aria-label 同源「关闭通知」 */}
       <button
         type="button"
-        aria-label="关闭通知"
-        title="关闭通知"
+        {...commandLabel('关闭通知')}
         className="syn-icon-btn shrink-0 rounded px-1 text-xs leading-none"
         style={{ color: 'var(--text-dim)' }}
         onClick={onClose}

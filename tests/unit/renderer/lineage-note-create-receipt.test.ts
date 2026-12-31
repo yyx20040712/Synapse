@@ -16,7 +16,7 @@ import {
   subscribeNoteCreateFact,
   type NoteCreateFact
 } from '../../../src/renderer/features/lineage/note-create-write-receipt'
-import type { WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import {
   gateUpsertNoteOnce,
   makeNote,

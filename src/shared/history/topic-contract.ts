@@ -4,6 +4,7 @@
  */
 
 import type { TopicEntityDeps } from './topic-entity-deps'
+import type { FolderContext } from './folder-context'
 
 export type TopicHistoryDomain = 'reader' | 'lineage'
 export type TopicHistoryDirection = 'forward' | 'undo' | 'redo'
@@ -30,9 +31,10 @@ export interface TopicHistoryUnit {
   entityDeps?: TopicEntityDeps
   /**
    * G/R3：产生者来源实例身份（reader=提交请求携带的 tab instanceId、
-   * lineage=图会话 sessionGeneration；经请求契约必填字段传输，reader/lineage
-   * 生产接线分别随 W7d/W7c 落地）。缺席=身份未知——expire-scope 等值匹配
-   * 保守不命中，delete-entities 仍按 entityDeps 匹配。
+   * lineage=图会话 sessionGeneration；两域都经请求契约必填字段传输，接线随
+   * W7d/W7c 落地）。外部作用域边界只有 reader 关页一条；lineage 没有外部边界，
+   * 单元来源实例仍由结算面登记，供 expire-scope 内部算法等值匹配。缺席=身份
+   * 未知——expire-scope 等值匹配保守不命中，delete-entities 仍按 entityDeps 匹配。
    */
   sourceInstance?: string
 }
@@ -47,7 +49,16 @@ export interface TopicHistoryForwardRequest {
    * 的单元字段不作清除判据。strict schema 在两域正向成员均必填拒绝缺省；TS 侧
    * 可选=非产品合成夹具不强制契约硬迁（生产构造点两域均必填）。
    */
-  originInstance?: string
+  /** W7d/R3-补编：来源实例身份必填（TS 生产请求同样必带；缺省主端拒绝）。 */
+  originInstance: string
+  /**
+   * [T6.3-B] 写前来源核的活动夹上下文（意图创建时绑定的已核实 C；strict
+   * schema 顶层必填拒绝缺省，混入 reconcile 载荷同样拒绝）。main 在入口登记
+   * 冻结后同步核 C（错代/越界=可确认拒绝终态），领域接纳前后与最外事务再核；
+   * cloneRequest 随冻结载荷深拷贝，canonical 等值区分来源。TS 生产请求必带
+   * ——主端缺失按 source-missing 拒绝，不为旧调用兼容。
+   */
+  source: FolderContext
 }
 
 export interface TopicHistoryReverseRequest {
@@ -55,8 +66,14 @@ export interface TopicHistoryReverseRequest {
   direction: 'undo' | 'redo'
   expectedUnitId: string
   expectedHistoryVersion: number
-  /** W7d/R3-补编：同正向——提交该逆向意图的来源实例身份（strict schema 必填）。 */
-  originInstance?: string
+  /** W7d/R3-补编：同正向——提交该逆向意图的来源实例身份（TS 生产请求必带）。 */
+  originInstance: string
+  /**
+   * [T6.3-B] 同正向顶层来源 C（strict 必填；TS 生产请求必带）。逆向在原
+   * commandQueue 选真实顶/版本后，main 另核实顶真实 sourceInstance 与
+   * originInstance 等值。
+   */
+  source: FolderContext
 }
 
 /** W4 局部文本撤销的和解命令：零 SQL 写，结算本体在协调器栈内执行。
@@ -64,6 +81,17 @@ export interface TopicHistoryReverseRequest {
  *  一（IPC strict 按 noteSchema/annotationSchema 分成员拒绝混填/缺填）。 */
 export interface TopicHistoryReconcileRequest {
   requestId: number
+  /**
+   * [T6.3-B] 和解补必填来源实例身份（同正向信封口径——跨实例不得移除、改指
+   * 或重挂原件；strict schema 与 TS 生产请求均必填）。
+   */
+  originInstance: string
+  /**
+   * [T6.3-B] 请求顶层来源 C（strict 必填；不在 reconcile 载荷内——载荷的
+   * source 字段仍是 local-undo/local-redo 方向来源）。commandQueue 结算前核
+   * C、原件实例、scope/课题/篇/目标类型和 ID 归属。
+   */
+  source: FolderContext
   reconcile: {
     kind: 'text-local-reconcile'
     workspaceId: string
@@ -83,13 +111,14 @@ export interface TopicHistoryReconcileRequest {
 }
 
 /**
- * W5 课题全局定稿请求：零领域/SQL 写，条件双侧过期（past 与 future 同时清）。
- * 载荷只含期望历史版本；generation 由既有 submit 通道绑定，本请求不携带。
+ * [W5 / T6.4] 定稿当前文件夹：核实来源独占后同时结束两侧历史，零业务写。
+ * 不是单篇操作，不带实例；后续选夹是独立请求，不在定稿中指定目标。
  */
 export interface TopicHistoryFinalizeRequest {
   requestId: number
+  source: FolderContext
   finalize: {
-    kind: 'finalize-topic'
+    kind: 'finalize-folder'
     expectedHistoryVersion: number
   }
 }
@@ -232,17 +261,11 @@ export type TopicHistoryDomainResult =
   | { kind: 'rejected'; reason: string }
   | { kind: 'failed'; rolledBack: boolean; reason: string; message: string }
 
-/** admit 等待领域队列；execute 在协调器提供的最外层同步事务中读写。 */
+/** admit 等待领域队列；execute 在协调器提供的最外层同步事务中读写。
+ *  W7 F6：正向结算单元和依赖替换单元都须在事务内重建 entityDeps，缺失则回滚。 */
 export interface TopicHistoryDomainAdapter {
   admit(request: TopicHistoryRequest): Promise<void>
   execute(input: TopicHistoryDomainInput): TopicHistoryDomainResult
-  /**
-   * W7 返工 F6：合成测试夹具豁免口（显式 opt-in——生产 reader/lineage 适配器
-   * 恒不设）。非豁免适配器的正向结算单元/依赖替换单元必须携带事务内重建的
-   * 可信 entityDeps，缺席即 fail-closed 拒绝（trusted-deps-missing，零残留
-   * 回滚）；豁免=既有非产品夹具（手工造单元不硬迁契约）不受此检约束。
-   */
-  trustedDepsExempt?: true
 }
 
 export interface TopicHistoryTransactionPort {

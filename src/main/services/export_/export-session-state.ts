@@ -119,12 +119,9 @@ export function createExportSessionState(): ExportSessionState {
   }
 }
 
-/** 篇终局推进延后至本 invoke 回复之后（setImmediate=检查阶段，晚于回复的微任务
- *  与 renderer 侧回复续体/extracting 复位）：complete 的处理器内同步发下一篇
- *  extract-request 会让事件先于回复到达 renderer——提取器仍在途（extracting
- *  未复位）按防御分支丢弃请求，串行链死锁（e2e 多篇序列实证 2026-08-27）。
- *  [INV-18 时序补条] 本函数只承担时序协议；run 的失败处置归调用方组装
- *  （service 侧接 failSession 会话折叠——本件不吞错不碰会话对象）。 */
+/** [INV-18、F-SESS-01] 接受篇终局后先返回本次调用，再推进会话，给中断处理保留
+ *  取消机会。提取端在上报前已完成自身清理；此处不推测跨进程的回执到达时间。
+ *  推进失败由导出服务的 failSession 处理。 */
 export function deferOutcome(run: () => Promise<void>): void {
   setImmediate(() => {
     void run()

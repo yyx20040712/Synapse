@@ -22,6 +22,9 @@ import { DomainError } from '../../../src/main/services/shared/domain-error'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { LINE_TYPE_COLORS } from '../../../src/shared/models/lineage'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { materializeEdgeInput } from '../../../src/renderer/features/lineage/lineage-write-actions'
+import type { WriteAction } from '@shared/models/lineage-edit'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,6 +45,21 @@ const settle = async (turns = 10): Promise<void> => {
 
 const state = () => useLineageStore.getState()
 let db: SqliteDb
+
+/** [W12-E2 02c] 低层铺队（计划行 324）：画线/调线/删边用户命令已迁课题链——
+ *  真 service×write-queue 集成用既有低层 enqueue 铺真实待写（融合/冲突/失败
+ *  时序不变；载荷=原命令 enqueue 同构）。 */
+const enqueueEdge = (action: WriteAction): void => {
+  lineageRegistry.ensure('__main__').lane.enqueue(action)
+}
+const enqueueDraw = (id: string, from: string, to: string, anchors: { fromAnchor: unknown; toAnchor: unknown } = { fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 } }): void => {
+  enqueueEdge({
+    kind: 'upsert-edge',
+    input: { id, fromNode: from, toNode: to, label: '', dashed: false, color: LINE_TYPE_COLORS[0], via: null, fromAnchor: anchors.fromAnchor as never, toAnchor: anchors.toAnchor as never },
+    silentSave: true,
+    isNew: true
+  })
+}
 
 /** 真 service 接桩：api 桩仅承载传输（Req→service→Res/Error 折叠） */
 function wireRealService(): ReturnType<typeof createLineageService> {
@@ -114,14 +132,7 @@ describe('F-VISFB-66·[回炉 R15] 真 service×write-queue 集成（unit 级—
   it('真成环 CONFLICT：画线 C→A（store 对查重通过）→flush→真 service 成环守卫拒→conflict-drop（toast+队列空+库态重拉消解乐观边）', async () => {
     wireRealService()
     // store 面预置 A→B/B→C；画 C→A：pair 新（过 store 查重）——真 service 成环守卫触发
-    const r = state().drawEdge('C', 'A', {
-      dashed: false,
-      color: LINE_TYPE_COLORS[0],
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })
-    expect(r.ok).toBe(true)
+    enqueueDraw('e-ca', 'C', 'A')
     expect(state().edges).toHaveLength(3) // 乐观边在场
     await state().save()
     await settle(14)
@@ -135,14 +146,7 @@ describe('F-VISFB-66·[回炉 R15] 真 service×write-queue 集成（unit 级—
   it('真系统型失败（库连接关闭→真异常）：error 态+动作保留（INV-04——重试窗在）', async () => {
     wireRealService()
     db.close() // 真系统型：底层库失联（非 DomainError——保留动作）
-    const r = state().drawEdge('C', 'A', {
-      dashed: false,
-      color: LINE_TYPE_COLORS[0],
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })
-    expect(r.ok).toBe(true)
+    enqueueDraw('e-ca', 'C', 'A')
     await state().save()
     await settle(14)
     expect(state().saveStatus).toBe('error')
@@ -156,14 +160,7 @@ describe('F-VISFB-66·[回炉 R15] 真 service×write-queue 集成（unit 级—
       nodes: [node('A'), node('B'), node('C')],
       edges: [edge('e-bc', 'B', 'C')]
     })
-    const r = state().drawEdge('A', 'B', {  // 同序对（service UNIQUE=有序判——反向对合法不入本案）
-      dashed: false,
-      color: LINE_TYPE_COLORS[0],
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 1 }
-    })
-    expect(r.ok).toBe(true)
+    enqueueDraw('e-ab2', 'A', 'B') // 同序对（service UNIQUE=有序判——反向对合法不入本案）
     await state().save()
     await settle(14)
     expect(toastStoreSpy.mock.calls.filter((c) => c[0] === '该逻辑线已存在（A→B），重复边被拒绝' && c[1] === 'error').length).toBeGreaterThan(0)  // [S7①] 真守卫中文 reason 透传（filter 形容双写面）
@@ -181,14 +178,7 @@ describe('F-VISFB-66·[定点修 W-r3-05] 桩透传锚：drawEdge 双锚经真 s
   it('drawEdge 载荷锚落库→repo 回读恒等（真链锚持久化面）', async () => {
     const repo = createLineageRepo(db)
     wireRealService()
-    const r = state().drawEdge('A', 'C', {
-      dashed: false,
-      color: LINE_TYPE_COLORS[0],
-      label: '',
-      fromAnchor: { side: 'bottom', slot: 1 },
-      toAnchor: { side: 'top', slot: 0 }
-    })
-    expect(r.ok).toBe(true)
+    enqueueDraw('e-ac', 'A', 'C', { fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 0 } })
     await state().save()
     await settle(20)
     const e = repo.listGraph().edges.find((x) => x.fromNode === 'A' && x.toNode === 'C')
@@ -208,9 +198,9 @@ describe('F-VISFB-66·[定点修] 真库 remove×upsert 持久化顺序（S8 补
     // 真库种 A→C 边（provided id——store/DB 同一身份）
     svc.upsertEdge({ id: 'e-x', fromNode: 'A', toNode: 'C', label: '' })
     useLineageStore.setState({ edges: [...state().edges, edge('e-x', 'A', 'C')] })
-    // 队列顺序：upsert（via 物化）→remove（同 id）——FIFO flush
-    state().setEdgeVia('e-x', [{ x: 100, y: 200 }, { x: 100, y: 300 }])
-    state().removeEdge('e-x')
+    // 队列顺序：upsert（via 物化）→remove（同 id）——FIFO flush（[W12-E2 02c] 低层铺队）
+    enqueueEdge({ kind: 'upsert-edge', input: materializeEdgeInput(useLineageStore.getState().edges.find((e) => e.id === 'e-x')!, { via: [{ x: 100, y: 200 }, { x: 100, y: 300 }] }) })
+    enqueueEdge({ kind: 'remove-edge', id: 'e-x' })
     await state().save()
     await settle(20)
     const g = repo.listGraph()
@@ -252,12 +242,9 @@ describe('F-VISFB-66·[回炉 W-D1] 真 service×显式保存：丢弃续拉（n
     const g = repo.listGraph()
     return { ok: true, data: { nodes: g.nodes as unknown as LineageNode[], edges: g.edges as unknown as LineageEdge[] } }
   }
-  /** 画 C→A（store 查重通过——真 service 成环守卫拒） */
+  /** 画 C→A（store 查重通过——真 service 成环守卫拒；[W12-E2 02c] 低层铺队） */
   const drawCycleEdge = (): void => {
-    expect(state().drawEdge('C', 'A', {
-      dashed: false, color: LINE_TYPE_COLORS[0], label: '',
-      fromAnchor: { side: 'bottom', slot: 1 }, toAnchor: { side: 'top', slot: 1 }
-    }).ok).toBe(true)
+    enqueueDraw('e-ca', 'C', 'A')
   }
 
   beforeEach(() => {
@@ -278,7 +265,7 @@ describe('F-VISFB-66·[回炉 W-D1] 真 service×显式保存：丢弃续拉（n
     state().moveNode('A', 10, 10) // 编辑单元①（普通写——落库成功）
     drawCycleEdge() // 编辑单元②（乐观边在场）
     expect(state().edges).toHaveLength(3)
-    expect(state().undoStack).toHaveLength(2)
+    expect(state().undoStack).toHaveLength(1) // 编辑单元①（moveNode）——画线入链不产生 B8 单元（[W12-E2 02c]）
     await state().save() // flush 收口（IO 轴）——不定稿
     // 显式重发：链尾和解任务恰一次 keyed 读（fire-and-forget load 收口退役）；权威应用=唯一清位点
     expect(stubApi.lineage.graph.mock.calls.length - graphBefore).toBe(1)
@@ -292,13 +279,13 @@ describe('F-VISFB-66·[回炉 W-D1] 真 service×显式保存：丢弃续拉（n
     expect(pairs(g.edges), '真库：成环边未落库').toEqual(['A>B', 'B>C'])
     // flush 收口：不记失败（#10 的记失败属显式保存）、不清栈、不定稿
     expect({ phase: state().saveStatus, error: state().lastWriteError, undo: state().undoStack.length, redo: state().redoStack.length, unfinalized: state().unfinalized, queue: state().queue.length })
-      .toEqual({ phase: 'clean', error: null, undo: 2, redo: 0, unfinalized: true, queue: 0 })
+      .toEqual({ phase: 'clean', error: null, undo: 1, redo: 0, unfinalized: true, queue: 0 })
     // 随后显式保存：和解已完成——直接定稿；零再读、零重写
     const patchAfterFlush = stubApi.lineage.patchNode.mock.calls.length
     await expect(state().saveActiveFolder()).resolves.toBe(true)
     expect(stubApi.lineage.graph.mock.calls.length - graphBefore).toBe(1)
     expect(stubApi.lineage.patchNode.mock.calls.length).toBe(patchAfterFlush)
-    expect({ undo: state().undoStack.length, redo: state().redoStack.length, unfinalized: state().unfinalized }).toEqual({ undo: 2, redo: 0, unfinalized: false })
+    expect({ undo: state().undoStack.length, redo: state().redoStack.length, unfinalized: state().unfinalized }).toEqual({ undo: 1, redo: 0, unfinalized: false })
   })
 
   it('丢弃续拉（显式保存路径）：显式保存遇真成环 CONFLICT→链尾和解＝keyed 读恰一次→位清；本次 finalize 记失败（错误可见），和解后二次显式保存才定稿', async () => {
@@ -319,14 +306,14 @@ describe('F-VISFB-66·[回炉 W-D1] 真 service×显式保存：丢弃续拉（n
     expect(state().saveStatus).toBe('error')
     expect(state().lastWriteError).toBe('成环拒绝：该边将使脉络图出现环路（连线不得成环）')
     expect({ undo: state().undoStack.length, redo: state().redoStack.length, unfinalized: state().unfinalized, queue: state().queue.length })
-      .toEqual({ undo: 2, redo: 0, unfinalized: true, queue: 0 })
+      .toEqual({ undo: 1, redo: 0, unfinalized: true, queue: 0 })
     // 和解完成后二次显式保存定稿：零写 IPC、零再读；undo 保留、redo 清、U 清
     const patchAfterFirst = stubApi.lineage.patchNode.mock.calls.length
     await expect(state().saveActiveFolder()).resolves.toBe(true)
     expect(stubApi.lineage.patchNode.mock.calls.length).toBe(patchAfterFirst)
     expect(stubApi.lineage.graph.mock.calls.length - graphBefore).toBe(1)
     expect({ phase: state().saveStatus, error: state().lastWriteError, undo: state().undoStack.length, redo: state().redoStack.length, unfinalized: state().unfinalized })
-      .toEqual({ phase: 'clean', error: null, undo: 2, redo: 0, unfinalized: false })
+      .toEqual({ phase: 'clean', error: null, undo: 1, redo: 0, unfinalized: false })
   })
 
   it('needsReload 保留：真 CONFLICT 后的和解读在途遇结构事件（epoch 推进）→事件前旧读被丢不清位不写图→按新 epoch 显式续拉恰一次→位清', async () => {

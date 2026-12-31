@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 /**
- * [B4 L1 / 设计稿 §2.5 #12-#23、§2.6 10a-10d/13a-13d/20a-20d/34a-34d、§5.1、§6.2]
- * renderer 侧 history-unit：flush-then-unit、finalize 清账、和解链任务。
+ * [B4 L1 / 设计稿 §2.5 #12-#23、§2.6 20a-20d、§5.1、§6.2]
+ * renderer 侧 history-unit：flush-then-unit、finalize 清账（原「和解链任务」纯编排
+ * 段随 [Task 4 T6] 拆件迁驻 lineage/lineage-history-reconcile.test.ts）。
  * 覆盖：预 drain→history-unit 调用序；预 flush 失败/反向写失败/CONFLICT 不弹栈；
- * needsReload 先和解；响应只增量应用；迟到响应（会话已替换）不写图态；显式保存
+ * needsReload 先和解；响应只增量应用；迟到响应（会话失活重建）不写图态；显式保存
  * #20-#23（无 Q 定稿、revision 前进保 U、重复命令拒绝、失败全保留）；CONFLICT
- * 本次不定稿→和解后二次显式保存才定稿（#10）；和解链任务纯编排（单飞复用/epoch
- * 推进/会话切离/读失败）。main 侧事务语义见
+ * 本次不定稿→和解后二次显式保存才定稿（#10）。
+ * [W12-E3 批01b 退役申报] 旧前提「保存后全类型 undo/redo：节点移动/画线/删线/
+ * 调线/悬浮笔记增改删/色行名——显式保存后各步可撤销与重做」（旧 B8 栈连续写
+ * 全轮＋historyUnit 旧 IPC 回显）已退役：等强断言迁至
+ * lineage/topic-history-all-types.test.ts 格 A（真实协调器＋真库＋全局键逐顶
+ * 撤/重做＋store↔SQLite 中间态＋旧写零＋封口两侧不可撤）；本件其余预 flush/
+ * 失败/旧回显/低层事务负格不动（e3-impl-plan §5.2·D4 先替代后退旧）。
+ * main 侧事务语义见
  * tests/unit/services/lineage-history-unit.service.test.ts。always-active。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,10 +36,9 @@ const stubApi = makeApiStub({
 })
 
 import { useLineageStore } from '../../../../src/renderer/features/lineage/lineage.store'
-import {
-  createReconcileTask,
-  resetInflightRead
-} from '../../../../src/renderer/features/lineage/lineage-write-conflicts'
+import { resetInflightRead } from '../../../../src/renderer/features/lineage/lineage-write-conflicts'
+import { lineageRegistry } from '../../../../src/renderer/features/lineage/lineage-session-registry'
+import { rebuildLineageEntry } from '../lineage-entry-rebuild'
 import { showToast } from '../../../../src/renderer/shared/ui/toast-store'
 import { LINE_TYPE_COLORS, type LineageEdge, type LineageNode } from '../../../../src/shared/models/lineage'
 import type { LineageGraphRes } from '../../../../src/shared/ipc/schemas'
@@ -203,36 +209,6 @@ describe('flush-then-unit（§2.5 #13-#18）', () => {
     expect(state().lastWriteError).toBe('图读失败')
   })
 
-  it('保存后全类型 undo/redo：节点移动/画线/删线/调线/悬浮笔记增改删/色行名——显式保存后各步可撤销与重做', async () => {
-    useLineageStore.setState({ nodes: [node('A', { year: 2020, month: 1, slot: 0 }), node('B', { year: 2020, month: 1, slot: 1 })], edges: [edge('e1', 'A', 'B')] })
-    state().moveNode('A', 10, 10)
-    state().setEdgeVia('e1', [{ x: 1, y: 2 }])
-    state().removeEdge('e1')
-    const drawn = state().drawEdge('B', 'A', { dashed: false, color: LINE_TYPE_COLORS[0]!, label: '', fromAnchor: { side: 'top', slot: 1 }, toAnchor: { side: 'top', slot: 1 } })
-    state().saveLineTypeNames(['主线', '副线', '对比', '支撑', '衍生', '否证'])
-    state().addFloatingNote(3, 4, '笔记')
-    const noteId = state().floatingNotes[0]!.id
-    state().updateFloatingNote(noteId, { content: '改' })
-    expect(await state().saveActiveFolder()).toBe(true) // 显式保存=定稿
-    expect(state().unfinalized).toBe(false)
-    const depth = state().undoStack.length
-    expect(depth).toBe(7)
-    for (let i = 0; i < depth; i++) expect(await state().undo()).toBe(true)
-    expect(state().undoStack).toHaveLength(0)
-    expect(state().redoStack).toHaveLength(depth)
-    expect(state().edges.map((e) => e.id)).toEqual(['e1']) // 画线被撤销、被删的原边 e1 恢复原 id
-    expect(state().edges[0]?.via).toBeUndefined() // 调线被撤销（回自动路由）
-    expect(state().floatingNotes).toEqual([])
-    expect(state().lineTypeNames).toEqual(['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'])
-    expect(state().nodes[0]?.x).toBe(0)
-    for (let i = 0; i < depth; i++) expect(await state().redo()).toBe(true)
-    expect(state().undoStack).toHaveLength(depth)
-    expect(state().edges.map((e) => e.id)).toEqual([drawn.ok ? drawn.id : ''])
-    expect(state().floatingNotes[0]).toMatchObject({ id: noteId, content: '改' })
-    expect(state().lineTypeNames[0]).toBe('主线')
-    expect(state().nodes.find((n) => n.id === 'A')?.x).toBe(10)
-    expect(state().unfinalized).toBe(true) // undo/redo 重新置 U
-  })
 
   it('响应只增量应用 touched 实体：无关节点原样、节点按 lineageOrder 重排、星标保现值', async () => {
     useLineageStore.setState({
@@ -250,7 +226,7 @@ describe('flush-then-unit（§2.5 #13-#18）', () => {
     expect(state().nodes.find((n) => n.id === 'A')?.x).toBe(0)
   })
 
-  it('迟到响应（#19——history 在途时会话被恢复替换）：不写图态、不弹（新会话的）栈、IO 落定', async () => {
+  it('迟到响应（#19——history 在途时会话失活重建为同名新代）：不写图态、不弹（新会话的）栈、原 IO 落定', async () => {
     useLineageStore.setState({ nodes: [node('A')] })
     state().moveNode('A', 10, 10)
     let resolveUnit!: (v: { ok: true; data: LineageHistoryUnitRes }) => void
@@ -258,20 +234,25 @@ describe('flush-then-unit（§2.5 #13-#18）', () => {
     const pending = state().undo()
     await settle()
     expect(unitCalls()).toHaveLength(1) // history-unit 已发（在途）
-    // 会话被替换（恢复载入——代际递增、栈清）
-    state().applyRecoverySession({
-      folderId: '__main__',
-      graph: { nodes: [node('R')], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'], floatingNotes: [] },
-      queue: [],
-      draft: null
+    const oldEntry = lineageRegistry.entry('__main__')!
+    const generationBefore = oldEntry.data.sessionGeneration
+    // [Task 4 T6] 原「恢复载入」输入随磁盘恢复退役：会话失活重建为同名新代（旧 entry 出表、新会话空栈）
+    const { previous, entry } = rebuildLineageEntry(lineageRegistry, '__main__', {
+      nodes: [node('R')], edges: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'], floatingNotes: [], status: 'ready'
     })
+    expect(previous === oldEntry, '旧 entry 句柄').toBe(true)
+    expect(entry.data.sessionGeneration, '失活重建=新代际').toBeGreaterThan(generationBefore)
+    const newStacks = { undo: entry.data.undoStack, redo: entry.data.redoStack }
     resolveUnit(ok({ folderId: '__main__', unitId: unitCalls()[0]!.unitId, nodes: [node('A', { x: 0 })], edges: [], floatingNotes: [], lineTypeNames: ['待命名', '待命名', '待命名', '待命名', '待命名', '待命名'] }))
     expect(await pending).toBe(false)
     expect(state().nodes.map((n) => n.id)).toEqual(['R']) // 旧响应不写新会话图态
     expect(state().undoStack).toHaveLength(0)
     expect(state().redoStack).toHaveLength(0)
+    expect(entry.data.undoStack, '新会话栈未被迟到响应改写').toBe(newStacks.undo)
+    expect(entry.data.redoStack, '新会话栈未被迟到响应改写').toBe(newStacks.redo)
     expect(state().flushing).toBe(false)
     expect(state().inflight).toBeNull()
+    expect([previous!.data.flushing, previous!.data.inflight], '原会话 IO 随迟到回执落定').toEqual([false, null])
   })
 
   it('[回炉 W-B1·T-B03] 响应身份键不符——folderId（回显属于另一张图）：不应用回显、不移栈、返回 false', async () => {
@@ -484,86 +465,5 @@ describe('显式保存 finalize（§2.5 #20-#23、#10）', () => {
     expect(state().needsReload).toBe(false)
     expect(state().nodes[0]?.x).toBe(3)
     expect(state().unfinalized).toBe(false)
-  })
-})
-
-describe('和解链任务（lineage-write-conflicts 纯编排——§2.6 10/34a-34d）', () => {
-  interface FakeSession {
-    folderId: string
-    invalidationEpoch: number
-  }
-  const setup = (initial: FakeSession) => {
-    const session: FakeSession = { ...initial }
-    const read = vi.fn(async () => rawGraph([node('A')]))
-    const apply = vi.fn((_g: LineageGraphRes, identity: { folderId: string; epoch: number }) => identity.epoch === session.invalidationEpoch && identity.folderId === session.folderId)
-    const task = createReconcileTask({ get: () => session, read, apply })
-    return { session, read, apply, task }
-  }
-
-  it('成功应用（10b）：read 一次、apply 携读捕获身份→applied', async () => {
-    const { task, read, apply } = setup({ folderId: 'f-a', invalidationEpoch: 3 })
-    expect(await task.run()).toBe('applied')
-    expect(read).toHaveBeenCalledTimes(1)
-    expect(apply).toHaveBeenCalledWith(expect.anything(), { folderId: 'f-a', epoch: 3 })
-  })
-
-  it('在途单飞读复用（34a）：同身份并发两次 run→read 一次；epoch 已推进的旧读不可复用→按当前 epoch 重新单飞（#43：旧读不得应用）', async () => {
-    resetInflightRead()
-    // 复用面：同身份并发两次 run 共用在途单飞句柄
-    let release!: (v: LineageGraphRes) => void
-    const session = { folderId: 'f-a', invalidationEpoch: 0 }
-    const read = vi.fn(() => new Promise<LineageGraphRes>((r) => { release = r }))
-    const apply = vi.fn(() => true)
-    const task = createReconcileTask({ get: () => session, read, apply })
-    const p1 = task.run()
-    const p2 = task.run()
-    expect(read).toHaveBeenCalledTimes(1) // 不并发第二读
-    release(rawGraph([node('A')]))
-    expect(await Promise.all([p1, p2])).toEqual(['applied', 'applied'])
-    // epoch 推进面：事件前发起的旧读（epoch 0）不可复用、不得应用
-    resetInflightRead()
-    const gates: Array<(v: LineageGraphRes) => void> = []
-    const read2 = vi.fn(() => new Promise<LineageGraphRes>((r) => { gates.push(r) }))
-    const applied: Array<{ epoch: number; firstId: string | undefined }> = []
-    const apply2 = vi.fn((g: LineageGraphRes, id: { epoch: number }) => {
-      if (id.epoch !== session.invalidationEpoch) return false
-      applied.push({ epoch: id.epoch, firstId: g.nodes[0]?.id })
-      return true
-    })
-    const task2 = createReconcileTask({ get: () => session, read: read2, apply: apply2 })
-    const old = task2.run() // 捕获 epoch 0
-    session.invalidationEpoch = 1 // 事件推进
-    const fresh = task2.run() // 旧读不可复用→按当前 epoch 重新单飞
-    expect(read2).toHaveBeenCalledTimes(2) // 在途恰两读（各自 epoch）
-    gates[1]!(rawGraph([node('B')])) // 新读（epoch 1）先到：应用
-    expect(await fresh).toBe('applied')
-    gates[0]!(rawGraph([node('A')])) // 旧读（epoch 0）后到：不得应用
-    await settle()
-    expect(read2).toHaveBeenCalledTimes(3) // 旧读被丢→按当前 epoch 显式续拉一次（#10d/#34a，有界）
-    gates[2]!(rawGraph([node('C')]))
-    expect(await old).toBe('applied')
-    expect(applied.map((a) => a.firstId)).toEqual(['B', 'C']) // 旧 epoch 载荷（A）从未应用
-    expect(applied.every((a) => a.epoch === 1)).toBe(true)
-  })
-
-  it('会话切离（34c）→dropped 不应用；应用判据失败（34d：Q>0 等）→位保留 dropped；读失败（10c）→抛错', async () => {
-    resetInflightRead()
-    const session = { folderId: 'f-a', invalidationEpoch: 0 }
-    const read = vi.fn(async () => rawGraph([node('A')]))
-    const apply = vi.fn((_g: LineageGraphRes, identity: { folderId: string }) => identity.folderId === session.folderId)
-    const task = createReconcileTask({ get: () => session, read, apply })
-    const p = task.run()
-    session.folderId = 'f-b' // 读在途时会话切离
-    expect(await p).toBe('dropped')
-    expect(apply).toHaveBeenCalledTimes(1) // 读到达时身份不符：apply 判否→任务判会话切离→dropped（不写图态由 apply 守恒）
-    // 34d：身份相符但应用判据失败
-    resetInflightRead()
-    const applyNo = vi.fn(() => false)
-    const task2 = createReconcileTask({ get: () => session, read, apply: applyNo })
-    expect(await task2.run()).toBe('dropped')
-    expect(applyNo).toHaveBeenCalledTimes(1)
-    // 10c：读失败原样上抛
-    const task3 = createReconcileTask({ get: () => session, read: vi.fn(async () => { throw new Error('图读失败') }), apply })
-    await expect(task3.run()).rejects.toThrow('图读失败')
   })
 })

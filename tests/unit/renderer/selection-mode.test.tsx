@@ -25,6 +25,7 @@ import { makeTab } from '../../utils/factories'
 makeApiStub({ reader: {} })
 import { AnnotationLayer } from '../../../src/renderer/features/reader/view/AnnotationLayer'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import {
   createReaderStoreInitialState,
   useReaderStore
@@ -220,17 +221,7 @@ describe('F-A3 选择模式 —— ReaderToolbar 面', () => {
   it('⑦ aria-pressed 反映 selectionMode；选中态强调边框；点击恰调一次 onToggleSelectionMode', () => {
     const onToggle = vi.fn()
     mount(
-      <ReaderToolbar
-        page={0}
-        totalPages={10}
-        zoom={1}
-        color="yellow"
-        onNavigate={() => undefined}
-        onZoom={() => undefined}
-        onColor={() => undefined}
-        selectionMode={false}
-        onToggleSelectionMode={onToggle}
-      />
+      <ReaderToolbar {...toolbarProps({ selectionMode: false, onToggleSelectionMode: onToggle })} />
     )
     const btn = [...host!.querySelectorAll('button')].find(
       (b) => b.textContent === '选择模式'
@@ -239,17 +230,7 @@ describe('F-A3 选择模式 —— ReaderToolbar 面', () => {
     expect(btn!.getAttribute('aria-pressed')).toBe('false')
     act(() => {
       root?.render(
-        <ReaderToolbar
-          page={0}
-          totalPages={10}
-          zoom={1}
-          color="yellow"
-          onNavigate={() => undefined}
-          onZoom={() => undefined}
-          onColor={() => undefined}
-          selectionMode={true}
-          onToggleSelectionMode={onToggle}
-        />
+        <ReaderToolbar {...toolbarProps({ selectionMode: true, onToggleSelectionMode: onToggle })} />
       )
     })
     expect(btn!.getAttribute('aria-pressed')).toBe('true')

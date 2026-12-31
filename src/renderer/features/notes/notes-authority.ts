@@ -5,7 +5,7 @@
 import type { Note } from '@shared/models/note'
 import type { ReaderNoteExpectation } from '@shared/ipc/reader-write-expectation.schemas'
 import { publishPaperNoteInvalidation } from '../../shared/paper-note-invalidation'
-import { currentReaderAuthorityEpoch, currentReaderHistoryBackend, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../shared/history/reader-history-backend'
 import type { TextHistoryCommandContext } from '../../shared/history/text-history-command-context'
 
 // 权威行按代际记账（[回炉 B5] 行须属当前 G 才参与等值清判据——旧 G 行不提前清 P）
@@ -78,8 +78,9 @@ export function noteHistoryExpectedRow(paperId: string, direction: 'undo' | 'red
   return direction === 'undo' ? rows.undoExpected : rows.redoExpected
 }
 
-export function noteWriteExpectation(paperId: string): ReaderNoteExpectation | undefined {
-  if (currentReaderHistoryBackend() === 'off') return undefined
+// W12-E2 02b：expected 与 history context 常构造（off 判读删除——唯一路由）；
+// 保留首写真实缺行 null、读取中/失败禁写和权威代。
+export function noteWriteExpectation(paperId: string): ReaderNoteExpectation {
   return {
     workspaceId: currentReaderHistoryWorkspaceId(),
     paperId,
@@ -87,12 +88,11 @@ export function noteWriteExpectation(paperId: string): ReaderNoteExpectation | u
   }
 }
 
-/** 反向命令起步时构造完整上下文；off 档返回 undefined。 */
+/** 反向命令起步时构造完整上下文。 */
 export function noteHistoryCommandContext(
   paperId: string,
   direction: 'undo' | 'redo'
 ): TextHistoryCommandContext | undefined {
-  if (currentReaderHistoryBackend() === 'off') return undefined
   const expectedRow = noteHistoryExpectedRow(paperId, direction)
   return {
     direction,
@@ -131,8 +131,8 @@ export function noteAuthorityReading(paperId: string): boolean {
 }
 
 export function noteAuthorityWriteBlocked(paperId: string): boolean {
-  return currentReaderHistoryBackend() !== 'off' &&
-    (noteAuthorityReading(paperId) || currentAuthorityRead(paperId)?.failed === true)
+  // W12-E2 02b：读取中/失败禁写（off 合取删除——唯一路由）
+  return noteAuthorityReading(paperId) || currentAuthorityRead(paperId)?.failed === true
 }
 
 export function resetNoteAuthorityForTests(): void {

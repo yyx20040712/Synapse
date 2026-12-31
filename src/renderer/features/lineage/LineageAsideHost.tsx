@@ -20,6 +20,12 @@
  *   收起链退役）：收起后对应 pane 不再占空 rail；开关=工具栏 lineage-sidebar-collapse／
  *   lineage-sidebar-expand 动态按钮；从工具栏恢复时读回原宽。
  *
+ * [UI02 脉络图直接操作——需求 §5「单击文献卡片主体：选中并显示详情」]
+ * - 页面每次卡身单击递增 detailsRequest；本件见到新值即切回「详情」页签
+ *   （再次点同一张卡也回详情）。对齐发生在渲染期：本次提交就是「详情」，不先呈现一帧
+ *   AI 会话。收起期间本件仍挂载，同样记下新值，展开即详情。
+ * - 未传 detailsRequest=页签只由用户切换。
+ *
  * ── 接口层 ── export function LineageAsideHost(props: LineageAsideHostProps): JSX.Element | null
  *
  * ── 架构层 ── 编排态（selectedNode/pubNos/selMetrics/handleJumpToPaper/
@@ -33,6 +39,8 @@
 import { useState } from 'react'
 import type { LineageNode } from '@shared/models/lineage'
 import type { LineagePaperMetrics } from '@shared/ipc/schemas'
+import { useFolderCommandsBlocked } from '../../app/folder-command-state'
+import type { FragmentJump } from '../../shared/annotation-anchor-payload'
 import { LineageAiPanel } from '../ai/LineageAiPanel'
 import { LineageSidePanel } from './LineageSidePanel'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, type SidebarPane } from './use-sidebar-pane'
@@ -45,16 +53,7 @@ export interface LineageAsideHostProps {
   node: LineageNode | null
   /** [B5 §3.4] 受控右栏面（Page 组合层 use-lineage-pane-controls 注入——与工具栏开关共用同一实例） */
   sidebar: SidebarPane
-  onJumpToPaper(payload: {
-    paperId: string
-    anchor?: {
-      quoteText: string
-      prefixText: string
-      suffixText: string
-      anchorPage: number | null
-      annotationId?: string
-    }
-  }): void
+  onJumpToPaper(payload: FragmentJump): void
   /** [F-FOLDER-01] 骑缝编号（INV-92 pubNo——Page 自 store pubNos 分发） */
   pubNo: number | null
   /** 含金量摘要（②U4 扩 venue/impactFactor——卡 L3 同源单路径） */
@@ -64,11 +63,21 @@ export interface LineageAsideHostProps {
   /** [F-DBCAMP-01 DB-4 / F-STAR-01 A4] 星标切换（SidePanel 星标域→Page 编排
    *  lineage.store toggleNodeStar） */
   onToggleStar?(node: { id: string; paperId: string; isStarred?: boolean }): void
+  /** [UI02] 选卡回详情信号：页面每次卡身单击递增；数值变化时切回「详情」
+   *  页签。未传=页签只由用户切换（旧行为）。 */
+  detailsRequest?: number
 }
 
 export function LineageAsideHost(props: LineageAsideHostProps): JSX.Element | null {
   const sidebar = props.sidebar
+  const blocked = useFolderCommandsBlocked()
   const [tab, setTab] = useState<AsidePaneTab>('details')
+  // [UI02] 信号变化即回详情：渲染期把上次处理的信号值对齐到当前值（两次状态更新同一批提交）
+  const [shownRequest, setShownRequest] = useState(props.detailsRequest)
+  if (props.detailsRequest !== shownRequest) {
+    setShownRequest(props.detailsRequest)
+    setTab('details')
+  }
 
   // [B5 §3.4] 收起=零 DOM（不占空 rail；页签态随恒挂载的组件实例保留）
   if (sidebar.collapsed) return null
@@ -78,11 +87,14 @@ export function LineageAsideHost(props: LineageAsideHostProps): JSX.Element | nu
     //（+U3 页签行/内容分区=flex 列）
     <aside
       data-testid="lineage-sidebar"
+      {...(blocked ? { inert: '' } : {})}
       className="relative flex shrink-0 flex-col overflow-hidden"
       style={{ width: `${sidebar.width}px` }}
     >
       {/* [U3] 页签行（详情缺省——spec 锚零触碰）；样式语汇沿 reader 侧栏
-          页签（active=accent 文字+accent 底缘 hairline） */}
+          （active=accent 底缘 hairline）
+          [UI01 常规界面的配色与字体] 页签同 reader 页签（.rdr-tab）：两项同为常规字重
+          墨色，选中时不加粗、不降低未选中项的清晰度；强调只留在选中项底缘 hairline */}
       <div
         className="flex shrink-0 items-stretch border-b"
         role="tablist"
@@ -96,11 +108,7 @@ export function LineageAsideHost(props: LineageAsideHostProps): JSX.Element | nu
             role="tab"
             aria-selected={tab === id}
             className="flex flex-1 items-center justify-center px-2 py-1 text-xs"
-            style={
-              tab === id
-                ? { color: 'var(--accent)', fontWeight: 500, borderBottom: '2px solid var(--accent)' }
-                : { color: 'var(--text-dim)' }
-            }
+            style={{ color: 'var(--ink)', ...(tab === id ? { borderBottom: '2px solid var(--accent)' } : {}) }}
             onClick={() => setTab(id)}
           >
             {PANE_LABELS[id]}

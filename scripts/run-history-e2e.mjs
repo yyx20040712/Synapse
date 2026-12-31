@@ -41,6 +41,7 @@ import { fileURLToPath } from 'node:url'
 import { beginLaunchRound, scanLedgerLaunches, summarizeRound } from '../tests/utils/e2e-launch-log.mjs'
 import { planCells, runHistoryE2E } from '../tests/utils/history-e2e-runner-core.mjs'
 import { collectRoundEvidence, notRunEvidenceResult } from './ci-e2e-evidence.mjs'
+import { beginCellRound } from './g0-round.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -154,8 +155,9 @@ async function main() {
   }
   if (usageFailed) return
   // 显式 CI 暂存上下文：环境变量在即装配（缺目录即早退，先于任何 build 浪费
-  // 两档构建）；不设则与③完全一致（正常本地无回调、不新写长期文件）。
+  // 两档构建）。必须在 cleanEnv 之前排除 CI；本机留证不是 CI 取件回调。
   const stagingRoot = process.env[EVIDENCE_STAGING_ENV]
+  const localRound = process.platform === 'linux' && process.env.CI === undefined && stagingRoot === undefined
   let onCellEvidence
   if (typeof stagingRoot === 'string' && stagingRoot !== '') {
     let stagingOk = false
@@ -183,7 +185,8 @@ async function main() {
       makeRunId: () => randomUUID(),
       summarizeRound,
       scanLedger: (attemptsPath, expectedRunId) => scanLedgerLaunches(attemptsPath, expectedRunId),
-      ...(onCellEvidence ? { onCellEvidence } : {})
+      ...(onCellEvidence ? { onCellEvidence } : {}),
+      ...(localRound ? { beginCellRound } : {})
     }
   })
   if (onCellEvidence) {

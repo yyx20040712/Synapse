@@ -1,5 +1,5 @@
 /**
- * W5a-1 权威历史的条件双侧过期（finalize-topic）。真实 SQLite + 探针适配器：
+ * W5a-1 权威历史的条件双侧过期（finalize-folder）。真实 SQLite + 探针适配器：
  * 断言两域清空零业务写、空栈也建成功边界、同号复用/异载荷拒绝/回收后 stale、
  * 前缀缺口与在途请求不误清、版本/代际/publishFault 守卫、W4 重挂资格表在定稿
  * 后失效（清后最新版本+新号送旧 remount 拒绝）而同区间正常移除/重挂仍通过。
@@ -22,6 +22,13 @@ import {
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
+import {
+  PROBE_ORIGIN_INSTANCE,
+  REAL_MAIN_FOLDER_ID,
+  currentProbeFolder,
+  installProbeSession,
+  probeFolderPorts
+} from './topic-probe-source'
 import type { Annotation, AnnotationInput } from '../../../src/shared/models/annotation'
 import type {
   TopicHistoryDomainAdapter,
@@ -46,10 +53,10 @@ afterEach(() => {
 })
 
 function finalizeRequest(requestId: number, expectedHistoryVersion: number): TopicHistoryRequest {
-  return { requestId, finalize: { kind: 'finalize-topic', expectedHistoryVersion } }
+  return { requestId, source: currentProbeFolder(), finalize: { kind: 'finalize-folder', expectedHistoryVersion } }
 }
 
-describe('W5 课题全局定稿（finalize-topic 条件双侧过期）', () => {
+describe('W5 当前夹定稿（finalize-folder 条件双侧过期）', () => {
   it('两域历史并撤一步后定稿：两侧全空、零业务写、原行不变、后续新操作可撤', async () => {
     const harness = makeHarness()
     const generation = newSession(harness)
@@ -187,8 +194,9 @@ describe('W5 课题全局定稿（finalize-topic 条件双侧过期）', () => {
     const harness = makeHarness()
     const generation = newSession(harness)
     await harness.coordinator.submit(generation, requestOf(1, makeUnit('a', 'A')))
+    const previous = finalizeRequest(2, 1)
     const nextGeneration = newSession(harness)
-    const stale = await harness.coordinator.submit(generation, finalizeRequest(2, 1))
+    const stale = await harness.coordinator.submit(generation, previous)
     expect(stale.status).toBe('stale')
     expect(stale.reason).toBe('generation-stale')
     expect(nextGeneration).not.toBe(generation)
@@ -248,13 +256,15 @@ function makeReconcileHarness(): ReconcileHarness {
     currentWorkspaceId: () => workspace
   })
   let requestSeq = 0
+  // [T6.3-B] 实库来源门接线（requireCurrent 按本协调器独立取安装）
   const coordinator = createTopicHistoryCoordinator({
     processEpoch: 'w5-finalize-epoch',
     domainAdapters: new Map([['reader', adapter]]),
     withTransaction: <T>(fn: () => T): T => made.repos.withTransaction(fn),
-    reconcileJudge: createReaderTextReconcileJudge()
+    reconcileJudge: createReaderTextReconcileJudge(),
+    ...probeFolderPorts(made.repos, () => coordinator)
   })
-  const generation = coordinator.newSession(workspace).sessionGeneration
+  const generation = installProbeSession(coordinator, workspace, REAL_MAIN_FOLDER_ID)
   return {
     db: made.db,
     repos: made.repos,
@@ -289,6 +299,9 @@ async function saveCommentUnit(
   }
   const response = await harness.coordinator.submit(harness.generation, {
     requestId: Number(unit.unitId.split('-')[1]),
+    // [T6.3-B] 信封实例与后续和解信封同值——结算盖章与原件实例等值核通过
+    originInstance: PROBE_ORIGIN_INSTANCE,
+    source: currentProbeFolder(),
     unit
   })
   if (response.status !== 'committed') throw new Error(`comment 保存失败：${response.status}`)
@@ -305,6 +318,9 @@ function reconcileInput(harness: ReconcileHarness, input: {
 }): TopicHistoryRequest {
   return {
     requestId: harness.nextRequestId(),
+    // [T6.3-B] 和解信封：顶层来源 C＋原件实例（与保存正向的盖章实例同值）
+    originInstance: PROBE_ORIGIN_INSTANCE,
+    source: currentProbeFolder(),
     reconcile: {
       kind: 'text-local-reconcile',
       workspaceId: workspace,
@@ -359,12 +375,14 @@ describe('W5 重挂资格表与定稿边界', () => {
       const anchor = removed.reconcile?.removedAnchor
       const removedUnit = removed.reconcile?.removedUnit
       expect(anchor).toEqual({ side: 'past', predecessorUnitId: null })
-      // 定稿前同区间重挂仍通过（资格消费）
+      // 定稿前同区间重挂仍通过（资格消费）。局部重做的物理写先于和解落库
+      // （和解合约正常路径——端态指纹按实库行核，结算本体零 SQL 写）
+      harness.repos.annotations.update({ ...row, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' })
       const remount = await harness.coordinator.submit(harness.generation, reconcileInput(harness, {
         annotationId: row.id,
         relatedUnitId: unit.unitId,
         source: 'local-redo',
-        actualEndRow: { ...row, comment: 'B' },
+        actualEndRow: { ...row, comment: 'B', updatedAt: '2026-01-03T00:00:00.000Z' },
         expectedHistoryVersion: 2,
         remount: { anchor: anchor!, unit: removedUnit! }
       }))

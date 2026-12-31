@@ -22,6 +22,8 @@
  */
 
 /** 五类 id（顺序=nav 顺序；v2 data-settings 键名） */
+export const SAVE_SETTINGS = '保存设置'
+
 export type SettingsCategoryId = 'general' | 'appearance' | 'reading' | 'ai' | 'data'
 
 /** 分类页题+副行（名称逐字；副行=如实文案） */

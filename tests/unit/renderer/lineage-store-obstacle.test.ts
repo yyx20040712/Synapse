@@ -8,10 +8,17 @@
  * （环境=jsdom：client.ts 顶层读 window.api；夹具/回显 mock 同
  * lineage-store-reorder.test 口径。）
  */
+import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
+// [W12-E2 02c-tail batch6] 删卡/setEdgeVia=课题链正向（isolatedRemoveNode/isolatedEdge
+// 唯一路由，无桥=拒绝零写）——两格迁 w9-edge-scope-fixture 桥世界；applyObstacleReroute
+// 三格=B8 图事务保留面（低层直测），留 raw 桩世界零改。**桩组重装**：w9 夹具 import
+// 会整体覆盖共享桩状态 lineage 组（Object.assign 同键后写者胜）——模块体首句重装本件
+// 桩组恢复 raw 格可见性
+import { dbEdge, forwardSubmits, runKeyboard, seedEdgeExact, seedShownNodes, setupEdgeScope, show, snap, teardownEdgeScope, bypassSql } from './w9-edge-scope-fixture'
 const stubApi = makeApiStub({
   lineage: {
     graph: vi.fn(),
@@ -25,6 +32,10 @@ const stubApi = makeApiStub({
 })
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+
+// [batch6] remap 桩组重装（见上注——w9 夹具 import 的桩组覆盖回滚；模块体首句=
+// 全部 import 求值后执行，时序成立）
+makeApiStub({ lineage: stubApi.lineage })
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 
 function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
@@ -68,6 +79,12 @@ const VIA = [{ x: 76, y: 120 }]
 /** 微任务排空：串行 flush 逐动作推进（每动作两级 await：unwrap+回填 set） */
 const settle = async (turns = 8): Promise<void> => {
   for (let i = 0; i < turns; i++) await Promise.resolve()
+}
+/** 课题链航段结算排水（batch6——提交派发→协调器落库→回执应用；act 内微任务级联） */
+const actBridgeDrain = async (turns = 24): Promise<void> => {
+  await act(async () => {
+    for (let i = 0; i < turns; i++) await Promise.resolve()
+  })
 }
 
 const state = () => useLineageStore.getState()
@@ -196,46 +213,60 @@ describe('[F-LANEGRID-01 B3] applyObstacleReroute —— 拖放 settle 复合单
   })
 })
 
-describe('[F-LANEGRID-01 B3] removeNode —— 删卡障碍突变（同帧存留边 via 清除并入同一单元）', () => {
+describe('[F-LANEGRID-01 B3] removeNode —— 删卡障碍突变（课题链正向——桥世界）', () => {
   it('删 A：级联边 eAD 随亡不载荷；同帧存留 manual 边 eBC 清除；异帧 eDE 保留；单撤销单元', async () => {
-    useLineageStore.setState({
-      nodes: [
-        node('A', { month: 9, slot: 0 }),
-        node('B', { month: 9, slot: 1 }),
-        node('C', { month: 9, slot: 2 }),
-        node('D', { month: 10, slot: 0 }),
-        node('E', { month: 10, slot: 1 })
-      ],
-      edges: [
-        edge('eBC', 'B', 'C', VIA),
-        edge('eAD', 'A', 'D', VIA),
-        edge('eDE', 'D', 'E', VIA)
-      ]
-    })
-    state().removeNode('A')
-    expect(state().undoStack).toHaveLength(1)
-    expect(state().nodes.map((n) => n.id)).toEqual(['B', 'C', 'D', 'E'])
-    expect(state().edges.map((e) => e.id)).toEqual(['eBC', 'eDE']) // eAD 级联随亡
-    expect(viaOf('eBC'), '同帧存留 manual 边清除').toBeUndefined()
-    expect(viaOf('eDE'), '异帧保留').toEqual(VIA)
-    expect(state().queue.map((a) => a.kind)).toEqual(['remove-node', 'upsert-edge'])
-    await state().undo()
-    expect(viaOf('eBC')).toEqual(VIA) // undo 恢复清前态（含级联边复活）
-    expect(state().nodes).toHaveLength(5)
+    // [batch6] 桥世界格：接纳段乐观级联（同步）→提交落库→runKeyboard 逆向恢复
+    await setupEdgeScope()
+    try {
+      seedShownNodes(['A', 'B', 'C', 'D', 'E'])
+      bypassSql("UPDATE lineage_nodes SET month = 10 WHERE id IN ('D', 'E')") // 月 10 帧（清除域外前提）
+      bypassSql("UPDATE lineage_nodes SET slot = 1 WHERE id = 'B'")
+      bypassSql("UPDATE lineage_nodes SET slot = 2 WHERE id = 'C'")
+      seedEdgeExact('eBC', 'B', 'C', '线eBC', VIA)
+      seedEdgeExact('eAD', 'A', 'D', '线eAD', VIA)
+      seedEdgeExact('eDE', 'D', 'E', '线eDE', VIA)
+      show()
+      const before = snap().past.length
+      state().removeNode('A')
+      expect(state().nodes.map((n) => n.id)).toEqual(['B', 'C', 'D', 'E']) // 接纳段乐观级联（同步）
+      expect(state().edges.map((e) => e.id)).toEqual(['eBC', 'eDE']) // eAD 级联随亡
+      expect(viaOf('eBC'), '同帧存留 manual 边清除').toBeUndefined()
+      expect(viaOf('eDE'), '异帧保留').toEqual(VIA)
+      await actBridgeDrain()
+      expect(dbEdge('eAD')).toBeNull() // 提交落库（级联删除真写）
+      expect(dbEdge('eBC')?.via).toBeUndefined() // 同帧清除落库
+      expect(dbEdge('eDE')?.via).toEqual(VIA) // 异帧保留落库
+      expect(forwardSubmits().map((x) => x.command)).toEqual(['remove-node']) // 恰一复合单元（B8 队列观察点→桥 submit 记录换轨）
+      expect(snap().past.length).toBe(before + 1)
+      expect(await runKeyboard('undo')).toBe(true)
+      expect(dbEdge('eBC')?.via).toEqual(VIA) // undo 恢复清前态（含级联边复活）
+      expect(dbEdge('eAD')).not.toBeNull()
+      expect(state().nodes).toHaveLength(5)
+    } finally {
+      teardownEdgeScope()
+    }
   })
 })
 
-describe('[F-LANEGRID-01 B3] setEdgeVia 编辑口沿承（单独调用行为不变）', () => {
-  it('单独调用=一单元一动作：via 写入乐观+撤销恢复；与复合动作互不干扰', async () => {
-    useLineageStore.setState({
-      nodes: [node('A'), node('B')],
-      edges: [edge('e1', 'A', 'B')]
-    })
-    state().setEdgeVia('e1', VIA)
-    expect(state().undoStack).toHaveLength(1)
-    expect(viaOf('e1')).toEqual(VIA)
-    expect(state().queue).toHaveLength(1)
-    await state().undo()
-    expect(viaOf('e1')).toBeUndefined()
+describe('[F-LANEGRID-01 B3] setEdgeVia 编辑口沿承（课题链正向——桥世界）', () => {
+  it('单独调用=一单元一动作：via 写入+撤销恢复；与复合动作互不干扰', async () => {
+    // [batch6] 桥世界格：setEdgeVia=用户语境→课题链（乐观面=回执后投影）
+    await setupEdgeScope()
+    try {
+      seedShownNodes(['A', 'B'])
+      seedEdgeExact('e1', 'A', 'B', '线e1', undefined)
+      show()
+      const before = snap().past.length
+      state().setEdgeVia('e1', VIA)
+      await actBridgeDrain()
+      expect(viaOf('e1')).toEqual(VIA) // 回执后投影更新
+      expect(dbEdge('e1')?.via).toEqual(VIA) // 提交落库
+      expect(snap().past.length).toBe(before + 1) // 一单元一动作（课题链账面）
+      expect(await runKeyboard('undo')).toBe(true)
+      expect(viaOf('e1')).toBeUndefined() // 撤销恢复
+      expect(dbEdge('e1')?.via).toBeUndefined()
+    } finally {
+      teardownEdgeScope()
+    }
   })
 })

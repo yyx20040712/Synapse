@@ -26,6 +26,7 @@
 import { useEffect, useRef } from 'react'
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 import { useAnnotationDraft } from '../interact/use-annotation-draft'
+import type { AnnotationFormulaTarget } from '../../../shared/note-formula'
 import { saveAnnotationDraft } from '../interact/annotation-draft-registry'
 import { AnnotationEditorTextarea } from './AnnotationEditorTextarea'
 import { AnnotationEditorActions } from './AnnotationEditorActions'
@@ -38,6 +39,7 @@ import { quitWriteBlocked } from '../../../app/quit-closing-gate'
 
 export function AnnotationEditor(props: {
   annotation: Annotation
+  formulaTarget?: AnnotationFormulaTarget
   rect: AnnotationRect
   busy: boolean
   onCancel(): void
@@ -156,6 +158,7 @@ export function AnnotationEditor(props: {
     <div
       data-testid="annotation-editor"
       data-authority-epoch={authorityEpoch}
+      data-save-state={draft.verificationText ? 'unknown' : saveState}
       ref={hostRef}
       onPointerDown={(e) => {
         // F-RDR-02 D6：点击弹层空白处重聚焦输入框（preventDefault 抑制默认聚焦；
@@ -185,7 +188,9 @@ export function AnnotationEditor(props: {
       </p>
       <AnnotationEditorTextarea
         value={comment}
+        formulaTarget={props.formulaTarget?.annotationId === annotation.id ? props.formulaTarget : undefined}
         onValueChange={draft.applyEdit}
+        onNativeInput={draft.applyNativeEdit}
         onCompositionStart={draft.handleCompositionStart}
         onCompositionEnd={draft.handleCompositionEnd}
         onCancel={requestCancel}
@@ -196,6 +201,7 @@ export function AnnotationEditor(props: {
       />
       <AnnotationEditorActions
         saveState={saveState}
+        verificationText={draft.verificationText}
         busy={busy}
         canUndo={draft.canUndo}
         canRedo={draft.canRedo}

@@ -21,11 +21,10 @@ export async function frameTitles(win: Page, titles: readonly string[]): Promise
   return win.evaluate((ts) => [...document.querySelectorAll('.month-frame .tl-card')].map((e) => ts.find((t) => (e.textContent ?? '').includes(t)) ?? ''), [...titles])
 }
 
-/** 进图＋编辑模式（画线/双击 via 前置——编辑模式开命中层）。 */
+/** 进图后等待画布就绪。 */
 export async function openGraphEdit(win: Page): Promise<void> {
   await win.getByRole('button', { name: '脉络', exact: true }).click()
   await expect(cardLoc(win, '')).not.toHaveCount(0, { timeout: 10_000 })
-  await win.getByTestId('lineage-mode-edit').click()
   await expect(win.getByTestId('lineage-tool-solid')).toBeEnabled()
 }
 
@@ -49,8 +48,10 @@ export async function drawEdgeGesture(win: Page, srcTitle: string, dstTitle: str
 /** 双击命中路径加 via（w9④ 同径：线段起端 36px 处真实双击）。时序=W9④/探针同款：
  *  双击→调用方注入的 via 落库轮询→Escape（双击首拍开的线型选择器在 via 落库前被
  *  Escape 关闭会回滚刚落的点——先证两例均「先 poll 后 Escape」）。 */
-export async function addViaByDoubleClick(win: Page, waitForVia: () => Promise<boolean>): Promise<void> {
-  const hit = win.locator('[data-testid="tl-edge-hits"] path[data-edge-id]').first()
+export async function addViaByDoubleClick(win: Page, waitForVia: () => Promise<boolean>, edgeId?: string): Promise<void> {
+  const hit = edgeId === undefined
+    ? win.locator('[data-testid="tl-edge-hits"] path[data-edge-id]').first()
+    : win.locator(`[data-testid="tl-edge-hits"] path[data-edge-id="${edgeId}"]`)
   await expect(hit).toBeAttached({ timeout: 10_000 })
   const box = await hit.boundingBox()
   if (box === null || box.width <= 0) throw new Error('边命中层无几何')
@@ -62,7 +63,7 @@ export async function addViaByDoubleClick(win: Page, waitForVia: () => Promise<b
 /** 图主保存定稿（隔离档=W1 课题定稿——调用方断言 lineage-finalize-result 实字）。 */
 export async function finalizeGraph(win: Page): Promise<void> {
   await win.getByTestId('lineage-save-btn').click()
-  await expect(win.getByTestId('lineage-finalize-result')).toContainText('课题已定稿', { timeout: 15_000 })
+  await expect(win.getByTestId('lineage-finalize-result')).toContainText('当前文件夹已定稿', { timeout: 15_000 })
 }
 
 /** 真实高亮：选区→选区栏高亮点击（到此为止——不等待「标注 N 条」回显）。 */

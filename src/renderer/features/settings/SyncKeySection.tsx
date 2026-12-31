@@ -26,7 +26,7 @@ import { api, unwrap, ApiClientError } from '../../api/client'
 import { encodeQr } from '../../shared/qr/qr-encode'
 import { Button } from '../../shared/ui/Button'
 import { showToast } from '../../shared/ui/Toast'
-import { SnapshotImportButton } from './SnapshotImportButton'
+import { SnapshotImportButton, type SnapshotImportProps } from './SnapshotImportButton'
 import type { PeerKeyItem, SyncKeyInfo } from '@shared/ipc/schemas'
 
 /** bundle 预校验（与 main 侧 service 同式——渲染层拦非法串零通道调用） */
@@ -67,7 +67,7 @@ function QrImage(props: { text: string }): JSX.Element {
   )
 }
 
-export function SyncKeySection({ snapshotImportBlocked }: { snapshotImportBlocked?: () => boolean } = {}): JSX.Element {
+export function SyncKeySection(props: SnapshotImportProps = {}): JSX.Element {
   const [info, setInfo] = useState<SyncKeyInfo | null>(null)
   const [peers, setPeers] = useState<PeerKeyItem[]>([])
   const [input, setInput] = useState('')
@@ -166,7 +166,7 @@ export function SyncKeySection({ snapshotImportBlocked }: { snapshotImportBlocke
         <div className="flex flex-col gap-2">
           <code
             data-testid="sync-key-bundle"
-            className="break-all rounded border px-2 py-1 font-mono text-xs"
+            className="break-all rounded border px-2 py-1 text-xs"
             style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}
           >
             {info.bundle}
@@ -180,7 +180,7 @@ export function SyncKeySection({ snapshotImportBlocked }: { snapshotImportBlocke
                 导出快照到文件
               </Button>
               {/* [F-DBCAMP-01 DB-3 U3] 从文件导入快照（导出钮同位——外提件压 250 帽） */}
-              <SnapshotImportButton snapshotImportBlocked={snapshotImportBlocked} />
+              <SnapshotImportButton {...props} />
             </div>
             <QrImage text={info.bundle} />
           </div>
@@ -192,7 +192,7 @@ export function SyncKeySection({ snapshotImportBlocked }: { snapshotImportBlocke
         </span>
         <textarea
           aria-label="导入同步密钥"
-          className="syn-input rounded border px-2 py-1 font-mono text-xs"
+          className="syn-input rounded border px-2 py-1 text-xs"
           style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}
           rows={2}
           value={input}
@@ -208,7 +208,7 @@ export function SyncKeySection({ snapshotImportBlocked }: { snapshotImportBlocke
         <div className="flex flex-col gap-1" data-testid="sync-key-peers">
           {peers.map((p) => (
             <div key={p.ownerId} className="flex items-center gap-2 text-xs">
-              <span className="font-mono">{p.ownerId.slice(0, 8)}</span>
+              <span>{p.ownerId.slice(0, 8)}</span>
               <span style={{ color: 'var(--text-dim)' }}>{new Date(p.importedAt).toLocaleString()}</span>
               <Button size="sm" onClick={() => void removePeer(p.ownerId)}>
                 移除

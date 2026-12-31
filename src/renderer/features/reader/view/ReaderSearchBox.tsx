@@ -26,6 +26,7 @@
  * ── 架构层 ── / ── 生命周期层 ── / ── 文化层 ──
  * - 纯受控零 store 依赖（可测性）；tests/unit/renderer/reader-search-ui.test.tsx
  */
+import { commandLabel } from '../../../shared/ui/command-label'
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent } from 'react'
 import { ICON_X } from '../../../shared/icons'
@@ -114,13 +115,13 @@ export function ReaderSearchBox(props: {
       ) : null}
       {/* [F-UIRES-02 批 B R3/R12] ‹›× 三钮图标化：‹› 沿用 toolbar-icons
           ICON_PREV/NEXT+×→ICON_X；aria-label 受锁锚零变+title 补齐同源 */}
-      <button type="button" className={`${btn} syn-icon-btn`} aria-label="上一个" title="上一个" onClick={onPrev}>
+      <button type="button" className={`${btn} syn-icon-btn`} {...commandLabel('上一个')} onClick={onPrev}>
         {ICON_PREV}
       </button>
-      <button type="button" className={`${btn} syn-icon-btn`} aria-label="下一个" title="下一个" onClick={onNext}>
+      <button type="button" className={`${btn} syn-icon-btn`} {...commandLabel('下一个')} onClick={onNext}>
         {ICON_NEXT}
       </button>
-      <button type="button" className={`${btn} syn-icon-btn`} aria-label="关闭搜索" title="关闭搜索" onClick={onClose}>
+      <button type="button" className={`${btn} syn-icon-btn`} {...commandLabel('关闭搜索')} onClick={onClose}>
         {ICON_X}
       </button>
     </div>

@@ -1,0 +1,13 @@
+-- 029_lineage_slot_width.sql（执行器 db.transaction 已包事务——本件禁自带 BEGIN/COMMIT；禁 IF NOT EXISTS）
+-- [UI02-6 月内占槽数据与历史 / 需求 UI02「月内落槽」] lineage_nodes 增可空列 slot_width：
+-- 月组手调排布的网格基准=两行容量（偶行/奇行每行卡数）对应的最小内容宽
+-- 228+100k（228→1/1、328→2/1、428→2/2、528→3/2、628→3/3……）。NULL=自动组：
+-- 月内只按 slot 序排布。手调月组内全体成员同值；slot 为该网格的线性格号，允许空位。
+-- 存量行一律 NULL（自动组缺省）：原库不改序、不回填——旧版删除遗留的序号空缺照旧
+-- 由自动排布消费，不当成手调空位。
+-- SQLite ADD COLUMN 可空且无默认、不带 REFERENCES：不重建表，索引与触发器零变更
+-- （表/索引/触发器对象面与 028 终态一致），无需 fkOff。
+-- 值域校验在写面（shared/models/lineage isLineageSlotWidth——lineageNodeSchema 与
+-- service.patchNode 同一谓词）；列本身不加 CHECK：值域单源=容量公式归一值，DDL 不
+-- 另抄一份步进常量。
+ALTER TABLE lineage_nodes ADD COLUMN slot_width INTEGER NULL;

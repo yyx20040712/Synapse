@@ -1,7 +1,7 @@
 // b3: B5 wave C
 /**
- * [B5 设计稿 §3.1/§3.4/§10.2/§11.4——wave C 2026-11-25] LineagePaneToggles —— 工具栏末段左右侧栏开关
- * （单排顺序：…｜图名｜左导航开关 / 右详情开关）。
+ * [B5 设计稿 §3.1/§3.4/§10.2/§11.4——wave C 2026-11-25] LineagePaneToggles —— 工具栏两端的侧栏开关
+ * （UI01 单排顺序：左导航开关｜图工具与图名｜右详情开关）。
  *
  * ── 行为层 ──
  * - 纯受控件：左栏=navCollapsed＋onToggleNav（页面组合层 use-lineage-pane-controls）；右栏=受控 SidebarPane
@@ -19,6 +19,8 @@
  *
  * ── 架构层 ── 直连零 store：全受控；写路径经注入回调（单源=页面组合层）。
  */
+import type { ReactNode } from 'react'
+import { PaneToggleButton } from '../../shared/ui/PaneToggleButton'
 import { ICON_CHEVRONS_LEFT, ICON_CHEVRONS_RIGHT } from '../../shared/icons'
 import type { SidebarPane } from './use-sidebar-pane'
 
@@ -26,37 +28,35 @@ export interface LineagePaneTogglesProps {
   navCollapsed: boolean
   onToggleNav(): void
   sidebar: SidebarPane
+  children?: ReactNode
 }
 
 export function LineagePaneToggles(props: LineagePaneTogglesProps): JSX.Element {
   const navLabel = props.navCollapsed ? '展开导航窗格' : '收起导航窗格'
   const sideLabel = props.sidebar.collapsed ? '展开详情面板' : '收起详情面板'
   return (
-    <span className="lg-pane-toggles">
-      <button
-        type="button"
+    <>
+      <PaneToggleButton
+        side="left" label={navLabel}
         className="collapse-btn syn-icon-btn"
         data-testid={props.navCollapsed ? 'lineage-nav-expand' : 'lineage-nav-collapse'}
-        title={navLabel}
-        aria-label={navLabel}
         aria-expanded={!props.navCollapsed}
         onClick={props.onToggleNav}
       >
         {props.navCollapsed ? ICON_CHEVRONS_RIGHT : ICON_CHEVRONS_LEFT}
         <span className="sr-only">{navLabel}</span>
-      </button>
-      <button
-        type="button"
+      </PaneToggleButton>
+      {props.children}
+      <PaneToggleButton
+        side="right" label={sideLabel}
         className="collapse-btn syn-icon-btn"
         data-testid={props.sidebar.collapsed ? 'lineage-sidebar-expand' : 'lineage-sidebar-collapse'}
-        title={sideLabel}
-        aria-label={sideLabel}
         aria-expanded={!props.sidebar.collapsed}
         onClick={props.sidebar.collapsed ? props.sidebar.expand : props.sidebar.collapse}
       >
         {props.sidebar.collapsed ? ICON_CHEVRONS_LEFT : ICON_CHEVRONS_RIGHT}
         <span className="sr-only">{sideLabel}</span>
-      </button>
-    </span>
+      </PaneToggleButton>
+    </>
   )
 }

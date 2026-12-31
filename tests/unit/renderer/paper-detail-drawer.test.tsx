@@ -16,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PaperDetail } from '../../../src/shared/models/paper'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeDetail } from '../../utils/factories'
+import { makeFolderContext } from './folder-scope-fixture'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 
 const stubApi = makeApiStub({
   library: { detail: vi.fn(), list: vi.fn() },
@@ -79,6 +81,12 @@ beforeEach(() => {
   stubApi.tags.upsert.mockResolvedValue({ ok: true, data: { id: 't-9', name: '水质' } })
   stubApi.tags.attach.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
+  // [T6.1 局部夹具] 显式安装已核实主图夹（生产换装单点；C.folderId=makeDetail
+  // 行实际 folderId '__main__'）——TagEditor onChanged→library.store.load 联动
+  // 刷新链的出站门放行
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-drawer', generation: 'gen-drawer', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(async () => {

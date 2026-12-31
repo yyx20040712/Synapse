@@ -13,12 +13,12 @@ import { makeApiStub } from '../../utils/api-client-mock'
 const mocks = vi.hoisted(() => ({ notesGet: vi.fn(), notesSave: vi.fn(), updateAnnotation: vi.fn() }))
 makeApiStub({ reader: { updateAnnotation: mocks.updateAnnotation }, notes: { get: mocks.notesGet, save: mocks.notesSave } })
 
-import { blockLane, evCount, openRawWorld, type RawWorld } from '../../utils/reader-note-raw-world'
+import { blockLane, evCount, openRawWorld, TOPIC_NOTE_CALL, type RawWorld } from '../../utils/reader-note-raw-world'
 import { beginNotesAuthorityRead, finishNoteAuthorityRead } from '../../../src/renderer/features/notes/notes-authority'
 import { bumpReaderAuthorityEpoch, currentReaderAuthorityEpoch } from '../../../src/renderer/shared/history/reader-history-backend'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 
-const MODE = process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off'
+const MODE = 'reader'
 const A = 'A基线'
 const B = 'B写入'
 const S = 'S起步待写'
@@ -50,7 +50,8 @@ describe('F-NOTESRAW-01 回炉 B1 票据捕获时点', () => {
     w.press({ key: 'z', ctrlKey: true })
     await w.tick(0)
     await w.tick(0)
-    expect(evCount(w, 'committed', 'notes.save', A)).toBe(2)
+    // [02b] A 物理写两笔：idle 正向（topic）＋①逆写（strict notes.save）
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, A) + evCount(w, 'committed', 'notes.save', A)).toBe(2)
     w.press({ key: 'z', ctrlKey: true }) // 命令②：排队 historyTail（起步刻无待写→票据 pendingValue=null）
     await w.tick(0)
     w.typeInto(N) // ②发起后输入——N 属后继周期
@@ -59,14 +60,15 @@ describe('F-NOTESRAW-01 回炉 B1 票据捕获时点', () => {
     await w.tick(0)
     // 排队命令②轮到时不按轮到时状态另取 N 裸写（当前树/变异树：此处出现 notes.save(N)→红）
     expect(evCount(w, 'request', 'notes.save', N)).toBe(0)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(0)
     // [R2-B1 强化] ②结算后：DOM=N、P 保留——缺陷树按执行时值当②基线，逆写成功
     // 采纳反向值清除 N（假绿窗口：吞掉 N 的树同样通过旧断言）
     expect(w.body().value).toBe(N)
     expect(w.draft()?.pending).toBe(true)
     // 正常后继最终落库 N：请求数恰 1、实库=N（旧断言允许请求数 0/1 两可——必须消除）
     await w.tick(IDLE_FLUSH_MS)
-    expect(evCount(w, 'request', 'notes.save', N)).toBe(1)
-    expect(evCount(w, 'committed', 'notes.save', N)).toBe(1)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, N)).toBe(1)
     expect(w.body().value).toBe(N)
     expect(w.dbNote()).toBe(N)
   })
@@ -76,7 +78,7 @@ describe('F-NOTESRAW-01 回炉 B1 票据捕获时点', () => {
     await w.tick(0)
     w.typeInto(A)
     await w.tick(IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', A)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, A)).toBe(1)
     // 命令①（undo A→逆写 ''）逆写回执扣住占用 historyTail；起步无待写零裸写
     const revReceiptHold = w.hold('receipt', '')
     w.press({ key: 'z', ctrlKey: true })
@@ -97,7 +99,7 @@ describe('F-NOTESRAW-01 回炉 B1 票据捕获时点', () => {
     expect(w.draft()?.pending).toBe(true)
     // 新修订 idle 照常落库（②结算不清账、不吞后续调度）：实库终值=S
     await w.tick(IDLE_FLUSH_MS)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBeGreaterThanOrEqual(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBeGreaterThanOrEqual(1)
     expect(w.dbNote()).toBe(S)
     expect(w.body().value).toBe(S)
   })
@@ -120,6 +122,7 @@ describe('F-NOTESRAW-01 回炉 B1 票据捕获时点', () => {
     expect(await undoing1).toBe(false)
     // ②按入队时代际判废：零裸写零逆写（当前树在轮到时取新代际→照常执行→红）
     expect(await undoing2).toBe(false)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBe(0)
     expect(evCount(w, 'committed', 'notes.save', S)).toBe(0)
     expect(evCount(w, 'request', 'reader.updateAnnotation', 'old')).toBe(0)
   })

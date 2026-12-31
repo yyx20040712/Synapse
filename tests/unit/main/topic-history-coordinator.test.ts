@@ -176,14 +176,8 @@ describe('W1 课题会话历史协调器', () => {
     const generation = newSession(harness)
     await harness.coordinator.submit(generation, requestOf(1, makeUnit('a', 'A')))
     await harness.coordinator.submit(generation, undoRequest(2, 'a', 1))
-    const failed = await harness.coordinator.submit(generation, {
-      requestId: 3,
-      unit: { ...makeUnit('f', 'F'), command: 'rollback' }
-    })
-    const noop = await harness.coordinator.submit(generation, {
-      requestId: 4,
-      unit: { ...makeUnit('n', 'N'), command: 'noop' }
-    })
+    const failed = await harness.coordinator.submit(generation, requestOf(3, { ...makeUnit('f', 'F'), command: 'rollback' }))
+    const noop = await harness.coordinator.submit(generation, requestOf(4, { ...makeUnit('n', 'N'), command: 'noop' }))
     expect(failed.status).toBe('failed')
     expect(failed.reason).toBe('rolled-back')
     expect(harness.control.transactionErrors).toEqual(['实际写入后事务失败'])
@@ -206,19 +200,13 @@ describe('W1 课题会话历史协调器', () => {
   it('事务内错回执抛回滚；SQLite 实际回显成为栈内结算载荷', async () => {
     const harness = makeHarness()
     const generation = newSession(harness)
-    const mismatch = await harness.coordinator.submit(generation, {
-      requestId: 1,
-      unit: { ...makeUnit('bad', 'BAD'), command: 'mismatch-echo' }
-    })
+    const mismatch = await harness.coordinator.submit(generation, requestOf(1, { ...makeUnit('bad', 'BAD'), command: 'mismatch-echo' }))
     expect(mismatch.status).toBe('failed')
     expect(mismatch.reason).toBe('rolled-back')
     expect(db.prepare('SELECT COUNT(*) AS n FROM history_probe').get()).toEqual({ n: 0 })
     expect(harness.coordinator.getSnapshot(generation).version).toBe(0)
 
-    const generated = await harness.coordinator.submit(generation, {
-      requestId: 2,
-      unit: { ...makeUnit('a', 'input-A'), command: 'generated' }
-    })
+    const generated = await harness.coordinator.submit(generation, requestOf(2, { ...makeUnit('a', 'input-A'), command: 'generated' }))
     expect(generated.status).toBe('committed')
     expect(
       db.prepare(`SELECT stored_value FROM history_probe_generated WHERE id = 'a'`).get()
@@ -251,10 +239,7 @@ describe('W1 课题会话历史协调器', () => {
     harness.control.cancelWhileExecuting = (id) => {
       harness.control.capturedCancelStatus = harness.coordinator.cancelRequest(generation, id).status
     }
-    const racing = harness.coordinator.submit(generation, {
-      requestId: 2,
-      unit: { ...makeUnit('b', 'B'), command: 'cancel-race' }
-    })
+    const racing = harness.coordinator.submit(generation, requestOf(2, { ...makeUnit('b', 'B'), command: 'cancel-race' }))
     while (harness.control.capturedCancelStatus === undefined) {
       await new Promise((resolve) => setImmediate(resolve))
     }
@@ -454,10 +439,7 @@ describe('W1 课题会话历史协调器', () => {
       generation,
       undoRequest(1, 'missing', 0)
     )
-    const failed = await harness.coordinator.submit(generation, {
-      requestId: 2,
-      unit: { ...makeUnit('f', 'F'), command: 'rollback' }
-    })
+    const failed = await harness.coordinator.submit(generation, requestOf(2, { ...makeUnit('f', 'F'), command: 'rollback' }))
     harness.control.gates.set(3, { resolve: () => undefined })
     const cancelledRequest = harness.coordinator.submit(generation, requestOf(3, makeUnit('a', 'A')))
     await Promise.resolve()
@@ -472,10 +454,7 @@ describe('W1 课题会话历史协调器', () => {
       generation,
       undoRequest(1, 'missing', 0)
     )
-    const retryFailed = await harness.coordinator.submit(generation, {
-      requestId: 2,
-      unit: { ...makeUnit('f', 'F'), command: 'rollback' }
-    })
+    const retryFailed = await harness.coordinator.submit(generation, requestOf(2, { ...makeUnit('f', 'F'), command: 'rollback' }))
     const retryCancelled = await harness.coordinator.submit(generation, requestOf(3, makeUnit('a', 'A')))
     expect(retryRejected.status).toBe('rejected')
     expect(retryFailed.status).toBe('failed')

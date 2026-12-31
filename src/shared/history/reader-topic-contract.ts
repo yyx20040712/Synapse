@@ -81,8 +81,8 @@ export const readerNoteSaveDraftSchema = z.object({
 export type ReaderNoteSaveDraft = z.infer<typeof readerNoteSaveDraftSchema>
 
 /** W9① 已提交态的总评保存变更：before=事务内实读 before（null=初始缺行），
- *  after=写后实读 Note（upsert 回显）。首写撤销=更新同 ID 为空行（不是
- *  notes.remove），逆写两端由 readerNoteRestoreSchema 严格携带。 */
+ *  after=写后实读 Note（upsert 回显）。首写撤销=更新同 ID 为空行（无独立删除
+ *  入口），逆写两端由 readerNoteRestoreSchema 严格携带。 */
 export const readerNoteSaveChangeSchema = z.object({
   kind: z.literal('paper-note-save'), workspaceId: z.string().min(1), paperId: z.string().min(1),
   before: noteSchema.nullable(), after: noteSchema

@@ -5,7 +5,8 @@
  * 的失败回滚接到身份准入：会话换代后迟到的回滚不得写新会话。
  *
  * 原缺陷：toggleNodeStar 的回滚按 folderId 键寻址（registry.update）——回执到达时该键下可能已是
- * 恢复替换/改键后的新会话，新会话的节点被旧回执改写。always-active 裸 describe（K3）。
+ * 失活重建（旧 entry 被移除、同键新建代）／改键后的新会话，新会话的节点被旧回执改写。
+ * always-active 裸 describe（K3）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, toastStoreSpy } from '../../utils/api-client-mock'
@@ -17,6 +18,7 @@ const stubApi = makeApiStub({
 
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+import { rebuildLineageEntry } from './lineage-entry-rebuild'
 import { ApiClientError } from '../../../src/renderer/api/client'
 import { defaultLineTypeNames, type LineageNode } from '../../../src/shared/models/lineage'
 
@@ -46,15 +48,18 @@ const holdStarWrite = (): ((e: Error) => void) => {
 }
 
 describe('星标失败回滚的身份准入', () => {
-  it('会话换代（恢复替换）后迟到的失败回滚不写新会话：新会话节点数组未被改写，错误仍可见', async () => {
+  it('会话失活重建（旧 entry 被移除、同键新建代）后迟到的失败回滚不写新会话：新会话节点数组未被改写，错误仍可见', async () => {
     const reject = holdStarWrite()
     const toggling = state().toggleNodeStar({ id: 'A', paperId: 'paper-A', isStarred: undefined })
     expect(starOf(state().nodes, 'A')).toBe(true) // 乐观翻转已应用
     expect(stubApi.papers.setStarred).toHaveBeenCalledTimes(1) // 前提：写 IPC 在途
-    // 会话被恢复替换（新代际、新 entry；图态随载入携带）
-    lineageRegistry.replace(MAIN, { nodes: state().nodes, edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready' })
-    const fresh = lineageRegistry.entry(MAIN)!
+    // [Task 4 T5] 原输入=registry.replace（恢复替换）；现=真实移除＋同名新代（图态随载入同形携带）
+    const { previous, entry: fresh } = rebuildLineageEntry(lineageRegistry, MAIN, { nodes: state().nodes, edges: [], lineTypeNames: defaultLineTypeNames(), floatingNotes: [], status: 'ready' })
+    const stale = previous!
+    expect(lineageRegistry.isAlive(stale), '旧 entry 出表成孤儿').toBe(false)
+    expect(fresh === stale, '失活重建=新 entry（对照：下一格同 entry 原位换代）').toBe(false)
     const generation = fresh.data.sessionGeneration
+    expect(generation, '同名新代').toBeGreaterThan(stale.data.sessionGeneration)
     const nodesBefore = fresh.data.nodes
     reject(new ApiClientError('DB_ERROR', '星标写失败'))
     await toggling

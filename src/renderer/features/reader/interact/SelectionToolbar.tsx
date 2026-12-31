@@ -42,7 +42,7 @@ export function SelectionToolbar(props: {
     <div
       ref={containerRef}
       data-testid="selection-toolbar"
-      className="absolute z-(--z-float) flex items-center gap-1 rounded border px-1.5 py-1 text-xs"
+      className="rdr-selection-toolbar absolute z-(--z-float) flex items-center gap-1 rounded border px-1.5 py-1 text-xs"
       style={{
         left: x,
         top: y,

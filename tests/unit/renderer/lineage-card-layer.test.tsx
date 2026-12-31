@@ -9,11 +9,12 @@
  *   保留（INV-92）。
  *   [A1a] 标签行数据源=tagNames 伴生 map（文献库标签域——Timeline props
  *   透传，键=paperId；主题节点/无键=零标签行；node.tags 私有域不再上卡）。
- * - L2=文献名 2 行 9.3px 截断。
- * - L3（高 12）=期刊缩写（faint）+IF（mono accent）+被引（mono dim「被引 N」）
+ * - L2=文献名最多两行，字号与长单词换行见 UI02 专项 4 的 lineage-ui02-card.spec.ts。
+ * - L3（高 16）=期刊缩写（深灰）+IF（强调色）+被引（深灰「被引 N」）
  *   ——三字段全部可选省略语义（数据缺席整字段省略渲染，无「—」占位）。
- * - 星标交互（A4/T2×T3）：browse/focus 点击=no-op+title 提示；edit 点星标区=
- *   选中卡；focus 点星标区=仅星标域 no-op 不触发聚焦 toggle（两域互不串扰）。
+ * - 星标交互（A4/T2×T3）：任何工具态点击=toggle 星标，不触发卡选中，也不增减聚焦集
+ *   （两域互不串扰）。[UI02 第 8 项] 三模式退役：原 browse/focus/edit 分派与「点卡身=聚焦
+ *   toggle」退役，卡身只选中，聚焦经专用按钮 lineage-focus-toggle。
  * - 双击卡=跳阅读器（A6——paperId 上抛；主题节点无 paperId=no-op）。
  * always-active 裸 describe（K3 威胁——三屋结构性缺位）。
  */
@@ -78,7 +79,7 @@ afterEach(() => {
   root = null
   host?.remove()
   host = null
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select' })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
 })
 
 function cardOf(id: string): HTMLElement {
@@ -190,10 +191,10 @@ describe('U4 卡片三层（L1 星标+标签/L2 题名/L3 期刊+IF+被引）', 
     expect(t.querySelector('.c-cited')).toBeNull()
   })
 
-  it('星标交互（A4→F-STAR-01 A3 点亮）：browse/edit 点击=toggle 星标（不触发卡选中——transitional 分派退役）', async () => {
+  it('星标交互（A4→F-STAR-01 A3 点亮）：任何工具态点击=toggle 星标（不触发卡选中——transitional 分派退役）', async () => {
     const onNodeClick = vi.fn()
-    for (const mode of ['browse', 'edit'] as const) {
-      useLineageViewStore.setState({ mode })
+    for (const tool of ['select', 'draw-solid'] as const) {
+      useLineageViewStore.setState({ tool, paletteFor: null })
       setStarred.mockClear()
       onNodeClick.mockClear()
       mount(<LineageTimeline nodes={[node('A', { year: 2022, month: 9 })]} edges={[]} onNodeClick={onNodeClick} />)
@@ -202,16 +203,17 @@ describe('U4 卡片三层（L1 星标+标签/L2 题名/L3 期刊+IF+被引）', 
         star.click()
         await Promise.resolve()
       })
-      // [F-DBCAMP-01 DB-4 / F-STAR-01 A3] 三模式均 toggle 星标（P-11 退出条件
-      // ——edit 态「星标域点击=选中卡」分派随星标语义回归退役）
+      // [F-DBCAMP-01 DB-4 / F-STAR-01 A3] 不分工具态均 toggle 星标（P-11 退出条件
+      // ——edit 态「星标域点击=选中卡」分派随星标语义回归退役；[UI02 第 8 项] 三模式退役后
+      // 已选线型同样 toggle 星标）
       expect(setStarred).toHaveBeenCalledWith({ paperId: 'paper-A', starred: true })
       expect(onNodeClick).not.toHaveBeenCalled() // 星标域优先——不触发卡选中
     }
   })
 
-  it('T2×T3 仲裁（A3 点亮后）：focus 点星标区=toggle 星标不触发聚焦；点卡身=聚焦 toggle', async () => {
-    useLineageViewStore.setState({ mode: 'focus' })
-    mount(<LineageTimeline nodes={[node('A', { year: 2022, month: 9 })]} edges={[]} />)
+  it('T2×T3 仲裁（A3 点亮后）：点星标区=toggle 星标不触发聚焦；点卡身=只选中，不改聚焦集', async () => {
+    const onNodeClick = vi.fn()
+    mount(<LineageTimeline nodes={[node('A', { year: 2022, month: 9 })]} edges={[]} onNodeClick={onNodeClick} />)
     const card = cardOf('A')
     const star = card.querySelector('[data-testid="card-star"]') as HTMLElement
     setStarred.mockClear()
@@ -220,13 +222,14 @@ describe('U4 卡片三层（L1 星标+标签/L2 题名/L3 期刊+IF+被引）', 
       await Promise.resolve()
     })
     expect(useLineageViewStore.getState().focusSet).toEqual([]) // 星标域不触发聚焦（stopPropagation 隔离沿承）
-    expect(setStarred).toHaveBeenCalledTimes(1) // focus 同样 toggle 星标（三模式）
+    expect(setStarred).toHaveBeenCalledTimes(1) // 不分工具态，同样 toggle 星标
     act(() => {
       card.querySelector('.c-title')?.dispatchEvent(
         new MouseEvent('click', { bubbles: true })
       )
     })
-    expect(useLineageViewStore.getState().focusSet).toEqual(['A']) // 卡身=聚焦 toggle
+    expect(useLineageViewStore.getState().focusSet).toEqual([]) // 卡身=只选中（聚焦由专用按钮切换）
+    expect(onNodeClick, '卡身单击仍转发选中').toHaveBeenCalledWith('A', expect.anything())
   })
 
   it('[F-UIRES-03 C3·v1.7] 卡双击退役负锚：dblclick 零动作（链已删——全应用唯一保留双击=详情面板片段条目 B2 终态）', () => {
@@ -270,9 +273,9 @@ describe('U4 卡片三层（L1 星标+标签/L2 题名/L3 期刊+IF+被引）', 
     expect(themeLineageCss).not.toMatch(/\.card-jumps|\.c-jump\b/)
   })
 
-  it('CSS：L1 高 18/L3 高 12/题名两行截断（line-clamp 2）/星标命中区 14×14', () => {
+  it('CSS：L1 高 18/L3 高 16/题名两行截断（line-clamp 2）/星标命中区 14×14', () => {
     expect(css).toMatch(/\.c-l1\s*\{[^}]*height:\s*18px/)
-    expect(css).toMatch(/\.c-l3\s*\{[^}]*height:\s*12px/)
+    expect(css).toMatch(/\.c-l3\s*\{[^}]*\bline-height:\s*16px;\s*height:\s*16px;/)
     expect(css).toMatch(/\.c-title\s*\{[^}]*-webkit-line-clamp:\s*2/)
     expect(css).toMatch(/\.c-star\s*\{[^}]*width:\s*14px;[^}]*height:\s*14px/)
   })

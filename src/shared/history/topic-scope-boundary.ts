@@ -1,32 +1,30 @@
 /**
- * W7d/R3（单相协议）作用域边界通道合约。隔离构建专用：renderer 在真实关闭
- * （W7d reader 关页 store 移除）或真实替换（W7c 恢复载入 registry 换代）后经
- * 单通道幂等 invoke 提交边界，main 在同步段清除「来源实例=closedInstance」
- * 的旧单元并记入截止集。判别联合沿 domain 区分两域成员：
- * reader=关页（closedInstance=已关闭 TabState.instanceId，scopeId=paperId）；
- * lineage=恢复替换（closedInstance=被替换图旧会话 sessionGeneration，scopeId=
- * folderId）。boundaryId 由 renderer 生成，幂等重放与丢回执重试共用同号。
+ * W7d/R3（单相协议）作用域边界通道合约。renderer 在 reader 真实关闭（W7d
+ * reader 关页 store 移除）后经隔离桥的单通道幂等 invoke 提交边界，main 在同步
+ * 段清除「来源实例=closedInstance」的旧单元并记入截止集。请求只有 reader 域
+ * 成员：closedInstance=已关闭 TabState.instanceId，scopeId=paperId。boundaryId
+ * 由 renderer 生成，幂等重放与丢回执重试共用同号。
+ * Task 4（R23）：lineage 域请求（W7c 恢复替换——closedInstance=被替换图旧会话
+ * sessionGeneration，scopeId=folderId）随恢复载入退役，不再是本合约成员；完整
+ * 旧图请求在本 schema 解析失败，preload 出站与 main 入站各自拒绝（零委托、
+ * 零清史）。
  */
 import { z } from 'zod'
 
-const topicScopeBoundaryReqBase = z
+/**
+ * 边界提交请求：strict 对象只收 reader 域字面量与五个非空身份字段；domain
+ * 取其他值、缺字段、多字段或空串一律解析失败。
+ */
+export const topicScopeBoundaryReqSchema = z
   .object({
     workspaceId: z.string().min(1),
     sessionGeneration: z.string().min(1),
     scopeId: z.string().min(1),
     closedInstance: z.string().min(1),
-    boundaryId: z.string().min(1)
+    boundaryId: z.string().min(1),
+    domain: z.literal('reader')
   })
   .strict()
-
-/**
- * 边界提交请求（domain 判别联合——两域字段面一致，scopeId/closedInstance 语义
- * 按域解释见头注）。
- */
-export const topicScopeBoundaryReqSchema = z.discriminatedUnion('domain', [
-  topicScopeBoundaryReqBase.extend({ domain: z.literal('reader') }),
-  topicScopeBoundaryReqBase.extend({ domain: z.literal('lineage') })
-])
 export type TopicScopeBoundaryRequest = z.infer<typeof topicScopeBoundaryReqSchema>
 
 /**

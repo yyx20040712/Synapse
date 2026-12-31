@@ -8,8 +8,13 @@
  *   （受锁测试断言子串不变）；返回 code+message，由调用方抛域错误。
  * - finalGraphGuardIssue：history-unit 在内存模拟的最终 touched 图结构守卫——
  *   一文献一节点（idx_lineage_paper 唯一）、悬空边（FK CASCADE 不得替 unit
- *   多写）、touched 边过单边守卫（含跨图）、全图无环。folder/paper 存在性
- *   属 service 事务前检查（给出具体 reason），不在本纯图件。
+ *   多写）、touched 边过单边守卫（含跨图）、全图无环、逆写触及的手调月组
+ *   一致（manualMonthGroupIssue）。folder/paper 存在性属 service 事务前检查
+ *   （给出具体 reason），不在本纯图件。
+ * - [UI02-6 月内占槽] manualMonthGroupIssue：touchedNodes 所在月组中任一成员带
+ *   槽宽=目标手调组，全组须槽宽一致/槽位非空/槽位互不重叠；空位与 max+1 追加
+ *   合法，纯自动组不判。只在逆写最终态判（正向首拖整组逐卡落笔的过程态不经
+ *   本守卫），故正常追加不被拦。
  * - reachable/hasCycle：环守卫可达性（from→to 方向；excludeEdgeId=换端重连
  *   时排除自身旧端点）。
  *
@@ -178,8 +183,51 @@ export interface FinalGraphGuardInput {
 const graphInvalid = (message: string): GraphGuardIssue => ({ code: 'CONFLICT', message })
 
 /**
+ * [UI02-6 月内占槽] 手调月组最终态守卫（history-unit 逆写专用）。判定序：
+ * 槽宽不一致→槽位缺失→槽位重叠。只看 touchedNodes 所在的 (folderId,year,month)
+ * 组；组内任一成员带槽宽即按手调组判全组（未触及的手调组不在本图模拟的
+ * 写面内，不判）。
+ */
+function manualMonthGroupIssue(
+  nodes: readonly LineageNode[],
+  touched: readonly LineageNode[]
+): GraphGuardIssue | null {
+  const groupKey = (n: LineageNode): string => `${n.folderId}\u0000${String(n.year)}\u0000${String(n.month)}`
+  const groups = new Map<string, LineageNode>()
+  for (const n of touched) {
+    if (!groups.has(groupKey(n))) groups.set(groupKey(n), n)
+  }
+  for (const g of groups.values()) {
+    const members = nodes.filter((n) => n.folderId === g.folderId && n.year === g.year && n.month === g.month)
+    const width = members.find((n) => n.slotWidth != null)?.slotWidth
+    // 纯自动组（全组无宽）：月内只按 slot 序，不判
+    if (width === undefined) continue
+    const label = `手调月组（${g.year === null ? '未定年' : String(g.year)} 年 ${g.month === null ? '未定' : String(g.month)} 月）`
+    const stray = members.find((n) => n.slotWidth !== width)
+    if (stray !== undefined) {
+      const shown = stray.slotWidth === undefined || stray.slotWidth === null ? '自动' : String(stray.slotWidth)
+      return graphInvalid(`${label}槽宽不一致：节点 ${stray.id} 为${shown}，月组槽宽 ${width}`)
+    }
+    const empty = members.find((n) => n.slot === null)
+    if (empty !== undefined) {
+      return graphInvalid(`${label}槽位缺失：节点 ${empty.id} 无槽位`)
+    }
+    const owner = new Map<number, string>()
+    for (const n of members) {
+      const slot = n.slot!
+      const other = owner.get(slot)
+      if (other !== undefined) {
+        return graphInvalid(`${label}槽位重叠：节点 ${other} 与 ${n.id} 同占 ${slot} 号槽`)
+      }
+      owner.set(slot, n.id)
+    }
+  }
+  return null
+}
+
+/**
  * history-unit 最终图结构守卫（§7.3 步骤 4）。判定序：一文献一节点→悬空边→
- * touched 边单边守卫→全图无环。
+ * touched 边单边守卫→全图无环→逆写触及的手调月组一致（[UI02-6]）。
  */
 export function finalGraphGuardIssue(input: FinalGraphGuardInput): GraphGuardIssue | null {
   for (const n of input.touchedNodes) {
@@ -197,5 +245,5 @@ export function finalGraphGuardIssue(input: FinalGraphGuardInput): GraphGuardIss
   if (hasCycle(input.nodes, input.edges)) {
     return graphInvalid('成环拒绝：恢复后的脉络图出现环路（连线不得成环）')
   }
-  return null
+  return manualMonthGroupIssue(input.nodes, input.touchedNodes)
 }

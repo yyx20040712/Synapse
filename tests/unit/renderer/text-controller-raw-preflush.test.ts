@@ -30,10 +30,10 @@ import {
   peekTextUndo
 } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { enqueueTabTask, laneDrain, resetTabLanes } from '../../../src/renderer/shared/tab-write-lane'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
-
-
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+// 本件无 resetModules——静态钉即模块终态（reader 档＋非空 workspace，scope 可开）
+configureReaderHistoryBackend('reader')
+setReaderHistoryWorkspaceId('ws-02b-unpin')
 const PAPER = 'p-raw-preflush'
 const TARGET = { paperId: PAPER, kind: 'paper-note' } as const
 
@@ -138,7 +138,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     const pre = w.ctl.flushPendingRaw()
     expect(peekTextUndo(TARGET)?.before).toBe('') // 打开单元在起步时已提交
     expect(w.order).toEqual([]) // 裸写不自行入链——run() 前零调用
-    expect(await pre.run()).toBe(true)
+    expect(await pre.run()).toMatchObject({ ok: true })
     expect(w.order).toEqual(['raw:b'])
     expect(w.db()).toBe('b')
     expect(w.ctl.view()).toMatchObject({ comment: 'b', saveState: 'saved' })
@@ -153,7 +153,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     w.ctl.edit('b')
     const pre = w.ctl.flushPendingRaw()
     w.ctl.edit('c') // 命令起步后的新输入
-    expect(await pre.run()).toBe(true)
+    expect(await pre.run()).toMatchObject({ ok: true })
     expect(w.order).toEqual(['raw:b']) // 写的是起步时捕获的 b
     expect(w.ctl.view()).toMatchObject({ comment: 'c', saveState: 'dirty' })
     pre.release()
@@ -178,7 +178,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     await turns()
     expect(w.order).toEqual(['persist:b']) // 等在途写，未叠发裸写
     first.resolve(true)
-    expect(await running).toBe(true)
+    expect(await running).toBe(true) // 在途等待/无载荷路径返回布尔（TextRawWriteResult 联合）
     expect(w.order).toEqual(['persist:b'])
     expect(w.db()).toBe('b')
     pre.release()
@@ -197,7 +197,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     const running = pre.run()
     await turns()
     first.resolve(false)
-    expect(await running).toBe(false)
+    expect(await running).toBe(false) // 在途等待路径失败=布尔 false
     expect(w.db()).toBe('')
     expect(w.ctl.view()).toMatchObject({ comment: 'b', saveState: 'failed' })
     pre.release()
@@ -209,7 +209,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     w.onRaw(() => false)
     w.ctl.edit('b')
     const pre = w.ctl.flushPendingRaw()
-    expect(await pre.run()).toBe(false)
+    expect(await pre.run()).toMatchObject({ ok: false })
     expect(w.order).toEqual(['raw:b'])
     expect(w.ctl.view()).toMatchObject({ comment: 'b', saveState: 'failed' })
     pre.release()
@@ -229,7 +229,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     }) // 命令在途期间的同值普通写（收口面）
     await turns()
     expect(w.order).toEqual([]) // 未入链——入链即排在命令任务之后并覆盖反向值
-    expect(await pre.run()).toBe(true)
+    expect(await pre.run()).toMatchObject({ ok: true })
     pre.release()
     await turns()
     expect(w.order).toEqual(['raw:b'])
@@ -248,7 +248,7 @@ describe('flushPendingRaw —— 操作层 history 命令的预 flush 准备', (
     w.ctl.edit('c') // 值已变（≠预 flush 对象 b）
     await w.ctl.flush()
     expect(w.order).toEqual(['persist:c'])
-    expect(await pre.run()).toBe(true)
+    expect(await pre.run()).toMatchObject({ ok: true })
     expect(w.order).toEqual(['persist:c', 'raw:b'])
     pre.release()
   })
@@ -259,7 +259,7 @@ describe('操作层恢复旧文（代际通知带恢复值）× 命令起步后�
     const w = makeWorld()
     ctl = w.ctl
     const pre = w.ctl.flushPendingRaw() // 操作层命令起步
-    expect(await pre.run()).toBe(true)
+    expect(await pre.run()).toBe(true) // 起步无待写载荷=布尔 true
     w.ctl.edit('new') // 命令起步后的新输入（未落库）
     bumpTextGeneration(TARGET, 'restored') // 操作层把本 target 恢复为 restored
     expect(w.ctl.view()).toMatchObject({ comment: 'new', saveState: 'dirty' })
@@ -277,7 +277,7 @@ describe('操作层恢复旧文（代际通知带恢复值）× 命令起步后�
     ctl = w.ctl
     w.ctl.edit('stale')
     const pre = w.ctl.flushPendingRaw()
-    expect(await pre.run()).toBe(true) // 预 flush 落库 stale
+    expect(await pre.run()).toMatchObject({ ok: true }) // 预 flush 落库 stale
     bumpTextGeneration(TARGET, 'restored') // 操作层随后恢复旧文
     pre.release()
     expect(w.ctl.view()).toMatchObject({ comment: 'restored', saveState: 'clean' })

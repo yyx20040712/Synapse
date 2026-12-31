@@ -1,18 +1,15 @@
 // b3: P7-H
 /**
- * [F-LGRAPH-01①U4] LineageNavPane —— 左侧导航窗格（Word 导航窗格式，
- * mockup §3.2；自顶栏并集切换器退役行 1 承接图/文件夹切换）。
+ * [F-LGRAPH-01①U4][UI01] 图内年月导航与宽度控制。选夹和指定图只在文献库目录。
  *
  * - 宽 208 缺省/右缘手柄拖动调宽 160–320（hover accent+ew-resize）。
  * - P-17 宽度+收起随图记忆=nav-pane-prefs（localStorage 单键 JSON map）。
- * - 内容自上而下：①NavGraphPicker 图/文件夹下拉 ②NavTimelineIndex
- *   时间线索引。
  * - [B5 设计稿 §3.4/§10.2/§11.4——wave C 2026-11-25 侧栏单态与开关迁移 断言翻转]
  *   收起/展开开关迁驻工具栏（LineagePaneToggles，经页面组合层 use-lineage-pane-controls 驱动：
  *   toggle 写「当前 folderId＋当前宽」的 per-folder prefs）；本件原「窗格头部＋收起钮」「收起态
  *   40px 窄条仅展开图标」与内部 toggleCollapsed 退役（不出现同一时刻两个同 testid 开关）。
  *   收起态=窗格 display:none 零占位（不占空 rail）；窗格常挂载只隐藏——per-folder 读取效应、
- *   拖宽写点与图/文件夹清单数据面（NavGraphPicker）不随收起销毁，从工具栏恢复时读回原宽。
+ *   拖宽写点不随收起销毁，从工具栏恢复时读回原宽。
  *   左栏显示态只由 lineage-view.store navCollapsed 单一状态源决定。
  */
 import { useEffect, useRef } from 'react'
@@ -20,15 +17,12 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { useLineageStore } from './lineage.store'
 import { useLineageViewStore } from './lineage-view.store'
 import { readNavPrefs, writeNavPrefs } from './nav-pane-prefs'
-import { NavGraphPicker, type NavFolder } from './nav-graph-picker'
 import { NavTimelineIndex } from './nav-timeline-index'
 
 /** [B5 §3.4] 收起态窗格样式：零占位（display:none——不占 40px 窄条；数据面常驻） */
 const HIDDEN_PANE_STYLE = { display: 'none' }
 
-export function LineageNavPane(props: {
-  onFoldersChange?(folders: NavFolder[] | null): void
-}): JSX.Element {
+export function LineageNavPane(): JSX.Element {
   const folderId = useLineageStore((s) => s.folderId)
   const nodes = useLineageStore((s) => s.nodes)
   const collapsed = useLineageViewStore((s) => s.navCollapsed)
@@ -91,14 +85,13 @@ export function LineageNavPane(props: {
     }
   }, [folderId, collapsed]) // 注：setWidth 恒稳；落定写面随图/收起态重建闭包
 
-  // [B5 §3.4] 收起=零占位隐藏（窗格常挂载：数据面与读取效应不随收起销毁）；窗格内零收起/展开钮（开关在工具栏）
+  // [B5 §3.4] 收起=零占位隐藏（窗格常挂载：记忆读取效应不随收起销毁）；窗格内零收起/展开钮（开关在工具栏）
   return (
     <aside
       className="lineage-nav"
       data-testid="lineage-nav-pane"
       style={collapsed ? HIDDEN_PANE_STYLE : { width: `${width}px` }}
     >
-      <NavGraphPicker onFoldersChange={props.onFoldersChange} />
       <NavTimelineIndex nodes={nodes} />
       <div
         className="nav-resize-handle"

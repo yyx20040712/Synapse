@@ -22,6 +22,20 @@ export async function expectSegmentAt(win: Page, x: number, y: number, edgeId?: 
   if (edgeId !== undefined) expect(desc, `段身归属守卫 ${edgeId}`).toContain(edgeId)
 }
 
+/** [UI02、F-LINEAGE-02 W-4] 重合时线名、高亮和点击都应属于最上层的手动边。 */
+export async function selectOverlappingEdge(win: Page, x: number, y: number, label: string): Promise<void> {
+  const manual = win.locator('.tl-edge[data-route="manual-override"]')
+  const id = await manual.getAttribute('data-edge-id')
+  if (!id) throw new Error('未找到重合处的手调线')
+  await expectSegmentAt(win, x, y, id)
+  await win.mouse.move(x, y)
+  await expect(win.getByTestId('tl-edge-tooltip')).toHaveText(label)
+  await expect(manual).toHaveClass(/\bhovered\b/)
+  await win.mouse.click(x, y)
+  await expect(manual).toHaveClass(/\bselected\b/)
+  await expect(win.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
+}
+
 /** 该边可见路线折线顶点（d 属性 own 域坐标序列——与提交门共用同一车道表，物化/
  *  加点落格值=路线顶点精确值；data-lane 占道观测可缺省不可靠，route d 恒在） */
 export async function readRoutePts(win: Page, edgeId: string): Promise<Array<[number, number]>> {

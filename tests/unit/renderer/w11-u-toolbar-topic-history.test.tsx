@@ -5,7 +5,8 @@
  * 不触 B8 undoActiveTab/redoActiveTab）；disabled=课题级方向可执行态（同代只读
  * 投影派生——同向 unknown 核账不双禁、反向在途不静默失联〔锁定口径=有反向顶则
  * 保持可点，点击命中入场槽安全拒绝零写〕、冻结禁用、无顶禁用）；边界清史（撤
- * 销落账→投影刷新）后按钮态立即更新；隔离正向零 B8 栈入项。装配沿 w8-key-
+ * 销落账→投影刷新）后按钮态立即更新；正向零 B8 栈入项。[W12-E2 02d] 无桥（唯
+ * 一路由）下 B8 旧栈不再引回钮态、点击零旧命令零课题接触（负锚）。装配沿 w8-key-
  * routing-fixture（真 SQLite+真协调器+隔离桥计数；先 import 本件依赖的夹具、
  * 后 import 被测模块——vi.mock 注册顺序契约）。
  */
@@ -26,11 +27,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  leaveLineagePage, reverseSubmits, seedReaderTab, setupW8Keys,
+  leaveLineagePage, mountHooks, pressKey, reverseSubmits, seedReaderTab, setupW8Keys,
   submitCount, teardownW8Keys
 } from './w8-key-routing-fixture'
 import { counters } from './w8-key-routing-steps'
 import { ReaderToolbar } from '../../../src/renderer/features/reader/view/ReaderToolbar'
+import { toolbarProps } from './reader-toolbar-props'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
 import { stackDepth, clearStack } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { resetTopicHistoryClientForTests, syncSnapshot, prepareTopicAnnotationCreate, submitPreparedTopicAnnotationCreate } from '../../../src/renderer/shared/history/topic-history-client'
@@ -88,19 +90,7 @@ function mountReaderToolbar(): void {
   act(() => {
     root = createRoot(host!)
     root.render(
-      <ReaderToolbar
-        page={0}
-        totalPages={1}
-        zoom={1}
-        color="yellow"
-        onNavigate={() => undefined}
-        onZoom={() => undefined}
-        onColor={() => undefined}
-        outlineOpen
-        onToggleOutline={() => undefined}
-        researchOpen
-        onToggleResearch={() => undefined}
-      />
+      <ReaderToolbar {...toolbarProps({ totalPages: 1, outlineOpen: true, researchOpen: true })} />
     )
   })
 }
@@ -226,6 +216,37 @@ it('空顶/未绑定会话：两方向钮如实禁用（不静默可点）', asy
   expect(button('reader-toolbar-redo').disabled).toBe(true)
 })
 
+it.each(['undo', 'redo'] as const)('R15：夹定稿时有真实 %s 顶仍禁用按钮和全局键，结束后仅手动重选生效', async (direction) => {
+  const coordinator = await import('../../../src/renderer/app/topic-finalize/finalize-coordinator')
+  const { setTopicFinalizeView } = await import('../../../src/renderer/app/topic-finalize/result-store')
+  seedReaderTab(PAPER, 'inst-q')
+  await createOn(PAPER, 'inst-q')
+  if (direction === 'redo') await runGlobalHistorySurface('undo')
+  mountReaderToolbar()
+  const unbind = mountHooks(['app'])
+  const action = button(`reader-toolbar-${direction}`)
+  const before = submitCount()
+  expect(action.disabled).toBe(false)
+  const busy = vi.spyOn(coordinator, 'topicFinalizeBusy').mockReturnValue(true)
+  try {
+    act(() => setTopicFinalizeView({ kind: 'busy' }))
+    const disabled = action.disabled
+    act(() => { pressKey(document.body, { key: direction === 'undo' ? 'z' : 'y', ctrlKey: true }) })
+    await settle()
+    expect([disabled, submitCount() - before]).toEqual([true, 0])
+  } finally {
+    busy.mockRestore()
+    act(() => setTopicFinalizeView({ kind: 'idle' }))
+    unbind()
+  }
+  await settle()
+  expect(submitCount()).toBe(before)
+  expect(action.disabled).toBe(false)
+  act(() => action.click())
+  await settle()
+  expect(submitCount()).toBe(before + 1)
+})
+
 it('冻结（quit closing）：两方向钮禁用；解除后按课题态恢复', async () => {
   seedReaderTab(PAPER, 'inst-q')
   await createOn(PAPER, 'inst-q')
@@ -278,20 +299,21 @@ it('反向在途不静默失联：有反向顶保持可点，点击命中入场�
   })
 })
 
-it('常规档（隔离关）：按钮照旧走 B8 undoActiveTab/redoActiveTab，课题层零接触', async () => {
-  const { isolationOn } = await import('./w8-key-routing-fixture')
-  isolationOn(false)
+it('无桥（唯一路由）：B8 栈有项钮仍禁用、点击零旧命令、课题零接触', async () => {
+  const { dropBridge } = await import('./w8-key-routing-fixture')
+  dropBridge()
   seedReaderTab(PAPER, 'inst-q')
   mountReaderToolbar()
   const c = counters()
-  expect(button('reader-toolbar-undo').disabled).toBe(true) // B8 栈空
+  expect(button('reader-toolbar-undo').disabled).toBe(true) // 课题空→禁用
   const { pushUndo } = await import('../../../src/renderer/features/reader/state/annotation-undo')
-  act(() => { pushUndo(PAPER, { kind: 'create', annotation: makeAnnotation('常规档值') }) })
-  expect(button('reader-toolbar-undo').disabled).toBe(false) // B8 栈深驱动（口径不变）
+  act(() => { pushUndo(PAPER, { kind: 'create', annotation: makeAnnotation('无桥旧栈值') }) })
+  expect(button('reader-toolbar-undo').disabled).toBe(true) // 旧栈不再引回钮态
   await act(async () => { button('reader-toolbar-undo').click() })
   await settle()
-  expect(coordinatorMocks.undoActiveTab).toHaveBeenCalledTimes(1) // B8 命令入口原样
-  expect(c.submitDelta()).toBe(0) // 课题层零接触
+  expect(coordinatorMocks.undoActiveTab).toHaveBeenCalledTimes(0) // 旧命令零
+  expect(coordinatorMocks.redoActiveTab).toHaveBeenCalledTimes(0)
+  expect(c.submitDelta()).toBe(0) // 课题零接触（缺传输零写）
   expect(c.snapshotDelta()).toBe(0)
   expect(submitCount()).toBeGreaterThanOrEqual(0)
 })

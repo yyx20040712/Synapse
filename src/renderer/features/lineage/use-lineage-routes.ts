@@ -11,7 +11,9 @@
  * blocked 边在一次连续阻塞期间只提示一次；恢复净空后再次阻塞可重新提示。
  */
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import type { LineageEdge, LineageNode } from '@shared/models/lineage'
 import { showToast } from '../../shared/ui/toast-store'
+import { rememberRoutes, remountRoutes, routeOwner } from './last-lineage-routes'
 import { publish } from './anchor-occupancy'
 import { buildSnapshot } from './edge-overlay-geom'
 import {
@@ -25,6 +27,8 @@ import {
 
 export function useLineageRoutes(args: {
   hostRef: RefObject<SVGSVGElement | null>
+  nodes: LineageNode[]
+  edges: LineageEdge[]
   inputs: EdgeGeomInput[]
   shiftedIds: ReadonlySet<string>
   groups: readonly unknown[]
@@ -44,7 +48,6 @@ export function useLineageRoutes(args: {
     const content = args.hostRef.current?.parentElement
     if (!(content instanceof HTMLElement)) return
     let raf = 0
-    const warn = (msg: string): void => console.warn(msg)
     const run = (): void => {
       raf = 0
       if (args.isSuspended?.() === true) return // [B3 §3.5] 挂起期早退——最终重算由布局终局 bump 承载
@@ -57,14 +60,21 @@ export function useLineageRoutes(args: {
       })
       // 视觉字段-only：零重算（路径引用/发布/blocked 提示面均不动）
       if (plan.mode === 'zero') return
-      const next: RoutedPath[] =
-        plan.mode === 'single'
-          ? args.inputs.map((e) =>
-              e.edgeId === plan.input.edgeId
-                ? routeEdge(plan.input, snap, warn, plan.carried)
-                : plan.keep.get(e.edgeId)!
-            )
-          : routeAll(args.inputs, snap, warn, plan.carried)
+      // [UX2] 增量计算预占的手调锚可能改变自动线，只允许无预占的完整结果供重挂使用。
+      let owner = plan.mode === 'full' && plan.carried.length === 0 ? routeOwner(args.nodes, args.edges) : null
+      const warn = (msg: string): void => {
+        owner = null
+        console.warn(msg)
+      }
+      // 本次挂载仍从空画布开始。命中只省去寻路，提示、首次发布和后续差分与冷算共用。
+      const restored = prevRef.current === null ? remountRoutes(owner, snap, args.inputs, args.uiScale) : null
+      const next = restored ?? (plan.mode === 'single'
+        ? args.inputs.map((e) =>
+            e.edgeId === plan.input.edgeId
+              ? routeEdge(plan.input, snap, warn, plan.carried)
+              : plan.keep.get(e.edgeId)!
+          )
+        : routeAll(args.inputs, snap, warn, plan.carried))
       const blocked = new Set(next.filter((p) => p.clearance === 'blocked').map((p) => p.edgeId))
       for (const edgeId of blocked) {
         if (!notifiedBlocked.current.has(edgeId)) showToast('该连线暂无可行走线', 'error')
@@ -79,6 +89,7 @@ export function useLineageRoutes(args: {
         paths: next,
         uiScale: args.uiScale
       }
+      rememberRoutes(owner, prevRef.current)
     }
     raf = requestAnimationFrame(run)
     const ro =
@@ -93,7 +104,7 @@ export function useLineageRoutes(args: {
       if (raf !== 0) cancelAnimationFrame(raf)
       ro?.disconnect()
     }
-  }, [args.hostRef, args.inputs, args.shiftedIds, args.groups, args.routeEpoch, args.uiScale, args.isSuspended])
+  }, [args.hostRef, args.nodes, args.edges, args.inputs, args.shiftedIds, args.groups, args.routeEpoch, args.uiScale, args.isSuspended])
 
   return paths
 }

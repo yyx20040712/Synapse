@@ -108,7 +108,9 @@ function joinKeyboardFlight(direction: 'undo' | 'redo'): Promise<boolean> | null
   return null
 }
 
-export function runGlobalHistory(direction: 'undo' | 'redo', context: GlobalHistoryContext): Promise<boolean> {
+export function runGlobalHistory(
+  direction: 'undo' | 'redo', context: GlobalHistoryContext, reconcileOnly = false
+): Promise<boolean> {
   // 首次 await 之前同步捕获（计划 S3「装配与竞态」；S2 增可见图身份）。
   const workspaceId = currentReaderHistoryWorkspaceId()
   const epochAtEntry = currentReaderAuthorityEpoch()
@@ -142,6 +144,7 @@ export function runGlobalHistory(direction: 'undo' | 'redo', context: GlobalHist
       const lineageReconciled = await context.lineage.reconcileUnresolved(direction)
       if (lineageReconciled !== null) return lineageReconciled
     }
+    if (reconcileOnly) return false
     const top = await readTopicReverseTop(direction)
     if (!top.done) return false
     const selected = top.top.selected
@@ -163,7 +166,7 @@ export function runGlobalHistory(direction: 'undo' | 'redo', context: GlobalHist
     // [W8/S2] 图域：可见图身份缺失（非图页/未 ready/缺端口）→零写拒绝；唯一所属图
     // 判断在 prepare（domain+单项 scope+scopeId===冻结 folderId）——错图立即 empty，
     // 不占请求号、不查较深层、不 setFolder、不开图、不读图猜。originInstance=冻结
-    // 图会话身份（W7c 同型：来源实例等值=恢复替换边界的清除匹配键）。
+    // 图会话身份（逆向信封必填；Task 4（R23）图恢复替换边界退役后不再充当清除匹配键）。
     if (selected.domain !== 'lineage') return false
     const identity = visibleGraph
     if (context.lineage === undefined || identity === undefined) return false

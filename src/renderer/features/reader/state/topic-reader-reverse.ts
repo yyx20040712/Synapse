@@ -20,6 +20,8 @@
  * [W8 返工 F2] 定位派发前按回执代次/提交版本核对定稿封口边界（commitCoveredBy
  * FinalizeBoundary——W5 peekTopicFinalizeBoundary 判读口径）：已被定稿覆盖的迟
  * 到回执只结算不导航；W5 合法回显（含边界判读的权威行回显）保留。
+ * [Task 8 / A] readerReverseIo：按原篇原实例的逆向 IO 读数（在途／原号待核账），
+ * 供文件夹写投影只读消费；执行起步与结束经 draft-io-state 发布通知。
  */
 import { currentReaderAuthorityEpoch, currentReaderHistoryWorkspaceId } from '../../../shared/history/reader-history-backend'
 import {
@@ -36,7 +38,10 @@ import type { FrozenReverseTop } from '../../../shared/history/topic-reverse-top
 import type { TopicHistoryReverseApply } from '../../../shared/history/topic-reader-reverse-result'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
 import { dispatchReaderHistoryLocate, readerHistoryLocateTarget } from '../anchors/topic-history-locate'
+import { readerNavPorts } from '../reader-navigation'
 import { useReaderStore } from './reader.store'
+import { hasPendingCommentSave } from '../interact/annotation-comment-receipt'
+import { notifyDraftIo } from '../interact/draft-io-state'
 
 interface ReverseEntry {
   prepared?: PreparedTopicHistoryReverse
@@ -54,9 +59,42 @@ interface ReverseEntry {
    * 派发的失效意图才走既有原号 cancel/确认逻辑。
    */
   dispatched?: boolean
+  /**
+   * [T6.2] 意图起步时冻结的导航序号（统一导航 currentNavigationId——端口未装配
+   * 时为 0 恒等）。成功回显的提交后定位派发前复核：用户已另导航（序号前进）→
+   * 只结算不派发（迟到不抢焦）；序号未变=恰一次定位。与 epochAtFreeze 分工：
+   * 后者管结构代、本序号管导航意图。
+   */
+  navIdAtFreeze?: number
+}
+
+/** [T6.2] 导航序号已前进（迟到的提交后定位不派发）；端口未装配=不启用该判据 */
+function navigationMovedSinceFreeze(entry: ReverseEntry): boolean {
+  const nav = readerNavPorts()
+  if (nav === null) return false
+  return entry.navIdAtFreeze !== nav.currentNavigationId()
 }
 
 const pending = new Map<string, ReverseEntry>()
+
+type ReverseKey = [workspaceId: string, paperId: string, instanceId: string, direction: 'undo' | 'redo']
+
+/** 旧请求的执行、核账和只读提示使用同一份冻结身份。 */
+function readReverseKey(key: string): ReverseKey {
+  return JSON.parse(key) as ReverseKey
+}
+
+function hasDispatchedRequest(entry: ReverseEntry): boolean {
+  return entry.dispatched === true && entry.prepared !== undefined
+}
+
+/** 同一标注尚待核实时，不能先逆写再把原结算行当成当前行。其他标注不受影响。 */
+export function reverseNeedsCommentReceipt(unit: FrozenReverseTop['selected'], instanceId: string): boolean {
+  const paperId = unit.scopeId[0]
+  return paperId !== undefined && unit.entityDeps?.inverse.some((dep) =>
+    dep.kind === 'annotation' && hasPendingCommentSave(paperId, dep.id, instanceId)
+  ) === true
+}
 
 /**
  * [W10-F 返工2] 片段域 apply 判定：remove/upsert=批注数组回显域（补发片段失效）；
@@ -67,14 +105,21 @@ function applyTouchesAnnotationArray(apply: TopicHistoryReverseApply): boolean {
   return apply.type === 'remove' || apply.type === 'upsert'
 }
 
-/** 入口占位与执行挂接（W2 形态：异步准备前占住入口；未知结果只保留冻结请求）。 */
+/** 入口占位与执行挂接（W2 形态：异步准备前占住入口；未知结果只保留冻结请求；
+ *  [T6.2] 同步段冻结导航序号——迟到回显的定位判据）。 */
 function startEntryRun(key: string, entry: ReverseEntry, frozenTop?: FrozenReverseTop): Promise<boolean> {
   if (entry.running !== undefined) return entry.running
+  if (entry.navIdAtFreeze === undefined) entry.navIdAtFreeze = readerNavPorts()?.currentNavigationId() ?? 0
   pending.set(key, entry)
+  const [, paperId] = readReverseKey(key)
   entry.running = executeEntry(key, entry, frozenTop).finally(() => {
     entry.running = undefined
     if (entry.prepared === undefined && pending.get(key) === entry) pending.delete(key)
+    notifyDraftIo(paperId)
   })
+  // [Task 8 / A] 逆向执行起步发布一次只读通知（running 已置位后发——读到即在途）；
+  // 结束通知放 finally——提交抛出（回执未知、冻结请求保留）同样送达
+  notifyDraftIo(paperId)
   return entry.running
 }
 
@@ -95,14 +140,14 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   // 键=入口同步段冻结的 [workspaceId,paperId,instanceId,direction]——prepare 与
   // 回显段的上下文取值都来自本次解析（W7d/R3-补编：不随现时 store/workspace
   // 重读；同键重试/核账复用同一冻结上下文）。
-  const [workspaceId, paperId, instanceId, direction] = JSON.parse(key) as [string, string, string, 'undo' | 'redo']
+  const [workspaceId, paperId, instanceId, direction] = readReverseKey(key)
   let frozen = entry.prepared
   if (frozen === undefined) {
     // W7d/R3-补编：originInstance=入口同步段读取的 tab 实例（第一次异步等待
     // 前绑定）；同号重试复用冻结信封（同号同载荷）。[W11-T] W2 指名入口退役：
     // 新执行只用已冻结 FromTop 顶——重领/核账从现有 prepared 起步；无新顶
     // 不读现顶、不占新号（fail-closed 零结算，即返回 false）。
-    if (frozenTop === undefined) return false
+    if (frozenTop === undefined || reverseNeedsCommentReceipt(frozenTop.selected, instanceId)) return false
     const prepared = await prepareTopicHistoryReverseFromTop({ workspaceId, top: frozenTop, originInstance: instanceId })
     if (!prepared.done) return false
     frozen = prepared.prepared
@@ -118,9 +163,12 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
     // W8/S4：执行体经 detailed 出口提交（真实 status/定位资格）——通知由本执
     // 行体发一次，等待者不各自 locate。
     if (entry.dispatched === true) return submitPreparedTopicHistoryReverseDetailed(request)
-    if (epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze) {
+    const stale = epochAtFreeze !== undefined && currentReaderAuthorityEpoch() !== epochAtFreeze
+    if (stale || reverseNeedsCommentReceipt(request.selected, instanceId)) {
       return cancelTopicHistoryRequest(request).then(
-        (): TopicHistoryReverseDetailedResult => ({ done: false as const, reason: 'stale' as const, detail: 'structure-epoch-stale' })
+        (): TopicHistoryReverseDetailedResult => ({
+          done: false, reason: 'stale', detail: stale ? 'structure-epoch-stale' : 'comment-result-pending'
+        })
       )
     }
     entry.dispatched = true
@@ -153,33 +201,30 @@ async function executeEntry(key: string, entry: ReverseEntry, frozenTop?: Frozen
   //（新草稿在场只更新基线不覆盖输入）
   if (apply.type === 'note') {
     echoNoteReverseWrite(apply.note, direction)
-    if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
-      const target = readerHistoryLocateTarget(apply, frozen.selected)
-      if (target !== null) dispatchReaderHistoryLocate(target)
-    }
+  } else {
+    const next =
+      apply.type === 'remove'
+        ? tab.annotations.filter((item) => item.id !== apply.id)
+        : tab.annotations.some((item) => item.id === apply.annotation.id)
+          ? tab.annotations.map((item) => item.id === apply.annotation.id ? apply.annotation : item)
+          : [...tab.annotations, apply.annotation]
+    useReaderStore.setState({
+      tabs: {
+        ...useReaderStore.getState().tabs,
+        [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
+      }
+    })
+  }
+  // [W8/S4、F2] W5 定稿已覆盖的迟到回执和 R11 零写只回显，不定位或重开篇。
+  if (!outcome.locateEligible || commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
     return true
   }
-  const next =
-    apply.type === 'remove'
-      ? tab.annotations.filter((item) => item.id !== apply.id)
-      : tab.annotations.some((item) => item.id === apply.annotation.id)
-        ? tab.annotations.map((item) => item.id === apply.annotation.id ? apply.annotation : item)
-        : [...tab.annotations, apply.annotation]
-  useReaderStore.setState({
-    tabs: {
-      ...useReaderStore.getState().tabs,
-      [paperId]: { ...tab, annotations: next, unfinalized: true, editRevision: (tab.editRevision ?? 0) + 1 }
-    }
-  })
-  // [W8/S4] 合法回显完成后的提交后定位：资格=committed 且 reason 无零写标记
-  // （outcome.locateEligible——R11 判读单源）；载荷按 Q4 双向表提取。本执行体
-  // 一次执行至多派发一次；定位失败/降级不反改业务终态（只读 UI 效果）。
-  // [W8 返工 F2] 已被定稿封口覆盖的迟到回执（同代提交版本≤封口版本）只结算
-  // 不导航——W5 合法回显保留，仅抑制定位派发（含 open-paper 闩锁）。
-  if (outcome.locateEligible && !commitCoveredByFinalizeBoundary(frozen.session.generation, outcome.response.committedVersion)) {
-    const target = readerHistoryLocateTarget(apply, frozen.selected)
-    if (target !== null) dispatchReaderHistoryLocate(target)
-  }
+  // 总评回显只更新正文基线，实际逆写还须推进原篇修订。用户已另行导航也不能漏记。
+  if (apply.type === 'note') useReaderStore.getState().markTabUnfinalized(paperId)
+  // [T6.2] Q4 定位只影响界面。操作后用户已经离开时不抢回焦点。
+  if (navigationMovedSinceFreeze(entry)) return true
+  const target = readerHistoryLocateTarget(apply, frozen.selected)
+  if (target !== null) dispatchReaderHistoryLocate(target)
   return true
 }
 
@@ -226,7 +271,7 @@ export function reconcileUnresolvedReaderDispatches(direction: 'undo' | 'redo'):
   const orphans: Array<[string, ReverseEntry]> = []
   let oppositePending = false
   for (const [key, entry] of pending) {
-    const parsed = JSON.parse(key) as [string, string, string, 'undo' | 'redo']
+    const parsed = readReverseKey(key)
     if (parsed[0] !== workspaceId) continue
     if (parsed[3] !== direction) {
       // [W8 返工 r3 同向优先] 反向未决（含 running 在途）只登记不即刻拒绝：混合
@@ -234,7 +279,7 @@ export function reconcileUnresolvedReaderDispatches(direction: 'undo' | 'redo'):
       // 一条，另一条重发由 W1 expectedUnitId/version 栈守卫裁决，栈不匹配自然拒
       // 绝，无误写面）；仅当无同向候选且存在反向才整键拒绝（r2 R2-2 口径收窄
       // ——原「任一反向未决即拒绝」把两个方向都锁死，复审 F1b）。
-      if (entry.running !== undefined || (entry.dispatched === true && entry.prepared !== undefined)) oppositePending = true
+      if (entry.running !== undefined || hasDispatchedRequest(entry)) oppositePending = true
       continue
     }
     if (entry.running !== undefined) {
@@ -242,7 +287,7 @@ export function reconcileUnresolvedReaderDispatches(direction: 'undo' | 'redo'):
       runningClaim ??= entry.running
       continue
     }
-    if (entry.dispatched === true && entry.prepared !== undefined) orphans.push([key, entry]) // ② unknown：原号核账
+    if (hasDispatchedRequest(entry)) orphans.push([key, entry]) // ② unknown：原号核账
   }
   if (runningClaim !== null) return runningClaim
   if (orphans.length > 0) {
@@ -273,10 +318,38 @@ export function resetReaderReverseForTests(): void {
 export function hasUnresolvedReaderDispatches(direction: 'undo' | 'redo'): boolean {
   const workspaceId = currentReaderHistoryWorkspaceId()
   for (const [key, entry] of pending) {
-    const parsed = JSON.parse(key) as [string, string, string, 'undo' | 'redo']
+    const parsed = readReverseKey(key)
     if (parsed[0] !== workspaceId || parsed[3] !== direction) continue
     if (entry.running !== undefined) return true
-    if (entry.dispatched === true && entry.prepared !== undefined) return true
+    if (hasDispatchedRequest(entry)) return true
   }
   return false
+}
+
+/** 该篇逆向的 IO 读数：saving=执行在途（准备或提交）；awaitingVerify=已派发回执未知的原号待核账 */
+export interface ReaderReverseIo {
+  saving: boolean
+  awaitingVerify: boolean
+  direction: 'undo' | 'redo' | null
+}
+
+/**
+ * [Task 8 / A] 该篇逆向（撤销/重做）的 IO 读数（只读零派发，文件夹写投影消费）。
+ * 未决判据与 hasUnresolvedReaderDispatches 同口径，另按原篇原实例：键中冻结的 tab
+ * 实例须等于当前实例。running 条目计在途；已派发且冻结请求仍在的非 running 条目计
+ * 待核账。direction=首个命中条目的方向。
+ */
+export function readerReverseIo(paperId: string, instanceId: string | undefined): ReaderReverseIo {
+  const io: ReaderReverseIo = { saving: false, awaitingVerify: false, direction: null }
+  if (instanceId === undefined) return io
+  const workspaceId = currentReaderHistoryWorkspaceId()
+  for (const [key, entry] of pending) {
+    const parsed = readReverseKey(key)
+    if (parsed[0] !== workspaceId || parsed[1] !== paperId || parsed[2] !== instanceId) continue
+    if (entry.running === undefined && !hasDispatchedRequest(entry)) continue
+    if (entry.running !== undefined) io.saving = true
+    else io.awaitingVerify = true
+    io.direction ??= parsed[3]
+  }
+  return io
 }

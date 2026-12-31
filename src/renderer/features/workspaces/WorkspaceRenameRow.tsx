@@ -1,6 +1,5 @@
 /**
- * [F-UIRES-02 R2] WorkspaceRenameRow —— 课题卡行内重命名编辑行
- * （WorkspacesPage 组件 250 行红线拆件——行为层规约随迁）。
+ * [F-UIRES-02 R2] 课题目录行内重命名编辑器。
  *
  * - 三键全套（shared/inline-keys 键面单源）：Enter 提交 / Esc 取消（先
  *   skipBlur 标记——防紧随失焦提交）/ isComposing 守卫。

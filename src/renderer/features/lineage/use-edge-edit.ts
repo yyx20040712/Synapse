@@ -9,7 +9,9 @@
  * （拖端点圆柄——[F-VISFB-66 裁定 3] 换端=清 via 重算自动路径+重钉锚，move
  * 期预览=直线〔固定端锚 pt→cursor/snap——L 重正交端点代数已退役
  * 删除〕）→ selected（换端/换锚 reconnectEdge——分层表见 onEndDown）；
- * 点空白/Esc/切模式/切图=idle（收尾转移 W-5）。
+ * 点空白/Esc/切图=idle（收尾转移 W-5）。
+ * - [UI02] 调线入口不随线型、聚焦或任何页面模式启停（原按 edit 模式注入的
+ *   enabled 面随三模式退役删除）：可否写入只由 store 提交门判定。
  *
  * - dragging 中断（pointercancel/指针移出画布失焦）=abort：via 回拖前定态
  *   不入撤销栈（[RR2] pointercancel 接 abort——§2.5 定案中断=不成立）；
@@ -38,6 +40,8 @@ import { runDocDragSession } from './edge-drag-session'
 import { useBlockedEdgeEdit } from './use-blocked-edge-edit'
 import type { AutoScrollHandle } from './drag-autoscroll'
 import { useLineageStore } from './lineage.store'
+import { useLineageViewStore } from './lineage-view.store'
+import { canEscapeCanvas } from './use-lineage-esc'
 import { showToast } from '../../shared/ui/toast-store'
 import { clientToOwnPt, clientToOwnRect } from './timeline-zoom'
 import { attachReconnectAutoscroll, type EdgeEditState } from './edge-edit-session-model'
@@ -52,7 +56,6 @@ const hitNodeId = (a: { nodeId: string }): string => a.nodeId
 import type { EdgeMenuTarget } from './EdgeMenu'
 
 export function useEdgeEdit(args: {
-  enabled: boolean
   pathsRef: React.MutableRefObject<RoutedPath[]>
   /** 宿主元素（svg——parentElement=.tl-content；卡 rect 采集+坐标换算锚） */
   hostRef: React.RefObject<SVGSVGElement | null>
@@ -92,8 +95,8 @@ export function useEdgeEdit(args: {
 } {
   const [state, setState] = useState<EdgeEditState>({ phase: 'idle' })
   const [menu, setMenu] = useState<EdgeMenuTarget | null>(null)
-  // [②U5/RR8] 卡 rect 与坐标换算锚驻 host；采集键=布局/路由变化，避免逐渲染采集。
-  // 换算器 z/u 在判定时取值（缩放后不滞留）。
+  // [②U5/RR8] 仅卡与车道本地几何驻 host 随键缓存（采集键=布局/路由变化，避免逐渲染
+  // 采集）；内容层原点与换算器 z/u 在换算时读（缩放后不滞留）。
   // [F-VISFB-31] 采集/换算÷s_eff=own 域——与路由快照（pathsRef pts）及
   // SNAP_R/PAD 常量族同系（旧 ÷z 与 own 域路由 pts 混算=u≠1 档调线错位）
   // [F-LANEGRID-01 B3b] 车道格线集随同键采集（buildSnapshot→laneLinesOf——
@@ -109,7 +112,10 @@ export function useEdgeEdit(args: {
       return { nodeId: el.dataset.nodeId ?? '', rect: clientToOwnRect(r, base) }
     })
     linesRef.current = laneLinesOf(buildSnapshot(content))
-    setPointConverter((cx, cy) => clientToOwnPt(base, cx, cy))
+    // [INV-154③] 原点按次现读：卡 rect 缓存的是相对内容层的 own 域几何，滚动/定稿
+    // 结果行使画布整体位移时不变；内容层的 client 域原点却随之改变，闭包采集时的
+    // base 会让光标 own 域滞后该位移（E-RC-01：下移 24→锚 left/2）
+    setPointConverter((cx, cy) => clientToOwnPt(content.getBoundingClientRect(), cx, cy))
   }, [args.hostRef, args.recomputeKey])
   const stateRef = useRef(state)
   stateRef.current = state
@@ -119,8 +125,6 @@ export function useEdgeEdit(args: {
   const priorSelRef = useRef<string | null>(null)
 
   const store = useLineageStore.getState
-  const enabledRef = useRef(args.enabled)
-  enabledRef.current = args.enabled
 
   // ── 拖拽会话基建：document 级 move/up+中断 abort（edge-drag-session 拆件）──
   // （[F-EDGEDBL-01] 块位上移至 via 手势装配之前——宿主持有坐标 ref 与会话
@@ -142,13 +146,12 @@ export function useEdgeEdit(args: {
   }
 
   // [F-EDGEDBL-01] 手势短时凭据实例（首拍线身建立→svg 层 dblclick 裁决→
-  // 会话收尾清空）
-  const gestures = useEdgeHitGestures()
+  // 会话收尾清空；store 端口=回执确认读权威经由——[E2 回炉 r1-F3]）
+  const gestures = useEdgeHitGestures(store)
 
   // [F-EDGEDBL-01] 工作折线+via 双击/顶点/段手势（use-edge-via-gestures 拆件
   // ——等价迁移；端点重连/选择/菜单仍驻宿主）
   const { polylineOf, onEdgeHitDbl, onVertexDown, onVertexContext, onSegDown } = useEdgeViaGestures({
-    enabledRef,
     stateRef,
     store,
     cardsRef,
@@ -168,26 +171,24 @@ export function useEdgeEdit(args: {
    *  消费一次；verdict 非 ignore 即已消费（事件层 preventDefault） */
   const onEdgeSurfaceDbl = useCallback(
     (source: EdgeDblSource, pt: Pt): EdgeDblVerdict => {
-      if (!enabledRef.current) return { action: 'ignore' }
       const verdict = gestures.resolveDbl(source)
       if (verdict.action === 'add') onEdgeHitDbl(verdict.edgeId, pt)
       return verdict
     },
-    [gestures, onEdgeHitDbl, enabledRef]
+    [gestures, onEdgeHitDbl]
   )
 
   /** [P2 返工 B3] svg 层 mousedown 串证人转发（detail=1 新串／d≥2 同串第二拍——
    *  P2-0 实测 pointerdown detail 恒 0 不可用；暂存/恢复在手势件侧 noteChordBeat） */
   const onEdgeChordBeat = useCallback((detail: number): void => gestures.noteChordBeat(detail), [gestures])
 
-  // [F-EDGEDBL-01] 手势凭据随会话收尾清空：Esc/中断 abort/点空白/切模式切
-  // 工具/边失效全部汇入 idle（单 seam）；卸载=ref 随宿主销毁
+  // [F-EDGEDBL-01] 手势凭据随会话收尾清空：Esc/中断 abort/点空白/切图
+  // 或边失效全部汇入 idle（单 seam）；卸载=ref 随宿主销毁
   useEffect(() => {
     if (state.phase === 'idle') gestures.clear()
   }, [state.phase, gestures])
 
   const select = useCallback((edgeId: string): void => {
-    if (!enabledRef.current) return
     setState({ phase: 'selected', edgeId })
   }, [])
 
@@ -211,7 +212,6 @@ export function useEdgeEdit(args: {
 
   const onEdgeHitClick = useCallback(
     (edgeId: string): void => {
-      if (!enabledRef.current) return
       const cur = stateRef.current
       // [回炉 R11③] 选中态左键点另一线=换选；同边=no-op（原 phase!==idle
       // return 使换选不可达）
@@ -222,7 +222,7 @@ export function useEdgeEdit(args: {
       if (cur.phase !== 'idle') return
       select(edgeId)
     },
-    [select, enabledRef]
+    [select]
   )
 
   /** 右键 pointerdown（button=2）瞬态高亮=瞬选（mockup §3.6 二轮批复④）；
@@ -230,13 +230,13 @@ export function useEdgeEdit(args: {
    *  [RR7] 开菜单记录 priorSelected（关闭撤瞬态高亮但保先在选中） */
   const onEdgeHitDown = useCallback(
     (edgeId: string, _pt: Pt, button: number, clientX: number, clientY: number): void => {
-      if (!enabledRef.current || button !== 2) return
+      if (button !== 2) return
       priorSelRef.current = stateRef.current.phase === 'selected' ? stateRef.current.edgeId : null
       select(edgeId)
       const e = store().edges.find((x) => x.id === edgeId)
       setMenu({ kind: 'edge', edgeId, label: e?.label ?? '', x: clientX, y: clientY, transient: true })
     },
-    [select, store, enabledRef, stateRef]
+    [select, store, stateRef]
   )
 
   /** 端点圆柄 pointerdown——reconnect 拖拽（换锚/跨卡换端） */
@@ -325,14 +325,13 @@ export function useEdgeEdit(args: {
   const autoRef = useRef<AutoScrollHandle | null>(null)
   useEffect(() => () => { autoRef.current?.stop(); autoRef.current = null }, [])
 
-  // Esc/点空白：selected/dragging 收尾+菜单关闭；切模式=态清空（W-5）
+  // Esc/点空白：selected/dragging 收尾+菜单关闭
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      if (menuRef.current !== null) {
-        closeMenu()
-        return
-      }
+      // 菜单自行处理 Esc；色板盖在选线上时先收板，不顺带取消线或卡片选择。
+      if (!canEscapeCanvas(e) || stateRef.current.phase === 'idle') return
+      if (stateRef.current.phase === 'selected' && useLineageViewStore.getState().paletteFor !== null) return
+      e.preventDefault()
       // [P8 返工] 活跃拖拽会话=Esc 先终止（移除 document move/up 监听——
       // 此后尾随 move/up 零反应，中断=不成立 RR2/W-5）再 idle（INV-80）
       sessionCleanupRef.current?.()
@@ -358,11 +357,6 @@ export function useEdgeEdit(args: {
       document.removeEventListener('pointerdown', onDown)
     }
   }, [closeMenu])
-
-  // 非 edit/非 select 工具=收尾转移（W-5：切模式/切图中止）
-  useEffect(() => {
-    if (!args.enabled) setState({ phase: 'idle' })
-  }, [args.enabled])
 
   // 边消失（删除/切图）=selected 失效防御；[RR8] 响应式订阅驱动即时清理。
   const selId = state.phase === 'idle' ? null : state.edgeId

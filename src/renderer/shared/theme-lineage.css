@@ -4,7 +4,7 @@
    LineageEdges 退役删除（方案切换=删旧方案）；工具条族（.lineage-toolbar）
    消费方 LineageToolbar 零动故保留；新增时间线族（.timeline/.tl-*）——
    值源=docs/design/mockups/2026-09-26_v2_theme-light.html L203-262 逐值誊录，
-   字号经 --fs-tl-* token（FS_DECL 负锚禁字面量）、色值全 token、mockup
+   字号共用 --fs-body 和 --fs-button（FS_DECL 负锚禁字面量）、色值全 token、mockup
    的 .2s 过渡=--dur-lazy 同值 token 化；暗/护眼族靠 token 自动随族
    （--mini-card/--month-dash P1 已入库）。
    [T3-P7B] 编辑交互族追加 2026-09-27（.lg- 段/.editing/.link-pick/
@@ -12,8 +12,7 @@
    .lineage-toolbar 旧族随 LineageToolbar 换装退役删除（方案切换=删旧方案）。
    （注释纪律：正文禁现「星斜杠」连写——提前终结注释会把后续规则吞进解析
    恢复区吞掉 .timeline 规则——2026-09-27 P7B e2e 探针实证。）
-   字号零新 token（票面）=最近值映射：12px→--fs-body；11.5px/11px→--fs-body；
-   10.5px→--fs-tl-hint；10px/9px/9.5px→--fs-micro。阴影/编辑提示底/移除钮
+   工具条与弹层使用常规两档。阴影/编辑提示底/移除钮
    色值=mockup 三稿同值主题恒定，经 theme.css [T3-P7B] token 承载。
    [B3] 拖拽会话域六族（.tl-card.dragging/.drag-slot/.drag-slot.faded/
    .drag-slot.cand/
@@ -21,7 +20,8 @@
    2026-11-22（commit A 纯物理拆件——规则文本零值改；--shadow-drag token
    本体留守 theme.css :root 单源；文本锁测试读面=双文件拼读）。
    [B5 wave C 2026-11-25] 单排工具栏三层壳皮肤自工具条换装迁入本件（§3.2）；原 drag 提示 chip、聚焦 dim、
-   空图空态与右下角缩放角标皮肤随方案切换删除（死代码即删）。 */
+   空图空态与右下角缩放角标皮肤随方案切换删除（死代码即删）。
+   [UI01、UI02] 画布、导航和侧栏共用界面字族与字号。选中底和焦点描边与文字分别取色。 */
 
 /* ══ [T3-P6] 脉络时间线（纵向年+月 DOM 时间线——mockup L203-262 逐值）══ */
 /* 滚动容器（pan/zoom INV-43/44 退役→滚动定位语义）；height:100%=Board 块级
@@ -34,7 +34,10 @@
      常量非主题族，权威区定义+此处注释互指）：577=默认档 1280 首月框 computed
      width 读数（border-box 口径——U0 钉死）。消费面=①.month-frame min-width
      （地板）②.tl-content min-width calc(+140px)（边层铺满滚动域——两消费式
-     共享单源，改地板值只动 theme.css 一处） */
+     共享单源，改地板值只动 theme.css 一处）
+     [UI01] 年计数与月标签是走线障碍集（edge-overlay-geom 按实际矩形采集）。
+     使用界面字体后，仍按实际字形复核卡片、悬浮笔记和走线（INV-111）。 */
+  font-family: var(--font-ui);
   flex: 1;
   height: 100%;
   overflow-y: auto;
@@ -55,11 +58,11 @@
   min-width: calc(var(--tl-frame-min) + 140px);
 }
 .tl-content:not(:has(.month-frame)) { min-width: 0; }
-/* A11 年距 38px；年份头=衬线数字（纯数字无「年」字）+「N 篇」mono 计数+细线 */
+/* A11 年距 38px。年份、篇数与月标按 UI02 共用常规字。 */
 .tl-year { margin-bottom: 38px; position: relative; z-index: 2; }
 .tl-year-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; }
-.tl-year-num { font-family: var(--serif); font-size: var(--fs-tl-year); color: var(--ink); letter-spacing: 1px; }
-.tl-year-meta { font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); }
+.tl-year-num { font-family: inherit; font-size: var(--fs-body); color: var(--ink); letter-spacing: 1px; }
+.tl-year-meta { font-family: inherit; font-size: var(--fs-body); color: var(--faint); }
 .tl-year-head::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 /* 月框：margin 左右 46px（[F-SLOTGRID-01 呈裁点 4] 右 58→46=corridor 右缘
    走廊遗产回收——通道语义改段式+相位，走廊预留退役）；框间距纵 26px */
@@ -98,15 +101,14 @@
 }
 /* [F-SLOTGRID-01 U1] 行容器：行内卡列隙 72（节距 200=卡 128+72）；奇行
    padding-left 100=错位相位 o（呈裁点 1 定值）；**不得加 position**——
-   拖拽 .dragging absolute 离流的包含块链（.month-frame）不能变 */
-.tl-row { display: flex; gap: 72px; }
+   拖拽 .dragging absolute 离流的包含块链（.month-frame）不能变。[UI02 第 6 项] min-height 72（=卡高）：手调空位可让整行无卡，空行仍占一行高 */
+.tl-row { display: flex; gap: 72px; min-height: 72px; }
 .tl-row.odd { padding-left: 100px; }
 /* A4 空月框+P8 拖入提示形态预留（分组自 nodes 派生不造空框数据——票面
    备案：样式类在场无 DOM 消费） */
 .month-frame.empty-frame { border-color: var(--line); }
-.frame-hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--fs-tl-hint); color: var(--faint); }
-/* 月标签胶囊（mockup L238：10px panel 底 accent 字 dashed 边 mono tabular-nums；
-   10px=--fs-micro 同值复用） */
+.frame-hint { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--fs-body); color: var(--faint); }
+/* [UI02] 月标签的宽度按实字计入避障。行高连同内边距与边框对齐框线。 */
 .month-tag {
   position: absolute;
   /* [F-LANEGRID-01 B4] 骑框线（2026-11-20 用户裁决：中轴=框上边界）：
@@ -118,7 +120,8 @@
   top: -10px;
   left: 12px;
   z-index: 3;
-  font-size: var(--fs-micro);
+  font-size: var(--fs-body);
+  line-height: 15px;
   padding: 1.5px 9px;
   border-radius: 99px;
   background: var(--panel);
@@ -142,7 +145,7 @@
   background: var(--mini-card);
   border: 1px solid var(--mini-card-line);
   border-radius: 8px;
-  padding: 5px 6px 4px;
+  padding: 3px 6px 2px;
   box-shadow: var(--shadow-card);
   /* [F-VISFB-67] 卡恒 128 不压缩（窄视口卡宽压缩族退役——三改原子之一；
      地板矩阵内行自然宽 528≤框内容宽 549.8 恒不触缩） */
@@ -203,7 +206,7 @@
   pointer-events: none;
 }
 .tl-edge-hits .edge-handle { pointer-events: all; }
-/* [F-VISFB-23 N2] browse 态边名 tooltip：portal 挂 document.body（fixed 视口
+/* [F-VISFB-23 N2] 线名 tooltip：portal 挂 document.body（fixed 视口
    基准，先例=EdgeMenuHost R14）；pointer-events:none=INV-97 零指针截获义务；
    超长线名单行省略 */
 .tl-edge-tooltip {
@@ -247,6 +250,8 @@
   min-width: 0;
 }
 .lg-toolbar-scroll {
+  --toolbar-inset: 18px;
+  scroll-padding-inline: calc(var(--toolbar-inset) + 36px);
   position: relative; /* 本容器=轨内 absolute 后代（sr-only 标签）的包含块：否则上溯到壳层（relative）而逃出
                          本容器裁剪面——1024 下最右开关的 sr-only 把 main 右溢 4px、页面底部多出横向滚动条
                          （wave C 视觉门发现；e2e 锁=lineage.spec B5-E09「页面级零横向溢出」） */
@@ -277,7 +282,7 @@
   min-width: 100%; /* 宽视口铺满工具栏——不是给应用或视口设置最小宽度 */
   align-items: center;
   gap: 4px;
-  padding: 10px 18px;
+  padding: 10px var(--toolbar-inset);
   background: var(--bg);
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-body);
@@ -287,21 +292,25 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
-/* ghost 钮禁用态（[B5 §2.3] 编辑工具非 edit 禁用／缩放边界禁用／清空聚焦禁用——
-   三模式常驻后需要可见的禁用反馈） */
+/* ghost 钮禁用态（[B5 §2.3] 编辑工具在读图或保存期间禁用／缩放边界禁用／清空聚焦禁用——
+   同一排工具需要可见的禁用反馈） */
 .lg-btn.ghost:disabled { opacity: 0.45; cursor: default; }
-/* [B5 §3.1] 缩放组：百分比复位钮=纯 N%、等宽字、宽度稳定（100%↔50% 不跳宽） */
+/* [B5 §3.1] 缩放组：百分比复位钮=纯 N%、等宽数字、宽度稳定（100%↔50% 不跳宽）。
+   [UI01] 数字随界面无衬线字体（等宽由 tabular-nums 承担，不再用等宽字体栈） */
 .lg-zoom { display: inline-flex; align-items: center; gap: 2px; }
 .lg-btn.ghost.lg-zoom-percent {
   min-width: 52px;
   justify-content: center;
   padding: 6px 6px;
-  font-family: var(--mono);
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
 .lg-toolbar button { font-family: inherit; }
+/* [UI01] 文字按钮比正文大一档，选中时不改字重。 */
 .lg-btn {
-  font-size: var(--fs-body);
+  font-size: var(--fs-button);
+  font-weight: var(--fw-regular);
+  line-height: 1.4;
   color: var(--accent-ink);
   background: var(--accent);
   padding: 6px 14px;
@@ -310,15 +319,23 @@
   cursor: pointer;
   box-shadow: var(--shadow-lg-btn);
 }
-.lg-btn.ghost { background: var(--panel); color: var(--dim); border: 1px solid var(--line); box-shadow: none; }
+/* [UI01] ghost 钮的可见文字是常规操作，用墨色；纯图标钮（syn-icon-btn——选择/撤销重做/
+   缩放/展开）无可见文字，图标保持深灰，与同排公共收起钮（.collapse-btn）和阅读器工具钮
+   同色。本规则源序在 tools 件 .lg-btn.ghost.on 之前，选中态 accent 图标不被压制 */
+.lg-btn.ghost { background: var(--panel); color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
+.lg-btn.ghost.syn-icon-btn { color: var(--dim); }
+/* [UI02] 窄窗收紧按钮留白，保留年月栏开关和横滚。 */
+@media (max-width: 1100px) {
+  .lg-toolbar .lg-btn { padding-inline: 10px; }
+  .lg-toolbar .lg-sep { margin-inline: 3px; }
+}
 .lg-btn.editing { background: var(--signal); color: var(--accent-ink); box-shadow: var(--shadow-lg-edit); }
 
-/* 编辑态（.timeline.editing——mode 驻 Timeline 单源 INV-80）：
-   命中层双闸 CSS 面（P7a 基线 none→edit 开 stroke+pointer L225）；
+/* [UI02、INV-80] 画布内只有连线的透明描边参与命中；
    卡 hover faint 轮廓（mockup L259-260） */
-.timeline.editing .tl-edge-hit { pointer-events: stroke; cursor: pointer; }
-.timeline.editing .tl-card { outline: 1px dashed transparent; }
-.timeline.editing .tl-card:hover { outline-color: var(--faint); }
+.timeline .tl-edge-hit { pointer-events: stroke; cursor: pointer; }
+.timeline .tl-card { outline: 1px dashed transparent; }
+.timeline .tl-card:hover { outline-color: var(--faint); }
 /* 拾取态（picker≠idle）：容器 crosshair+卡例外 pointer（D-P7B-2） */
 .timeline.link-pick { cursor: crosshair; }
 .timeline.link-pick .tl-card { cursor: pointer; }
@@ -338,7 +355,8 @@
   color: var(--ink);
 }
 .pop button { font-family: inherit; }
-.pop h4 { font-size: var(--fs-body); letter-spacing: 2px; color: var(--faint); margin-bottom: 9px; font-weight: 600; }
+/* [UI01] 弹层内 h4 是局部标题：字色用墨色（字距沿承 mockup 2px） */
+.pop h4 { font-size: var(--fs-body); letter-spacing: 2px; color: var(--ink); margin-bottom: 9px; font-weight: var(--fw-regular); }
 .acc { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; overflow: hidden; }
 .acc-head {
   display: flex;
@@ -353,13 +371,14 @@
   text-align: left;
   color: inherit;
 }
-.acc-head .tri { font-size: var(--fs-micro); color: var(--faint); width: 9px; }
-.acc-head .cnt { margin-left: auto; font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); }
-.acc-head.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.acc-head .tri { font-size: var(--fs-body); color: var(--faint); width: 9px; }
+.acc-head .cnt { margin-left: auto; font-family: inherit; font-size: var(--fs-body); color: var(--faint); }
+/* [UI01] 选中项：浅墨绿底配墨黑文字，强调只留在底色上 */
+.acc-head.on { background: var(--accent-soft); color: var(--ink); font-weight: var(--fw-regular); }
 .acc-body { padding: 6px 8px 8px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 5px; }
 /* [R6① 回炉 1] 升 (0,3,0)：原 .acc-body .pbtn 与 .pop .pbtn 同特异性被
-   源序覆盖=死声明（组内小钮意图值 fs-tl-hint/4px 0 真正生效） */
-.pop .acc-body .pbtn { margin-top: 2px; font-size: var(--fs-tl-hint); padding: 4px 0; }
+   源序覆盖=死声明（组内小钮取按钮档，保留 4px 0 内边距） */
+.pop .acc-body .pbtn { margin-top: 2px; font-size: var(--fs-button); padding: 4px 0; }
 .pop .schip {
   display: flex;
   align-items: center;
@@ -380,13 +399,13 @@
    chip i 恒挂组件 inline borderTop（linePreviewStyle）=该属性死声明） */
 .pop .schip i { width: 26px; display: inline-block; }
 .pop .schip .nm { flex: 1; }
-.pop .schip .ct { font-family: var(--mono); font-size: var(--fs-micro); color: var(--faint); }
+.pop .schip .ct { font-family: inherit; font-size: var(--fs-body); color: var(--faint); }
 .pop .acts { display: flex; gap: 6px; margin-top: 2px; }
-.pop .pbtn { flex: 1; text-align: center; font-size: var(--fs-body); padding: 5px 0; border-radius: 7px; cursor: pointer; }
+.pop .pbtn { flex: 1; text-align: center; font-size: var(--fs-button); padding: 5px 0; border-radius: 7px; cursor: pointer; }
 .pop .pbtn.pri { background: var(--accent); color: var(--accent-ink); border: 0; }
 .pop .pbtn.sec { border: 1px solid var(--line); color: var(--dim); background: transparent; }
 .pop .pbtn.dgr { border: 1px solid var(--pop-danger-a50); color: var(--pop-danger); background: transparent; }
-.pop .foot-note { font-size: var(--fs-micro); color: var(--faint); margin-top: 8px; }
+.pop .foot-note { font-size: var(--fs-body); color: var(--dim); margin-top: 8px; }
 /* 新建线型内联表单（D-P7B-4——名称+预览线+确定取消） */
 .newsub-form { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
 .newsub-form input {
@@ -402,11 +421,17 @@
 .newsub-form .newsub-preview { display: block; width: 100%; }
 .newsub-form .newsub-acts { display: flex; gap: 6px; }
 
-/* ══ [T3-P8] 拖拽连线层淡化+改月弹层+检查面板族（mockup L223/L312-318/
-   L264-281 逐值；字号 token 映射：14px→--fs-title/12px→--fs-body/11.5px→
-   --fs-body/10.5px→--fs-tl-hint/10px·9.5px→--fs-micro/9px→--fs-nano）══ */
+/* ══ [UI01 常规界面的配色与字体] 图页常规菜单与结果行的文字 ══
+   右键菜单（节点菜单、笔记菜单、调线菜单）的标题行、分组说明和线形行标：次要信息
+   正文档深灰。三件菜单 portal 挂 body，与画布共用字体；原 arbitrary 字号类不受
+   @theme 重绑、行内浅灰承载目标标识，一并改为本类 */
+.lg-menu-cap { font-size: var(--fs-body); color: var(--dim); }
+/* 定稿结果独立于工具栏的横滚区。 */
+.lg-finalize-result { font-size: var(--fs-body); color: var(--ink); }
+
+/* [T3-P8] 改月弹层和检查面板用公共字级。 */
 /* [B5 设计稿 §4——wave C 2026-11-25 方案切换=删旧] 聚焦 dim 皮肤族（非聚焦卡/全部线的 dim 与
-   其 hover 回升、根态标记类）随无 dim 删除；聚焦视觉=仅 focus 模式本集卡 accent 描边
+   其 hover 回升、根态标记类）随无 dim 删除；聚焦视觉=本集卡 accent 描边
    （.tl-card.focused——theme-lineage-nav.css）。 */
 /* [②U7/P-4] 缩放：spacer 绝对定位撑滚动域（.timeline relative——滚动含
    绝对后代溢出；不约束 content 布局防互撑环）；[B5 §4.2] 原右下角缩放角标皮肤随角标件

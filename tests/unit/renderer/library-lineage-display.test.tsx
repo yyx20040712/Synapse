@@ -23,6 +23,7 @@ import { makeApiStub } from '../../utils/api-client-mock'
 import { makeDetail } from '../../utils/factories'
 
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
+import { installCommandFolder } from './folder-command-fixture'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -143,6 +144,7 @@ function drIdText(): string {
 
 describe('T3-P5 PaperDetailPanel 短号同源（D-I-3）', () => {
   beforeEach(() => {
+    installCommandFolder('default', 'detail:1', '__main__')
     vi.clearAllMocks()
   })
 

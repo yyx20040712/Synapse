@@ -11,6 +11,7 @@
  */
 import { useRef, useState } from 'react'
 import { api, unwrap, ApiClientError } from '../../api/client'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { showToast } from '../../shared/ui/Toast'
 import type { RenameState } from './FolderNavRows'
 
@@ -53,7 +54,9 @@ export function useFolderNavEdit(props: {
     if (writePendingRef.current) return
     writePendingRef.current = true
     try {
-      await unwrap(api.folders.create({ name: trimmed }))
+      // [T6.3 增强与离夹] 行内新建在途登记离夹检查（R14：结构即时写在途不换夹；
+      // reloadFolders=只读刷新不入登记）
+      await observePreparingWrite(unwrap(api.folders.create({ name: trimmed })))
       setCreating(false)
       await reloadFolders()
       onMutated()
@@ -74,7 +77,8 @@ export function useFolderNavEdit(props: {
     if (writePendingRef.current) return
     writePendingRef.current = true
     try {
-      await unwrap(api.folders.rename({ id: state.folderId, name: trimmed }))
+      // [T6.3 增强与离夹] 行内重命名在途登记离夹检查（同上——本件唯一写面）
+      await observePreparingWrite(unwrap(api.folders.rename({ id: state.folderId, name: trimmed })))
       setRenaming(null)
       await reloadFolders()
       onMutated()

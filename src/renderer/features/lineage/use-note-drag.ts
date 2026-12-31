@@ -10,6 +10,11 @@
  * - [S6] 会话指针绑定（useDrawLine RR17 先例同型）：他指 move/up 不驱动
  *   不收尾本会话（pointerId 缺省=鼠标/jsdom MouseEvent 型放行）+window
  *   blur=中止丢弃（回弹 store 现值零写）；
+ * - [UI02] 拖动中主动 Esc=中止（与 window blur 同径：丢弃 live 回弹零写）。只在会话
+ *   在场且本次 Esc 属画布时消费（canEscapeCanvas——输入焦点/组词/对话框/菜单/已被前层
+ *   消费的不碰）；preventDefault 即消费标记，全局单口与其他层据 defaultPrevented 不再
+ *   处理同一次 Esc。监听挂 document 捕获段，在手手势先于选线等层。pointercancel 合约
+ *   不变（仍与 pointerup 同径，位移才提交）；
  * - [S1②] saving 进入=中止在飞会话丢弃 live（与零位移同族=不提交回弹）；
  * - [R3] pointerup 异步落点写前核在场（他径已删=静默丢弃）；
  * - 渲染面窄读：drag={id,live}（拖动中笔记 left/top=live）。
@@ -21,6 +26,7 @@ import { useLineageStore } from './lineage.store'
 import { lineageIoInFlight } from './lineage-session-model'
 import { clampToContent, NOTE_H, NOTE_W, toOwnPt } from './lineage-note-geom'
 import { runWithNoteWriteSource } from './lineage-note-draft-identity'
+import { canEscapeCanvas } from './use-lineage-esc'
 import { startAutoScroll, type AutoScrollHandle } from './drag-autoscroll'
 
 interface DragState {
@@ -138,16 +144,26 @@ export function useNoteDrag(contentRef: RefObject<HTMLDivElement | null>): {
       lastClientRef.current = null
       setState(null)
     }
+    // [UI02] 拖动中主动 Esc=中止（与 blur 同径）。挂在 document 捕获段（useDrawLine 会话
+    // Esc 同段）：在手手势先于同层的选线等监听与 window 上的全局单口。会话不在场或非画布
+    // Esc 不消费，留给输入框/对话框/菜单/其他层
+    const onEsc = (e: KeyboardEvent): void => {
+      if (stateRef.current === null || !canEscapeCanvas(e)) return
+      e.preventDefault()
+      onAbort()
+    }
     document.addEventListener('pointermove', onMove)
     document.addEventListener('pointerup', onUp)
     document.addEventListener('pointercancel', onUp)
     window.addEventListener('blur', onAbort)
+    document.addEventListener('keydown', onEsc, true)
     return () => {
       auto?.stop()
       document.removeEventListener('pointermove', onMove)
       document.removeEventListener('pointerup', onUp)
       document.removeEventListener('pointercancel', onUp)
       window.removeEventListener('blur', onAbort)
+      document.removeEventListener('keydown', onEsc, true)
     }
   }, [dragging, contentRef])
 

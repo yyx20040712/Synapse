@@ -30,7 +30,7 @@
  */
 import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import type { LineageGraphRes } from '@shared/ipc/schemas'
-import type { WriteAction } from '@shared/recovery/schemas'
+import type { WriteAction } from '@shared/models/lineage-edit'
 import type { GhostFolderChoice } from './conflictResolution'
 
 export type ConflictPolicy = 'discard' | 'ghost-folder'

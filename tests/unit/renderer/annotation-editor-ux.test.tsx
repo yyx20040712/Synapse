@@ -5,7 +5,7 @@
  * 锁两个缺项：
  * ① 自动保存反馈——输入停顿 1.5s 触发 onAutosave（[B4-A R1] IDLE_FLUSH_MS 共享
  *   单源，旧 800ms 退役；窗口内续输合并同一单元、与已存值相同不触发），resolve
- *   true→「已保存」标记 / false→「保存失败」标记；保存中续输的跨格序列（宪法
+ *   true→静默落定 / false→「保存失败」标记；保存中续输的跨格序列（宪法
  *   状态机前置：结果不作废 dirty 态）。
  * ② 撤销/重做值栈——按钮对（栈空 disabled）+ 键盘 Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z
  *   拦截接值栈 + 深度上限 10（[B4-A R1] 旧 100 步退役）+ IME composition 整段一步。
@@ -16,19 +16,26 @@
  * annotation-editor-units.test.tsx（R1 新增件——本件近 max-lines 500）。
  * AnnotationPopups 接线面（含 [W-A 门二] busy 串行竞态）在
  * annotation-popups-autosave.test.tsx（门二轮拆件——本件曾超 max-lines 500）。
+ * IME 守卫/点击重聚焦（F-RDR-02）在 annotation-editor-ime-guard.test.tsx
+ * （02b 行数锁拆件——describe 整段迁出，断言不变）。
  * React act 环境对齐 annotation-layer.test.tsx 既有形态；输入模拟对齐
  * lineage-tag-edit.test.tsx（native value setter + input 事件）。
  */
+import { annotationFailure, expectCommentSettled } from './save-feedback-assert'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeAnnotation } from '../../utils/factories'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 import type { AnnotationRect } from '../../../src/shared/models/annotation'
-import { clearAllTextHistory, TEXT_HISTORY_DEPTH_MAX } from '../../../src/renderer/features/reader/state/reader-text-history'
+import { clearAllTextHistory, TEXT_HISTORY_DEPTH_MAX, type TextTargetKey } from '../../../src/renderer/features/reader/state/reader-text-history'
 import { AnnotationEditor } from '../../../src/renderer/features/reader/view/AnnotationEditor'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { recordOrdinaryEcho } from './annotation-editor-units-world'
+import type { TextHistoryCommandContext, TextRawWriteResult } from '../../../src/renderer/features/reader/state/reader-text-controller-model'
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+// 本件无 resetModules——静态钉即模块终态（reader 档＋非空 workspace，scope 可开）
+configureReaderHistoryBackend('reader')
+setReaderHistoryWorkspaceId('ws-02b-unpin')
 
 /** 完整形态最小标注（comment 可覆写——lastSaved 语义用例需非空初值） */
 const RECT: AnnotationRect = { page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }
@@ -93,9 +100,32 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
 function renderEditor(
   props: Partial<Parameters<typeof AnnotationEditor>[0]> = {}
 ): { onAutosave: ReturnType<typeof vi.fn>; onCancel: ReturnType<typeof vi.fn> } {
-  const onAutosave = vi.fn(() => Promise.resolve(true))
+  const onAutosave = vi.fn(async (_comment: string): Promise<boolean> => true)
   const onCancel = vi.fn()
-  // [B4-A 回炉 R5 fixture migration] 裸写体端口必选：夹具写体本就不入链，同一桩兼作裸通道
+  // [W12-E2 02b] 三通道写体分离（units-world 同形）：普通写=布尔+真实回显登记
+  // （recordOrdinaryEcho——后续 undo 的 endpoint 行判据）；裸写/反向写=结构化回执
+  // （row+echoUnits——runSharedTextHistory execute 的「缺少真实回显」失败面）。
+  // base=注入桩或默认桩：注入桩照常承接计数断言（三通道同源委托）。
+  const base = (props.onAutosave ?? onAutosave) as (
+    comment: string,
+    key?: TextTargetKey,
+    context?: TextHistoryCommandContext
+  ) => Promise<boolean | TextRawWriteResult>
+  const asOk = (result: boolean | TextRawWriteResult): boolean =>
+    typeof result === 'boolean' ? result : result.ok
+  const ordinaryWrap = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<boolean> => {
+    const ok = asOk(await base(comment, key, context))
+    if (ok) recordOrdinaryEcho(comment, key, context)
+    return ok
+  })
+  const rawWrap = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> => {
+    const ok = asOk(await base(comment, key, context))
+    return { ok, row: { id: `raw-${comment}` }, echoUnits: context?.unitIds?.map((unit) => ({ unitId: unit.unitId })) }
+  })
+  const historyWrap = vi.fn(async (comment: string, key: TextTargetKey, context?: TextHistoryCommandContext): Promise<TextRawWriteResult> => {
+    const ok = asOk(await base(comment, key, context))
+    return { ok, row: { id: `history-${comment}` } }
+  })
   act(() => {
     root!.render(
       <AnnotationEditor
@@ -104,9 +134,10 @@ function renderEditor(
         busy={false}
         onCancel={onCancel}
         onDelete={vi.fn()}
-        onAutosave={onAutosave}
-        onAutosaveRaw={props.onAutosave ?? onAutosave}
         {...props}
+        onAutosave={ordinaryWrap}
+        onAutosaveRaw={rawWrap}
+        onHistoryWriteRaw={historyWrap}
       />
     )
   })
@@ -127,14 +158,11 @@ function redoBtn(): HTMLButtonElement {
   return host!.querySelector<HTMLButtonElement>('[data-testid="annotation-editor-redo"]')!
 }
 
-function savedFlag(): Element | null {
-  return host!.querySelector('[data-testid="annotation-saved-flag"]')
-}
 
 describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
   it('初始态：无已保存标记、撤销/重做均禁用、1.5s 后未输入不触发自动保存', async () => {
     const { onAutosave } = renderEditor()
-    expect(savedFlag()).toBeNull()
+    expect(annotationFailure(host!)).toBeNull()
     expect(undoBtn().disabled).toBe(true)
     expect(redoBtn().disabled).toBe(true)
     await act(async () => {
@@ -143,7 +171,7 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
     expect(onAutosave).not.toHaveBeenCalled()
   })
 
-  it('输入停顿 1.5s（1_499 零写/1_500 恰写一次）→ onAutosave 收值且 resolve true → 「已保存」标记在场', async () => {
+  it('输入停顿 1.5s（1_499 零写/1_500 恰写一次）→ onAutosave 收值且 resolve true → 落定不提示', async () => {
     const { onAutosave } = renderEditor()
     typeInto(textarea(), '我是奶龙')
     // [B4-A R1] 合同值以字面量锚定（常量改值时窗口不随常量同移——防边界用例退化为同义反复）
@@ -155,8 +183,8 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
       await vi.advanceTimersByTimeAsync(1)
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onAutosave).toHaveBeenCalledWith('我是奶龙')
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expect(onAutosave.mock.calls[0]?.[0]).toBe('我是奶龙') // 02b：恒携 (comment,key,context)——值断言取首参
+    expectCommentSettled(host!)
   })
 
   it('防抖窗口内续输合并：只调一次、值=最后值', async () => {
@@ -175,7 +203,7 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
       await vi.advanceTimersByTimeAsync(500)
     })
     expect(onAutosave).toHaveBeenCalledTimes(1)
-    expect(onAutosave).toHaveBeenCalledWith('我是奶龙')
+    expect(onAutosave.mock.calls[0]?.[0]).toBe('我是奶龙') // 02b：恒携 (comment,key,context)——值断言取首参
   })
 
   it('resolve false → 「保存失败」标记', async () => {
@@ -184,13 +212,13 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
   })
 
-  it('保存中续输（跨格序列）：在途结果不作废 dirty → 下一轮存新值后才显「已保存」', async () => {
+  it('保存中续输（跨格序列）：在途结果不作废 dirty → 下一轮存新值后才落定', async () => {
     const d1 = deferred<boolean>()
     const d2 = deferred<boolean>()
-    const onAutosave = vi.fn((c: string) => (c === 'a' ? d1.promise : d2.promise))
+    const onAutosave = vi.fn((c: string): Promise<boolean> => (c === 'a' ? d1.promise : d2.promise))
     renderEditor({ onAutosave })
     typeInto(textarea(), 'a')
     await act(async () => {
@@ -202,22 +230,22 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
       d1.resolve(true)
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(savedFlag()).toBeNull()
+    expect(annotationFailure(host!)).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
     expect(onAutosave).toHaveBeenCalledTimes(2)
-    expect(onAutosave).toHaveBeenLastCalledWith('ab')
+    expect(onAutosave.mock.calls.at(-1)?.[0]).toBe('ab') // 02b：值断言取首参
     await act(async () => {
       d2.resolve(true)
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
   })
 
-  it('[B4-A R1 迁移·断言翻转] 在途保存×期间 undo（W-1 跨格）：undo 等在途写落定后反向写——第二发收 orig，终态即「已保存」', async () => {
+  it('[B4-A R1 迁移·断言翻转] 在途保存×期间 undo（W-1 跨格）：undo 等在途写落定后反向写——第二发收 orig，终态静默落定', async () => {
     const d1 = deferred<boolean>()
-    const onAutosave = vi.fn((c: string) => (c === 'x' ? d1.promise : Promise.resolve(true)))
+    const onAutosave = vi.fn((c: string): Promise<boolean> => (c === 'x' ? d1.promise : Promise.resolve(true)))
     renderEditor({ annotation: makeAnnotation('orig'), onAutosave })
     typeInto(textarea(), 'x')
     await act(async () => {
@@ -237,27 +265,27 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
     })
     // 在途写落定后反向写落库（第二发收 orig——不再是防抖重挂的延迟写）
     expect(onAutosave).toHaveBeenCalledTimes(2)
-    expect(onAutosave).toHaveBeenNthCalledWith(2, 'orig')
+    expect(onAutosave.mock.calls[1]?.[0]).toBe('orig') // 02b：值断言取首参
     expect(textarea().value).toBe('orig')
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expectCommentSettled(host!)
   })
 
-  it('failed 闭环（W-2）：失败标记 → 再输入 dirty 无标记 → 再存 true → 已保存', async () => {
+  it('failed 闭环（W-2）：失败标记 → 再输入 dirty 无标记 → 再存 true → 静默落定', async () => {
     const outcomes = [false, true]
-    const onAutosave = vi.fn(() => Promise.resolve(outcomes.shift() ?? true))
+    const onAutosave = vi.fn((_c: string) => Promise.resolve(outcomes.shift() ?? true))
     renderEditor({ onAutosave })
     typeInto(textarea(), 'a')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     typeInto(textarea(), 'ab')
-    expect(savedFlag()).toBeNull()
+    expect(annotationFailure(host!)).toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(onAutosave).toHaveBeenNthCalledWith(2, 'ab')
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expect(onAutosave.mock.calls[1]?.[0]).toBe('ab') // 02b：值断言取首参
+    expectCommentSettled(host!)
   })
 
   it('[B4-A R1 迁移] 回退到初始值也再存（lastSaved 语义）：存 x 后 undo → 反向写即第二发收初始值', async () => {
@@ -266,14 +294,14 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(onAutosave).toHaveBeenNthCalledWith(1, 'x')
+    expect(onAutosave.mock.calls[0]?.[0]).toBe('x') // 02b：值断言取首参
     act(() => {
       undoBtn().click()
     })
     await settleAsync()
     expect(textarea().value).toBe('orig')
     // 反向写已落库（undo 成功即 lastSaved 推进）——无延迟防抖补写
-    expect(onAutosave).toHaveBeenNthCalledWith(2, 'orig')
+    expect(onAutosave.mock.calls[1]?.[0]).toBe('orig') // 02b：值断言取首参
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
@@ -301,7 +329,7 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
   it('失败轮在途回退已存值（N-A）：resolve false 后零写零标记，再输入重试链正常', async () => {
     const d1 = deferred<boolean>()
     const outcomes = [d1.promise, Promise.resolve(true)]
-    const onAutosave = vi.fn(() => outcomes.shift() ?? Promise.resolve(true))
+    const onAutosave = vi.fn((_c: string) => outcomes.shift() ?? Promise.resolve(true))
     renderEditor({ annotation: makeAnnotation('orig'), onAutosave })
     typeInto(textarea(), 'x')
     await act(async () => {
@@ -322,21 +350,21 @@ describe('F-A11 ① 自动保存反馈 —— AnnotationEditor', () => {
     // 栈不动（撤销仍可点），呈现保存失败态
     expect(onAutosave).toHaveBeenCalledTimes(1)
     expect(textarea().value).toBe('x')
-    expect(savedFlag()?.textContent).toBe('保存失败')
+    expect(annotationFailure(host!)?.textContent).toBe('保存失败')
     expect(undoBtn().disabled).toBe(false)
     // 未落库值不丢写：在途期重挂的空闲计时到期自动重试
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2 * IDLE_FLUSH_MS)
     })
-    expect(onAutosave).toHaveBeenNthCalledWith(2, 'x')
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expect(onAutosave.mock.calls[1]?.[0]).toBe('x') // 02b：值断言取首参
+    expectCommentSettled(host!)
     // 再输入：重试链正常
     typeInto(textarea(), 'y')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(IDLE_FLUSH_MS)
     })
-    expect(onAutosave).toHaveBeenNthCalledWith(3, 'y')
-    expect(savedFlag()?.textContent).toBe('已保存')
+    expect(onAutosave.mock.calls[2]?.[0]).toBe('y') // 02b：值断言取首参
+    expectCommentSettled(host!)
   })
 })
 
@@ -485,56 +513,5 @@ describe('F-A11 ② 撤销/重做值栈 —— AnnotationEditor', () => {
     })
     await settleAsync()
     expect(ta.value).toBe('我是奶龙')
-  })
-})
-/** 容器/按钮上派发 pointerdown（jsdom 无 PointerEvent 构造器——MouseEvent 同名
- *  形态，split-pane.test ptrAct 先例；React 按事件类型名委托） */
-function ptrDown(target: Element): void {
-  act(() => {
-    target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-  })
-}
-
-describe('F-RDR-02 IME 守卫 + 点击重聚焦 —— AnnotationEditor', () => {
-  it('组词期按键不消费（IME 守卫）：Escape 不关弹层、ctrl+z 不打断组词', () => {
-    const { onCancel } = renderEditor()
-    const ta = textarea()
-    // 组词前入栈 'a'（无守卫时 ctrl+z 会回退——红绿判别点）
-    typeInto(ta, 'a')
-    act(() => {
-      ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-    })
-    pressKey(ta, { key: 'Escape', isComposing: true })
-    expect(onCancel).not.toHaveBeenCalled()
-    const zEvt = new KeyboardEvent('keydown', {
-      key: 'z',
-      ctrlKey: true,
-      isComposing: true,
-      bubbles: true,
-      cancelable: true
-    })
-    act(() => {
-      ta.dispatchEvent(zEvt)
-    })
-    expect(zEvt.defaultPrevented).toBe(false)
-    expect(ta.value).toBe('a')
-  })
-  it('D6 点击弹层空白重聚焦输入框；点击按钮不抢焦', () => {
-    renderEditor()
-    const ta = textarea()
-    const editor = host!.querySelector('[data-testid="annotation-editor"]')!
-    act(() => {
-      ta.blur()
-    })
-    expect(document.activeElement).not.toBe(ta)
-    ptrDown(editor)
-    expect(document.activeElement).toBe(ta)
-    // 按钮有自己的交互：pointerdown 冒泡到容器也不抢焦（撤销钮先输一字使能）
-    typeInto(ta, 'a')
-    act(() => {
-      ta.blur()
-    })
-    ptrDown(undoBtn())
-    expect(document.activeElement).not.toBe(ta)
   })
 })

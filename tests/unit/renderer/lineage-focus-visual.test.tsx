@@ -3,15 +3,16 @@
  * [B5 设计稿 §4 无 dim 的聚焦视觉规格/§4.2 第 6 条/§4.3/§11.2/§13.1 INV-145——wave C 2026-11-25]
  * 本件自 lineage-zoom-dim.test.tsx 更名并重写（旧文件名与全部 dim 合同退役——不是只删红例）：
  * - 翻案：原「聚焦 dim（非聚焦卡/全部线 opacity 0.3；bright=focus∪双向一度邻接常亮）」退役。
- *   所有模式、空/非空聚焦集，卡与边一律全亮（不挂 .dim、根不挂 .dimmed-focus、边无 inline
- *   opacity、无 bright 邻接计算）；仅 focus 模式给 focusSet 本集卡 .focused（accent 描边）；
- *   edit/browse 保留 focusSet 数据但不显示描边，回 focus 恢复。
- * - focus 模式边 hover 扫描由独立 focusMode 信号驱动（空集也可 hover；browse 不走该扫描）。
+ *   所有工具态、空/非空聚焦集，卡与边一律全亮（不挂 .dim、根不挂 .dimmed-focus、边无 inline
+ *   opacity、无 bright 邻接计算）；聚焦集本集卡挂 .focused（accent 描边）。
+ * - [UI02 第 8 项] 三模式入口退役：描边不再按模式门控——原「仅 focus 显示、browse 保留集合但
+ *   隐藏描边、模式切换保集合」逐项改锚为「各工具态显示同一集合、切线型保集合」；边 hover
+ *   扫描合并为单一扫描恒在场（空集也可 hover），合并扫描经单帧 rAF 落地后断言。
  * - 「缩放后不变」：zoom 改变不引入任何 dim/聚焦视觉变化。
  * - 无 dim CSS：皮肤件零 .dim/.dimmed-focus 规则；accent 描边在场；拖拽 .tl-edges.dimmed 保留
  *   （拖拽 dimmed 是独立视觉态，不属于被删的 focus dim——不得误删）。
- * - 原「A1 挂载 reset」「U7 画布缩放」非 dim 用例原样迁入（缩放角标用例随 ZoomBadge 退役，
- *   百分比复位钮断言迁 lineage-toolbar-session 缩放控件）。
+ * - 原「A1 挂载 reset」「U7 画布缩放」非 dim 用例沿承（[UI02] 同图重挂保线型、保聚焦、收色板；
+ *   缩放角标用例随 ZoomBadge 退役，百分比复位钮断言迁 lineage-toolbar-session 缩放控件）。
  * always-active 裸 describe。
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -73,7 +74,7 @@ afterEach(() => {
   host = null
   vi.unstubAllGlobals()
   useLineageStore.setState({ nodes: [], edges: [], queue: [], undoStack: [], redoStack: [], saveStatus: 'clean' })
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], tool: 'select', zoom: 1 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', zoom: 1 })
 })
 
 function cardOf(id: string): HTMLElement {
@@ -92,8 +93,8 @@ const CHAIN = (): { nodes: LineageNode[]; edges: LineageEdge[] } => ({
 })
 
 describe('[B5 §4.1] 无 dim 聚焦视觉——全亮', () => {
-  it('focus 集非空：所有卡不挂 .dim（含非邻接卡）；连线层根不挂 .dimmed-focus、逐径无 .dim、无 inline opacity（原 bright∪邻接判定退役）', () => {
-    setView({ mode: 'focus', focusSet: ['A'] })
+  it('聚焦集非空：所有卡不挂 .dim（含非邻接卡）；连线层根不挂 .dimmed-focus、逐径无 .dim、无 inline opacity（原 bright∪邻接判定退役）', () => {
+    setView({ focusSet: ['A'] })
     const g = CHAIN()
     mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
     // 原 C4 判定：B（A 的一度邻接）常亮、C（非邻接）dim——现一律全亮
@@ -109,8 +110,8 @@ describe('[B5 §4.1] 无 dim 聚焦视觉——全亮', () => {
     }
   })
 
-  it('focus 集空：无 .dim、无 .dimmed-focus、无 .focused（空集合法——与集非空同为全亮）', () => {
-    setView({ mode: 'focus', focusSet: [] })
+  it('聚焦集空：无 .dim、无 .dimmed-focus、无 .focused（空集合法——与集非空同为全亮）', () => {
+    setView({ focusSet: [] })
     const g = CHAIN()
     mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
     for (const id of ['A', 'B', 'C']) {
@@ -120,25 +121,22 @@ describe('[B5 §4.1] 无 dim 聚焦视觉——全亮', () => {
     expect(host?.querySelector('svg.tl-edges')?.classList.contains('dimmed-focus')).toBe(false)
   })
 
-  it('browse/edit 集非空同样全亮（focusSet 数据跨模式保留但零 dim）', () => {
-    for (const mode of ['browse', 'edit'] as const) {
-      setView({ mode, focusSet: ['A'] })
-      const g = CHAIN()
-      mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
-      for (const id of ['A', 'B', 'C']) expect(cardOf(id).classList.contains('dim'), `${mode}：${id}`).toBe(false)
+  // [UI02] 原「browse/edit 集非空同样全亮」的模式循环随三模式退役：无 dim 合同改在三种工具态下核对。
+  it('各工具态（select/draw-solid/draw-dashed）集非空同样全亮（focusSet 数据跨工具保留但零 dim）', () => {
+    setView({ focusSet: ['A'] })
+    const g = CHAIN()
+    mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
+    for (const tool of ['select', 'draw-solid', 'draw-dashed'] as const) {
+      setView({ tool })
+      for (const id of ['A', 'B', 'C']) expect(cardOf(id).classList.contains('dim'), `${tool}：${id}`).toBe(false)
       expect(host?.querySelector('svg.tl-edges')?.classList.contains('dimmed-focus')).toBe(false)
-      act(() => {
-        root?.unmount()
-      })
-      root = null
-      host?.remove()
     }
   })
 })
 
-describe('[B5 §4.1] accent 描边——仅 focus 模式给 focusSet 本集卡 .focused', () => {
-  it('focus 集非空：本集卡挂 .focused，非本集卡不挂', () => {
-    setView({ mode: 'focus', focusSet: ['A', 'C'] })
+describe('[B5 §4.1、UI02] accent 描边——聚焦集内卡片显示 .focused（不随工具或线型变化）', () => {
+  it('聚焦集非空：本集卡挂 .focused，非本集卡不挂', () => {
+    setView({ focusSet: ['A', 'C'] })
     const g = CHAIN()
     mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
     expect(cardOf('A').classList.contains('focused')).toBe(true)
@@ -147,30 +145,23 @@ describe('[B5 §4.1] accent 描边——仅 focus 模式给 focusSet 本集卡 .
     expect(host?.querySelectorAll('.tl-card.focused')).toHaveLength(2)
   })
 
-  it('edit/browse 保留 focusSet 数据但不显示聚焦描边；回 focus 恢复描边（模式切换不清集合）', () => {
-    setView({ mode: 'focus', focusSet: ['A'] })
+  // [UI02] 原「浏览保留集合但隐藏描边；编辑与聚焦均显示同一集合（模式切换不清集合）」随三模式
+  // 入口退役改锚：不再有隐藏描边的入口——各工具态均显示同一集合，切换线型不清集合。
+  it('切换线型保留集合并持续显示同一集合的描边（各工具态均不隐藏描边）', () => {
+    setView({ focusSet: ['A'] })
     const g = CHAIN()
     mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
     expect(cardOf('A').classList.contains('focused')).toBe(true)
-    act(() => {
-      useLineageViewStore.getState().setMode('browse')
-    })
-    expect(useLineageViewStore.getState().focusSet, '集合保留').toEqual(['A'])
-    expect(host?.querySelectorAll('.tl-card.focused'), 'browse：零描边').toHaveLength(0)
-    act(() => {
-      useLineageViewStore.getState().setMode('edit')
-    })
-    expect(useLineageViewStore.getState().focusSet).toEqual(['A'])
-    expect(host?.querySelectorAll('.tl-card.focused'), 'edit：零描边').toHaveLength(0)
-    act(() => {
-      useLineageViewStore.getState().setMode('focus')
-    })
-    expect(cardOf('A').classList.contains('focused'), '回 focus：描边恢复').toBe(true)
-    expect(host?.querySelectorAll('.tl-card.focused')).toHaveLength(1)
+    for (const tool of ['draw-solid', 'select', 'draw-dashed'] as const) {
+      setView({ tool, paletteFor: null })
+      expect(useLineageViewStore.getState().focusSet, `${tool}：集合保留`).toEqual(['A'])
+      expect(host?.querySelectorAll('.tl-card.focused'), `${tool}：描边不隐藏`).toHaveLength(1)
+      expect(cardOf('A').classList.contains('focused')).toBe(true)
+    }
   })
 
   it('选中 .sel 与聚焦描边可组合（不能用 dim 代替选中环）', () => {
-    setView({ mode: 'focus', focusSet: ['A'] })
+    setView({ focusSet: ['A'] })
     const g = CHAIN()
     mount(<LineageTimeline nodes={g.nodes} edges={g.edges} selectedNodeId="A" />)
     expect(cardOf('A').classList.contains('sel')).toBe(true)
@@ -179,7 +170,7 @@ describe('[B5 §4.1] accent 描边——仅 focus 模式给 focusSet 本集卡 .
   })
 })
 
-describe('[B5 §4.1/§4.2 第 3 条] focus 模式边 hover——独立 focusMode 信号（与聚焦集是否为空无关）', () => {
+describe('[B5 §4.1/§4.2 第 3 条、UI02] 边 hover——单一扫描（与聚焦集是否为空无关）', () => {
   const rafs: FrameRequestCallback[] = []
   const stubRaf = (): void => {
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback): number => {
@@ -238,41 +229,49 @@ describe('[B5 §4.1/§4.2 第 3 条] focus 模式边 hover——独立 focusMode
     flushRafs()
   }
 
-  it('focus 空集：hover 扫描激活——指针落线身挂 .hovered、移开即撤；线不挂 .dim（原「空集=零 hover 面」翻转）', () => {
-    setView({ mode: 'focus', focusSet: [] })
+  it('聚焦集空：hover 扫描激活——指针落线身挂 .hovered、移开即撤；线不挂 .dim（原「空集=零 hover 面」翻转）', () => {
+    setView({ focusSet: [] })
     layout()
     const before = visEdge('e1')
     expect(before.classList.contains('dim')).toBe(false)
     const mid = longestSegMid(hitEdge('e1').getAttribute('d') ?? '')
     docMove(mid.x, mid.y)
-    expect(visEdge('e1').classList.contains('hovered'), '空集也可 hover（focusMode 驱动）').toBe(true)
+    flushRafs() // [UI02] 合并扫描经单帧 rAF 落地——真实单帧后断言
+    expect(visEdge('e1').classList.contains('hovered'), '空集也可 hover（单一扫描恒在场）').toBe(true)
     expect(visEdge('e1').classList.contains('dim')).toBe(false)
     docMove(700, 500)
+    flushRafs()
     expect(visEdge('e1').classList.contains('hovered')).toBe(false)
   })
 
-  it('focus 集非空：hover 命中线挂 .hovered 且不挂 .dim（原「dim+hovered 并挂」翻转）', () => {
-    setView({ mode: 'focus', focusSet: ['C'] })
+  it('聚焦集非空：hover 命中线挂 .hovered 且不挂 .dim（原「dim+hovered 并挂」翻转）', () => {
+    setView({ focusSet: ['C'] })
     layout()
     const mid = longestSegMid(hitEdge('e1').getAttribute('d') ?? '')
     docMove(mid.x, mid.y)
+    flushRafs()
     expect(visEdge('e1').classList.contains('hovered')).toBe(true)
     expect(visEdge('e1').classList.contains('dim')).toBe(false)
     expect(host!.querySelector('svg.tl-edges')?.classList.contains('dimmed-focus')).toBe(false)
   })
 
-  it('browse 不走 focus hover 扫描（对照：browseScan=线名 tooltip 域，不挂 .hovered）', () => {
-    setView({ mode: 'browse', focusSet: [] })
+  // [UI02] 原「browse 不走 focus hover 扫描（对照：不挂 .hovered）」随三模式入口退役——扫描不再
+  // 按模式启停。对照改锚为不变负例：悬停高亮不盖过选中态（扫描与命中层 pointerover 两源同判）。
+  it('对照：已选中的线悬停只呈现 .selected、不挂 .hovered（原「browse 不走 hover 扫描」改锚）', () => {
+    setView({ focusSet: [] })
     layout()
     const mid = longestSegMid(hitEdge('e1').getAttribute('d') ?? '')
+    act(() => { hitEdge('e1').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     docMove(mid.x, mid.y)
-    expect(visEdge('e1').classList.contains('hovered')).toBe(false)
+    flushRafs()
+    act(() => { hitEdge('e1').dispatchEvent(new MouseEvent('pointerover', { bubbles: true })) })
+    expect([visEdge('e1').classList.contains('selected'), visEdge('e1').classList.contains('hovered')]).toEqual([true, false])
   })
 })
 
 describe('[B5 §4.1] 缩放后不变', () => {
   it('zoom 1→1.5→0.6：无 dim、本集卡 .focused 不变、边无 inline opacity', () => {
-    setView({ mode: 'focus', focusSet: ['A'] })
+    setView({ focusSet: ['A'] })
     const g = CHAIN()
     mount(<LineageTimeline nodes={g.nodes} edges={g.edges} />)
     for (const zoom of [1.5, 0.6, 1]) {
@@ -293,7 +292,8 @@ describe('[B5 §4.2 第 1/4/5 条] 无 dim CSS 与旧链零残留', () => {
     expect(skins).not.toMatch(/\.tl-card\.dim\b/)
     expect(skins).not.toMatch(/\.tl-edge\.dim\b/)
     expect(skins).not.toContain('dimmed-focus')
-    expect(navCss).toMatch(/\.tl-card\.focused\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*1px/)
+    // [UI02] 描边由 .timeline .tl-card.focused 与 .tl-card.focused 双选择器承载（原 .timeline.editing 前缀退役）
+    expect(navCss).toMatch(/\.timeline \.tl-card\.focused,\s*\.tl-card\.focused\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*1px/)
   })
 
   it('拖拽 dimmed（独立视觉态）保留——不得随 focus dim 误删；普通 hover 回升规则保留', () => {
@@ -314,14 +314,14 @@ describe('[B5 §4.2 第 1/4/5 条] 无 dim CSS 与旧链零残留', () => {
   })
 })
 
-describe('A1 挂载 reset（P-1「进页缺省」直读——与数据暂存 P-2 正交）', () => {
-  it('[B4 L2 断言翻转] resetForMount：工具态归位；focusSet 不随挂载清（§2.5 #30 页面切换保留 focusSet）；[B5 设计稿 §2.2 #5 断言翻转] mode 保持原值（原 P-1「进页缺省 browse」退役）；navWidth 记忆不重置（P-17）', () => {
-    useLineageViewStore.setState({ mode: 'focus', focusSet: ['A', 'B'], tool: 'draw-solid', paletteFor: 'solid', navWidth: 260 })
+describe('A1 挂载 reset（与数据暂存 P-2 正交）', () => {
+  // [UI02] 原「工具态归位、mode 保持原值」随三模式入口退役：同图重挂只收色板——保线型、保聚焦。
+  it('resetForMount：保留所选线型与聚焦集，只收起色板；navWidth 记忆不重置（P-17）', () => {
+    useLineageViewStore.setState({ focusSet: ['A', 'B'], tool: 'draw-solid', paletteFor: 'solid', navWidth: 260 })
     useLineageViewStore.getState().resetForMount()
     const v = useLineageViewStore.getState()
-    expect(v.mode).toBe('focus') // resetForMount 只收 tool/paletteFor——不读写 mode（INV-177 新语义；原断言：'browse'）
-    expect(v.focusSet).toEqual(['A', 'B']) // 活动图聚焦集驻留（退出聚焦的显式清空不在此径）
-    expect(v.tool).toBe('select')
+    expect(v.focusSet).toEqual(['A', 'B']) // 活动图聚焦集驻留（清空的显式入口是 clearFocus）
+    expect(v.tool).toBe('draw-solid') // 线型是样式，不随页面重挂复位
     expect(v.paletteFor).toBeNull()
     expect(v.navWidth).toBe(260) // P-17 记忆不随挂载重置
   })
@@ -340,8 +340,7 @@ describe('U7 画布缩放（P-4/T9）', () => {
     expect(useLineageViewStore.getState().zoom).toBe(1)
   })
 
-  it('ctrl+滚轮=缩放（三模式均生效）；非 ctrl 滚轮不缩放', () => {
-    useLineageViewStore.setState({ mode: 'browse' })
+  it('ctrl+滚轮=缩放；非 ctrl 滚轮不缩放', () => {
     mount(
       <LineageTimeline nodes={[node('A', { year: 2022, month: 9 })]} edges={[]} />
     )

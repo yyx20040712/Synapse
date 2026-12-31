@@ -29,7 +29,7 @@ export function MessageItem(props: { message: AiMessage }): JSX.Element {
   return (
     <div className={`flex min-w-0 flex-col gap-0.5 ${isUser ? 'items-end' : 'items-start'}`}>
       {m.pinned && (
-        <span className="text-[10px]" style={{ color: 'var(--accent)' }}>
+        <span className="text-xs" style={{ color: 'var(--ink)' }}>
           已置顶
         </span>
       )}
@@ -46,7 +46,7 @@ export function MessageItem(props: { message: AiMessage }): JSX.Element {
         >
           {m.content}
         </p>
-        <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-dim)' }}>
+        <span className="shrink-0 text-xs" style={{ color: 'var(--text-dim)' }}>
           {formatHm(m.createdAt)}
         </span>
       </div>

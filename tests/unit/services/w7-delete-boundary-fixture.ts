@@ -7,6 +7,10 @@
  */
 import { vi } from 'vitest'
 import { createTestDb } from '../../utils/fixtures'
+import { fixtureFolderPorts, fixtureSource } from '../../utils/history-folder-fixture'
+import type { FolderContext } from '../../../src/shared/history/folder-context'
+import type { TopicEntityKey } from '../../../src/shared/history/topic-entity-deps'
+import { MAIN_GRAPH_ID } from '../../../src/shared/models/lineage'
 import { createRepos, type Repos } from '../../../src/main/db/repos'
 import { createHistoryDeleteFootprintRepo } from '../../../src/main/db/repos/history-delete-footprint.repo'
 import {
@@ -34,6 +38,7 @@ export interface Harness {
   repos: Repos
   coordinator: ReturnType<typeof createTopicHistoryCoordinator>
   generation: string
+  source: FolderContext
   port: HistoryDeletePort
   papers: ReturnType<typeof createPapersService>
   folders: ReturnType<typeof createFoldersService>
@@ -54,6 +59,7 @@ export function annInput(comment = 'c') {
 }
 
 export function makeHarness(opts: {
+  folderId?: string
   fileStore?: { moveToTrash(fileRef: string): Promise<void> }
   figureAssets?: { removePaperAssets(paperId: string): Promise<void> }
   evictThrows?: { value: boolean }
@@ -72,6 +78,7 @@ export function makeHarness(opts: {
     adapters.set('reader', createProbeAdapter(control))
   }
   const coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => harness.source),
     processEpoch: 'w7a',
     domainAdapters: adapters,
     withTransaction: <T>(fn: () => T): T => repos.withTransaction(fn),
@@ -106,8 +113,9 @@ export function makeHarness(opts: {
     figureAssets: opts.figureAssets,
     historyDelete: createHistoryDeletePort(createHistoryDeleteFootprintRepo(db), binding)
   }
-  return {
+  const harness: Harness = {
     db, repos, coordinator, generation, port: folderDeps.historyDelete,
+    source: fixtureSource(WS, generation, opts.folderId ?? MAIN_GRAPH_ID),
     papers: createPapersService(folderDeps),
     folders: createFoldersService(folderDeps),
     evictOutcomes, faults,
@@ -115,6 +123,7 @@ export function makeHarness(opts: {
     lineageChanged: folderDeps.sendLineageChanged,
     gate, pending
   }
+  return harness
 }
 
 export function seedPaperRow(h: Harness, id: string, folderId = '__main__', title = `文献${id}`): void {
@@ -134,32 +143,42 @@ export async function createViaHistory(h: Harness, requestId: number, paperId: s
     forward: { kind: 'annotation-create', workspaceId: WS, paperId, input: annInput(comment) },
     inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
   }
-  const res = await h.coordinator.submit(h.generation, { requestId, unit })
+  const res = await h.coordinator.submit(h.generation, {
+    requestId, unit, source: h.source, originInstance: `tab-${paperId}`
+  })
   if (res.status !== 'committed') throw new Error(`正向失败：${res.status}/${res.reason}`)
   return unit.unitId
 }
 
 export async function undoTop(h: Harness, requestId: number, expectedUnitId: string) {
+  const snapshot = h.coordinator.getSnapshot(h.generation)
+  const originInstance = snapshot.past.find(unit => unit.unitId === expectedUnitId)?.sourceInstance
+  if (originInstance === undefined) throw new Error('待撤销原件缺少来源实例')
   return h.coordinator.submit(h.generation, {
-    requestId, direction: 'undo' as const, expectedUnitId,
-    expectedHistoryVersion: h.coordinator.getSnapshot(h.generation).version
+    requestId, direction: 'undo' as const, expectedUnitId, originInstance, source: h.source,
+    expectedHistoryVersion: snapshot.version
   })
 }
 
-/** 拒绝表探针：声明 deps 的正向请求——'history-entity-missing'=键已登记；
- *  声明未登记键时 admission 放行、适配器载荷门拒 'unit-payload-conflict'
- *  （payloadPaper≠scopePaper 保证零 SQL）。 */
-export function probe(h: Harness, requestId: number, deps: unknown[], opts: { scopePaper?: string; payloadPaper?: string } = {}) {
+/** 已登记的依赖键须先返回 history-entity-missing。未登记对照用同夹实篇和
+ *  非法页码，确保到达适配器的 unit-payload-conflict 且零写。篇声明不符另验
+ *  source-scope-conflict，不能用它代替适配器的拒绝。 */
+export function probe(
+  h: Pick<Harness, 'coordinator' | 'generation' | 'source'>,
+  requestId: number, deps: TopicEntityKey[],
+  opts: { scopePaper?: string; payloadPaper?: string; unitId?: string } = {}
+) {
   const scopePaper = opts.scopePaper ?? 'probe-paper'
-  const payloadPaper = opts.payloadPaper ?? 'no-such-paper'
+  const payloadPaper = opts.payloadPaper ?? scopePaper
+  const input = payloadPaper === scopePaper ? { ...annInput(), page: -1 } : annInput()
   return h.coordinator.submit(h.generation, {
-    requestId,
+    requestId, originInstance: `tab-${scopePaper}`, source: h.source,
     unit: {
-      unitId: `probe-${requestId}`, domain: 'reader', scopeId: [scopePaper],
+      unitId: opts.unitId ?? `probe-${requestId}`, domain: 'reader', scopeId: [scopePaper],
       command: 'annotation-create', entityDeps: { forward: deps, inverse: deps },
-      forward: { kind: 'annotation-create', workspaceId: WS, paperId: payloadPaper, input: annInput() },
+      forward: { kind: 'annotation-create', workspaceId: h.source.workspaceId, paperId: payloadPaper, input },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
-    } as TopicHistoryUnit
+    }
   })
 }
 

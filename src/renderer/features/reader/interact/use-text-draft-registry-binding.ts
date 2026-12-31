@@ -31,6 +31,7 @@ import {
   type AnnotationDraftKey,
   type DetachedDraftWrite
 } from './annotation-draft-retry'
+import { notifyDraftIo } from './draft-io-state'
 
 /**
  * [B4-A R1 §11.1] 文本控制器挂载绑定（use-annotation-draft 的注册表接线——
@@ -50,6 +51,7 @@ export interface TextDraftBindingDeps {
   getComment(): string
   /** 已知落库值（null=当前显示值来源未落库） */
   getLastSaved(): string | null
+  needsVerification?(): boolean
   getState(): 'clean' | 'dirty' | 'saving' | 'saved' | 'failed'
   /** 恢复携带（调用侧置 restored 标志+按值/failed 应用恢复态） */
   applyRestore(comment: string, failed: boolean): void
@@ -91,24 +93,31 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
     if (id === null) return
     d.attach()
     const entry = takeAnnotationDraft(id)
-    if (entry !== null && entry.comment !== d.initial) {
+    if (entry !== null && (entry.comment !== d.initial || d.needsVerification?.())) {
       d.applyRestore(entry.comment, entry.failed)
     }
     const retry = d.retry
     const retryKey = retry === undefined ? null : bindAnnotationDraftRetry({ target: retry.target, instanceId: retry.tabInstanceId(), write: retry.write })
     if (retry !== undefined) retry.onBound(retryKey)
     const freezeStructure = d.freezeStructure
+    const rawPreflush = d.rawPreflush?.()
     registerDraftFlush(
       id,
       (options) => d.flush(options),
-      d.rawPreflush?.(),
+      rawPreflush,
       freezeStructure === undefined ? undefined : () => freezeStructure()
     )
+    // [Task 8 / A] 该篇挂载控制器集合变化（挂载/卸载）后发布只读通知
+    const paperId = rawPreflush?.paperId
+    if (paperId !== undefined) notifyDraftIo(paperId)
     return () => {
       // 先闭合单元+条件立存（链任务不随卸载消亡），再销毁控制器。
       // [W4 隔离] 带目标身份的宿主卸载收口：有未落库值时经同一收口边界立存
       // （意图任务登记篇级等待表供高亮等待）；总评 closeoutOnUnmount 语义不变
-      if (d.closeoutOnUnmount || (d.isolationCloseoutOnUnmount === true && d.getComment() !== d.getLastSaved())) {
+      // 已尝试的前稿可能已提交。即使用户把正文改回旧基线，也要交接当前稿。
+      const unconfirmed = d.needsVerification?.() === true
+      const outstanding = d.getComment() !== d.getLastSaved() || unconfirmed
+      if (d.closeoutOnUnmount || (d.isolationCloseoutOnUnmount === true && outstanding)) {
         d.closeout()
       }
       unregisterDraftFlush(id)
@@ -117,14 +126,15 @@ export function useTextDraftRegistryBinding(deps: TextDraftBindingDeps): void {
       // 未尝试 dirty 不入（锁定锚语义保持）
       const state = d.getState()
       const attempted = state === 'failed' || state === 'saving'
-      const residual = d.getComment() !== d.getLastSaved() && (attempted || d.wasRestored())
-      if (residual) saveAnnotationDraft(id, d.getComment(), state === 'failed')
+      const residual = outstanding && (unconfirmed || attempted || d.wasRestored())
+      if (residual) saveAnnotationDraft(id, d.getComment(), unconfirmed || state === 'failed')
       // [F-CLOSERETRY-01] 离体交接：有残留正文才留下重试身份（基线=控制器最后已知
       // 落库值）；clean/saved/未尝试 dirty 卸载=撤本身份（迟到回执无归属）
       if (retry !== undefined) {
         detachAnnotationDraftRetry(retryKey, residual ? d.getLastSaved() : null)
         retry.onBound(null)
       }
+      if (paperId !== undefined) notifyDraftIo(paperId)
     }
     // 依赖=草稿注册表键：target 变更换控制器——整段重挂（deps 其余成员随 key 闭包稳定）
   }, [deps.id])

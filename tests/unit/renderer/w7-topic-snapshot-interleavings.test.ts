@@ -46,6 +46,7 @@ import { useReaderStore } from '../../../src/renderer/features/reader/state/read
 import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { makeTab } from '../../utils/factories'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { seedPaper } from '../../utils/lineage-history-db'
 import { exportVol, makeSnapshotSide } from '../../utils/snapshot-lineage-sides'
 import {
@@ -56,17 +57,21 @@ import type { Annotation } from '../../../src/shared/models/annotation'
 
 let h: InterleavingsHarness | null = null
 
+let releaseReaderEntry: (() => void) | undefined
 beforeEach(() => {
   vi.clearAllMocks()
 })
 
 afterEach(() => {
+  releaseReaderEntry?.()
+  releaseReaderEntry = undefined
   teardownInterleavingsFixture(h)
   h = null
 })
 
 function boot(paperId: string): InterleavingsHarness {
   h = setupInterleavingsFixture(paperId)
+  releaseReaderEntry = bindHistoryReader(h.db, h.generation, MAIN)
   return h
 }
 
@@ -87,7 +92,7 @@ async function undoFromTop(): Promise<boolean> {
 
 function seedTab(harness: InterleavingsHarness, rows: Annotation[]): void {
   useReaderStore.setState({
-    tabs: { [harness.paperId]: makeTab(harness.paperId, { instanceId: 'tab-w7b', annotations: rows }) },
+    tabs: { [harness.paperId]: makeTab(harness.paperId, { folderId: MAIN, instanceId: 'tab-w7b', annotations: rows }) },
     order: [harness.paperId],
     activeId: harness.paperId
   })
@@ -145,7 +150,7 @@ describe('W7b 快照×W1 四格', () => {
     // [W12-E1②] 正向建栈换保留成员 slot-reroute（拖放落位生产链——导入会重写
     // 节点行使逆向条件写核对必不符，端态拒绝语义与原坐标例等强）
     const generation = lineageRegistry.entry(MAIN)!.data.sessionGeneration
-    useLineageStore.getState().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'w7b-reroute' }, ['n-a2b', 'n-a2'], 'n-a2b')
+    useLineageStore.getState().reorderMonthSlots({ folderId: MAIN, generation, dragId: 'w7b-reroute', landing: { width: 528, slot: 0 } }, ['n-a2b', 'n-a2'], 'n-a2b')
     await vi.waitFor(() => {
       const node = harness.repos.lineage.listGraph().nodes.find((n) => n.id === 'n-a2')
       if (node?.slot !== 1) throw new Error('正向未提交')

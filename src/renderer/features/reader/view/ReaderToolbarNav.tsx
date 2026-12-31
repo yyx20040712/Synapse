@@ -7,7 +7,7 @@
  * ── 行为层 ──
  * - 页码显示 1 基（store 内部 0 基，边界夹取由 store.setPage 兜底）；
  *   上/下页步进=props.pageStep（双页装配面传 2=翻面语义）
- * - 页码跳转提交：失焦或回车；非法输入回显当前页
+ * - 页码跳转提交：回车可重定位同页；失焦只提交尚未确认的输入。非法输入回显当前页
  * - [F-TAGS-01 回炉 R1/R2] 组词态镜像：blur 与 Enter 同守卫（d1-N3——
  *   isComposing/compositionRef 双面）。数字面只守卫不补提交（页码非用户
  *   署名数据、无污染面；组词被失焦打断=静默丢弃，回显由外部翻页
@@ -35,14 +35,18 @@ export function ReaderToolbarNav(props: {
   const { page, totalPages, pageStep, onNavigate } = props
   const [pageInput, setPageInput] = useState(String(page + 1))
   const pageComposingRef = useRef(false)
+  // RW0：回车后滚动阅读，再按下正文会触发失焦。不能因此重发跳页、移走起拖文字。
+  const pendingInput = useRef(false)
 
   // 外部翻页（键盘/目录跳转/越界自愈）同步回输入框
   useEffect(() => {
+    pendingInput.current = false
     setPageInput(String(page + 1))
   }, [page])
 
-  /** 页码跳转提交：失焦或回车；非法输入回显当前页（夹取由 store 兜底） */
+  /** 页码跳转提交：非法输入回显当前页（夹取由 store 兜底） */
   const commitPage = (): void => {
+    pendingInput.current = false
     const v = Number.parseInt(pageInput, 10)
     if (Number.isNaN(v)) {
       setPageInput(String(page + 1))
@@ -71,11 +75,14 @@ export function ReaderToolbarNav(props: {
         style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}
         value={pageInput}
         aria-label="跳转到页"
-        onChange={(e) => setPageInput(e.target.value)}
+        onChange={(e) => {
+          pendingInput.current = true
+          setPageInput(e.target.value)
+        }}
         onCompositionStart={() => { pageComposingRef.current = true }}
         onCompositionEnd={() => { pageComposingRef.current = false }}
         onBlur={() => {
-          if (pageComposingRef.current) return
+          if (pageComposingRef.current || !pendingInput.current) return
           commitPage()
         }}
         onKeyDown={(e) => {

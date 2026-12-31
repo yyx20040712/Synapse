@@ -16,6 +16,8 @@ import type {
   TopicHistoryCancelResponse
 } from '../../../src/shared/history/topic-isolation-surface'
 import type { TopicHistoryIpcUnit } from '../../../src/shared/history/topic-isolation-surface'
+// [T6.3-B 旧合约接线] mock 桥不设主端核；renderer 半按固定图夹显式安装已核来源。
+import { resetFixtureFolder, installFixtureFolder } from '../../utils/renderer-fixture-folder'
 
 const generation = 'w3-gen:1'
 const FOLDER_B = 'graph-b'
@@ -69,7 +71,7 @@ function response(requestId: number, status: 'committed' | 'rejected', version: 
 function installApi(input: Partial<TopicHistoryIsolationApi> = {}): void {
   const api: TopicHistoryIsolationApi = {
     async start(): Promise<{ ok: true; data: TopicHistoryStartResponse }> {
-      return { ok: true, data: { workspaceId: 'default', snapshot: snapshot(1) } }
+      return { ok: true, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshot(1) } }
     },
     async submit(request): Promise<{ ok: true; data: TopicHistorySubmitResponse }> {
       submittedRequests.push(request)
@@ -95,11 +97,13 @@ beforeEach(() => {
   resetTopicHistoryClientForTests()
   configureReaderHistoryBackend('reader')
   installApi()
+  installFixtureFolder('default', generation, FOLDER_B)
 })
 
 afterEach(() => {
   resetTopicHistoryClientForTests()
   resetReaderHistoryBackendForTests()
+  resetFixtureFolder()
   delete window.apiHistoryIsolation
 })
 

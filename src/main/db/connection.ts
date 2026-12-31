@@ -22,10 +22,16 @@ export const DB_PRAGMAS: readonly string[] = [
 /** 打开数据库并应用 pragma。dbPath 传 ':memory:' 用于单元测试。 */
 export function openDatabase(dbPath: string): SqliteDb {
   const db = new Database(dbPath)
-  for (const pragma of DB_PRAGMAS) {
-    db.pragma(pragma)
+  try {
+    for (const pragma of DB_PRAGMAS) {
+      db.pragma(pragma)
+    }
+    return db
+  } catch (error) {
+    // F-DBOPEN-01：初始化失败时调用方还拿不到连接，须在这里释放文件句柄。
+    db.close()
+    throw error
   }
-  return db
 }
 
 /** 供测试与诊断读取当前 pragma 状态 */

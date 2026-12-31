@@ -34,7 +34,7 @@ import {
   type TextTargetKey
 } from './reader-text-history'
 import { enqueueTabTask } from '../../../shared/tab-write-lane'
-import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import {
   normalizeTextRawWriteResult,
   type TextPreflightStart,
@@ -150,17 +150,24 @@ export function captureTextPreflush(input: TextPreflushInput): { pending: string
       // [回炉 B1] 载荷=起步捕获的待写值；已被前驱落定（==轮到时基线）则不回写已满足的 S
       const payload = pendingAtStart !== null && pendingAtStart !== input.lastSaved ? pendingAtStart : null
       if (payload === null) return true
-      const flushed = await input.persistRaw(payload, commandContext ?? input.commandContext, input.start?.ticket ?? undefined).catch(() => false)
+      // F-WINNOTE-01：先交待写稿是正向保存，不能用上次撤销前的旧行或首读后尚空的方向记录。
+      // 只替换本次预写的条件；补预写和反向写仍核各自的历史端态。
+      const ticket = input.start?.ticket ?? undefined
+      const context = commandContext ?? input.commandContext
+      const forward = context && ticket?.preflushRow ? { ...context, expectedRow: ticket.preflushRow() } : context
+      const flushed = await input.persistRaw(payload, forward, ticket).catch(() => false)
       const normalized = normalizeTextRawWriteResult(flushed)
       // [回炉 B3] 过期结果（起步代际已进）不进 settleWrite(false)、不撤新代 timer——
       // 控制器视图与调度留给新代；只有真实同代失败进失败结算
       const epochAtStart = input.start?.ticket?.authorityEpochAtStart ?? input.commandContext?.authorityEpochAtStart
+      // W12-E2 02b：唯一路由——epoch 失配不 settle（不撤新代 timer），两支均保留
+      // normalized 结构（真实 row/echoUnits，不退化布尔）
       if (epochAtStart !== undefined && epochAtStart !== currentReaderAuthorityEpoch()) {
-        return currentReaderHistoryBackend() === 'off' ? false : normalized
+        return normalized
       }
       input.settle(payload, normalized.ok)
       if (!normalized.ok) input.onPreflightFailure?.(payload)
-      return currentReaderHistoryBackend() === 'off' ? normalized.ok : normalized
+      return normalized
     }
   }
 }

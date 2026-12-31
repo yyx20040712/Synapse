@@ -41,8 +41,8 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
     mocks.removeListener.mockClear()
   })
 
-  it('window 只暴露 api、apiDrag 与 apiEvents 三个键（无额外泄漏面）', () => {
-    expect([...exposed.keys()].sort()).toEqual(['api', 'apiDrag', 'apiEvents'])
+  it('window 暴露 api、apiDrag、apiEvents 与 apiHistoryIsolation 四个键（无额外泄漏面）', () => {
+    expect([...exposed.keys()].sort()).toEqual(['api', 'apiDrag', 'apiEvents', 'apiHistoryIsolation'])
   })
 
   it('api 暴露面与 API_SURFACE 减 PRELOAD_HIDDEN_METHODS 一致（隐藏通道不上桥）', () => {
@@ -56,6 +56,10 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
         `域 ${domain} 的方法集与接线表减隐藏面不一致`
       ).toEqual(expected.sort())
     }
+  })
+
+  it('notes 域实际暴露键=get/save（独立总评删除入口已退役——remove 回归桥面即红）', () => {
+    expect(Object.keys(exposedApi().notes ?? {}).sort()).toEqual(['get', 'save'])
   })
 
   it('每个方法按接线表通道转发且请求原样透传（全量对账，非抽样；隐藏面除外）', () => {
@@ -74,6 +78,27 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
         ).toHaveBeenLastCalledWith(ep.channel, probe)
       }
     }
+  })
+
+  // [T6.1-A 2026-12-16] 新通道具名透传专项锚（泛用例之外的具名点检——通道名/载荷
+  // 原样转发一次实测，防泛化遍历静默漏项）。
+  it('workspaces.folderContext 具名透传：按接线表通道转发且请求原样透传', () => {
+    const fn = exposedApi().workspaces?.folderContext
+    if (typeof fn !== 'function') throw new Error('api.workspaces.folderContext 不是函数')
+    const probe = { kind: 'resolve', workspaceId: 'default' }
+    void fn(probe)
+    expect(mocks.invoke).toHaveBeenLastCalledWith('workspaces/folder-context', probe)
+  })
+
+  it('workspaces.folderWork 只透传一次查询，不代发选夹或历史命令', () => {
+    const query = exposedApi().workspaces?.folderWork
+    expect(typeof query).toBe('function')
+    const probe = {
+      expected: { workspaceId: 'w', generation: 'g', folderId: 'a', folderEpoch: 3 },
+      target: { targetFolderId: 'b', paperId: 'p' }
+    }
+    void query!(probe)
+    expect(mocks.invoke.mock.calls).toEqual([['workspaces/folder-work', probe]])
   })
 
   it('apiDrag 形状：仅 importDropped 单方法（拖拽桥单口——File→路径解析唯一途径）', () => {
@@ -132,5 +157,38 @@ describe('contracts/preload-surface —— 运行时暴露面与接线表一致'
       EVENT_CHANNELS.windowState,
       expect.any(Function)
     )
+  })
+})
+
+/**
+ * 已退役恢复副本域（recovery）的独立负锚——硬写字面量，不取接线表。上方对账组的期望值
+ * 出自 API_SURFACE，与 preload 同源；接线表删域前本组两例红（红因=旧域仍在），删域后绿。
+ */
+const RETIRED_DOMAIN = 'recovery'
+const RETIRED_CHANNEL_PREFIX = 'recovery/'
+
+describe('contracts/preload-surface —— 已退役 recovery 域独立负锚（硬写字面量，不取接线表）', () => {
+  beforeEach(() => {
+    mocks.invoke.mockClear()
+  })
+
+  it('window.api 不暴露 recovery 域（自有与继承）', () => {
+    expect(RETIRED_DOMAIN in exposedApi(), 'window.api 不得持有 recovery 域键').toBe(false)
+  })
+
+  it('主桥各域方法逐一 await 调用：实际 invoke 零 recovery/ 前缀通道，相邻通道仍被 invoke', async () => {
+    const api = exposedApi()
+    for (const methods of Object.values(api)) {
+      for (const fn of Object.values(methods)) {
+        await fn({ __probe: 'retired-domain-anchor' })
+      }
+    }
+    const channels = mocks.invoke.mock.calls.map(([channel]) => channel)
+    expect(channels.length, '正控：主桥方法须产生 invoke').toBeGreaterThan(0)
+    for (const alive of ['lineage/graph', 'snapshot/export-to-file', 'workspaces/switch']) {
+      expect(channels.includes(alive), `正控：相邻通道 ${alive} 应仍被 invoke`).toBe(true)
+    }
+    const retired = channels.filter((channel) => channel.startsWith(RETIRED_CHANNEL_PREFIX))
+    expect(retired.length, `仍有主桥方法向已退役通道发起 invoke：${[...new Set(retired)].join(', ')}`).toBe(0)
   })
 })

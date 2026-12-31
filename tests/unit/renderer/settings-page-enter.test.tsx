@@ -119,3 +119,31 @@ describe('F-UIRES-02 R7 设置页邮箱 Enter=保存', () => {
     expect(stubApi.settings.set).not.toHaveBeenCalled()
   })
 })
+
+it.each(['邮箱', '缩放'])('R21 %s 写入完成不发成功通知，真失败保留错误', async (field) => {
+  await renderPage()
+  const next = { contactEmail: 'old@example.com', theme: 'light', uiScale: 'small' }
+  if (field === '缩放') {
+    act(() => Array.from(host!.querySelectorAll('button')).find((b) => b.textContent === '外观')!.click())
+  }
+  const change = async (retry: boolean) => {
+    if (field === '邮箱') {
+      next.contactEmail = retry ? 'retry@example.com' : 'new@example.com'
+      setInput(emailInput(), next.contactEmail)
+      keydown(emailInput(), 'Enter')
+    } else {
+      next.uiScale = retry ? 'medium' : 'large'
+      const buttons = Array.from(host!.querySelectorAll<HTMLButtonElement>('[aria-label="界面缩放档位"] button'))
+      act(() => buttons[retry ? 1 : 2]!.click())
+    }
+    await act(async () => { await Promise.resolve() })
+  }
+  stubApi.settings.set.mockImplementationOnce(async (data: unknown) => ({ ok: true, data }))
+  await change(false)
+  expect(stubApi.settings.set).toHaveBeenCalledWith(expect.objectContaining(next))
+  expect(toastSpy).not.toHaveBeenCalled()
+  stubApi.settings.set.mockResolvedValueOnce({ ok: false, error: { code: 'DB_ERROR', message: '设置文件不可写' } })
+  await change(true)
+  expect(stubApi.settings.set).toHaveBeenCalledTimes(2)
+  expect(toastSpy).toHaveBeenCalledWith('设置文件不可写', 'error')
+})

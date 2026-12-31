@@ -10,13 +10,12 @@
  *   在途禁用；普通写 saving 不置 busy）。
  * - canUndo/canRedo=栈深 ∧ 图 ready ∧ 非冻结（#12 no-op 判据；reconcile/history
  *   在途不禁用——点击按 #13d 排队不并发）。
- * - frozen=quit closing/recovery 屏障/conflict 挂起（与 store 命令入口同判据——
+ * - frozen=quit closing/conflict 挂起（与 store 命令入口同判据——
  *   按钮禁用不另立口径；模块级门非 React 态，随 store 其他字段变更沿重渲染）。
  * - L1 单图=唯一会话；L2 registry 化后本 hook 的 IO/U 读点切活动会话（接口不变）。
  */
 import { useLineageStore } from './lineage.store'
 import { conflictWaitBlocked } from './conflictResolution'
-import { recoveryBlocked } from './recoveryScheduler'
 import { quitWriteBlocked } from '../../app/quit-closing-gate'
 import { lineageCommandState } from './lineage-session-model'
 import type { HistoryCommandState } from '../../shared/history-command'
@@ -31,7 +30,7 @@ export function useLineageCommandState(): HistoryCommandState {
   const redoDepth = useLineageStore((s) => s.redoStack.length)
   return lineageCommandState({
     graphReady: status === 'ready',
-    frozen: quitWriteBlocked() || recoveryBlocked() || conflictWaitBlocked(),
+    frozen: quitWriteBlocked() || conflictWaitBlocked(),
     inflight,
     ioError: saveStatus === 'error',
     pending: queueLength > 0,

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { arrangeDialogs } from '../utils/controlled-dialog'
 import { currentAttemptDirIfLinux } from '../utils/controlled-attempt'
+import { newCaseDirectory } from '../utils/g0-scratch'
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -8,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createTinyPdf } from '../utils/pdf-factory'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
+import { openDirectoryGraph, switchGraphViaDirectory } from './helpers/directory-graph'
 
 /**
  * [F-FOLDER-02·F/S4/G④] lineage-topic-node e2e —— 图绑定三面（历史名沿承）：
@@ -41,10 +43,8 @@ test('S4：删除当前图（正在查看的文件夹图）→脉络页回退主
   const win = await app.firstWindow()
   await expect(win.getByRole('button', { name: '文献库' })).toBeVisible({ timeout: 20_000 })
 
-  // 切到该图（[F-LGRAPH-01①] 图切换经导航窗格下拉——role=listbox option）
-  await win.getByRole('button', { name: '脉络', exact: true }).click()
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '即将删除的图' }).click()
+  await openDirectoryGraph(win, 'f-s4')
+  await expect(win.getByTestId('lineage-graph-title')).toHaveText('即将删除的图')
   await expect(nodeCard(win, 'S4 种子文献')).toBeVisible({ timeout: 10_000 })
 
   // 库页删除该文件夹（确认弹窗执行——图有资产〔1 节点 1 文献〕走弹窗路径）
@@ -87,7 +87,7 @@ async function seedRealPaper(
 
 test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 lineage.json 零跨图边（INV-77 兜底）', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'synapse-ff02-g4-'))
-  const exportDir = await mkdtemp(join(tmpdir(), 'synapse-ff02-g4-out-'))
+  const exportDir = await newCaseDirectory('lineage', test.info())
   await bootstrapMigrations(userData)
   const GP1 = { id: 'e2e-g4-1', title: '夹内图文献', year: 2024 }
   const GP2 = { id: 'e2e-g4-2', title: '主图文献', year: 2023 }
@@ -118,8 +118,8 @@ test('G④：存量幽灵边（直写库种子）→graph 子图过滤+导出 li
 
   // graph() 子图过滤双向：切「跨图夹」视角——GP1 在场+GP2（主图节点）不可见
   // +幽灵边两端点不全在场→读面滤除（INV-77 兜底重心=导出面过滤，下段承载）
-  await win.getByTestId('lineage-nav-graph').click()
-  await win.getByTestId('lineage-nav-graph-menu').getByRole('option', { name: '跨图夹' }).click()
+  // [T6.2] 只浏览了主图。直接进入实夹，不靠空定稿绕过子图过滤。
+  await switchGraphViaDirectory(win, 'f-g4', '跨图夹')
   await expect(nodeCard(win, GP1.title)).toBeVisible({ timeout: 10_000 })
   await expect(nodeCard(win, GP2.title)).toHaveCount(0)
   await expect(win.locator('svg.tl-edges path.tl-edge')).toHaveCount(0)

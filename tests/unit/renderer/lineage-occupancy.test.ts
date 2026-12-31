@@ -8,7 +8,8 @@
  * describe。
  */
 import { describe, expect, it } from 'vitest'
-import { CELL_EPS } from '../../../src/renderer/features/lineage/routing/grid'
+import { allocateEdge } from '../../../src/renderer/features/lineage/routing/allocate'
+import { CELL_EPS, type LaneTable } from '../../../src/renderer/features/lineage/routing/grid'
 import {
   LANE_PITCH,
   type Interval
@@ -22,6 +23,32 @@ const seg = (coord: number, lo: number, hi: number, owner = 'e1', stub?: boolean
   span: iv(lo, hi),
   owner,
   stub
+})
+
+describe('UX8 只在平行段的正共同跨度内留道', () => {
+  it('相邻道仍合法；部分占用不能当空道，端触、跨度分离和垂直相交不挤走原线', () => {
+    const grid: LaneTable = {
+      v: [0, 100, 108, 116, 124].map((coord, id) => ({ id, coord, alive: [iv(0, id === 0 ? 10 : 140)] })),
+      h: [10, 30, 50, 90, 110].map((coord, id) => ({ id, coord, alive: [iv(0, 152)] }))
+    }
+    function pick(...used: OccupySeg[]): number {
+      const occ = new LaneOccupancy()
+      for (const s of used) occ.register(s)
+      const path = allocateEdge({
+        src: { x: -8, y: -16, w: 16, h: 16 }, srcAnchor: { side: 'bottom', slot: 1, pt: { x: 0, y: 0 } },
+        tgt: { x: 152, y: 102, w: 16, h: 16 }, tgtAnchor: { side: 'left', slot: 1, pt: { x: 152, y: 110 } },
+        staggerIndex: 0
+      }, grid, occ)
+      expect(path.overlapSpans).toEqual([])
+      expect(path.segs[2]!.span).toEqual(iv(10, 110))
+      return path.segs[2]!.coord
+    }
+    const parallel = seg(100, 40, 80)
+    expect([
+      pick(seg(100, 110, 140)), pick(seg(100, 120, 140)), pick({ ...seg(50, 90, 110), axis: 'h' }),
+      pick(parallel), pick(parallel, seg(108, 60, 65, 'other'))
+    ]).toEqual([100, 100, 100, 116, 124])
+  })
 })
 
 describe('F-LANEGRID-01 B1 occupancy：段级占用与冲突判定（§3.3）', () => {

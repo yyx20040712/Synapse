@@ -32,9 +32,10 @@ const annBase: Annotation = {
 async function loadStores(api: unknown) {
   vi.resetModules()
   vi.stubGlobal('window', { api })
-  // [W12-E1②] resetModules 后模块态回到新缺省 lineage——本件锁旧档(off)语义（零
-  // op-history scope），重钉 off
-  ;(await import('../../../src/renderer/shared/history/reader-history-backend')).configureReaderHistoryBackend('off')
+  // [W12-E2 02b] resetModules 后模块态为全新实例——workspace 重钉在同一动态 import 链上
+  const backend = await import('../../../src/renderer/shared/history/reader-history-backend')
+  backend.configureReaderHistoryBackend('reader')
+  backend.setReaderHistoryWorkspaceId('default')
   const undoMod = await import('../../../src/renderer/features/reader/state/annotation-undo')
   const storeMod = await import('../../../src/renderer/features/reader/state/reader.store')
   return { undoMod, storeMod }
@@ -47,9 +48,10 @@ describe('F-ARCH2 undo 并发编辑不覆盖（回归锁）', () => {
   })
 
   it('runUndo 挂起窗口内的 addAnnotation 在 undo 落地后保留（remove 型）', async () => {
-    let resolveDelete!: (v: { ok: true; data: undefined }) => void
+    // [W12-E2 02b] 真实 Result 形状：data={ok:true}（echo 供 rewrite/applyOf 的 in 判定）
+    let resolveDelete!: (v: { ok: true; data: { ok: true } }) => void
     const deleteAnnotation = vi.fn(
-      () => new Promise<{ ok: true; data: undefined }>((r) => { resolveDelete = r })
+      () => new Promise<{ ok: true; data: { ok: true } }>((r) => { resolveDelete = r })
     )
     const { undoMod, storeMod } = await loadStores({
       reader: {
@@ -74,7 +76,7 @@ describe('F-ARCH2 undo 并发编辑不覆盖（回归锁）', () => {
     // undo 挂起中：用户并发保存了一条新标注（SelectionLayer→addAnnotation 路径）
     const concurrent: Annotation = { ...annBase, id: 'a-2', quoteText: 'concurrent' }
     useStore.getState().addAnnotation('p-1', concurrent)
-    resolveDelete({ ok: true, data: undefined })
+    resolveDelete({ ok: true, data: { ok: true } })
     await expect(pUndo).resolves.toBe(true) // 完整动作成功
     const list = useStore.getState().tabs['p-1']?.annotations ?? []
     // 撤销的 a-1 移除 + 并发的 a-2 保留——两者同时成立

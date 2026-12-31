@@ -21,6 +21,14 @@
  *   名实声明（门一 W1）：S6 触发=项盒健康代理——blocks 经 clamp01×base 反推
  *   构造恒落盒内，unhealthy 实由 boxes[项几何]越界触发；项盒健康而 DOM 链
  *   独立病理时 S6 不拦（门 3 随回退层去留复核）。
+ * - 多段行（行带 multiAnchor）：主链逐段原位核对，全部吻合才有产物；失配、
+ *   对账失败与页项缺席三种情形下 DOM 回退层都不重锚（不按拼接后的引文找位置），
+ *   一律缺席回退存量矩形。单段行三层语义不变。
+ *   [P4b②] 版本 2 行在主链内分流 selection-column-geometry（分栏编排：逐段
+ *   核文+两组各一次项核心+逐组校准绑定）；任一段失配或任一组缺可靠材料缺席
+ *   （消费方回退①存量矩形）。对账失败/页项缺席照旧缺席——存量色块不作精确
+ *   回查目标。量测共享：spanBoxesOf 每次编排恰一次（随来源偏移），同栏逐条
+ *   校准与分栏逐组校准共用。
  *
  * ── 接口层 ── / ── 架构层 ── / ── 生命周期层 ──
  * - export function resolveAnnotationRectsLayered（Annotation 版——
@@ -37,7 +45,8 @@
  * - tests/unit/renderer/annotation-layer.test.tsx F-A8 门2 describe（挂载级
  *   S0/S1/S2/S3b/S6/CR1 竞态 fixture+域标记断言）；门 1 取证 G2 分离度=弱式
  *   可复现在案（健康 0/20 误伤+病理 2/15 触发——S6 保留+盲区登记，
- *   f-a8-gate1-impl.report.md §c）。
+ *   f-a8-gate1-impl.report.md §c）。多段行：annotation-parts-resolve.test.ts
+ *   （DOM 回退不重锚）与 annotation-parts-layer.test.tsx（挂载级绘制）。
  */
 import type { Annotation, AnnotationRect } from '@shared/models/annotation'
 import { verifyQuoteItem } from './anchor-serialize'
@@ -48,8 +57,9 @@ import {
   itemViewportOf,
   type ResolvedAnnotation
 } from './annotation-resolve'
-import { calibrateBands, spanBoxesOf } from './annotation-band-calibrate'
+import { calibrateBands, measureSelectionIn, spanBoxesOf } from './annotation-band-calibrate'
 import { reconcileItemsWithDom, rectsForOffsetRange, selectionHealth } from './pdf-item-geometry'
+import { resolveColumnAnnotation } from './selection-column-geometry'
 import type { PageItemEntry } from './page-items.store'
 
 /** warn 单源（S1 对账失败/S6 病理抑制两格——不静默先例，前缀统一可检索） */
@@ -119,13 +129,24 @@ export function resolveAnnotationRectsLayered(args: {
   const { textLayer, annotations, page, entry } = args
   if (entry !== null && reconcileItemsWithDom(entry.text.items, fullTextOf(textLayer))) {
     // [F-A9] 标注带垂直几何渲染时刻校准（方案 A——DOM span 盒实测一次共享逐条
-    // 匹配；量测退化/窗不命中=派生 band 原样——underline 低位切字消）
+    // 匹配；量测退化/窗不命中=派生 band 原样——underline 低位切字消）。
+    // [P4b②] 同一次量测随来源偏移，版本 2 分栏逐组校准共用。
     const base = { x: 0, y: 0, w: entry.box.w, h: entry.box.h }
     const spans = spanBoxesOf(textLayer)
-    const item = resolveAnnotationRectsItem(entry, annotations, page)
+    const measure = measureSelectionIn(textLayer)
+    // [P4b②] 版本 2 行分流分栏编排（不进同栏首尾扫描）；其余行照旧。
+    const column = annotations.filter((a) => a.multiAnchor?.version === 2)
+    const singleColumn = annotations.filter((a) => a.multiAnchor?.version !== 2)
+    const item = resolveAnnotationRectsItem(entry, singleColumn, page, measure)
     const calibrated: Record<string, ResolvedAnnotation> = {}
     for (const [id, v] of Object.entries(item)) {
       calibrated[id] = { ...v, bands: spans === null ? v.bands : calibrateBands(spans, v.bands, base) }
+    }
+    for (const a of column) {
+      const product = resolveColumnAnnotation({ entry, annotation: a, spans, measure })
+      if (product !== undefined) {
+        calibrated[a.id] = product
+      }
     }
     return markSource(calibrated, 'item')
   }

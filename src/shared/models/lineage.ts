@@ -17,8 +17,14 @@
  * DB kind 列保留恒 'manual'、sub 列死置（读面不映射）——DDL 最小化免迁移；
  * 视觉列=迁移 014（dashed INTEGER/color TEXT NOT NULL DEFAULT）。综述题名
  * 判定（isSurveyTitle）随 ref 边体系全链退役（mockup §3.8 行 6）。
+ * [UI02-6 月内占槽] slotWidth（迁移 029 列 slot_width）：月组手调排布的网格
+ * 基准=两行容量对应的最小内容宽 228+100k（isLineageSlotWidth 单源值域）；
+ * null/缺省=自动组（月内只按 slot 序排布）。普通 IPC（lineagePatchNodeReqSchema）
+ * 不扩该键：写入通道=首拖整组经 service.patchNode(id,{slot,slotWidth})（主进程
+ * 内）与 history-unit delta（节点载荷即 lineageNodeSchema）。
  */
 import { z } from 'zod'
+import { slotWidthFor } from '../lineage/month-slots'
 
 // ── 排序契约与呈现编号（T3-P5 唯一纯函数——读面/导出/C5 三处消费禁双实现）──
 
@@ -166,6 +172,16 @@ export function validateLineageAnchor(a: unknown): AnchorValidation {
 
 // ── 应用面（camelCase——DB 行与写入口输入） ────────────────────────
 
+/**
+ * [UI02-6 月内占槽] 槽宽值域谓词（单源——lineageNodeSchema 与 service.patchNode
+ * 同守）：正整数且落在两行容量格点 slotWidthFor(w)===w（228、328、428、528、
+ * 628……）。slotWidthFor 对非正/非有限数返回 Infinity，故先拦。值域单源=容量
+ * 公式归一值（shared/lineage/month-slots），本处不另抄步进常量。
+ */
+export function isLineageSlotWidth(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && slotWidthFor(value) === value
+}
+
 /** [A1b F-CONTRACTA-01 2026-10-04] 标签唯一源=文献库域（tags+paper_tags 表）：
  *  脉络节点不持有私有标签——本 schema 无 tags 字段即「标签唯一源」不变量锚
  *  （DB tags 列死置待 D 批清列，读面不映射/写面无该列）；
@@ -190,6 +206,12 @@ export const lineageNodeSchema = z
     /** [T3-P5] 月内序承载（D-P5-10 实现层列——无用户序号语义；P8 槽位重排
      *  =slot 值重排）。null=防御面兜底（service 新写恒赋值；迁移回填后存量行有序） */
     slot: z.number().int().min(0).nullable(),
+    /** [UI02-6 月内占槽] 月组手调排布的网格基准=两行容量（偶行/奇行每行卡数）
+     *  对应的最小内容宽，值域=isLineageSlotWidth（228+100k）。null/缺省=自动组
+     *  （月内只按 slot 序排布）；手调月组全体成员同值、slot=该网格线性格号
+     *  （允许空位）。迁移 029 列 slot_width，存量行恒 NULL。可选：读面自动节点
+     *  省略该键（读模型缺省≡DB NULL——整键省略，自动节点形状与 029 前逐键一致）。 */
+    slotWidth: z.number().int().refine(isLineageSlotWidth, '槽宽须为两行容量对应的最小内容宽（228+100k）').nullable().optional(),
     /** [F-DBCAMP-01 DB-4 / F-STAR-01 A3] 星标搭载（卡标记区数据源——papers.
      *  is_starred〔迁移 017〕graph 装配时搭载；**非 DB 列**：lineage_nodes 表
      *  无此列，repo 读面不映射、写面结构性无载荷——可选缺省=未搭载态（repo
@@ -294,7 +316,13 @@ export function validateLineageVia(via: readonly LineageViaPoint[]): string | nu
  *  论文卡片已失焦，交互上不可构成=冗余逻辑删掉」）：folderId 显式值唯一合法
  *  消费=moveFolder 随迁路径（恒显式携 slot 主权值——normalizeMonthSlot 透传）；
  *  [F-ALIGN-01] 主题节点新建落图值语义随主题节点应用层退役消亡（节点唯一
- *  来源=入库/移动两路——INV-NEW-1）。 */
+ *  来源=入库/移动两路——INV-NEW-1）。
+ *  [UI02-6 月内占槽] slotWidth 可选（内部 upsert=repo 全行替换）：值=手调网格
+ *  基准（值域 isLineageSlotWidth）；null=自动组；缺省=本次写入落 NULL（repo 写
+ *  边界 input.slotWidth ?? null——与 month/slot 缺省=NULL 同法）。归一单源=
+ *  service 侧 lineage.write-guards resolveSlotWidth：patchNode 同组保留现值、
+ *  跨组沿目标组；入库/移动等建节点与入组路径由调用方显式携带解析值——直调
+ *  repo 不带该键即把节点写回自动（全行替换语义，F14 物化纪律同族）。 */
 export const lineageNodeUpsertSchema = lineageNodeSchema
   .omit({ createdAt: true, updatedAt: true })
   .extend({

@@ -12,6 +12,17 @@ interface IntentEntry {
 }
 
 const intents = new Map<number, IntentEntry>()
+const listeners = new Set<() => void>()
+
+/** 工具栏只关心有无在途请求。即使请求被拒、历史版本没变，也要通知末笔已结束。 */
+export function subscribeTopicFinalizeIntents(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+function notify(): void {
+  for (const listener of listeners) listener()
+}
 
 export interface TopicFinalizeIntentHandle {
   settle(): void
@@ -28,16 +39,13 @@ export function registerTopicFinalizeIntent(input: {
   const existing = intents.get(input.requestId)
   if (existing !== undefined) return { settle: () => undefined }
   intents.set(input.requestId, { requestId: input.requestId, generation: input.generation })
-  return {
-    settle: () => {
-      intents.delete(input.requestId)
-    }
-  }
+  if (intents.size === 1) notify()
+  return { settle: () => settleTopicFinalizeIntent(input.requestId) }
 }
 
 /** 观察到实际终态的释放点（响应观察/取消核账后调用；未观察终态不释放）。 */
 export function settleTopicFinalizeIntent(requestId: number): void {
-  intents.delete(requestId)
+  if (intents.delete(requestId) && intents.size === 0) notify()
 }
 
 /** 只读判定：任一意图未终态=true（全局定稿参与者等待/拒绝的输入）。 */
@@ -50,12 +58,8 @@ export function hasUnsettledTopicFinalizeIntents(): boolean {
  * 消亡——main 协调器 newSession 已清请求账本，旧代请求不再可核账。
  */
 export function clearTopicFinalizeIntents(generation?: string): void {
-  if (generation === undefined) {
-    intents.clear()
-    return
-  }
-  for (const [requestId, entry] of [...intents.entries()]) {
-    if (entry.generation === generation) intents.delete(requestId)
+  for (const [requestId, entry] of intents) {
+    if (generation === undefined || entry.generation === generation) settleTopicFinalizeIntent(requestId)
   }
 }
 

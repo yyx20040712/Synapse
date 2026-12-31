@@ -8,6 +8,7 @@
  * [F-UIRES-03 C2 RR1-3] hint circle 选择器收紧为 circle.snapped（dot 本体）：
  * C2 形态演化后 svg 内 ring 在 DOM 序前——裸 circle 取序首命中已漂移为 ring
  * （cx/cy 同值故绿=脆弱兼容）。 */
+import { approachAnchor } from './lineage-approach-anchor'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -76,6 +77,7 @@ const req = (sel: string): Element => {
 }
 
 const pointer = (el: Element, type: 'pointerdown' | 'pointermove' | 'pointerup', x: number, y: number): void => {
+  if (type === 'pointerdown') approachAnchor(el, x, y)
   act(() => {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }))
   })
@@ -102,7 +104,7 @@ beforeEach(() => {
     queue: [], flushing: false, undoStack: [], redoStack: [], folderId: '__main__'
   })
   useLineageViewStore.setState({
-    mode: 'edit', focusSet: [], navCollapsed: false, navWidth: 208,
+    focusSet: [], navCollapsed: false, navWidth: 208,
     tool: 'select',
     currentLineColor: { solid: LINE_TYPE_COLORS[0], dashed: LINE_TYPE_COLORS[0] },
     paletteFor: null

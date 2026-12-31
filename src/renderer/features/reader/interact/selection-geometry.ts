@@ -114,9 +114,13 @@ export function createVisualScheduler(ops: {
   onVisual(): void
   onSettled(): void
   windowMs: number
-}): { handler(): void; cancel(): void } {
+}): { handler(): void; deferSettle(): void; cancel(): void } {
   let debounce: number | null = null
   let raf: number | null = null
+  function deferSettle(): void {
+    if (debounce !== null) window.clearTimeout(debounce)
+    debounce = window.setTimeout(() => ops.onSettled(), ops.windowMs)
+  }
   return {
     handler: () => {
       // 视觉路：本帧未排程才排 rAF（帧内合帧去重）；回调读当下选区=帧随动
@@ -127,9 +131,9 @@ export function createVisualScheduler(ops: {
         })
       }
       // settle 路：防抖（每事件重置——弹出语义零变）
-      if (debounce !== null) window.clearTimeout(debounce)
-      debounce = window.setTimeout(() => ops.onSettled(), ops.windowMs)
+      deferSettle()
     },
+    deferSettle,
     cancel: () => {
       if (debounce !== null) {
         window.clearTimeout(debounce)

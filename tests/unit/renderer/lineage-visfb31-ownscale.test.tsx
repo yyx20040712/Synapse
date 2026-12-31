@@ -18,6 +18,7 @@
  * 实测承载，本件按域律公式锚定换算正确性，不伪造布局断言）。
  */
 import { act } from 'react'
+import { pDown } from './lineage-approach-anchor'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appSettingsSchema } from '@shared/ipc/schemas'
@@ -76,9 +77,6 @@ function mount(nodes: LineageNode[], edges: LineageEdge[] = []): void {
       <LineageTimeline nodes={nodes} edges={edges} onNodeClick={onNodeClick} onReorderMonthSlots={reorder} />
     )
   })
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
 }
 
 /** W 注入（frame inline 五值——[轮 3 k1-W3] computed 同源读+内容盒宽归一化
@@ -97,11 +95,6 @@ const injectW = async (nodes: LineageNode[], w: number): Promise<void> => {
   })
 }
 
-const pDown = (el: Element, x: number, y: number): void => {
-  act(() => {
-    el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: x, clientY: y }))
-  })
-}
 const pMove = (x: number, y: number): void => {
   act(() => {
     document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y }))
@@ -143,7 +136,7 @@ const setU = (v: string | null): void => {
 beforeEach(() => {
   reorder.mockClear()
   onNodeClick.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208, zoom: 1, tool: 'select' })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208, zoom: 1, tool: 'select' })
 })
 
 afterEach(() => {
@@ -341,6 +334,7 @@ describe('[F-VISFB-31] 画线/平移/当前月域=own 域换算', () => {
       useLineageViewStore.setState({ tool: 'draw-solid' })
     })
     stubRect(cardOf('A'), 250, 130, 160, 90)
+    pMove(330, 130) // UI02：移近显锚
     pDown(req('.tl-content'), 330, 130)
     pMove(500, 400)
     const line = q('svg.draw-preview line')
@@ -357,9 +351,6 @@ describe('[F-VISFB-31] 画线/平移/当前月域=own 域换算', () => {
   it('平移滚动映射=own px（÷u）：u=1.25 client 位移 50 → scrollLeft=100−40（旧直写 −50 红）', () => {
     const nodes = [node('A'), node('B')]
     mount(nodes)
-    act(() => {
-      useLineageViewStore.setState({ mode: 'browse' })
-    })
     setU('1.25')
     const sc = req('[data-testid="lineage-timeline"]')
     const setSL = vi.fn()

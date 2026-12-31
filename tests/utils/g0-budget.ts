@@ -16,8 +16,8 @@ import { join } from 'node:path'
 // @ts-expect-error Node 24 type-strip requires the explicit .ts specifier (TS5097; bundler+noEmit tree, do not amend tsconfig)
 import { G0_SLOT_COUNT, g0SlotName, type G0DirSig, type G0Result, type G0VerifiedGrant } from './g0-identity.ts'
 
-/** 每槽准入预留（pilot-unmeasured）：512MiB；累计预留上限 8GiB */
-export const G0_PER_SLOT_RESERVED_BYTES = 512 * 1024 * 1024
+/** F-G0BUDGET-01：单槽上限 1 GiB，16 槽共享 8 GiB；不保证每槽都能用满。 */
+export const G0_PER_SLOT_RESERVED_BYTES = 1024 * 1024 * 1024
 export const G0_TOTAL_RESERVED_BYTES = 8 * 1024 * 1024 * 1024
 /** 低盘门：专用 ext4 ≥12GiB（4GiB 安全留量＋最多 8GiB 准入额）；实际 /tmp ≥3GiB */
 export const G0_DEDICATED_FREE_MIN_BYTES = 12 * 1024 * 1024 * 1024
@@ -160,7 +160,7 @@ export function totalG0SlotsCost(baseDir: string, deps: G0BudgetDeps = {}): G0Re
 
 /**
  * 准入复检（签发与每次新增 profile/attempt、真正 spawn 前用同一策略）：先低盘门，
- * 再 16 槽合计与自槽实测；单槽≥512MiB 或合计≥8GiB 即停新工作（不发 kill、不删除）。
+ * 再核 16 槽合计与自槽实测；任一达到上限即停新工作（不发 kill、不删除）。
  */
 export function checkG0Admission(grant: G0VerifiedGrant, deps: G0BudgetDeps = {}): G0Result<G0BudgetSample> {
   const gates = checkG0DiskGates(deps)

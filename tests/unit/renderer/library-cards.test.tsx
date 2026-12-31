@@ -39,7 +39,8 @@ stubApiEvents({
 import { PaperList } from '../../../src/renderer/features/library/PaperList'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { FilterBar } from '../../../src/renderer/features/library/FilterBar'
-import { LibraryPage } from '../../../src/renderer/features/library/LibraryPage'
+import { LibraryPageWithFolderRows } from './library-directory-fixture'
+import { makeFolderContext } from './folder-scope-fixture'
 
 // act() 环境声明（selection-layer/page-column 同口径——免 React 警告刷屏）
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -110,6 +111,12 @@ beforeEach(() => {
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [makeSummary('p1')], total: 1 } })
   stubApi.library.collections.mockResolvedValue({ ok: true, data: [] })
   stubApi.tags.list.mockResolvedValue({ ok: true, data: [] })
+  // [T6.1 局部夹具] 显式安装已核实主图夹（生产换装单点；C.folderId=列表桩行
+  // 实际 folderId '__main__'）——LibraryPage 组装面挂载 load 出站门放行，布局
+  // 构图断言走真实已发布行；空列表态（stub 置空）原语义保留
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-cards', generation: 'gen-cards', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(async () => {
@@ -276,15 +283,15 @@ describe('T3-P3 密度列表渲染（PaperList 五列结构）', () => {
   })
 })
 
-describe('T3-P3 密度列表 CSS 逐值锁（library.css——mockup L80-139 誊录）', () => {
-  it('表头列宽：46/flex1/74/52/180+gap 14px+10px letter-spacing 1.5px faint（档次 42px 列 F-LIBUI-01 退役）', () => {
+describe('T3-P3 密度列表结构与 UI01 文字样式（library.css）', () => {
+  it('表头列宽：46/flex1/74/52/180+gap 14px+letter-spacing 1.5px 深灰（档次 42px 列 F-LIBUI-01 退役）', () => {
     expect(css, 'c-id 46px').toMatch(/\.lib-c-id\s*\{[^}]*width:\s*46px/)
     expect(css, 'c-title flex:1').toMatch(/\.lib-c-title\s*\{[^}]*flex:\s*1/)
     expect(css, 'c-year 74px 右对齐').toMatch(/\.lib-c-year\s*\{[^}]*width:\s*74px;[^}]*text-align:\s*right/)
     expect(css, 'c-cite 52px 右对齐').toMatch(/\.lib-c-cite\s*\{[^}]*width:\s*52px;[^}]*text-align:\s*right/)
     expect(css, 'c-tags 基准 180 可收缩（flex 0 1 180px）').toMatch(/\.lib-c-tags\s*\{[^}]*flex:\s*0 1 180px;/)
-    expect(css, '.lib-cols gap 14px+letter-spacing 1.5px+faint').toMatch(
-      /\.lib-cols\s*\{[^}]*gap:\s*14px;[^}]*letter-spacing:\s*1\.5px;[^}]*var\(--faint\)/
+    expect(css, '.lib-cols gap 14px+letter-spacing 1.5px+深灰').toMatch(
+      /\.lib-cols\s*\{[^}]*gap:\s*14px;[^}]*letter-spacing:\s*1\.5px;[^}]*color:\s*var\(--dim\)/
     )
   })
 
@@ -306,11 +313,11 @@ describe('T3-P3 密度列表 CSS 逐值锁（library.css——mockup L80-139 誊
     expect(css.indexOf('.lib-row.sel')).toBeGreaterThan(css.indexOf('.lib-row:hover'))
   })
 
-  it('列值排印：r-id mono caption/r-title strong nowrap ellipsis/r-year·cite mono body tabular-nums', () => {
-    expect(css).toMatch(/\.lib-r-id\s*\{[^}]*font-family:\s*var\(--mono\);[^}]*font-size:\s*var\(--fs-caption\)/)
-    expect(css).toMatch(/\.lib-r-title\s*\{[^}]*font-size:\s*var\(--fs-strong\);[^}]*text-overflow:\s*ellipsis/)
+  it('列值排印：编号和年月、引用继承界面字体，题名单行省略，数字等宽', () => {
+    expect(css).toMatch(/\.lib-r-id\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\)/)
+    expect(css).toMatch(/\.lib-r-title\s*\{[^}]*font-size:\s*var\(--fs-body\);[^}]*text-overflow:\s*ellipsis/)
     expect(css).toMatch(
-      /\.lib-r-year,\s*\.lib-r-cite\s*\{[^}]*font-family:\s*var\(--mono\);[^}]*font-size:\s*var\(--fs-body\);[^}]*font-variant-numeric:\s*tabular-nums/
+      /\.lib-r-year,\s*\.lib-r-cite\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*font-variant-numeric:\s*tabular-nums/
     )
   })
 
@@ -342,7 +349,7 @@ describe('T3-P3 密度列表 CSS 逐值锁（library.css——mockup L80-139 誊
     // [F-UIRES-03 B1] dd 族落点迁 tags/tag-dropdown.css（分域拆件）——续锚
     expect(cssTags).toMatch(/\.lib-dd-btn\s*\{[^}]*border-radius:\s*8px/)
     expect(cssTags).toMatch(
-      /\.lib-dd-btn-on\s*\{[^}]*border-color:\s*var\(--accent\);[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--accent\);[^}]*font-weight:\s*600/
+      /\.lib-dd-btn-on\s*\{[^}]*border-color:\s*var\(--accent\);[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--ink\);[^}]*font-weight:\s*var\(--fw-regular\)/
     )
     expect(css).toMatch(/\.lib-sort\s*\{[^}]*border-radius:\s*8px/)
   })
@@ -351,8 +358,8 @@ describe('T3-P3 密度列表 CSS 逐值锁（library.css——mockup L80-139 誊
   // 该短语指 id/year/cite 三锚（下三行仍定宽），表头 tags=可收缩列由 :353 锚与
   // 消息承载（改标题会断 test-surface 基线 caseTitle 键——豁免通道未在本批授权）
   it('门一回炉批锁：sort-on 筛选生效态+搜索焦点环+表头 sticky 共容器+定宽列 flex:none+抽屉空态居中', () => {
-    // d1-W1：集合/年份下拉筛选生效可见性（accent 描边+accent 字）
-    expect(css).toMatch(/\.lib-sort-on\s*\{[^}]*border-color:\s*var\(--accent\);[^}]*color:\s*var\(--accent\)/)
+    // d1-W1：集合/年份下拉筛选生效可见性（accent 描边+ink 字）
+    expect(css).toMatch(/\.lib-sort-on\s*\{[^}]*border-color:\s*var\(--accent\);[^}]*color:\s*var\(--ink\)/)
     // d1-W2：搜索框键盘焦点环（focus-within 承接 input outline:none）
     expect(css).toMatch(/\.lib-search:focus-within\s*\{[^}]*border-color:\s*var\(--accent\)/)
     // d1-W6/k1-N1：表头驻滚动容器 sticky（与行共享内容盒——滚动条/收缩两态同位）
@@ -375,7 +382,7 @@ describe('T3-P3 LibraryPage 组装（页面布局+DiamondRule 库域退役）', 
     // [v2 第二期] jsdom 窄视口→抽屉默认收起；组装断言抽屉在场，预置展开
     // 会话态（状态机=library-detail-collapse 单独锁）
     useLibraryStore.setState({ detailOpen: true })
-    await render(<LibraryPage />)
+    await render(<LibraryPageWithFolderRows />)
     expect(host?.querySelector('.lib-page')).not.toBeNull()
     expect(host?.querySelector('.lib-body')).not.toBeNull()
     expect(host?.querySelector('.lib-cols')).not.toBeNull()
@@ -398,13 +405,13 @@ describe('T3-P3 LibraryPage 组装（页面布局+DiamondRule 库域退役）', 
     // [RR1-2→F-ALIGN-01 D5] FolderNav 计数域已收敛 folders.list（未归档独立
     // 计数查询退役）——library.list 桩仅服务列表查询面
     stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
-    await render(<LibraryPage />)
+    await render(<LibraryPageWithFolderRows />)
     expect(host?.querySelector('.lib-cols')).toBeNull()
     expect(host?.textContent).toContain('暂无文献')
   })
 
   it('F-LIBUI-01 ⑨ corpusSet 退役负锚：「导出语料集合」按钮不在场（D4 裁决——设置页 corpusSession 五件套零触碰）', async () => {
-    await render(<LibraryPage />)
+    await render(<LibraryPageWithFolderRows />)
     const btn = [...(host?.querySelectorAll('button') ?? [])].find(
       (b) => b.textContent === '导出语料集合'
     )

@@ -20,14 +20,12 @@
  *   foreignIdentityWrite 守卫保证。
  * - foreignIdentityWrite：单一写路径守卫——注册表键与 data.folderId 恒等（每个文件夹
  *   恰一个会话，改键=换新身份=新 entry）；携异键 folderId 的 patch 是身份写越界。
- * - generationCurrent：无会话现态的调用面（owner 状态机只读得到某 folder 的代际）的
- *   代际复核——转移写的回执不得把 owner 发布到已被替换的目标会话。
  *
  * ── 接口层 ── export function captureStamp/targetOf/admitWriteback/
- * foreignIdentityWrite/generationCurrent；类型 SessionStamp·WritebackTarget
+ * foreignIdentityWrite；类型 SessionStamp·WritebackTarget
  *
- * ── 架构层 ── 纯函数件：零 import（loader/lane/history-unit/host-ports/registry 与
- * recovery-owner 均可依赖，不成环）。
+ * ── 架构层 ── 纯函数件：零 import（loader/lane/history-unit/registry 均可依赖，
+ * 不成环）。
  */
 
 /** 会话身份戳：回写发起时捕获 */
@@ -72,10 +70,4 @@ export function admitWriteback(target: WritebackTarget, stamp: SessionStamp): bo
 /** 单一写路径守卫：patch 携带与会话键不同的 folderId=身份写越界（改键只经 rekey 新建 entry） */
 export function foreignIdentityWrite(key: string, patch: { folderId?: string }): boolean {
   return patch.folderId !== undefined && patch.folderId !== key
-}
-
-/** 代际复核（owner 状态机调用面）：目标会话仍在（代际可读）且代际未变 */
-export function generationCurrent(current: number | null, stamp: SessionStamp): boolean {
-  if (current === null) return false // 目标会话不在
-  return admitWriteback({ alive: true, folderId: stamp.folderId, sessionGeneration: current, loadSeq: 0, invalidationEpoch: 0 }, stamp)
 }

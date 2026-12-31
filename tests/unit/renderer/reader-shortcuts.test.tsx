@@ -9,8 +9,11 @@ import {
   type ReaderShortcutActions
 } from '../../../src/renderer/features/reader/view/ReaderShortcuts'
 import { guardedDescribe } from '../../utils/guard'
+import { stubRectOf } from '../../utils/geometry'
 
 import { showToast } from '../../../src/renderer/shared/ui/Toast'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 /** 挂载只调用本 hook 的探针组件；返回卸载句柄 */
 function mountShortcuts(actions: ReaderShortcutActions): () => void {
@@ -101,27 +104,50 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     unmount()
   })
 
-  it('[B4-A R1 迁移] ctrl+z：非 editable 焦点触发操作层撤销（editable 避让由 keymap 层保障——批注/总评 textarea 内为文本值层局部接管）', () => {
+  it('[W12-E2 02d] ctrl+z：本表零注册（App keymap topic-history-global 唯一拥有者）——真实键零派发零拦截（无第二拥有者反证）', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     const z = key(document, { key: 'z', ctrlKey: true })
-    expect(a.undo).toHaveBeenCalledTimes(1)
+    expect(a.undo).toHaveBeenCalledTimes(0)
     expect(a.redo).not.toHaveBeenCalled()
-    expect(z.defaultPrevented).toBe(true)
+    expect(z.defaultPrevented).toBe(false)
     unmount()
   })
 
-  it('[B4-A R1] ctrl+y 与 ctrl+shift+z：操作层重做（同一命令）；ctrl+shift+z 不误触撤销', () => {
+  it('[W12-E2 02d] ctrl+y 与 ctrl+shift+z：本表零注册——真实键零派发零拦截', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     const y = key(document, { key: 'y', ctrlKey: true })
-    expect(a.redo).toHaveBeenCalledTimes(1)
-    expect(y.defaultPrevented).toBe(true)
+    expect(a.redo).toHaveBeenCalledTimes(0)
+    expect(y.defaultPrevented).toBe(false)
     const shiftZ = key(document, { key: 'Z', ctrlKey: true, shiftKey: true })
-    expect(a.redo).toHaveBeenCalledTimes(2)
-    expect(shiftZ.defaultPrevented).toBe(true)
+    expect(a.redo).toHaveBeenCalledTimes(0)
+    expect(shiftZ.defaultPrevented).toBe(false)
     expect(a.undo).not.toHaveBeenCalled()
     unmount()
+  })
+
+  it('R15 非编辑区 Ctrl+S：组词和已消费事件让行，夹定稿时不另接本篇保存', async () => {
+    const gate = await import('../../../src/renderer/app/topic-finalize/finalize-coordinator')
+    const busy = vi.spyOn(gate, 'topicFinalizeBusy').mockReturnValue(false)
+    const a = makeActions()
+    const unmount = mountShortcuts(a)
+    try {
+      const s = { key: 's', ctrlKey: true, cancelable: true }
+      const composing = key(document, { ...s, isComposing: true })
+      const consumed = new KeyboardEvent('keydown', s)
+      consumed.preventDefault()
+      document.dispatchEvent(consumed)
+      busy.mockReturnValue(true)
+      key(document, s)
+      busy.mockReturnValue(false)
+      expect([composing.defaultPrevented, a.save.mock.calls.length]).toEqual([false, 0])
+      key(document, s)
+      expect(a.save).toHaveBeenCalledTimes(1)
+    } finally {
+      unmount()
+      busy.mockRestore()
+    }
   })
 
   it('[B4-A R1] ctrl+s：显式保存=当前 tab finalize（非 editable 面）', () => {
@@ -133,7 +159,7 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     unmount()
   })
 
-  it('[B4-A R1] editable 避让：textarea 内 ctrl+z/y/s 不经页面级操作层（textarea 自身局部接管文本层与定稿）', () => {
+  it('[B4-A R1/W12-E2 02d] editable 避让：textarea 内 ctrl+z/y/s 不经页面级操作层（z/y 零注册、s 避让保留）', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     const ta = document.createElement('textarea')
@@ -153,7 +179,7 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     unmount()
   })
 
-  it('[B4-A R1] 卸载成对清理：unmount 后 redo/save 键位不再触发（INV-14）', () => {
+  it('[B4-A R1] 卸载成对清理：unmount 后 save 键位不再触发（INV-14）；z/y 零注册零派发', () => {
     const a = makeActions()
     const unmount = mountShortcuts(a)
     unmount()
@@ -162,6 +188,7 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     key(document, { key: 's', ctrlKey: true })
     expect(a.redo).not.toHaveBeenCalled()
     expect(a.save).not.toHaveBeenCalled()
+    expect(a.undo).not.toHaveBeenCalled()
   })
 
   it('ctrl+c：非 editable 选区写入剪贴板', () => {
@@ -174,6 +201,41 @@ guardedDescribe('SR2-KEY-02', 'ReaderShortcuts —— 阅读器快捷键与滚�
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith('被选中的阅读器文本')
     unmount()
+  })
+
+  it('UI04 同页 Ctrl+C 使用标注的有效边界，反拖及 Esc 后不依赖工具条', () => {
+    installClipboard()
+    writeText.mockResolvedValue(undefined)
+    const unmount = mountShortcuts(makeActions())
+    try {
+      const page = document.createElement('div')
+      page.dataset.pageRoot = '2'
+      const layer = document.createElement('div')
+      layer.className = 'textLayer'
+      page.append(layer)
+      document.body.append(page)
+      const nodes = [' ', ' ', 'bb'].map((text, index) => {
+        const span = document.createElement('span')
+        span.textContent = text
+        layer.append(span)
+        const left = 10 + index * 8
+        stubRectOf(span, { left, right: left + 8, top: 40, bottom: 50 })
+        return span.firstChild!
+      })
+      // 与 selection-evaluate A1/A4 相同：两枚独立空白中只有第二枚属于引文。
+      const sel = window.getSelection()!
+      sel.setBaseAndExtent(nodes[2]!, 2, nodes[0]!, 0)
+      key(document, { key: 'Escape' })
+      key(document, { key: 'c', ctrlKey: true })
+      expect(writeText.mock.calls[0]?.[0]).toBe(' bb')
+      expect(sel.toString()).toBe('  bb')
+      const input = document.createElement('textarea')
+      page.append(input)
+      expect(key(input, { key: 'c', ctrlKey: true }).defaultPrevented).toBe(false)
+      expect(writeText).toHaveBeenCalledTimes(1)
+    } finally {
+      unmount()
+    }
   })
 
   it('ctrl+c：无选区不写剪贴板（preventDefault 已发但原生空复制为 no-op——等价无害）', () => {

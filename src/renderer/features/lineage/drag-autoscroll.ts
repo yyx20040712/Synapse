@@ -205,6 +205,11 @@ function release(s: AutoScrollSession, sessionId: number): void {
   }
 }
 
+/** [UI02、INV-154] 手势从接管容器到松手一直占用拖动帧，不以是否已滚动判断。 */
+export function hasDragSession(container: HTMLElement): boolean {
+  return g.containers.has(container)
+}
+
 export function startAutoScroll(
   s: AutoScrollSession,
   opts?: { managed?: boolean; horizontal?: boolean }

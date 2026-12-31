@@ -16,7 +16,9 @@
  *   引导态隐藏面
  *
  * ── 接口层 ──
- * - export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element
+ * - export function LibraryPage(props: { guideHidden?: boolean; renderDirectory: RenderDirectory; workspace?: ReactNode }): JSX.Element
+ *   （[UI01] renderDirectory 必传——课题目录由组合根装配，ViewHost 恒注入
+ *   WorkspaceDirectory；本页与 FolderNav 均不自带独立栏）
  *
  * ── 架构层 ──
  * - 只 import 本域组件与 store、shared/ui、shared/hooks、api/client；禁止 import 其他 features
@@ -26,50 +28,50 @@
  * ── 生命周期层 ── / ── 文化层 ──
  * - 布局：FolderNav+列表+抽屉；测试见 tests/unit/renderer/folder-nav.test.tsx
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { PaperSummary } from '@shared/models/paper'
-import { MAIN_GRAPH_ID } from '@shared/models/lineage'
 import { useAsync } from '../../shared/hooks/useAsync'
 import { useImportBusyStore } from '../../shared/import-busy.store'
 import { RetryButton } from '../../shared/ui/RetryButton'
+import { requestActiveFolderRecheck } from '../../app/folder-navigation'
 import { FilterBar } from './FilterBar'
 import { FolderNav } from './FolderNav'
+import type { RenderDirectory } from './DirectoryPane'
 import { ImportDropZone } from './ImportDropZone'
 import { LibraryDragGhost } from './LibraryDragGhost'
 import { PaperDeleteDialog } from './PaperDeleteDialog'
-import { PaperDetailPanel } from './PaperDetailPanel'
+import { LibraryBody } from './LibraryBody'
 import { PaneSeparator } from './PaneSeparator'
-import { PaperList } from './PaperList'
+import { TopicSearchResults } from './TopicSearchResults'
 import { PaperRowMenu } from './PaperRowMenu'
 import { useLibraryDnd } from './library-dnd.store'
-import { useLibraryStore } from './library.store'
+import { canUseLibraryRows, useLibraryStore } from './library.store'
 import { useDetailOpen } from './use-detail-open'
 import { movePaperToFolder } from './paper-move'
 import { togglePaperStar } from './paper-star'
 import { useCascadeGuard } from './useCascadeGuard'
-import { useLibPaneWidths } from './use-lib-pane-widths'
-import {
-  LIB_DRAWER_MAX_WIDTH,
-  LIB_DRAWER_MIN_WIDTH,
-  LIB_FNAV_MAX_WIDTH,
-  LIB_FNAV_MIN_WIDTH
-} from './use-lib-pane-widths'
+import { useLibPaneWidths, LIB_FNAV_MAX_WIDTH, LIB_FNAV_MIN_WIDTH } from './use-lib-pane-widths'
 import { usePaperDeleteFlow, type PaperDeletePrompt } from './usePaperDelete'
 // 文献库皮肤（lib-* 类挂载点——feature 树全件共享；T3-P3 核心域+
 // [F-UIRES-01] 资源管理器形态域分域拆件=library-explorer.css[CSS 450 上限]）
 import './library.css'
 import './library-explorer.css'
 
-export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
+export function LibraryPage(props: { guideHidden?: boolean; renderDirectory: RenderDirectory; workspace?: ReactNode }): JSX.Element {
   const papers = useLibraryStore((s) => s.papers)
   const query = useLibraryStore((s) => s.query)
-  const selectedId = useLibraryStore((s) => s.selectedId)
-  const loading = useLibraryStore((s) => s.loading)
+  const topic = useLibraryStore((s) => s.topicSearch)
   const error = useLibraryStore((s) => s.error)
   const load = useLibraryStore((s) => s.load)
   const setQuery = useLibraryStore((s) => s.setQuery)
-  const selectPaper = useLibraryStore((s) => s.selectPaper)
   const openPaper = useLibraryStore((s) => s.openPaper)
+  // [T6.1-B] 已核 C 派生读数：导入目标/标签域按已核夹（不在组件猜主图——
+  // 未核窗口页面本就不挂载，null 分支仅为类型收口的防御面）
+  const ctxFolderId = useLibraryStore((s) => (s.ctx !== null ? s.ctx.folderId : null))
+  const ctxError = useLibraryStore((s) => s.ctxError)
+  // [T6.1-B] 旧行只读准入（canUseLibraryRows 单一谓词——行只读显示+行菜单
+  // 准入；在途选夹/读未落定/失败窗内旧行仅展示，写权随行发布恢复）
+  const rowsReady = useLibraryStore(canUseLibraryRows) && !topic
   // [F-TAGS-01] 标签颜色映射（tags 域数据经 TagDropdown→FilterBar 上抛——
   // 跨域白名单墙下的合规通道；下发 PaperRow 徽标着色，INV-86 三面之三）
   const [tagColorByName, setTagColorByName] = useState<ReadonlyMap<string, string | null>>(
@@ -80,14 +82,18 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
     paper: PaperSummary
     anchor: { x: number; y: number }
   } | null>(null)
+  // [T6.1-B] 行菜单锚定行：只挂当前已发布行（快照兜底退役——原行失效即关菜单）
+  const menuPaper =
+    rowMenu !== null ? (papers.find((p) => p.id === rowMenu.paper.id) ?? null) : null
   // [F-UIRES-01 批 B] 删除流（预检分流 hook+保护弹窗态——FolderNav 挂
   // FolderDeleteDialog 宿主模式同型）；[F-DBCAMP-01 U6] 级联两次确认=弹窗
   // 路径 onGate（第一窗确认后预览）+静默路径 onSilentCascade（直删前预览），
-  // 第二窗/错误窗=cascade.dialog 挂载
-  const [deleteDialog, setDeleteDialog] = useState<PaperDeletePrompt | null>(null)
+  // 第二窗/错误窗=cascade.dialog 挂载；[T6.3] 弹窗态随载荷同存发起来源复核器
+  // （onProtect 时捕获——确认支路级联等待后复核，甲→乙→甲旧意图拒绝）
+  const [deleteDialog, setDeleteDialog] = useState<{ prompt: PaperDeletePrompt; stillCurrent(): boolean } | null>(null)
   const cascade = useCascadeGuard()
   const { requestDelete, handleDeleted } = usePaperDeleteFlow({
-    onProtect: (p) => setDeleteDialog(p),
+    onProtect: (prompt, stillCurrent) => setDeleteDialog({ prompt, stillCurrent }),
     onSilentCascade: (req) => cascade.runWithCascade(req)
   })
 
@@ -97,13 +103,21 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
     void run()
   }, [run])
 
-  // [F-UIRES-01 U4] busy 上升沿取消进行中拖拽（§2.5 N-2：高亮/ghost 即清）
+  // [F-UIRES-01 U4 §2.5 N-2] 导入忙或原列表失效时清除拖影和高亮，不能等已撤下的行发 dragend。
   const importBusy = useImportBusyStore((s) => s.busy)
   useEffect(() => {
-    if (importBusy && useLibraryDnd.getState().drag !== null) {
-      useLibraryDnd.getState().end()
-    }
+    if (importBusy) useLibraryDnd.getState().end()
   }, [importBusy])
+  // 同夹目录刷新需保留目标消失的提示；真正离开来源范围才取消拖拽。
+  useEffect(() => () => useLibraryDnd.getState().end(), [ctxFolderId])
+
+  // [T6.1-B] 行菜单生命周期：原行失效（换装清行/筛选/删除后不在已发布行内）
+  // 或行窗只读（canUseLibraryRows=false）即关菜单——不保留撤下的行快照，菜单
+  // 呈现与回调（开/移/删/星标）同以本判定准入
+  useEffect(() => {
+    if (rowMenu === null) return
+    if (!rowsReady || !papers.some((p) => p.id === rowMenu.paper.id)) setRowMenu(null)
+  }, [rowsReady, papers, rowMenu])
 
   // [F-VISFB-41] 双侧栏拖宽会话（宽=页根 CSS 变量载体；拖拽期直写零 setState）
   const panes = useLibPaneWidths()
@@ -116,9 +130,9 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
           主区并列纵贯（顶带=导入条同高）；导入条/筛选行只横跨主区（右列内） */}
       <FolderNav
         query={query}
-        onChange={setQuery}
         onMutated={() => void load()}
         guideHidden={props.guideHidden ?? false}
+        renderDirectory={props.renderDirectory}
       />
       <PaneSeparator
         label="左栏宽度"
@@ -130,22 +144,30 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
         onReset={() => panes.onReset('fnav')}
       />
       <div className="lib-main">
-        {/* [F-UIRES-01 R2→F-ALIGN-01 D3] 导入目标恒定：folder 态=该夹；无筛选
-            =主图（MAIN_GRAPH_ID——folders.list 真实行，main 侧单跳落夹建节点） */}
-        <ImportDropZone
-          onImported={() => void load()}
-          targetFolderId={
-            query.folderScope?.kind === 'folder' ? query.folderScope.folderId : MAIN_GRAPH_ID
-          }
-        />
+        {/* [F-UIRES-01 R2→F-ALIGN-01 D3] 导入目标恒定=已核夹（[T6.1-B] 单跳
+            落夹建节点；页面在已核 C 后挂载，folderId 恒非空） */}
+        <ImportDropZone onImported={() => void load()} targetFolderId={ctxFolderId ?? ''} />
         <FilterBar
+          workspace={props.workspace}
           query={query}
           onChange={setQuery}
           onTagColorMap={setTagColorByName}
           detailOpen={detail.open}
           onDetailToggle={detail.toggle}
         />
-        {error !== null && (
+        {/* [T6.1-B] 重核失败横幅（首核失败走组合根失败面；本横幅=已核后的
+            重核失败——显原因+重试，页面与输入保留不卸载） */}
+        {ctxError !== null && (
+          <div
+            className="mx-[18px] mb-2 flex items-center justify-between rounded border px-3 py-2 text-xs"
+            style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+            role="alert"
+          >
+            <span>当前文件夹核实异常：{ctxError}</span>
+            <RetryButton onClick={() => void requestActiveFolderRecheck()} />
+          </div>
+        )}
+        {!topic && error !== null && (
           <div
             className="mx-[18px] mb-2 flex items-center justify-between rounded border px-3 py-2 text-xs"
             style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
@@ -156,47 +178,20 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
             <RetryButton onClick={() => void load()} />
           </div>
         )}
-        <div className="lib-body">
-          <div className="lib-main-col">
-          {loading && (
-            <p className="px-1 py-0.5 text-xs" style={{ color: 'var(--text-dim)' }}>
-              正在加载文献列表…
-            </p>
-          )}
-            <PaperList
-              papers={papers}
-              offset={query.offset}
-              selectedId={selectedId}
-              onSelect={selectPaper}
-              onOpen={openPaper}
-              tagColorByName={tagColorByName}
-              hitPaperId={rowMenu?.paper.id ?? null}
-              onRowContextMenu={(paper, pos) => setRowMenu({ paper, anchor: pos })}
-            />
-          </div>
-          {detail.open && (
-            <>
-              <PaneSeparator
-                label="右栏宽度"
-                now={panes.drawerWidth}
-                min={LIB_DRAWER_MIN_WIDTH}
-                max={LIB_DRAWER_MAX_WIDTH}
-                onPointerDown={(ev) => panes.onResizeStart('drawer', ev)}
-                onKeyDown={(ev) => panes.onResizeKey('drawer', ev)}
-                onReset={() => panes.onReset('drawer')}
-              />
-              <aside className="lib-drawer">
-                <PaperDetailPanel paperId={selectedId} onCollapse={detail.close} />
-              </aside>
-            </>
-          )}
-        </div>
+        <LibraryBody
+          panes={panes}
+          detail={detail}
+          tagColorByName={tagColorByName}
+          hitPaperId={rowMenu?.paper.id ?? null}
+          onRowContextMenu={(paper, pos) => setRowMenu({ paper, anchor: pos })}
+        />
+        {topic && <TopicSearchResults search={topic} />}
       </div>
-      {rowMenu !== null && (
+      {/* [T6.1-B] 菜单只挂当前已发布行（原行失效即关——上方 effect 收口；
+          不保留撤下的行快照；呈现准入=canUseLibraryRows） */}
+      {rowMenu !== null && rowsReady && menuPaper !== null && (
         <PaperRowMenu
-          /* [W10-SL] 菜单按 id 派生当前行：按下快照在打开期间该键被更新（星标结算
-              命中已加载行）会失真——文案/再点目标须跟随 DB 现值；行已不在=保留快照 */
-          paper={papers.find((p) => p.id === rowMenu.paper.id) ?? rowMenu.paper}
+          paper={menuPaper}
           anchor={rowMenu.anchor}
           onClose={() => setRowMenu(null)}
           onOpen={openPaper}
@@ -207,11 +202,12 @@ export function LibraryPage(props: { guideHidden?: boolean }): JSX.Element {
       )}
       {deleteDialog !== null && (
         <PaperDeleteDialog
-          key={deleteDialog.paperId}
-          paperId={deleteDialog.paperId}
-          graphName={deleteDialog.graphName}
-          edgeCount={deleteDialog.edgeCount}
-          onGate={() => cascade.gate({ scope: 'paper', anchorId: deleteDialog.paperId })}
+          key={deleteDialog.prompt.paperId}
+          paperId={deleteDialog.prompt.paperId}
+          graphName={deleteDialog.prompt.graphName}
+          edgeCount={deleteDialog.prompt.edgeCount}
+          stillCurrent={deleteDialog.stillCurrent}
+          onGate={() => cascade.gate({ scope: 'paper', anchorId: deleteDialog.prompt.paperId })}
           onClose={() => setDeleteDialog(null)}
           onDone={handleDeleted}
         />

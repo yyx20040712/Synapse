@@ -13,6 +13,8 @@
  *   写体自身经 per-tab lane 入链（单层入链契约——tab-write-lane 头注）。
  * - attempt（末位可选参数，[F-CLOSERETRY-01]）：本次写绑定的重试身份——仅批注 comment
  *   宿主且 tab 有实例时在场，透传给写体两端（离体重试时写体据其在 IPC 前/回执前核对）。
+ * - round（第六参，[L3b-r3]）：写入轮次起点——收口句柄经 TextFlushOptions 传入，
+ *   第五参仍为 attempt；仅总评宿主消费（同轮失败后不再派发），批注宿主缺省。
  * - onAutosaveRaw(value, key)/onHistoryWriteRaw(value, key)：裸写体（[B4-A 回炉 R5]
  *   history 命令的预 flush/反向写）——控制器在自己的链任务体内直调，不自行入链。
  *   必选：缺省回落到自入链的 onAutosave 会在链任务体内再次入链（循环等待）。
@@ -20,15 +22,21 @@
  *   persisted 标志语义同 TextControllerPorts.mirror。
  * - syncExternal：宿主草稿被 load/合并改写时采用外部值（零历史项跟随）。
  */
+import { folderTransitionBlocked } from '../../../app/folder-command-state'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { observeNavigationInput } from '../../../shared/navigation-input'
+import type { NoteInput } from '../../../shared/note-input'
 import type { Annotation } from '@shared/models/annotation'
 import {
   beginDraftWriteAttempt,
+  markDraftEdited,
   settleDraftWriteAttempt,
   type AnnotationDraftKey,
   type DetachedDraftWrite,
   type DraftWriteAttempt
 } from './annotation-draft-retry'
+import { COMMENT_SAVE_PENDING, hasPendingCommentSave } from './annotation-comment-receipt'
+import { notifyDraftIo } from './draft-io-state'
 import { useTextDraftRegistryBinding } from './use-text-draft-registry-binding'
 import {
   TextController,
@@ -41,15 +49,20 @@ import {
 } from '../state/reader-text-controller'
 import { textTargetId, type TextTargetKey } from '../state/reader-text-history'
 import { useReaderStore } from '../state/reader.store'
+import type { WriteRound } from '../../../shared/history/write-round'
 
 export type SaveState = TextSaveState
 
 export interface AnnotationDraft {
   comment: string
   saveState: SaveState
+  verificationText?: string
   canUndo: boolean
   canRedo: boolean
   applyEdit(next: string): void
+  /** [E1] 原生输入入口（readNoteInput 单源——真实 InputEvent）：同一闭包接
+   *  pasteRef；返回=本次应结束原组（不表示写入）。程序化插入走 applyEdit(string)。 */
+  applyNativeEdit(input: NoteInput): boolean
   /** 粘贴判据打标（paste 事件同源——下一个 onChange 按粘贴独立单元处理） */
   markPaste(): void
   /** 文本 undo/redo（异步：关闭单元→链任务〔预 flush→反向写〕→成功移栈）；true=完整动作成功 */
@@ -57,7 +70,7 @@ export interface AnnotationDraft {
   redoEdit(): Promise<boolean>
   handleCompositionStart(): void
   handleCompositionEnd(): void
-  /** blur：同步关闭当前单元+立即落库（§3 blur 行） */
+  /** blur：同步关闭当前单元并立存（§3 blur 行）；关页失败待决时不重试该篇失败的总评（INV-50）。 */
   handleBlur(): void
   /** 外部值同步（宿主草稿被 load/合并改写——不开历史单元不清 redo）；
    *  persisted=false=该值尚未落库（合并产物） */
@@ -68,8 +81,12 @@ export interface AnnotationDraft {
 }
 
 export interface TextDraftOptions {
-  /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全） */
-  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, attempt?: DraftWriteAttempt): Promise<boolean>
+  /** V02a：回到空文的总评仍须核实，不能只凭控件与初始值相同跳过交稿。 */
+  emptyNotePending?(paperId: string): boolean
+  /** 单元提交/空闲/blur 的写通道（返回 true=落库成功）；key=写目标（换篇安全）。
+   *  [L3b-r3] 第六参 round=写入轮次起点（收口句柄经 TextFlushOptions 传入；第五参
+   *  仍为 attempt） */
+  onAutosave(comment: string, key: TextTargetKey, historyContext?: TextHistoryCommandContext, bypassStructureConflict?: boolean, attempt?: DraftWriteAttempt, round?: WriteRound): Promise<boolean>
   /** [B4-A 回炉 R5] 落库裸写体（控制器 history 命令的预 flush——链任务体内直调，
    *  不自行入链）；必选（回落到自入链的 onAutosave=链任务体内再入链，循环等待）。
    *  [F-NOTESRAW-01] rawStart=命令起步宿主票据（结算按起步凭据） */
@@ -138,6 +155,11 @@ const EMPTY_VIEW: TextView = { comment: '', saveState: 'clean', canUndo: false, 
  */
 export function useAnnotationDraft(target: TextTargetKey | null, initial: string, opts: TextDraftOptions): AnnotationDraft {
   const key = target === null ? '' : textTargetId(target)
+  const needsVerification = (): boolean => {
+    if (target?.kind !== 'annotation-comment') return false
+    const instance = useReaderStore.getState().tabs?.[target.paperId]?.instanceId
+    return instance !== undefined && hasPendingCommentSave(target.paperId, target.annotationId, instance)
+  }
   const optsRef = useRef(opts)
   optsRef.current = opts
   const pasteRef = useRef(false)
@@ -150,25 +172,35 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   if (target === null) holderRef.current = null
   // 控制器按 target 键创建（同键复用——实例驻 ref；换键随注册表绑定 effect 清理旧控制器）
   if (target !== null && (holderRef.current === null || holderRef.current.key !== key)) {
+    const emptyNotePending = (): boolean =>
+      target.kind === 'paper-note' && optsRef.current.emptyNotePending?.(target.paperId) === true
+    // 交稿与预写都需核实空稿；它不是批注原号未决，不改变注册表的失败恢复和提示。
     const ctl: TextController = new TextController(target, initial, {
+      needsVerification: () => needsVerification() || emptyNotePending(),
       // [回炉 W-C·笔记草稿残留清除] 写通道出口：宿主回报 true=该值已在库（上方宿主适配契约）→清掉本目标
       // 在草稿注册表里的卸载残留条目（等值才清）。入表面是共享绑定 useTextDraftRegistryBinding（写在途时
       // 卸载即入表），离场后的写全部经这两个端口发出——在此清除对批注、总评两宿主一并成立（批注宿主在
       // 自己的写任务里已清一次，此处为幂等重复）。原缺陷：清除调用只在批注 comment 写路径，总评（笔记
       // 正文）写在途时离开阅读器→条目在写落库后仍留在表里→课题切换 prepare 判脏静默取消、退出被判有
       // 未保存修改（B4-A 遗留；B4-B 的 A2 e2e 发现）
-      persist: async (v, historyContext, bypassStructureConflict) => {
+      persist: async (v, historyContext, bypassStructureConflict, round) => {
         // [F-CLOSERETRY-01] 派发时绑定原身份与所写值；回执经身份结算（等值清随之——身份已被
         // 重挂替换的迟到回执不清新身份的条目；写体已先报真实原因时此处兜底不覆盖）
         const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
-        const saved = await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt)
-        settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
+        // [L3b-r3] 起点在场才传第六参——无起点的写保持原五参调用形状
+        const saved = round === undefined
+          ? await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt)
+          : await optsRef.current.onAutosave(v, ctl.target, historyContext, bypassStructureConflict, attempt, round)
+        // 同字后稿仍待写时，不让旧空稿的回执按正文等值清除后稿残留。
+        if (v !== '' || !emptyNotePending()) settleDraftWriteAttempt(attempt, saved, v, textDraftRegistryKey(ctl.target))
         return saved
       },
       persistRaw: async (v, context, rawStart) => {
         const attempt = beginDraftWriteAttempt(retryKeyRef.current, v)
         const written = await optsRef.current.onAutosaveRaw(v, ctl.target, context, attempt, rawStart)
-        settleDraftWriteAttempt(attempt, typeof written === 'boolean' ? written : written.ok, v, textDraftRegistryKey(ctl.target))
+        if (v !== '' || !emptyNotePending()) {
+          settleDraftWriteAttempt(attempt, typeof written === 'boolean' ? written : written.ok, v, textDraftRegistryKey(ctl.target))
+        }
         return written
       },
       historyWriteRaw: (v, context) => {
@@ -206,11 +238,19 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       onSessionEnd: () => optsRef.current.onSessionEnd?.(ctl.target),
       // [B4-A R2 §2.5 #1/#16-#17] 文本输入/undo-redo 成功→该 tab U 置位
       // （批注 comment 与总评 contentMd 两 target 同一写点——宿主零接线差异）
-      onUserEdit: () => useReaderStore.getState().markTabUnfinalized(ctl.target.paperId),
-      onChange: () => setView((prev) => {
-        const next = ctl.view()
-        return prev !== null && prev.key === key && sameView(prev.value, next) ? prev : { key, value: next }
-      })
+      onUserEdit: () => {
+        const key = retryKeyRef.current
+        if (ctl.target.kind === 'annotation-comment' && key?.annotationId === ctl.target.annotationId) markDraftEdited(key)
+        useReaderStore.getState().markTabUnfinalized(ctl.target.paperId)
+      },
+      // [Task 8 / A] 保存态不在任何 store：状态变更后发布只读通知（文件夹写投影据此重读）
+      onChange: () => {
+        notifyDraftIo(ctl.target.paperId)
+        setView((prev) => {
+          const next = ctl.view()
+          return prev !== null && prev.key === key && sameView(prev.value, next) ? prev : { key, value: next }
+        })
+      }
     })
     if (opts.initialPersisted === false) ctl.syncExternal(initial, false)
     holderRef.current = { key, ctl }
@@ -218,6 +258,10 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
   // 空 target 不取控制器
   const ctl = holderRef.current !== null && target !== null ? holderRef.current.ctl : null
   const registryKey = target !== null && ctl !== null ? textDraftRegistryKey(target) : null
+  useLayoutEffect(() => {
+    if (ctl) return observeNavigationInput(() => ctl.navigationState())
+    return undefined
+  }, [ctl])
 
   // [F-VISFB-12] 挂载期注册表交互（恢复 H1/句柄 H5/卸载注册 R1——绑定居 use-text-draft-registry-binding）
   // [F-CLOSERETRY-01] 批注 comment 宿主的重试身份绑定（总评宿主缺省）：目标行与写端取挂载刻的
@@ -229,6 +273,7 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
     attach: () => ctl?.attach(),
     getComment: () => ctl?.view().comment ?? '',
     getLastSaved: () => ctl?.persistedValue() ?? null,
+    needsVerification,
     getState: () => ctl?.view().saveState ?? 'clean',
     applyRestore: (value, failed) => ctl?.restore(value, failed),
     wasRestored: () => ctl?.wasRestored() ?? false,
@@ -248,7 +293,9 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
       paperId: ctl!.target.paperId,
       prepare: (start) => ctl!.flushPendingRaw(start),
       admission: () => optsRef.current.notesRawCommandAdmission?.(ctl!.target.paperId) ?? true,
-      captureStart: () => ctl!.capturePreflightStart()
+      captureStart: () => ctl!.capturePreflightStart(),
+      // [Task 8 / A] 只读保存态读点（文件夹写投影；view() 同一快照，不另持状态）
+      saveState: () => ctl!.view().saveState
     }),
     freezeStructure: () => ctl?.freezeForStructure() ?? null,
     retry: detachedRetry === undefined ? undefined : {
@@ -267,28 +314,51 @@ export function useAnnotationDraft(target: TextTargetKey | null, initial: string
 
   const current = view !== null && view.key === key ? view.value : (ctl?.view() ?? EMPTY_VIEW)
 
+  // [E1] 普通与原生输入共用的收稿前置：消费一次粘贴判据（paste 事件同源）并做
+  // 文件夹过渡期准入——过渡期仅本控制器组词中放行；null=拒绝（判据已消费不重放）
+  const consumePaste = (): boolean | null => {
+    const paste = pasteRef.current
+    pasteRef.current = false
+    if (!folderTransitionBlocked() || ctl?.navigationState() === 'composing') return paste
+    return null
+  }
+
   return {
     comment: current.comment,
     saveState: current.saveState,
+    verificationText: current.saveState === 'failed' && needsVerification() ? COMMENT_SAVE_PENDING : undefined,
     canUndo: current.canUndo,
     canRedo: current.canRedo,
     applyEdit: (next) => {
-      const paste = pasteRef.current
-      pasteRef.current = false
-      ctl?.edit(next, { paste })
+      const paste = consumePaste()
+      if (paste !== null) ctl?.edit(next, { paste })
+    },
+    applyNativeEdit: (input) => {
+      const paste = consumePaste()
+      if (paste === null) return false
+      return ctl?.acceptNativeInput(input, paste) ?? false
     },
     markPaste: () => {
+      if (folderTransitionBlocked()) return
       pasteRef.current = true
       // 粘贴事件与其 input 同任务派发；宏任务后复位——空粘贴不误判下一次真实输入
       window.setTimeout(() => {
         pasteRef.current = false
       }, 0)
     },
-    undoEdit: () => ctl?.undo() ?? Promise.resolve(false),
-    redoEdit: () => ctl?.redo() ?? Promise.resolve(false),
-    handleCompositionStart: () => ctl?.compositionStart(),
+    undoEdit: () => folderTransitionBlocked() ? Promise.resolve(false) : ctl?.undo() ?? Promise.resolve(false),
+    redoEdit: () => folderTransitionBlocked() ? Promise.resolve(false) : ctl?.redo() ?? Promise.resolve(false),
+    handleCompositionStart: () => { if (!folderTransitionBlocked()) ctl?.compositionStart() },
     handleCompositionEnd: () => ctl?.compositionEnd(),
-    handleBlur: () => ctl?.blur(),
+    handleBlur: () => {
+      // 关页已闭合文本单元。按失焦当下的状态判断，焦点转移不能代替用户选择重试。
+      if (
+        ctl?.target.kind === 'paper-note' &&
+        useReaderStore.getState().tabs?.[ctl.target.paperId]?.closing?.phase === 'error' &&
+        ctl.view().saveState === 'failed'
+      ) return
+      ctl?.blur()
+    },
     syncExternal: (value, persisted) => ctl?.syncExternal(value, persisted),
     flush: (options) => ctl?.flush(options) ?? Promise.resolve('clean')
   }

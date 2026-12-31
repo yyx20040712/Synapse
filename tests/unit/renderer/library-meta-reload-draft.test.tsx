@@ -34,7 +34,9 @@ import {
   stubApi,
   wireLibraryStubs
 } from './library-meta-reload-fixture'
+import { makeFolderContext } from './folder-scope-fixture'
 import { FolderNav } from '../../../src/renderer/features/library/FolderNav'
+import { folderRowsOnly } from './library-directory-fixture'
 import { PaperDetailPanel } from '../../../src/renderer/features/library/PaperDetailPanel'
 import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 
@@ -59,8 +61,8 @@ async function renderTree(paperId: string | null): Promise<void> {
       <>
         <FolderNav
           query={QUERY}
-          onChange={() => undefined}
           onMutated={() => { void useLibraryStore.getState().load() }}
+          renderDirectory={folderRowsOnly}
         />
         <ListProbe />
         <PaperDetailPanel paperId={paperId} />
@@ -121,6 +123,12 @@ beforeEach(() => {
   stubApi.folders.list.mockResolvedValue({ ok: true, data: FOLDERS })
   stubApi.tags.list.mockResolvedValue({ ok: true, data: [] })
   useLibraryStore.setState(useLibraryStore.getInitialState())
+  // [T6.1 局部夹具] 显式安装已核实主图夹（生产换装单点 installActiveContext）：
+  // C.folderId 与种子行（papers.folder_id 缺省 '__main__'）及 QUERY 消费链同夹，
+  // load 出站门放行——onMutated→load 的 list/detail 扣交付与乱序合约原样保留
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'ws-meta', generation: 'gen-meta', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(async () => {

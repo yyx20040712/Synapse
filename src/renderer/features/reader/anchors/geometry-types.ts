@@ -4,12 +4,14 @@
  * 2026-09-18_f-geom01-unification-and-reader-subdomains.md）。
  *
  * ── 行为层 ──
- * - 纯类型/常量载体：零运行时逻辑、零依赖（依赖图置底件）。
+ * - 纯类型/常量载体：零运行时逻辑、零依赖（依赖图置底件）。[P4b②] 新增
+ *   BoundBand/BoundRect 只读类型与 @shared/models/annotation 的 type-only
+ *   引用（零运行时依赖不变——AnnotationRect 形状单一真相仍在 shared）。
  *
  * ── 接口层 ──
  * - export interface PdfTextItem/PdfTextStyle/PdfTextContent/PdfPageGeometry/
- *   PixelBox/RowBand + export const COLUMN_GAP_H_FACTOR/COLUMN_GAP_PAGE_RATIO
- *   （常量与类型同居 anchors 语义位）。
+ *   PixelBox/RowBand/BoundBand/BoundRect + export const
+ *   COLUMN_GAP_H_FACTOR/COLUMN_GAP_PAGE_RATIO（常量与类型同居 anchors 语义位）。
  *
  * ── 架构层 ──
  * - anchors 语义位（设计书 §3.3）：被 pdf-item-geometry/annotation-anchor/
@@ -25,6 +27,7 @@
  *   band-calibration.test:32,35/anchor-item-verify.test:30/ai-annotation-
  *   layer.test:25。
  */
+import type { AnnotationRect } from '@shared/models/annotation'
 
 /**
  * 对外文本项类型：pdfjs TextItem 的结构子集（str/几何/变换，含行尾标记）。
@@ -75,6 +78,12 @@ export interface PdfPageGeometry {
 }
 
 /** 像素矩形/基准盒（origin 为视口坐标，尺寸已做 ≥1 下限防除零） */
+/** 页内原始文本的 UTF-16 半开区间。同栏分段既用于预览和复制，也随标注的 multiAnchor 落库。 */
+export interface TextInterval {
+  start: number
+  end: number
+}
+
 export interface PixelBox {
   x: number
   y: number
@@ -98,6 +107,25 @@ export interface RowBand {
   calTop?: number
   calBottom?: number
   rowFontH?: number
+}
+
+/** [P4b②] matchBand 产物形状（top/bottom 已换校准域，x0/x1=横向钳制端点）——
+ *  类型单一真相驻本件，matchBand 返回值标注为 BoundBand | undefined（消费面
+ *  不自写第二份同型接口）。 */
+export interface BoundBand {
+  readonly top: number
+  readonly bottom: number
+  readonly x0?: number
+  readonly x1?: number
+}
+
+/** [P4b②] 行带绑定的渲染矩形（§5「每组 matchBand 后再连接」）：rects 与
+ *  bound 同序同引用，按阅读序（左组再右组）排列；band 缺省=无可靠带，渲染用
+ *  矩形自身四边。灰块（selection-paint）与重开标注（annotation-resolve/
+ *  AnnotationLayer）共用该绑定。 */
+export interface BoundRect {
+  readonly rect: AnnotationRect
+  readonly band?: BoundBand
 }
 
 /** 簇内 x 大间隙断段阈值（[F-LINT-03] reader 几何单源真源驻本件——

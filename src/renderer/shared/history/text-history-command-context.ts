@@ -34,6 +34,8 @@ export interface RawWriteStartTicket {
   seqAtStart: number
   /** 起步结构权威代际（排队期/回执期判废用） */
   authorityEpochAtStart: number
+  /** 仅正向预写使用。返回 null 代表预期缺行，不回退到撤销或重做的历史端态。 */
+  preflushRow?(): unknown
 }
 
 /** 物理写成功后的真实回显行；失败不得构造伪行。 */
@@ -42,6 +44,8 @@ export interface TextRawWriteEcho {
   row: unknown | null
   /** 本次物理写实际覆盖的 unit 身份；缺省=宿主未提供范围。 */
   echoUnits?: readonly { unitId: string }[]
+  /** 仅局部逆写实际派出和解时携带。篇级写链等待关联回填，不改判物理写结果。 */
+  reconciliation?: Promise<void>
 }
 
 /** off 档可继续返回 boolean；reader 档总评宿主返回结构化回执。 */

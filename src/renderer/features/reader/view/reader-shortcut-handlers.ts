@@ -36,8 +36,6 @@ export function useReaderShortcutHandlers(scrollAreaRef: RefObject<HTMLDivElemen
           const t = readActiveTab()
           if (t !== undefined) useReaderStore.getState().setZoom(round2(t.zoom + dir * ZOOM_STEP))
         },
-        undo: () => void useReaderStore.getState().undo(),
-        redo: () => void useReaderStore.getState().redo(),
         save: () => void finalizeActiveTab()
       }
     }, [])

@@ -6,6 +6,7 @@
  * 并发共享一次执行、丢响应同号重试不按新代 cancel、W4/W2 不退化；真实 SQLite
  * 与真实 W1 协调器经隔离桥桩，夹具=w4-isolation-fixture 单源。
  */
+import { installCommandFolder } from './folder-command-fixture'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import type * as GlobalHistorySurfaceModule from '../../../src/renderer/app/topic-history/global-history-surface'
 vi.mock('../../../src/shared/history/isolation-build', () => ({ HISTORY_ISOLATION_BUILD: true }))
@@ -39,8 +40,11 @@ import {
   dbRow,
   type W4SubmitGate
 } from '../../utils/w4-isolation-fixture'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 import { seedPaper } from '../../utils/lineage-history-db'
+// [T6.3-B 旧合约补接线] 直接构造请求的信封来源 C 读取口（夹具已核 store 现值）
+import { currentFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { runGlobalHistory, resetGlobalHistoryCommandForTests, type GlobalHistoryReaderPort } from '../../../src/renderer/app/topic-history/global-history-command'
 import { runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
@@ -79,6 +83,7 @@ beforeEach(() => {
   reverseSubmits.length = 0; cancelCalls.length = 0; ackCalls.length = 0
   surfaceFlights.list.length = 0
   setupW4IsolationFixture({
+    bindReaderEntry: bindHistoryReader,
     workspaceRef: { current: 'default' },
     submitCalls: () => [],
     submitCommands: () => [],
@@ -120,7 +125,7 @@ afterEach(() => {
 
 function seedTabs(...entries: Array<{ paper: string; instanceId: string; annotations?: Annotation[] }>): void {
   const tabs: Record<string, ReturnType<typeof makeTab>> = {}
-  for (const entry of entries) tabs[entry.paper] = makeTab(entry.paper, { instanceId: entry.instanceId, annotations: entry.annotations ?? [] })
+  for (const entry of entries) tabs[entry.paper] = makeTab(entry.paper, { folderId: '__main__', instanceId: entry.instanceId, annotations: entry.annotations ?? [] })
   useReaderStore.setState({ tabs, order: entries.map((entry) => entry.paper), activeId: entries[0]?.paper ?? null })
 }
 
@@ -181,7 +186,10 @@ it('① 读顶与 prepare 间另一写推进：仍冻结旧 id/版本，main 拒
       advanced = true
       await coordinator.submit(req.generation, {
         requestId: 900001,
-        originInstance: 'probe-advance',
+        // [T6.3-B] 直接构造的推进写补信封身份：实例=该篇已种子 tab（真实实例）、
+        // 来源=夹具已核 C（store 现值——不从请求反推）
+        originInstance: 'tab-q',
+        source: currentFixtureFolder(),
         unit: {
           unitId: 'probe-unit',
           domain: 'reader',
@@ -342,6 +350,7 @@ it('③ 两次同意图与真钮＋真键并发共享一次执行', async () => 
   await createOn(topPaper, 'tab-q')
   // [W11-T] W2 受控对象退役：并发对改真钮＋真键（同场挂载证明接线；两入口
   // 共用同一 surface 在途槽/共享执行体——只一次 SQL/号，两入口同结算）。
+  installCommandFolder('default', generation, '__main__')
   const controls: TopicHistoryControls = mountTopicHistoryControls()
   try {
     await vi.waitFor(() => expect(controls.undoButton().disabled).toBe(false))

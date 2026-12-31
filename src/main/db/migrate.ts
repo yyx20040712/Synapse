@@ -25,6 +25,18 @@
  * TRIGGER 不触 FK 面触发器族重算）。schema_version（=user_version）随链 26→28：
  * 快照卷 schema_newer 闸对新卷只升不降（旧库 27/28 库导入 26 卷=放行）。
  *
+ * 第六件（UI02-6 月内占槽数据与历史）：029_lineage_slot_width——lineage_nodes 增
+ * 可空列 slot_width（月组手调排布的网格基准=两行容量对应的最小内容宽
+ * 228+100k；NULL=自动组，存量行一律 NULL 不回填、原库不改序）。ADD COLUMN
+ * 可空无默认：不重建表，索引/触发器零变更，非 fkOff。schema_version 随链
+ * 26→29（快照闸同上只升不降——旧库导入 29 卷=拒）。
+ *
+ * 第七件（RW2 核实数据和历史）：030_annotation_parts——annotations 增可空列
+ * multi_anchor_json（同页交错内容流的多段引文，版本化 JSON 文本；存量行一律 NULL
+ * 不回写——R26 升级不批量改写原标注）。ADD COLUMN 可空无默认：不重建表，索引/触发器
+ * 零变更，非 fkOff。schema_version 随链 26→30（快照闸同上只升不降——旧库导入 30 卷=拒）。
+ * 值域与一致性校验在写面（shared/models/annotation）与快照导入闸，列不加 CHECK。
+ *
  * SQL 通过 Vite ?raw 内联进产物，打包后无需携带 .sql 文件。
  * 测试：tests/unit/db/migrate.test.ts（新库全量〔基线漂移守卫〕/已迁移跳过
  * +开库断言仍执行/失败回滚）。
@@ -33,6 +45,8 @@ import type { SqliteDb } from './connection'
 import baselineSql from './migrations/026_baseline.sql?raw'
 import lineageMetaFolderSql from './migrations/027_lineage_meta_folder.sql?raw'
 import deletionLogWriteGuardSql from './migrations/028_deletion_log_write_guard.sql?raw'
+import lineageSlotWidthSql from './migrations/029_lineage_slot_width.sql?raw'
+import annotationPartsSql from './migrations/030_annotation_parts.sql?raw'
 
 export interface Migration {
   version: number
@@ -53,11 +67,15 @@ export interface Migration {
 /** 迁移清单：新增迁移在此追加（文件放 migrations/ 并 import ?raw）。
  * [F-SNAPCLEAN-01] 基线压缩后首件=026（B″ 续号——新库直达 26）；后续演进
  * 从 027_*.sql 起新增，已合入件与其内容不可再修改。
- * [B4 L1] 027=色行名 folder 键化（D2）；028=删事件写点单调守卫触发器重建（D1）。 */
+ * [B4 L1] 027=色行名 folder 键化（D2）；028=删事件写点单调守卫触发器重建（D1）；
+ * [UI02-6] 029=lineage_nodes.slot_width 月内占槽网格基准列；
+ * [RW2] 030=annotations.multi_anchor_json 多段引文列。 */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 26, name: 'baseline', sql: baselineSql },
   { version: 27, name: 'lineage_meta_folder', sql: lineageMetaFolderSql },
-  { version: 28, name: 'deletion_log_write_guard', sql: deletionLogWriteGuardSql }
+  { version: 28, name: 'deletion_log_write_guard', sql: deletionLogWriteGuardSql },
+  { version: 29, name: 'lineage_slot_width', sql: lineageSlotWidthSql },
+  { version: 30, name: 'annotation_parts', sql: annotationPartsSql }
 ]
 
 export interface MigrateResult {

@@ -113,17 +113,17 @@ export function MemoryRow(props: { item: AiMemoryListItem }): JSX.Element {
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {m.pinned && (
-              <span className="text-[10px]" style={{ color: 'var(--accent)' }}>
+              <span className="text-xs" style={{ color: 'var(--ink)' }}>
                 已置顶
               </span>
             )}
             {m.origin === 'agent' && (
-              <span className="text-[10px]" style={{ color: 'var(--text-dim)' }}>
+              <span className="text-xs" style={{ color: 'var(--text-dim)' }}>
                 代理生成
               </span>
             )}
-            <span className="min-w-0 truncate font-medium">{m.title}</span>
-            <span className="text-[10px]" style={{ color: 'var(--text-dim)' }}>
+            <span className="min-w-0 truncate">{m.title}</span>
+            <span className="text-xs" style={{ color: 'var(--text-dim)' }}>
               {m.category}
             </span>
           </div>

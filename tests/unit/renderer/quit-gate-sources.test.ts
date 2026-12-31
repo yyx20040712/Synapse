@@ -10,9 +10,9 @@
  *   用户命令入口（quit flush ② 经 draft.flush→onAutosave 消费——闸则自锁，
  *   回炉申报依据）；
  * - lineage undo/redo 逆写闸；
- * - noteDraft 置真向拒绝；
  * - 悬浮笔记草稿内容写入口（W2）：LineageFloatingNotes textarea onChange
- *   （组件本地态先行于 pending 置真——内容写入口补挂）。
+ *   （组件本地态先行于草稿快照置位——内容写入口补挂）。草稿注册族没有独立的布尔
+ *   写入入口，冻结期新草稿立不起来只经此入口判定。
  * [轮2] 增：②句柄 flush 全链性质锁（B-r1-01②——闸点引入②链即红）。
  * [门二 P0-2 拆件] ②.5 真实链判别对/全链+SelectionLayer create 链+批注值入口
  * （门二 P0-1）迁 tests/unit/renderer/quit-gate-realchain.test.ts（≤500 红线）。
@@ -22,6 +22,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub } from '../../utils/api-client-mock'
 import { makeAnnotation, makeHistoryEntry, makeTab } from '../../utils/factories'
+// [W12-E2 02b] 批注删除（W1 用户入口）=annotation-delete topic 提交——setupTopicWorld
+// 供真实 coordinator＋七方法桥＋tab 实例；api.reader.deleteAnnotation 作旧正向零调用哨兵
+import { setupTopicWorld, teardownW4IsolationFixture, db, repos } from '../../utils/w4-isolation-fixture'
+import { seedPaper } from '../../utils/lineage-history-db'
 import { echoHistoryUnit } from '../../utils/lineage-history-stub'
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +53,7 @@ import { switchTabFlushFirst } from '../../../src/renderer/features/reader/state
 import { requestCloseTab } from '../../../src/renderer/features/reader/state/reader-close-tab'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
 import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
-import { noteDraftPending, setNoteDraftPending } from '../../../src/renderer/features/lineage/lineage-note-draft'
+import { noteDraftPending, setNoteDraftSnapshot } from '../../../src/renderer/features/lineage/lineage-note-draft'
 import {
   hasPendingAnnotationDrafts,
   registerDraftFlush,
@@ -70,8 +74,9 @@ import {
 import { undoTabOperations as annotationUndo } from '../../../src/renderer/features/reader/state/reader-history-commands'
 import { LineageFloatingNotes } from '../../../src/renderer/features/lineage/LineageFloatingNotes'
 import type { FloatingNote } from '../../../src/shared/models/lineage'
-import { configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
-configureReaderHistoryBackend('off') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
+import { setReaderHistoryWorkspaceId, configureReaderHistoryBackend } from '../../../src/renderer/shared/history/reader-history-backend'
+configureReaderHistoryBackend('reader')
+  setReaderHistoryWorkspaceId('ws-02b-unpin') // [W12-E1②] 过渡期缺省已改 lineage；本件锁旧档(off)语义——显式钉住维持原合约
 
 
 async function drain(turns = 8): Promise<void> {
@@ -126,9 +131,12 @@ function mountNotes(contentEl: HTMLDivElement): void {
   })
 }
 
+let knobs: ReturnType<typeof setupTopicWorld> | null = null
+
 beforeEach(() => {
   vi.clearAllMocks()
   setQuitClosing(false)
+  knobs = setupTopicWorld()
   useReaderStore.setState({ tabs: {}, order: [], activeId: null })
   // notes 编辑态清扫（弃改 API 退役——测试隔离锚）
   useNotesStore.getState().resetEditStateForTests()
@@ -143,21 +151,22 @@ beforeEach(() => {
     undoStack: [],
     redoStack: []
   })
-  useLineageViewStore.setState({ mode: 'edit', tool: 'select' })
-  setNoteDraftPending(false)
+  useLineageViewStore.setState({ tool: 'select' })
+  setNoteDraftSnapshot(null)
 })
 
 afterEach(() => {
   act(() => {
     root?.unmount()
   })
+  teardownW4IsolationFixture()
   host?.remove()
   root = null
   host = null
   confirmSpy?.mockRestore()
   confirmSpy = null
   setQuitClosing(false)
-  setNoteDraftPending(false)
+  setNoteDraftSnapshot(null)
 })
 
 describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7）', () => {
@@ -213,22 +222,40 @@ describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7�
 
   it('标注 deleteAnnotation（W1 用户入口）：冻结期拒绝（零 confirm 零 api）；closing 外删除链达 api', async () => {
     const actions = mountProbe()
-    const anno = { ...makeAnnotation(''), id: 'anno-w1b', paperId: 'paper-1' }
+    // [W12-E2 02b] 真实 DB 行＋tab 实例（隔离删除按行核账；tab 缺席=零意图 fail-closed）
+    seedPaper(db, 'paper-1')
+    const anno = repos.annotations.insert('paper-1', {
+      page: 0,
+      kind: 'highlight',
+      color: 'yellow',
+      quoteText: '被标注的引文内容',
+      prefixText: '前',
+      suffixText: '后',
+      startOffset: 1,
+      endOffset: 10,
+      rects: [{ page: 0, x: 0.1, y: 0.2, w: 0.3, h: 0.05 }],
+      comment: ''
+    })
     useReaderStore.setState({
-      tabs: { 'paper-1': makeTab('paper-1', { annotations: [anno] }) },
+      tabs: { 'paper-1': makeTab('paper-1', { annotations: [anno], instanceId: 'tab-w1b' }) },
       order: ['paper-1'],
       activeId: 'paper-1'
     })
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     setQuitClosing(true)
     await actions.deleteAnnotation(anno)
     expect(window.confirm).not.toHaveBeenCalled()
     expect(mocks.annoDelete).not.toHaveBeenCalled()
+    expect(knobs?.submitCallsArr).toHaveLength(0)
     setQuitClosing(false)
-    mocks.annoDelete.mockResolvedValueOnce({ ok: true as const, data: { ok: true } })
     await actions.deleteAnnotation(anno)
     await drain()
-    expect(mocks.annoDelete).toHaveBeenCalledTimes(1)
+    // 删除=恰一 annotation-delete topic 提交落库（旧 deleteAnnotation 零调用哨兵）
+    expect(window.confirm).not.toHaveBeenCalled()
+    expect(mocks.annoDelete).not.toHaveBeenCalled()
+    expect(knobs?.submitCallsArr).toHaveLength(1)
+    expect(knobs?.submitCommandsArr).toContain('annotation-delete')
+    expect(repos.annotations.findById(anno.id)).toBeNull()
   })
 
   it('标注 undo 逆写（W1）：冻结期 busy 拒绝（栈不变零 api）；closing 外逆写达 api', async () => {
@@ -299,15 +326,6 @@ describe('quit-gate-sources —— 逐写源判别（F-VISFB-64 回炉 W1/W2/W7�
     setQuitClosing(false)
     await expect(useLineageStore.getState().redo()).resolves.toBe(true)
     expect(useLineageStore.getState().redoStack.length).toBe(0)
-  })
-
-  it('noteDraft 置真向：冻结期拒绝（pending 不立起）；closing 外置真', () => {
-    setQuitClosing(true)
-    setNoteDraftPending(true)
-    expect(noteDraftPending()).toBe(false)
-    setQuitClosing(false)
-    setNoteDraftPending(true)
-    expect(noteDraftPending()).toBe(true)
   })
 
   it('悬浮笔记草稿内容写入口（W2）：冻结期 textarea 输入被拒（draft 不变→pending 不立起）；closing 外置真', () => {
@@ -424,7 +442,7 @@ describe('quit-gate-sources —— lineage 显式保存闸与内部 flush 放行
     expect(snapshot(), '解冻后定稿：Q0、undo 保留、redo 清、U 清').toEqual({ queue: 0, undo: undoIds, redo: [], unfinalized: false, saveStatus: 'clean', lastWriteError: null, inflight: null })
   })
 
-  it('error 相位的重试入口（retrySave）：冻结期同闸——零写 IPC、失败写与错误行原样；解冻后重试落库并定稿', async () => {
+  it('error 相位的重试入口（retrySave）：冻结期同闸——零写 IPC、失败写与错误行原样；解冻后重试只落库，另行定稿', async () => {
     mocks.lineagePatchNode.mockResolvedValueOnce({ ok: false, error: { code: 'E', message: '写失败' } }).mockImplementation(patchOk)
     seedPendingWrite()
     setQuitClosing(true)
@@ -432,7 +450,7 @@ describe('quit-gate-sources —— lineage 显式保存闸与内部 flush 放行
     expect(mocks.lineagePatchNode).toHaveBeenCalledTimes(1)
     const before = snapshot()
     expect(before).toEqual({ queue: 1, undo: [useLineageStore.getState().undoStack[0]!.id], redo: [], unfinalized: true, saveStatus: 'error', lastWriteError: '写失败', inflight: null })
-    useLineageStore.getState().retrySave() // 保存错误行的重试=显式保存（用户命令面）
+    useLineageStore.getState().retrySave() // 重试是用户命令，仍受退出冻结门限制
     await drain()
     expect(mocks.lineagePatchNode, '重试被闸拒：不发第二次写').toHaveBeenCalledTimes(1)
     expect(snapshot()).toEqual(before)
@@ -441,7 +459,10 @@ describe('quit-gate-sources —— lineage 显式保存闸与内部 flush 放行
     await drain()
     expect(mocks.lineagePatchNode).toHaveBeenCalledTimes(2)
     const after = snapshot()
-    expect(after).toEqual({ ...before, queue: 0, unfinalized: false, saveStatus: 'clean', lastWriteError: null })
+    expect(after).toEqual({ ...before, queue: 0, unfinalized: true, saveStatus: 'clean', lastWriteError: null })
+    await expect(useLineageStore.getState().saveActiveFolder()).resolves.toBe(true)
+    expect(snapshot()).toEqual({ ...after, unfinalized: false })
+    expect(mocks.lineagePatchNode).toHaveBeenCalledTimes(2)
   })
 
   it('内部 flush 放行：closing 中退出握手消费面 save() 照常 drain 落库→clean；IO 收口不定稿（U/undo 不动、零 history-unit）；同期用户写仍被拒', async () => {

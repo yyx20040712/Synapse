@@ -20,6 +20,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { makeApiStub, stubApiEvents } from '../../utils/api-client-mock'
 import { seedLineage } from '../../utils/factories'
+// [W12-E2 02c-tail batch6] 菜单删边/删节点=课题链正向（isolatedEdge/isolatedRemoveNode
+// 唯一路由，无桥=拒绝零写）——载荷格迁 w9-edge-scope-fixture 桥世界（观察点换轨：
+// B8 IPC 桩调用→dbEdge/dbNode 实读=按 id 的载荷身份面）
+import { dbEdge, dbNode, seedEdgeExact, seedShownNodes, setupEdgeScope, show, teardownEdgeScope } from './w9-edge-scope-fixture'
+import { lineageRegistry } from '../../../src/renderer/features/lineage/lineage-session-registry'
+// [T6.1 局部夹具] 已核夹造数/桥桩单点（folder-scope-fixture——不另设默认值）
+import { makeFolderBridge, makeFolderContext } from './folder-scope-fixture'
 
 const stubApi = makeApiStub({
   lineage: {
@@ -31,6 +38,16 @@ const stubApi = makeApiStub({
   },
   // [F-FOLDER-02·B] 图切换器静态参考数据面（App 级挂载经 LineagePage 消费）
   folders: { list: vi.fn() },
+  // [F-FOLDERFLOW-01] 组合根清单桩（缺省值见 beforeEach——清单未就绪不挂业务面）。
+  // [T6.1 局部夹具] 具名 folderContext 桥桩：App 换视图沿 cancelFolderNavigation 的
+  // 重核与首核走真实 resolve 链（seed workspaceId=清单桩 currentId 'default'）——
+  // 无桥时重核失败会置 ctxError 隐藏业务页，INV-22 用例的脉络导航即被遮
+  workspaces: {
+    list: vi.fn(),
+    folderContext: vi.fn(
+      makeFolderBridge({ workspaceId: 'default', generation: 'host-gen', folderId: '__main__', folderEpoch: 0 })
+    )
+  },
   library: { list: vi.fn() },
   system: { setQuitDirty: vi.fn(), windowControl: vi.fn() }
 })
@@ -44,8 +61,8 @@ stubApiEvents({
 
 import { LineageBoard } from '../../../src/renderer/features/lineage/LineageBoard'
 import { LineagePage } from '../../../src/renderer/features/lineage/LineagePage'
-import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 import { useLineageStore } from '../../../src/renderer/features/lineage/lineage.store'
+import { useLibraryStore } from '../../../src/renderer/features/library/library.store'
 import { App } from '../../../src/renderer/app/App'
 
 function node(id: string, patch: Partial<LineageNode> = {}): LineageNode {
@@ -145,6 +162,7 @@ beforeEach(() => {
   // once 队列跨用例残留防御（clearAllMocks 不清 once）：逐 fn reset 后重设默认
   for (const fn of Object.values(stubApi.lineage)) fn.mockReset()
   stubApi.library.list.mockReset()
+  stubApi.workspaces.list.mockReset()
   stubApi.system.setQuitDirty.mockReset()
   stubApi.system.windowControl.mockReset()
   // App.tsx 组合根直用 window.api.system（非 client 门面）——jsdom 下 stub
@@ -165,8 +183,24 @@ beforeEach(() => {
   stubApi.lineage.upsertEdge.mockResolvedValue({ ok: true, data: edge('ex', 'a', 'b') })
   stubApi.lineage.removeEdge.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.library.list.mockResolvedValue({ ok: true, data: { items: [], total: 0 } })
+  // [F-FOLDERFLOW-01] 合法非引导态 default 清单（schema 字段+正篇数）——清单
+  // 未就绪期间组合根不挂业务面，App 例需就绪后才能点真实脉络进图
+  stubApi.workspaces.list.mockResolvedValue({
+    ok: true,
+    data: {
+      items: [{ id: 'default', name: '默认课题', createdAt: '2026-08-28T00:00:00Z', paperCount: 1 }],
+      currentId: 'default'
+    }
+  })
   stubApi.system.setQuitDirty.mockResolvedValue({ ok: true, data: { ok: true } })
   stubApi.system.windowControl.mockResolvedValue({ ok: true, data: { ok: true, maximized: false } })
+  // [T6.1 局部夹具] 已核主图夹安装（生产换装单点；显式 makeFolderContext，
+  // C.folderId='__main__' 与 seedLineage 植入会话/节点 folderId 一致）——
+  // LineagePage 挂载（保存态告警宿主例）与 App 组合根就绪门（INV-22 例）按
+  // 已核 C 判读；App 换视图沿的重核经上方具名桥桩真实 resolve
+  useLibraryStore.getState().installActiveContext(
+    makeFolderContext({ workspaceId: 'default', generation: 'gen-board', folderId: '__main__', folderEpoch: 0 })
+  )
 })
 
 afterEach(() => {
@@ -193,20 +227,32 @@ describe('LineageBoard —— 选中上抛（T3-P6 拖拽退役后）', () => {
 })
 
 describe('LineageBoard —— 节点菜单（加边/改父/删边/删节点）', () => {
-  it('删除父连线/删除节点：菜单动作→remove-edge/remove-node 载荷', async () => {
-    seedLineage([node('A'), node('B')], [edge('e-1', 'A', 'B')])
-    mount(<LineageBoard onSelectNode={() => undefined} />)
-    openMenu('B')
-    clickMenu('删除父连线')
-    useLineageStore.getState().save() // [②U1]
-    await flush()
-    expect(stubApi.lineage.removeEdge).toHaveBeenCalledWith({ id: 'e-1' })
+  it('删除父连线/删除节点：菜单动作→课题链删除落库（remove-edge/remove-node 载荷）', async () => {
+    // [batch6] 桥世界格：菜单动作经 isolatedEdge/isolatedRemoveNode 入链——观察点
+    // 换轨（语义不变）：B8 IPC 桩调用→dbEdge/dbNode 实读（按 id 的载荷身份面）
+    await setupEdgeScope()
+    try {
+      seedShownNodes(['A', 'B'])
+      seedEdgeExact('e-1', 'A', 'B', '边e-1', undefined)
+      show() // 边种子随投影再水化（seedShownNodes 已 show 过一次——补边后重投影）
+      mount(<LineageBoard onSelectNode={() => undefined} />)
+      openMenu('B')
+      clickMenu('删除父连线')
+      await flush(24)
+      expect(dbEdge('e-1')).toBeNull() // 删边落库（载荷身份=e-1）
+      expect(useLineageStore.getState().edges.some((x) => x.id === 'e-1')).toBe(false)
 
-    openMenu('A')
-    clickMenu('删除节点')
-    useLineageStore.getState().save() // [②U1]
-    await flush()
-    expect(stubApi.lineage.removeNode).toHaveBeenCalledWith({ id: 'A' })
+      openMenu('A')
+      clickMenu('删除节点')
+      await flush(24)
+      expect(dbNode('A')).toBeNull() // 删节点落库（级联删除真写）
+      expect(useLineageStore.getState().nodes.some((x) => x.id === 'A')).toBe(false)
+    } finally {
+      teardownEdgeScope()
+      // 桥世界活动键还原（resetLineageSessionsForTests 保留 activeFolder——夹具图键
+      // 残留会污染同文件后续 raw 世界格的会话装配）
+      lineageRegistry.activate('__main__')
+    }
   })
 })
 
@@ -216,7 +262,6 @@ describe('LineageBoard —— 保存态指示（[②U2] 工具组保存钮行内
       .mockResolvedValueOnce({ ok: false, error: { code: 'DB_ERROR', message: '写入失败' } })
       .mockResolvedValueOnce({ ok: true, data: node('A', OVL) })
     seedLineage([node('A', OVL)])
-    useLineageViewStore.getState().setMode('edit') // [②U2/A11] 历史：工具组曾仅 edit 可见；[B5 §2.3] 三模式常驻后模式不再是告警出现的前提
     mount(<LineagePage />) // [B5 §6.2/§3.2] 告警宿主=稳定 Page 外壳（写 Board 不再承载告警）
     await writeViaNodePatch('A')
     const bar = q('[data-testid="lineage-save-error"]')
@@ -243,15 +288,25 @@ describe('组合根 —— 退出拦截聚合扩面（INV-22：tab dirty ∪ lin
       ok: false,
       error: { code: 'DB_ERROR', message: '写入失败' }
     })
-    mount(<App />)
-    const nav = [...(host?.querySelectorAll('nav button') ?? [])].find(
-      (b) => b.textContent === '脉络'
-    ) as HTMLButtonElement | undefined
-    if (nav === undefined) throw new Error('脉络导航未渲染')
-    act(() => {
-      nav.click()
-    })
-    await flush()
+    // [F-FOLDERFLOW-01] 课题清单就绪前组合根不挂业务面：挂载/进图准备段开启
+    // React act 环境（异步清单更新入 act——不新增 act 环境噪声），finally 原样还原
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    try {
+      mount(<App />)
+      await flush()
+      const nav = [...(host?.querySelectorAll('nav button') ?? [])].find(
+        (b) => b.textContent === '脉络'
+      ) as HTMLButtonElement | undefined
+      if (nav === undefined) throw new Error('脉络导航未渲染')
+      if (nav.disabled) throw new Error('脉络导航未就绪（课题清单未完成）')
+      act(() => {
+        nav.click()
+      })
+      await flush()
+      expect(nodeEl('A').textContent).toContain('节点A')
+    } finally {
+      vi.unstubAllGlobals()
+    }
     // [T3-P6 主控裁决 a] drag 触发器→编辑 core_idea 写通道（断言意图不变）
     await writeViaNodePatch('A')
     await flush()

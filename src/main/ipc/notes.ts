@@ -2,7 +2,7 @@
  * [SR-IPC-03] ipc/notes —— 笔记域装配（工单：done / weak）
  *
  * ── 行为层 ──
- * - 纯委托：get→services.notes.get；save→….save；remove→….remove
+ * - 纯委托：get→services.notes.get；save→….save
  * - 本文件没有任何业务逻辑，每方法一行转调
  *
  * ── 接口层 ──
@@ -23,7 +23,6 @@ import type { IpcDeps } from './ipc-deps'
 export function createNotesIpc(deps: IpcDeps): ApiHandlers['notes'] {
   return {
     get: (req) => deps.services.notes.get(req),
-    save: (req) => deps.services.notes.save(req),
-    remove: (req) => deps.services.notes.remove(req)
+    save: (req) => deps.services.notes.save(req)
   }
 }

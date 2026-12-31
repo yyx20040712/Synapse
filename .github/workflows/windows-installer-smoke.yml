@@ -1,0 +1,103 @@
+name: Windows 安装验证
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    # 只验证本仓库的文件夹工作流草稿，不在外部贡献、主干推送或标签上打包。
+    if: >-
+      github.repository == 'yyx20040712/Synapse' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.number == 10 &&
+      github.head_ref == 'feature/folder-workflow-foundation'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      SKIP_MIRROR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: 生成本轮 NSIS 安装包（不签名、不发布）
+        id: package
+        shell: pwsh
+        run: |
+          if (Test-Path 'dist/*-setup.exe') { throw '打包前存在旧安装包' }
+          npm run dist
+      - name: 核实打包目录（不代替安装后检查）
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import { checkInstalledFiles } from './scripts/installer-files.mjs'
+          const result = checkInstalledFiles('dist/win-unpacked', { resources: true })
+          console.log(`win-unpacked: ${result.fonts} fonts, ${result.inline} inline`)
+          EOF
+      - name: 安装、启动、核实安装资源和卸载
+        # 打包目录有误时仍保留真实安装结果，两项均须通过。
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $packages = @(Get-ChildItem -LiteralPath dist -File -Filter '*-setup.exe')
+          if ($packages.Count -ne 1 -or $packages[0].Name -cne "Synapse-$version-setup.exe") {
+            throw '需要唯一且版本一致的本轮安装包'
+          }
+          $installer = $packages[0].FullName
+          $start = Get-Date
+          $PSNativeCommandUseErrorActionPreference = $false
+          npm run smoke:installer -- --installer "$installer" --check-resources
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            # F-WINSETUP-01：事件可能晚于安装器退出。只补查空结果，不重试安装或改写失败码。
+            # 仅回报本轮安装器唯一崩溃事件的三个字段，不输出事件原文或其他进程的信息。
+            $filter = @{ LogName='Application'; ProviderName='Application Error'; Id=1000; StartTime=$start }
+            foreach ($attempt in 1..4) {
+              if ($attempt -gt 1) { Start-Sleep -Seconds 1 }
+              try {
+                $crashes = @(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop | ForEach-Object {
+                  $fields = @{}
+                  foreach ($item in ([xml]$_.ToXml()).Event.EventData.Data) {
+                    $fields[$item.GetAttribute('Name')] = $item.InnerText
+                  }
+                  $path = $fields.AppPath ?? $fields.FaultingApplicationPath
+                  if ($fields.AppName -eq $packages[0].Name -and $path -eq $installer) { $fields }
+                })
+              } catch {
+                if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') {
+                  Write-Host '安装器异常记录查询或解析失败'
+                  break
+                }
+                $crashes = @()
+              }
+              if ($crashes.Count -eq 0) {
+                if ($attempt -eq 4) { Write-Host '未查到匹配本轮安装器的异常记录' }
+                continue
+              }
+              if ($crashes.Count -ne 1) { Write-Host '本轮安装器异常记录不唯一'; break }
+              $crash = $crashes[0]
+              $offset = $crash.FaultingOffset ?? $crash.ExceptionOffset
+              if ($crash.ModuleName -notmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}\z' -or
+                  $crash.ExceptionCode -notmatch '\A(?:0x)?[0-9a-f]{8}\z' -or
+                  $offset -notmatch '\A(?:0x)?[0-9a-f]{1,16}\z') {
+                Write-Host '本轮安装器异常字段缺失或格式不符'
+                break
+              }
+              Write-Host "setup: module=$($crash.ModuleName) exception=$($crash.ExceptionCode) offset=$offset"
+              break
+            }
+          }
+          exit $code

@@ -69,7 +69,15 @@ export default defineConfig({
     plugins: [cspMetaPlugin(), react(), tailwindcss()],
     build: {
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/renderer/index.html') }
+        input: { index: resolve(__dirname, 'src/renderer/index.html') },
+        output: {
+          // ADR-0038：上游普通行注释会被压缩移除。仅在含改编函数的交付文件保留声明。
+          banner: chunk => chunk.moduleIds.some(id => id.endsWith('/katex/dist/katex.mjs'))
+            ? '/*! KaTeX adapted hyphenate and escapeTextForBrowser (renamed escape) from React: '
+              + 'changed names, wrappers and string conversion. Copyright 2013-2014 Facebook, Inc. '
+              + 'Apache-2.0; see resources/third-party/katex/ATTRIBUTIONS.txt */'
+            : ''
+        }
       }
     }
   }

@@ -2,7 +2,7 @@
  * [F-UIRES-03 B1 2026-10-05] TagDeleteConfirm —— 标签批量删除确认窗
  * （TagDropdown 拆件：组件 250 行红线；Dialog 底座）。票面：点删除钮→确认窗
  * （列出将被删除的标签名清单）→确认→逐个 tags/delete（顺序执行；paper_tags
- * 级联在 main 面）→成功后 refresh+INV-53 死 id 顺序（被删 id 从筛选集剔除
+ * 级联在 main 面；[T6.3] 整批经 observePreparingWrite 登记在途）→成功后 refresh+INV-53 死 id 顺序（被删 id 从筛选集剔除
  * 先于 onMutated）；失败 toast+确认窗保持开（S6 同型），已删部分照常剔除
  * （死 id 零滞留窗），重试只删剩余（清单随 store 链式 refresh 自愈）。
  *
@@ -13,6 +13,7 @@
  */
 import { Dialog } from '../../shared/ui/Dialog'
 import { showToast } from '../../shared/ui/Toast'
+import { observePreparingWrite } from '../../shared/navigation-input'
 import { useTagsStore, type TagWithCount } from './tags.store'
 import { useBusyGuard } from './TagLifecycle'
 
@@ -36,15 +37,21 @@ export function TagDeleteConfirm(props: {
   async function doDelete(): Promise<void> {
     if (!guard.begin()) return
     const deleted: string[] = []
-    for (const t of props.targets) {
-      const r = await deleteTag(t.id, props.folderId)
-      if (r.ok) {
-        deleted.push(t.id)
-      } else {
-        showToast(r.error.message, 'error')
-        break
+    // [T6.3] 整批实删一次性登记在途（observePreparingWrite 覆盖自首笔发起至
+    // 末笔落定）；部分成功/剩余重试语义零变，批末筛选剔除与 onMutated 通知
+    // =读面不计入
+    async function deleteBatch(): Promise<void> {
+      for (const t of props.targets) {
+        const r = await deleteTag(t.id, props.folderId)
+        if (r.ok) {
+          deleted.push(t.id)
+        } else {
+          showToast(r.error.message, 'error')
+          break
+        }
       }
     }
+    await observePreparingWrite(deleteBatch())
     guard.end()
     // INV-53：已删 id 从筛选集剔除先于 onMutated（部分失败亦然——死 id 零滞留）
     if (deleted.length > 0) {

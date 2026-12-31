@@ -3,6 +3,7 @@ import { buildReadingReport, type ReportData } from '../../../src/main/services/
 import type { PaperDetail } from '../../../src/shared/models/paper'
 import type { Annotation } from '../../../src/shared/models/annotation'
 import { guardedDescribe } from '../../utils/guard'
+import { multiInput } from '../../utils/annotation-parts'
 
 const paper: PaperDetail = {
   id: 'p-1',
@@ -73,6 +74,18 @@ guardedDescribe('SR-SVC-08', 'markdown.report —— 读书报告生成（golden
     expect(md).not.toContain('## 笔记')
     expect(md).toContain('…')
     expect(md).not.toContain(long)
+  })
+
+  it('同起点按创建时间和 id 排序，分段引文只占一条且不含对栏', () => {
+    const annotations = [
+      { ...ann(0, 0, '较晚'), id: 'a', createdAt: '2026-02-02' },
+      { ...ann(0, 0, '同刻靠后'), id: 'c', createdAt: '2026-02-01' },
+      { ...ann(0, 0, ''), ...multiInput(), id: 'b', createdAt: '2026-02-01' }
+    ]
+    const md = buildReadingReport({ paper, annotations, note: null })
+    expect(md.split('\n').filter(line => line.startsWith('- > '))).toEqual([
+      '- > 甲乙丙（p.1）', '- > 同刻靠后（p.1）', '- > 较晚（p.1）'
+    ])
   })
 
   it('空标注也产出合法骨架', () => {

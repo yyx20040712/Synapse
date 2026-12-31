@@ -109,6 +109,8 @@ import {
 export interface LineageRepo {
   /** 新建（id 缺省 randomUUID）或更新（created_at 保留，updated_at 刷新）。
    *  [T3-P5] month/slot 列直写（归一在 service）；input.month/slot 缺省=NULL 落库。
+   *  [UI02-6 月内占槽] slot_width 列直写（全行替换）：input.slotWidth 缺省/null→
+   *  NULL=自动组（归一单源=service 侧 resolveSlotWidth——repo 薄不判组）。
    *  [F-FOLDER-01] folder_id 列直写——**写边界兜底单源**：input.folderId 缺省
    *  → MAIN_GRAPH_ID（design-final 修订二：SQLite ADD COLUMN 静态禁 REFERENCES+
    *  非空 DEFAULT，NOT NULL DEFAULT 安全网自 DDL 移此——服务层恒显式，兜底=
@@ -148,12 +150,12 @@ export function lineTypeNamesKey(folderId: string): string {
 
 export function createLineageRepo(db: SqliteDb): LineageRepo {
   const upsertNodeStmt = db.prepare(
-    `INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, month, slot, folder_id, created_at, updated_at)
-     VALUES (@id, @paperId, @title, @year, @x, @y, @month, @slot, @folderId, @now, @now)
+    `INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, month, slot, slot_width, folder_id, created_at, updated_at)
+     VALUES (@id, @paperId, @title, @year, @x, @y, @month, @slot, @slotWidth, @folderId, @now, @now)
      ON CONFLICT(id) DO UPDATE SET
        paper_id = excluded.paper_id, title = excluded.title,
        year = excluded.year, x = excluded.x, y = excluded.y,
-       month = excluded.month, slot = excluded.slot, folder_id = excluded.folder_id,
+       month = excluded.month, slot = excluded.slot, slot_width = excluded.slot_width, folder_id = excluded.folder_id,
        updated_at = ${monotonicUpdatedAt('lineage_nodes')}`
   )
   const upsertEdgeStmt = db.prepare(
@@ -208,6 +210,8 @@ export function createLineageRepo(db: SqliteDb): LineageRepo {
         // T3-P5：缺省=NULL 落库（归一/守卫在 service——repo 薄）
         month: input.month ?? null,
         slot: input.slot ?? null,
+        // [UI02-6] 槽宽缺省/null→NULL=自动组（值域校验在 service.patchNode）
+        slotWidth: input.slotWidth ?? null,
         // F-FOLDER-01 写边界兜底（修订二——安全网自 NOT NULL DEFAULT 移此）：
         // 缺省=主图；service 恒显式（更新语义的「保持现图」解析在 service）
         folderId: input.folderId ?? MAIN_GRAPH_ID,

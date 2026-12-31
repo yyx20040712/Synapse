@@ -2,7 +2,7 @@
  * reader 文本普通写的回显候选上下文。范围单源是共享栈 orderedUnits；
  * 只保留 afterText 等于本次物理写内容的连续 unit，future/new 分支不粗取。
  */
-import { currentReaderAuthorityEpoch, currentReaderHistoryBackend } from '../../../shared/history/reader-history-backend'
+import { currentReaderAuthorityEpoch } from '../../../shared/history/reader-history-backend'
 import type { TextHistoryCommandContext } from '../../../shared/history/text-history-command-context'
 import {
   readerTextHistoryRegistry,
@@ -17,7 +17,7 @@ export function ordinaryTextHistoryContext(
   contentGeneration: number,
   deferredCommits: readonly { unitId?: string; after: string; operationUnitId?: string }[] = []
 ): TextHistoryCommandContext | undefined {
-  if (currentReaderHistoryBackend() === 'off') return undefined
+  // W12-E2 02b：关闭态删除（唯一路由）——仍区分无匹配单元/无宿主（undefined）
   let scope
   try {
     scope = readerTextHistoryScope(target)
@@ -65,7 +65,6 @@ export function captureTextHistoryCommandContext(
   capture: (direction: 'undo' | 'redo') => TextHistoryCommandContext | undefined,
   contentGeneration: number
 ): TextHistoryCommandContext | undefined {
-  if (currentReaderHistoryBackend() === 'off') return undefined
   const hostContext = capture(direction)
   if (hostContext === undefined) return undefined
   return { ...hostContext, direction, contentGeneration }

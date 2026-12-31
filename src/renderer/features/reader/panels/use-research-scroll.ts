@@ -26,10 +26,11 @@
  * - noteHighlight 让位：切换由 noteHighlight 信号驱动时（装配层
  *   ReaderPageView 副作用——notify 提交与切页签提交是两个提交，让位判定经
  *   「到达登记 pendingYieldSeq+用户点击清除」跨提交保持）跳过本次恢复+作废
- *   在途恢复循环——FragmentNotesList 高亮 scrollIntoView(nearest) 后到且应
- *   胜出（用户点标注定位片段，不被旧滚动位拉回）；信号消费后手动切换恢复
- *   能力回归。[B2 审查回炉 B-2] 新信号到达即作废在途循环（同页签无切换
- *   分支也生效——已在 notes 时点标注，在途恢复不得下帧写回旧记忆位）
+ *   在途恢复循环——FragmentNotesList 高亮条目滚入可见区（经
+ *   scrollIntoNearestScroller 'nearest'，只滚片段容器）后到且应胜出（用户点
+ *   标注定位片段，不被旧滚动位拉回）；信号消费后手动切换恢复能力回归。
+ *   [B2 审查回炉 B-2] 新信号到达即作废在途循环（同页签无切换分支也生效——
+ *   已在 notes 时点标注，在途恢复不得下帧写回旧记忆位）
  *
  * ── 接口层 ──
  * - export function useResearchScroll(props: { hostRef; activeId: string | null;
@@ -159,7 +160,7 @@ export function useResearchScroll(props: {
           saveResearchScroll(prev.activeId, prev.tab, scrollTop)
         }
         // ② 恢复（让位：noteHighlight 驱动的切换跳过+作废在途循环——高亮
-        // scrollIntoView 后到且应胜出；消费后手动切换恢复能力回归）
+        // 条目定位滚动后到且应胜出；消费后手动切换恢复能力回归）
         const nh = useReaderStore.getState().noteHighlight
         const drivenByHighlight =
           pendingYieldSeqRef.current !== null && nh !== null && nh.seq === pendingYieldSeqRef.current

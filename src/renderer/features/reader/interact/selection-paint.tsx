@@ -33,6 +33,7 @@ import { memo } from 'react'
 import { createPortal } from 'react-dom'
 import type { AnnotationRect } from '@shared/models/annotation'
 import { matchBand, type RowBand } from '../anchors/annotation-resolve'
+import type { BoundRect } from '../anchors/geometry-types'
 import { bandVertical, clampedHorizontal } from '../anchors/annotation-style'
 import { PAGE_LAYER_Z } from '../state/page-layer-z'
 
@@ -52,21 +53,28 @@ export const SelectionPaint = memo(function SelectionPaint(props: {
    *  selection 产链实际喂入档1 校准版（calibrateBandsWithSpans(item.bands)）或
    *  档2 显示回退产物；bandsNearRects=档3、真实消费仅 AnnotationLayer S3b（INV-68） */
   bands?: RowBand[]
+  /** [P4b②] 分栏权威绑定（在场=按绑定逐块渲染，不做二次 matchBand——绑定与
+   *  横向钳制和标注层同基准；rects 观察面保留）。缺省=原 rects+bands 匹配面
+   *  （单段与版本 1 零变）。 */
+  bound?: BoundRect[]
 }): JSX.Element {
-  const { root, rects, bands } = props
+  const { root, rects, bands, bound } = props
   // 宿主=.textLayer 父盒（结构常量：textLayer 与标注层同挂该盒的 inset-0）；
   // 异常结构兜底=页盒自身（几何同页，不劣于缺层）
   const textLayer = root.querySelector('.textLayer')
   const host = textLayer?.parentElement ?? root
+  // 渲染块单源：绑定在场=逐块取绑定（求解时逐组 matchBand 连接的产物）；
+  // 缺省=原匹配面（同一 matchBand 匹配键——与标注层渲染同基准）
+  const blocks: Array<{ rect: AnnotationRect; band: ReturnType<typeof matchBand> }> = bound !== undefined
+    ? bound.map((b) => ({ rect: b.rect, band: b.band }))
+    : rects.map((r) => ({ rect: r, band: matchBand(bands, r) }))
   return createPortal(
     <div
       data-testid="selection-rects"
       className="absolute inset-0"
       style={{ zIndex: PAGE_LAYER_Z.selectionPaint, pointerEvents: 'none' }}
     >
-      {rects.map((r, i) => {
-        // [F-A5 a] 同一 matchBand 匹配键（最近中心带）——与标注层渲染同基准
-        const band = matchBand(bands, r)
+      {blocks.map(({ rect: r, band }, i) => {
         const vertical = band !== undefined ? bandVertical(band) : { top: `${r.y * 100}%`, height: `${r.h * 100}%` }
         const horizontal = band !== undefined ? clampedHorizontal(r, band) : { left: `${r.x * 100}%`, width: `${r.w * 100}%` }
         return (

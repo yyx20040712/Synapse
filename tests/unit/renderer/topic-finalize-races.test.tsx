@@ -48,6 +48,10 @@ import {
   startRealCommentWrite,
   waitForCommentWriteHeld
 } from '../../utils/w11-t-finalize-io'
+// [T6.3-B 旧合约补接线] 协议试件的信封来源 C：经生产通道安装已核活动夹（真实
+// IO 世界自装真实代际 C；本件 stub 桥用本世界 generation 常量——装配单源=
+// tests/utils/renderer-fixture-folder）
+import { installFixtureFolder, currentFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
 import { resetCommentIsolationForTests } from '../../../src/renderer/features/reader/interact/annotation-comment-isolation'
 import { resetTopicFinalizeViewForTests, getTopicFinalizeView } from '../../../src/renderer/app/topic-finalize/result-store'
 import { topicHistoryResponseSchema, topicHistorySnapshotSchema } from '../../../src/shared/history/topic-isolation-surface'
@@ -78,17 +82,21 @@ type BridgeSubmitReq = { generation: string; request: TopicHistoryRequest }
 
 function installBridge(): void {
   bridgeVersion = 0
+  // INV-197：同号核实复用首次提交版本，不能把再次交付模拟成又清了一次历史。
+  const committed = new Map<number, number>()
   // 桥形状按隔离 IPC 合约（submit 收 {generation, request}；Result 折叠由
   // unwrap 消费侧承担）——stub 以结构字面量装配后断言桥类型（stub 不复现
   // zod 推断的精确载荷类型，行为面按 IPC 合约）。
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true as const, data: { workspaceId: 'default', snapshot: snapshotOf(bridgeVersion) } }),
+    start: async () => ({ ok: true as const, data: { workspaceId: 'default', acknowledgedRequestId: 0, snapshot: snapshotOf(bridgeVersion) } }),
     submit: async (req: BridgeSubmitReq) => {
       submittedRequests.push(req)
       const step = submitScript.shift()
       if (step !== undefined) return await step(req)
-      bridgeVersion += 1
-      return { ok: true as const, data: committedResponse(req, bridgeVersion) }
+      const id = req.request.requestId
+      const version = committed.get(id) ?? ++bridgeVersion
+      committed.set(id, version)
+      return { ok: true as const, data: committedResponse(req, version) }
     },
     snapshot: async () => ({ ok: true as const, data: snapshotOf(bridgeVersion) }),
     acknowledge: async () => ({ ok: true as const, data: { ok: true } }),
@@ -113,6 +121,8 @@ beforeEach(() => {
   configureReaderHistoryBackend('reader')
   setReaderHistoryWorkspaceId('default')
   installBridge()
+  // [T6.3-B] prepare 接纳刻冻结的已核活动夹 C（真实 IO 世界再按其真实代际换装）
+  installFixtureFolder('default', generation)
 })
 
 afterEach(() => {
@@ -122,6 +132,8 @@ afterEach(() => {
   resetTopicFinalizeIntentsForTests()
   resetTopicFinalizeCoordinatorForTests()
   resetTopicFinalizeViewForTests()
+  // [T6.3-B] 已核 C 随夹具拆装复位（closeFinalizeIoWorlds 同源复位——双保险）
+  resetFixtureFolder()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   configureReaderHistoryBackend('off' as any)
   delete window.apiHistoryIsolation
@@ -133,7 +145,7 @@ import {
 } from '../../../src/renderer/shared/history/reader-history-backend'
 
 function seedReaderTab(paperId: string, patch: Record<string, unknown> = {}): void {
-  const tab = makeTab(paperId, patch as never)
+  const tab = makeTab(paperId, { folderId: currentFixtureFolder().folderId, ...patch })
   useReaderStore.setState((s) => ({ tabs: { ...s.tabs, [paperId]: tab }, order: [...s.order, paperId], activeId: paperId }))
 }
 
@@ -188,6 +200,7 @@ describe('W5r1 审核关闭：取消竞态/启动失败/回显分离/实例身�
 
   it('audit4: 挂载悬浮笔记先交接后收口——本轮成功且零 changed、草稿落库', async () => {
     // 活动图会话 ready+悬浮笔记编辑草稿（挂载句柄在场）
+    installFixtureFolder('default', generation, 'graph-note')
     const entry = lineageRegistry.ensure('graph-note')
     entry.data.status = 'ready'
     entry.data.floatingNotes = [{ id: 'note-1', folderId: 'graph-note', x: 0, y: 0, content: '库内旧正文', createdAt: '', updatedAt: '' }]
@@ -322,7 +335,7 @@ describe('W5a-3 课题全局定稿状态机', () => {
     gate.release()
     const outcome = await flight
     expect(outcome.outcome).toBe('changed')
-    expect((outcome as { message: string }).message).toBe('保存期间有新修改，课题未定稿')
+    expect((outcome as { message: string }).message).toBe('保存期间有新修改，当前文件夹未定稿')
     // 零封口（未发送清史；在途提交只有参与者写）
     expect(finalizeSubmitCount(world.submits())).toBe(0)
     expect(world.submits()).toHaveLength(1)
@@ -353,13 +366,13 @@ describe('W5a-3 课题全局定稿状态机', () => {
     const target = world.seedCommentTarget('p-1', { instanceId: 'i1', editRevision: 0 })
     // lineage 分支带实际待写（patch-node 落库成功=实际提交——不接受无待办 clean
     // 替代成功分支）
-    const entry = lineageRegistry.ensure('graph-a')
+    const entry = lineageRegistry.ensure('__main__')
     entry.data.status = 'ready'
     entry.data.nodes = [{
       id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0,
-      folderId: 'graph-a', x: 1, y: 2, createdAt: '', updatedAt: ''
+      folderId: '__main__', x: 1, y: 2, createdAt: '', updatedAt: ''
     }]
-    mocks.patchNode.mockResolvedValueOnce({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: 'graph-a', x: 8, y: 9, createdAt: '', updatedAt: '' } })
+    mocks.patchNode.mockResolvedValueOnce({ ok: true as const, data: { id: 'n', paperId: 'p', title: '图卡', year: 2026, month: 1, slot: 0, folderId: '__main__', x: 8, y: 9, createdAt: '', updatedAt: '' } })
     entry.lane.enqueue({ kind: 'patch-node', id: 'n', patch: { x: 8, y: 9 } })
     const gate = installCommentWriteGate({ rejectOnceFor: { paperId: 'p-1', annotationId: target.id } })
     const write = startRealCommentWrite('p-1', 'partial 分流批注正文')
@@ -428,6 +441,10 @@ describe('W5a-3 课题全局定稿状态机', () => {
     const bridge = window.apiHistoryIsolation!
     const forwardRequest: TopicHistoryRequest = {
       requestId: 2,
+      // [T6.3-B] 直接构造的正向请求补信封身份：实例=本篇已种子 tab（真实实例）、
+      // 来源=当前已核 C（store 现值，不从请求反推）
+      originInstance: 'i1',
+      source: currentFixtureFolder(),
       unit: {
         unitId: 'fwd-1', domain: 'reader', scopeId: ['p-1'], command: 'annotation-create',
         forward: { kind: 'annotation-create', workspaceId: 'default', paperId: 'p-1', input: {} },

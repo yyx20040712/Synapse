@@ -7,65 +7,26 @@
  * 对象 changes 携乐观时戳会被 main 指纹拒）；换顶/空顶/换代/drain 失败/和解未应用零
  * history-unit 派发、不弹栈、U 不变；undo/redo 对称。main 侧「真正不同 label/锚/身份仍拒、
  * 整 unit 零写」负证在 tests/unit/services/lineage-history-unit.service.test.ts（本件不重复）。
+ * [W12-E3 批01b 退役申报] 旧前提「画线未落库即首撤：预 drain 回显再锚后，请求携服务器
+ * createdAt（非乐观时戳）；一次点击落定」（旧 upsert 在途首撤、再锚后发 history-unit——
+ * historyUnit 旧 IPC 通道）已退役：其时序强度按 e3-impl-plan §5.2·D4 由
+ * lineage-topic-write-payload.test.ts:220-235（服务器 createdAt）与
+ * w11-x-b8-first-undo.spec.ts 真窗首撤（恰一收一返 committed、无 stale/丢弃、DB 行消失、
+ * redo 全等含 id/created_at）共同承载；本件直构合约面（createHistoryUnit 纯编排负格）不动。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeApiStub } from '../../../utils/api-client-mock'
-import { echoHistoryUnit } from '../../../utils/lineage-history-stub'
-
-const stubApi = makeApiStub({ lineage: { upsertEdge: vi.fn(), historyUnit: vi.fn() } })
-
-import { useLineageStore } from '../../../../src/renderer/features/lineage/lineage.store'
+import { describe, expect, it } from 'vitest'
 import {
   createHistoryUnit,
   type HistoryUnitDeps,
   type HistoryUnitHost
 } from '../../../../src/renderer/features/lineage/lineage-history-unit'
 import type { LineageHistoryEntry } from '../../../../src/renderer/features/lineage/lineage-session-model'
-import { LINE_TYPE_DEFAULT_NAME, type LineageEdge, type LineageNode } from '../../../../src/shared/models/lineage'
+import { LINE_TYPE_DEFAULT_NAME, type LineageNode } from '../../../../src/shared/models/lineage'
 import type { LineageEntityDelta, LineageHistoryUnitReq } from '../../../../src/shared/ipc/lineage-history.schemas'
 
 const SIX = Array.from({ length: 6 }, () => LINE_TYPE_DEFAULT_NAME)
 const nodeRow = (id: string, x = 0): LineageNode =>
   ({ id, paperId: `paper-${id}`, title: `节点${id}`, year: 2020, x, y: 0, month: null, slot: null, folderId: '__main__', createdAt: 't0', updatedAt: 't0' })
-const edgeRow = (id: string, from: string, to: string): LineageEdge =>
-  ({ id, fromNode: from, toNode: to, label: '', dashed: false, color: '#111827', via: undefined, createdAt: 't0', updatedAt: 't0' }) as LineageEdge
-const state = () => useLineageStore.getState()
-const unitCalls = (): LineageHistoryUnitReq[] => stubApi.lineage.historyUnit.mock.calls.map((c) => c[0] as LineageHistoryUnitReq)
-
-beforeEach(() => {
-  stubApi.lineage.upsertEdge.mockReset()
-  stubApi.lineage.historyUnit.mockReset()
-  stubApi.lineage.upsertEdge.mockImplementation(async (req: { id?: string; from: string; to: string }) =>
-    ({ ok: true, data: { ...edgeRow(req.id ?? 'x', req.from, req.to), createdAt: 'server-created', updatedAt: 'server' } })
-  )
-  stubApi.lineage.historyUnit.mockImplementation(echoHistoryUnit)
-  useLineageStore.setState({
-    nodes: [], edges: [], floatingNotes: [], lineTypeNames: [...SIX], status: 'ready', error: null,
-    folderId: '__main__', saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null,
-    queue: [], flushing: false, inflight: null, needsReload: false, invalidationEpoch: 0,
-    undoStack: [], redoStack: [], unfinalized: false, editRevision: 0, staleHistory: null
-  })
-})
-
-describe('W11-X B8 首撤同 ID 重读（真实 store 链）', () => {
-  it('画线未落库即首撤：预 drain 回显再锚后，请求携服务器 createdAt（非乐观时戳）；一次点击落定', async () => {
-    useLineageStore.setState({ nodes: [nodeRow('A'), nodeRow('B')] })
-    const drawn = state().drawEdge('A', 'B', { label: '', dashed: false, color: '#111827', fromAnchor: { side: 'right', slot: 0 }, toAnchor: { side: 'left', slot: 0 } })
-    if (!drawn.ok) throw new Error(`画线被拒：${drawn.reason}`) // narrow 后取 id（先验前提守卫）
-    const optimisticAt = state().edges[0]!.createdAt
-    expect(await state().undo()).toBe(true)
-    expect(unitCalls()).toHaveLength(1) // 一次用户点击=恰一次逆请求
-    const delta = unitCalls()[0]!.changes[0] as { kind: string; id: string; after: { createdAt: string } }
-    expect(delta).toMatchObject({ kind: 'edge', id: drawn.id })
-    expect(delta.after.createdAt).toBe('server-created') // 同 ID 重读后的再锚载荷（旧实现发乐观时戳=HISTORY_STALE 红）
-    expect(delta.after.createdAt).not.toBe(optimisticAt)
-    expect(state().undoStack).toHaveLength(0) // 无 stale 告警/丢弃出口——首撤即移栈
-    expect(state().redoStack.map((e) => e.id)).toEqual([unitCalls()[0]!.unitId])
-    expect(state().edges).toHaveLength(0) // 建边被撤销
-    expect(await state().redo()).toBe(true)
-    expect(state().edges[0]).toMatchObject({ id: drawn.id, createdAt: 'server-created' }) // redo 恢复原 id/创建时间
-  })
-})
 
 // ── 直构合约面（createHistoryUnit 纯编排——drain/和解/historyUnit 受控注入）──
 

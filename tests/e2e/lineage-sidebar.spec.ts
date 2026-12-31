@@ -132,7 +132,10 @@ test('详情栏拖拽调宽夹取 200–480+reload 持久+工具栏开合往返�
   await expect(collapseSide).toHaveAttribute('aria-label', '收起详情面板')
   await expandNav.click()
   expect((await navPane.boundingBox())!.width, '左栏展开读回原宽').toBeCloseTo(208, 0)
-  await expect(win.getByTestId('lineage-nav-graph')).toBeVisible()
+  const index = navPane.getByTestId('lineage-nav-index')
+  await expect(index).toBeVisible()
+  await expect(index.locator('.nav-year-num')).toHaveText(String(P.year))
+  await expect(index.locator('.nav-month .nm')).toHaveText('未定')
 
   // localStorage 跨挂载保持：右栏收起+左栏收起 → reload 重进 → 两者仍收起 → 工具栏展开读回原宽
   await collapseSide.click()

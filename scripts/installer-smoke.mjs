@@ -7,14 +7,15 @@
  * - 对 dist 产物（默认取最新 .exe，--installer <path> 可覆盖）执行：
  *   ① NSIS 静默安装（/S /D=<临时目录>，等安装进程退出）；
  *   ② 以 SYNAPSE_USER_DATA=<临时用户数据目录> 启动已装 exe；
- *   ③ 存活断言：主进程 ≥8s 采样不退出（崩溃/闪退即 FAIL）；
+ *   ③ 存活断言：主进程 ≥8s 采样不退出（崩溃/闪退即 FAIL）；同版安装包可用
+ *      --check-resources 核对已装 ASAR、原生绑定、公式字体和许可，失败仍执行卸载；
  *   ④ 结束进程树 → 运行卸载器 /S → 断言卸载完整性 = 安装目录内文件清零 +
  *     卸载注册表项已清（HKCU/HKLM，reg query /s /f 子串匹配）+ 卸载器自删
  *     （上游 electron-builder#1298：NSIS 静默卸载末尾 RMDir $INSTDIR 时序性失败
  *     可留空目录壳，属已知无害残留）→ 空目录壳由本脚本代为 rmdir（清不掉才
  *     FAIL）→ 删临时目录；
- *   ⑤ 任一步失败：exit 1 并打印步骤名（--keep 保留现场便于排查）。
- * - 冒烟只验「装得上、起得来、卸得掉」；全链路（导入→阅读→标注→导出）由用户在
+ *   ⑤ 任一步失败：exit 1 并打印步骤名（--keep 仅保留用户数据目录，仍须卸载）。
+ * - 默认只验「装得上、起得来、卸得掉」；全链路（导入→阅读→标注→导出）由用户在
  *   干净环境人工验收（ROADMAP Phase 6 验收原文）。
  *
  * ── 接口层 ──
@@ -35,6 +36,7 @@ import { existsSync, mkdtempSync, readdirSync, rmdirSync, rmSync, statSync } fro
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { APP_EXE, checkInstalledFiles } from './installer-files.mjs'
 
 const ALIVE_WINDOW_MS = 8_000 // 存活断言窗口（≥8s）
 const ALIVE_SAMPLE_MS = 2_000 // 采样间隔
@@ -46,7 +48,6 @@ const UNINSTALLER_TIMEOUT_MS = 30_000 // 卸载器 spawnSync 上限
 const REG_TIMEOUT_MS = 15_000 // reg query spawnSync 上限
 const REG_UNINSTALL_BASE = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 const REG_KEYS = ['io.github.yyx20040712.synapse', 'Synapse'] // appId 与产品名，两个关键字都搜；'Synapse'=旧键子串超集（防旧版残留漏抓），第三方同名软件装机会假阳性——FAIL 时人工甄别命中条目
-const APP_EXE = 'Synapse.exe'
 const UNINSTALL_EXE = 'Uninstall Synapse.exe'
 
 const keep = process.argv.includes('--keep')
@@ -103,7 +104,7 @@ function silentInstall(installer) {
   if (r.signal === 'SIGTERM') fail('安装', `外部命令超时：安装器 >${INSTALLER_TIMEOUT_MS}ms 未退出`)
   if (r.error) fail('安装', `无法启动安装器：${r.error.message}`)
   if (r.status !== 0) fail('安装', `安装器退出码 ${r.status}`)
-  if (!existsSync(join(installDir, APP_EXE))) fail('安装', `安装目录无 ${APP_EXE}`)
+  try { checkInstalledFiles(installDir) } catch (error) { fail('安装', error.message) }
   console.log(`[安装] ${took(t0)} exit=0，${APP_EXE} 在位`)
 }
 
@@ -207,5 +208,15 @@ const installer = locateInstaller()
 silentInstall(installer)
 const appPid = launchApp()
 await assertAlive(appPid)
+if (process.argv.includes('--check-resources')) {
+  try {
+    const { fonts, inline } = checkInstalledFiles(installDir, { resources: true })
+    console.log(`[资源] 已核实安装目录内三段入口、原生绑定、公式声明和许可，字体 ${fonts} 份（内联 ${inline} 份）`)
+  } catch (error) {
+    // 先保留检查错误，仍然执行原卸载和注册表检查。
+    console.error('[smoke] FAIL @ 安装资源：', error)
+    process.exitCode = 1
+  }
+}
 await cleanup(appPid)
-console.log('[smoke] PASS：装得上、起得来、卸得掉')
+if (!process.exitCode) console.log('[smoke] PASS：装得上、起得来、卸得掉')

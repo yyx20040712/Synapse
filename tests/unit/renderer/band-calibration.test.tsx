@@ -26,6 +26,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeApiStub, stubUnwrap } from '../../utils/api-client-mock'
 import { stubElementRects, stubRangeGBCR, type StubBox } from '../../utils/geometry'
+import { makeTab } from '../../utils/factories'
+import { setupTopicWorld, teardownW4IsolationFixture } from '../../utils/w4-isolation-fixture'
 import { AnnotationLayer } from '../../../src/renderer/features/reader/view/AnnotationLayer'
 import { SelectionLayer } from '../../../src/renderer/features/reader/interact/SelectionLayer'
 import { calibrateBandsWithSpans } from '../../../src/renderer/features/reader/anchors/annotation-band-calibrate'
@@ -149,6 +151,9 @@ function a9Annotation(kind: 'highlight' | 'underline'): Annotation {
 
 const pct = (el: Element, prop: 'top' | 'height' | 'left' | 'width'): number => parseFloat((el as HTMLElement).style[prop])
 
+/** [W12-E2 02b] 预览链格真桥世界旗标——afterEach 收口（其余格零世界零开销） */
+let topicWorldUp = false
+
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
@@ -172,6 +177,10 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
   vi.useRealTimers()
+  if (topicWorldUp) {
+    topicWorldUp = false
+    teardownW4IsolationFixture()
+  }
 })
 
 describe('F-A9 纯几何 —— calibrateBandsWithSpans（窗口+回退零变）', () => {
@@ -287,6 +296,24 @@ describe('F-A9 标注链挂载 —— AnnotationLayer（underline 低位切字/�
 
 describe('F-A9 预览链挂载 —— SelectionLayer（img1 灰预览带偏移消）', () => {
   it('paint 块垂直=校准行盒（top 10.8880%/height 1.0101%）；落库 rects=派生域零变（INV-58 前半）', async () => {
+    // [W12-E2 02b] 普通建行唯一路由=topic 正向（selection-isolation-save）：
+    // 真桥世界＋tab 实例；api.reader.saveAnnotation 作旧正向零调用哨兵；
+    // 「落库 rects」观察点=提交单元 forward.input.rects（冻结载荷同源）
+    const knobs = setupTopicWorld()
+    topicWorldUp = true
+    const createInputs: Array<{ rects?: Array<{ y: number }> }> = []
+    const bridge = window.apiHistoryIsolation!
+    const realSubmit = bridge.submit.bind(bridge)
+    bridge.submit = async (req) => {
+      const unit = (req.request as { unit?: { command?: string; forward?: { input?: { rects?: Array<{ y: number }> } } } }).unit
+      if (unit?.command === 'annotation-create') createInputs.push(unit.forward?.input ?? {})
+      return realSubmit(req)
+    }
+    useReaderStore.setState({
+      tabs: { 'p-1': makeTab('p-1', { instanceId: 'tab-w4' }) },
+      order: ['p-1'],
+      activeId: 'p-1'
+    })
     const { page, span } = mountPage('AB', BETA_SPAN_TOP)
     usePageItemsStore.getState().setEntry(a9Entry([a9Item('AB', 700)]))
     await mountSelection(page)
@@ -306,20 +333,19 @@ describe('F-A9 预览链挂载 —— SelectionLayer（img1 灰预览带偏移�
     expect(pct(rect!, 'top')).toBeCloseTo((86.2 / 792) * 100, 3)
     expect(pct(rect!, 'height')).toBeCloseTo((8 / 792) * 100, 3)
     // 落库 rects 不受校准：y=oy/792=86/792（项几何派生域——校准只动显示带）
-    const saved: Annotation = {
-      id: 'a-1', paperId: 'p-1', page: 0, kind: 'highlight', color: 'yellow',
-      quoteText: 'AB', prefixText: '', suffixText: '', startOffset: 0, endOffset: 2,
-      rects: [], comment: '', createdAt: '2026-09-09T00:00:00Z', updatedAt: '2026-09-09T00:00:00Z'
-    }
-    saveMock.mockResolvedValue({ ok: true, data: saved })
     const bar = host!.querySelector<HTMLElement>('[data-testid="selection-toolbar"]')
     expect(bar).not.toBeNull()
     await act(async () => {
       const highlight = Array.from(bar!.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '高亮')!
       highlight.click()
       await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 20; i += 1) await Promise.resolve()
     })
-    const arg = saveMock.mock.calls[0]![0] as { annotation: { rects: Array<{ y: number }> } }
-    expect(arg.annotation.rects[0]!.y).toBeCloseTo(86 / 792, 4)
+    // 保存恰一：topic 提交一次且命令=annotation-create；旧普通写零调用
+    expect(knobs.submitCallsArr).toHaveLength(1)
+    expect(knobs.submitCommandsArr).toEqual(['annotation-create'])
+    expect(saveMock).not.toHaveBeenCalled()
+    const arg = createInputs[0] as { rects?: Array<{ y: number }> }
+    expect(arg?.rects?.[0]!.y).toBeCloseTo(86 / 792, 4)
   })
 })

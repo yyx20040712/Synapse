@@ -1,0 +1,35 @@
+/* [Task 8 / R20] 顶部命令钮与标签灰点的可见提示（command-tooltip.tsx 消费）。
+   portal 挂 document.body＋fixed：工具栏横滚容器与标签条不裁剪；深底浅字与
+   文献库检索范围提示（topic-search.css 的 .lib-scope [role='tooltip']）同语言。
+   pointer-events:none＝提示不截获指针，停驻判定仍以触发元素为准。 */
+.syn-cmd-tip {
+  position: fixed;
+  z-index: var(--z-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: calc(100vw - 16px);
+  padding: 5px 9px;
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--panel);
+  background: var(--ink);
+  border-radius: 6px;
+  box-shadow: var(--shadow-1);
+  pointer-events: none;
+}
+.syn-cmd-tip-line {
+  display: block;
+}
+/* 定稿钮（非脉络图形态）在途指示：与 .lg-btn.save .spinner 同形。 */
+.syn-cmd-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: syn-cmd-spin 0.7s linear infinite;
+}
+@keyframes syn-cmd-spin {
+  to { transform: rotate(360deg); }
+}

@@ -24,14 +24,15 @@
  *
  * ── 接口层 ──
  * - export interface TextUnitEvents { onCommit(before, after); onIdle() }
- * - export class TextUnitMachine { input/compositionStart/compositionEnd/close/
- *   reset/rebase/hasOpenUnit/isComposing/armed/schedule/dispose }
+ * - export class TextUnitMachine { input/compositionStart/compositionEnd/
+ *   restoredByUndo/close/reset/rebase/hasOpenUnit/isComposing/armed/schedule/dispose }
  *
  * ── 架构层 ──
  * - 纯状态机无 React/window.api 依赖（window.setTimeout 计时——vitest fake
  *   timers 可控）；历史栈/写链由控制器承接，本件不持值栈不发写。
  */
 import { IDLE_FLUSH_MS } from '@shared/constants'
+import { restoredByNativeUndo, type NoteInput } from '../../../shared/note-input'
 
 export interface TextUnitEvents {
   /** 单元闭合（历史 push 语义由控制器承接——恰 push 一个 past 项、清一次 future） */
@@ -102,6 +103,11 @@ export class TextUnitMachine {
     return this.composing
   }
 
+  /** [E1] 原生撤销还原组词前值的窄判据（组内调用；composeBase=组词前值单源） */
+  restoredByUndo(input: NoteInput): boolean {
+    return restoredByNativeUndo(input, this.composeBase)
+  }
+
   /** 丢弃打开单元不提交（外部值采用/代际失效） */
   reset(): void {
     this.open = null
@@ -155,8 +161,10 @@ export class TextUnitMachine {
     this.composeBase = base
   }
 
-  /** 组词结束：final=终值；「组词前值→终值」整组一项（同值零动作） */
+  /** 组词结束：final=终值；「组词前值→终值」整组一项（同值零动作）。
+   *  [E1] 已结束未起新组时迟到重复 end 不再调度——不重排续写计时 */
   compositionEnd(final: string): void {
+    if (!this.composing) return
     this.composing = false
     const base = this.composeBase
     this.composeBase = null

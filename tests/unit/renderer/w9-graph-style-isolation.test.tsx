@@ -41,7 +41,7 @@ beforeEach(async () => {
   root = createRoot(host)
   await act(async () => {
     root.render(<LineageEditTools />)
-    useLineageViewStore.setState({ mode: 'edit', paletteFor: 'solid' })
+    useLineageViewStore.setState({ paletteFor: 'solid' })
   })
 })
 

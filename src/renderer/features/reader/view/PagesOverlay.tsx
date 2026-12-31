@@ -9,8 +9,8 @@
  *   ② PageFrame（渲染窗口内页的卸载哨，onRecycle 回收）；
  *   ③ pageTexts/pageRoots 两个缓存注册表（[F-A6-b2] pageTexts=usePageItemsStore
  *     订阅——R-迁移下钻通道单源宿主，写者仍唯本组件；pageRoots 保持 useState）；
- *   ④ 换文献清缓存 effect（键 fileUrl，只清两表——setPdfDoc(null) 留 ReaderPage，
- *     pdfDoc 是 OutlinePanel 数据源=布局职责）；
+ *   ④ 换文献清两表（键 fileUrl——setPdfDoc(null) 留 ReaderPage，pdfDoc 是
+ *     OutlinePanel 数据源=布局职责）；P1 缩放仅清页项，不卸载批注编辑器；
  *   ⑤ handlePageRender（PdfPageCanvas 渲染回报→页根域内量测 canvas CSS 盒→
  *     Math.round 写 pageTexts；pageRoots 引用相等不重写；回报第三参页几何
  *     rotate/view 随条目存储——F-A6-b1 T1/T9 通道）；
@@ -42,7 +42,7 @@
  * - tests/unit/renderer/pages-overlay.test.tsx（注册表行为锁，always-active）；
  *   e2e reader-text/reader-scroll 为最终裁判
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { Annotation } from '@shared/models/annotation'
 import { AnnotationLayer } from './AnnotationLayer'
@@ -80,9 +80,14 @@ export function PagesOverlay(props: {
   const pageTexts = usePageItemsStore((s) => s.pages)
   const [pageRoots, setPageRoots] = useState<Record<number, HTMLElement>>({})
 
-  // 换文献：丢弃旧页文本/页根（防陈旧文本层——TextLayer 以页对齐才渲染）
-  useEffect(() => {
+  // P1：新比例的第一帧不能拿旧项和旧盒启动文字层。先在渲染时隔开，布局阶段
+  // 清表再接收画布回报；快速缩放回原比例也不复用旧项。页根仅在换篇时清空。
+  const [textScale, setTextScale] = useState(zoom)
+  useLayoutEffect(() => {
     usePageItemsStore.getState().clear()
+    setTextScale(zoom)
+  }, [fileUrl, zoom])
+  useEffect(() => {
     setPageRoots({})
   }, [fileUrl])
 
@@ -113,13 +118,14 @@ export function PagesOverlay(props: {
       ——搜索瞬态视觉合理；内部订阅 reader-search.store）。[F-UIRES-03 B2] AI
       高亮层挂载行随页内 AI 高亮层整删退役 */
   const renderPageLayers = (no: number): JSX.Element => {
-    const pt = pageTexts[no]
+    const pt = textScale === zoom ? pageTexts[no] : undefined
     const pr = pageRoots[no]
     return (
       <PageFrame no={no} onRecycle={dropPageState}>
         {pt !== undefined ? <TextLayer textContent={pt.text} viewportScale={zoom} pageWidth={pt.box.w} pageHeight={pt.box.h} geometry={pt.geometry} /> : null}
         {pr !== undefined ? <AnnotationLayer annotations={annotations} page={no - 1} pageRoot={pr} onChanged={() => undefined} /> : null}
-        <SearchHighlightLayer page={no - 1} pageRoot={pr ?? null} />
+        {/* 搜索按页根订阅文字层。缩放时断开旧层的观察，重挂后再量测。 */}
+        <SearchHighlightLayer page={no - 1} pageRoot={pt === undefined ? null : pr ?? null} />
       </PageFrame>
     )
   }

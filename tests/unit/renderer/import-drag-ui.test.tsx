@@ -135,8 +135,10 @@ describe('P7E-02 ImportDropZone —— 拖拽导入接线（D2/D3/D5/D6）', () 
   })
 
   it('D5 busy 期 drop：info toast 短路，apiDrag 零新增调用', async () => {
+    // [T6.3 回执] 可控 Promise：原断言完毕后桩导入正常落定，全局 busy 不跨用例挂起
+    let release!: (v: { ok: true; data: ImportResult }) => void
     stubApi.import_.fromDialog.mockImplementation(
-      () => new Promise<{ ok: true; data: ImportResult }>(() => undefined)
+      () => new Promise<{ ok: true; data: ImportResult }>((r) => { release = r })
     )
     await render()
     await act(async () => {
@@ -148,6 +150,10 @@ describe('P7E-02 ImportDropZone —— 拖拽导入接线（D2/D3/D5/D6）', () 
     expect(toastSpy).toHaveBeenCalledWith('导入进行中，请稍候', 'info')
     expect(dragSpy).not.toHaveBeenCalled()
     expect(stubApi.import_.fromDialog).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      release(okResult({ imported: [], duplicates: [], failed: [] }))
+      await new Promise((r) => setTimeout(r, 0))
+    })
   })
 
   it('D6 drop 超量：apiDrag 返回 too-many → toast 中文文案，busy 立即复位', async () => {

@@ -19,6 +19,7 @@ import { createReaderTopicAdapter } from '../../../src/main/services/history/rea
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createReaderTextReconcileJudge } from '../../../src/main/services/history/reader-text-reconcile-judge'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
+import { readerHistoryPorts, readerHistorySource } from './reader-history-scope-fixture'
 import { createHistoryDeleteFootprintRepo } from '../../../src/main/db/repos/history-delete-footprint.repo'
 import { createHistoryDeletePort } from '../../../src/main/services/history/history-delete-boundary'
 import { createPapersService } from '../../../src/main/services/library.service'
@@ -75,10 +76,11 @@ describe('W7b 快照×W1 横切格', () => {
     const row = insertAnnotation(target, 'p-cross-c', 'anno-cc', '原始值')
     insertAnnotation(source, 'p-cross-c', 'anno-cc', '导入第三值', VOL_AT)
     const baseAdapter = createReaderTopicAdapter({ repos: target.repos, currentWorkspaceId: () => WS })
-    /** 真实 adapter 的 admit 闸（topic-history-coordinator.test:127 同法）——挂起逆向 */
+    /** 真实 adapter 的 admit 闸（topic-history-coordinator.test:127 同法）——挂起逆向。
+     *  包装层只挂 admit 闸；结算单元（含真实 adapter 事务内重建的可信 deps）原样取自
+     *  baseAdapter.execute，不需要也不设夹具豁免。 */
     const heldAdmits: Array<() => void> = []
     const gatedAdapter: TopicHistoryDomainAdapter = {
-      trustedDepsExempt: true as const,
       admit: async (request) => {
         if (!('unit' in request)) {
           await new Promise<void>((resolve) => { heldAdmits.push(resolve) })
@@ -90,10 +92,12 @@ describe('W7b 快照×W1 横切格', () => {
     const coordinator = createTopicHistoryCoordinator({
       processEpoch: 'w7b-cross-epoch',
       domainAdapters: new Map([['reader', gatedAdapter]]),
+      ...readerHistoryPorts(target.repos, () => readerHistorySource(WS, generation)),
       withTransaction: <T>(fn: () => T): T => target.repos.withTransaction(fn),
       reconcileJudge: createReaderTextReconcileJudge()
     })
     const generation = coordinator.newSession(WS).sessionGeneration
+    const folder = readerHistorySource(WS, generation)
     // 真实 comment 保存/预写（v1 已提交，undo/redo 严格整行已结算）
     const unit: TopicHistoryUnit = {
       unitId: 'cross-c-unit',
@@ -106,7 +110,7 @@ describe('W7b 快照×W1 横切格', () => {
       },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    const forwardRequest: TopicHistoryRequest = { requestId: 1, unit, originInstance: 'tab-cross' }
+    const forwardRequest: TopicHistoryRequest = { requestId: 1, unit, originInstance: 'tab-cross', source: folder }
     const forwardResponse = await coordinator.submit(generation, forwardRequest)
     expect(forwardResponse.status).toBe('committed')
     expect(target.repos.annotations.findById('anno-cc')?.comment).toBe('预写值')
@@ -115,7 +119,7 @@ describe('W7b 快照×W1 横切格', () => {
       requestId: 2, direction: 'undo' as const,
       expectedUnitId: 'cross-c-unit',
       expectedHistoryVersion: 1,
-      originInstance: 'tab-cross'
+      originInstance: 'tab-cross', source: folder
     })
     await vi.waitFor(() => expect(heldAdmits.length).toBe(1))
     expect(coordinator.queryRequest(generation, 2).status).toBe('accepted')
@@ -143,10 +147,12 @@ describe('W7b 快照×W1 横切格', () => {
         ['reader', createReaderTopicAdapter({ repos: target.repos, currentWorkspaceId: () => WS })],
         ['lineage', createLineageTopicAdapter({ repos: target.repos, currentWorkspaceId: () => WS })]
       ]),
+      ...readerHistoryPorts(target.repos, () => readerHistorySource(WS, generation)),
       withTransaction: <T>(fn: () => T): T => target.repos.withTransaction(fn),
       reconcileJudge: createReaderTextReconcileJudge()
     })
     const generation = coordinator.newSession(WS).sessionGeneration
+    const folder = readerHistorySource(WS, generation)
     // W1 真实正向＋撤销到 future（冻结 redo 信封）
     const unit: TopicHistoryUnit = {
       unitId: 'f4-unit',
@@ -156,11 +162,11 @@ describe('W7b 快照×W1 横切格', () => {
       forward: { kind: 'annotation-create', workspaceId: WS, paperId: 'p-cross-f4', input: annotationInput('将删批注') },
       inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
     }
-    expect((await coordinator.submit(generation, { requestId: 1, unit, originInstance: 'tab-f4' })).status).toBe('committed')
+    expect((await coordinator.submit(generation, { requestId: 1, unit, originInstance: 'tab-f4', source: folder })).status).toBe('committed')
     const createdId = target.repos.annotations.listByPaper('p-cross-f4').find((r) => r.id !== 'anno-f4')!.id
     const undoResponse = await coordinator.submit(generation, {
       requestId: 2, direction: 'undo' as const, expectedUnitId: 'f4-unit',
-      expectedHistoryVersion: 1, originInstance: 'tab-f4'
+      expectedHistoryVersion: 1, originInstance: 'tab-f4', source: folder
     })
     expect(undoResponse.status).toBe('committed')
     expect(coordinator.getSnapshot(generation).future.map((u) => u.unitId)).toEqual(['f4-unit'])
@@ -191,7 +197,7 @@ describe('W7b 快照×W1 横切格', () => {
     // 冻结 redo 信封仍拒零写（顶已清——不复活不重建）
     const redoResponse = await coordinator.submit(generation, {
       requestId: 3, direction: 'redo' as const, expectedUnitId: 'f4-unit',
-      expectedHistoryVersion: 3, originInstance: 'tab-f4'
+      expectedHistoryVersion: 3, originInstance: 'tab-f4', source: folder
     })
     expect(redoResponse.status).toBe('rejected')
     expect(target.repos.annotations.listByPaper('p-cross-f4')).toHaveLength(0)
@@ -208,7 +214,7 @@ describe('W7b 快照×W1 横切格', () => {
         forward: { kind: 'annotation-create', workspaceId: WS, paperId: 'p-cross-f4', input: annotationInput('x') },
         inverse: { undo: { kind: 'pending' }, redo: { kind: 'pending' } }
       } as TopicHistoryUnit,
-      originInstance: 'tab-f4'
+      originInstance: 'tab-f4', source: folder
     })
     expect(probeResponse.status).toBe('rejected')
     expect(probeResponse.reason).toBe('history-entity-missing')

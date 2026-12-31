@@ -8,8 +8,11 @@
  *   ——由 service 计算）；UPDATE 分支=对既有行的反向更新：created_at 不得被
  *   改写（不在 SET 列），updated_at=写点单调守卫值（同一 SQL 标量 max 公式，
  *   updated-at-guard.ts 单源——与三 repo upsert 同式）。
+ *   [UI02-6 月内占槽] putNodeExact 同写 slot_width（029 列：月组手调网格基准，
+ *   NULL=自动组）——delta 载荷缺省/null 即落 NULL。
  * - remove*：单行删（缺席=0 changes）；删事件落账由 026/028 触发器承担。
- * - 读行原语 getNode/getEdge/getFloatingNote；readMaxDeletedAt(entity,id)=该 id
+ * - 读行原语 getNode/getEdge/getFloatingNote；nodeBelongsToFolder [T6-A]=原始键
+ *   判属（图历史命令写前授权面——见方法注）；readMaxDeletedAt(entity,id)=该 id
  *   在 deletion_events 的 MAX(deleted_at)（append-only 日志只读——供 §7.5
  *   恢复点守卫在同一事务内取既有 tombstone 最大代际）。
  *
@@ -51,6 +54,14 @@ export interface LineageHistoryRepo {
   removeNode(id: string): number
   removeEdge(id: string): number
   removeFloatingNote(id: string): number
+  /**
+   * [T6-A] 原始键判属（图历史命令写前授权面）：节点行在场、原始 folder_id 非空
+   * 且等于 folderId、绑定文献（paper_id 非空）时 papers.folder_id 一致且文献行
+   * 在场；无文献存量主题节点（paper_id IS NULL）按原始夹判真。展示读投影会把
+   * 空 folder_id 映主图（lineage.repo.rows.ts toNode），不作授权证据——本方法
+   * 直查原始列，不经投影。
+   */
+  nodeBelongsToFolder(nodeId: string, folderId: string): boolean
   /** 该 id 既有 tombstone 的最大 deleted_at（无= null） */
   readMaxDeletedAt(entity: LineageHistoryEntity, id: string): string | null
 }
@@ -77,12 +88,13 @@ const toNote = (r: FloatingNoteRow): FloatingNote => ({
 
 export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
   const putNodeStmt = db.prepare(
-    `INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, month, slot, folder_id, created_at, updated_at)
-     VALUES (@id, @paperId, @title, @year, @x, @y, @month, @slot, @folderId, @createdAt, @updatedAt)
+    `INSERT INTO lineage_nodes (id, paper_id, title, year, x, y, month, slot, slot_width, folder_id, created_at, updated_at)
+     VALUES (@id, @paperId, @title, @year, @x, @y, @month, @slot, @slotWidth, @folderId, @createdAt, @updatedAt)
      ON CONFLICT(id) DO UPDATE SET
        paper_id = excluded.paper_id, title = excluded.title, year = excluded.year,
        x = excluded.x, y = excluded.y, month = excluded.month, slot = excluded.slot,
-       folder_id = excluded.folder_id, updated_at = ${monotonicUpdatedAt('lineage_nodes')}`
+       slot_width = excluded.slot_width, folder_id = excluded.folder_id,
+       updated_at = ${monotonicUpdatedAt('lineage_nodes')}`
   )
   const putEdgeStmt = db.prepare(
     `INSERT INTO lineage_edges (id, from_node, to_node, label, kind, sub, via, from_anchor, to_anchor, dashed, color, created_at, updated_at)
@@ -110,6 +122,14 @@ export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
   const maxDeletedAtStmt = db.prepare(
     `SELECT MAX(deleted_at) AS deleted_at FROM deletion_events WHERE entity = ? AND id = ?`
   )
+  // [T6-A] 原始键判属：? 占位参数绑定、表名固定字面量（同本件架构层约定）；
+  // LEFT JOIN papers 保留无文献存量节点（paper_id IS NULL 直通）；文献缺席或
+  // 移夹（p.folder_id 空异）判假——INV-88 节点夹=文献夹的原始列证据
+  const nodeOwnerStmt = db.prepare(
+    `SELECT 1 AS own FROM lineage_nodes n LEFT JOIN papers p ON p.id = n.paper_id
+     WHERE n.id = ? AND n.folder_id IS NOT NULL AND n.folder_id = ?
+       AND (n.paper_id IS NULL OR (p.folder_id IS NOT NULL AND p.folder_id = ?))`
+  )
 
   /** via/锚序列化口径与 lineage.repo upsertEdge 同构（null/空数组/缺省→NULL） */
   const edgeArgs = (e: LineageEdgeUpsert & { id: string; createdAt: string; updatedAt: string }) => ({
@@ -135,6 +155,8 @@ export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
     y: n.y,
     month: n.month ?? null,
     slot: n.slot ?? null,
+    // [UI02-6] 精确写全行替换：缺省/null→NULL=自动组（值域由 delta 载荷 schema 把关）
+    slotWidth: n.slotWidth ?? null,
     folderId: n.folderId,
     createdAt: n.createdAt,
     updatedAt: n.updatedAt
@@ -181,6 +203,9 @@ export function createLineageHistoryRepo(db: SqliteDb): LineageHistoryRepo {
     },
     removeFloatingNote(id) {
       return removeNoteStmt.run(id).changes
+    },
+    nodeBelongsToFolder(nodeId, folderId) {
+      return nodeOwnerStmt.get(nodeId, folderId, folderId) !== undefined
     },
     readMaxDeletedAt(entity, id) {
       const r = maxDeletedAtStmt.get(entity, id) as { deleted_at: string | null }

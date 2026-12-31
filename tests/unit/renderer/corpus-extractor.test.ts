@@ -18,7 +18,7 @@ import type { AnnotationRect } from '../../../src/shared/models/annotation'
 import type { Result } from '../../../src/shared/app-error'
 import { guardedDescribe } from '../../utils/guard'
 
-guardedDescribe('SR2-AI-02', 'CorpusExtractor —— 全文/图提取器（四态迁移+背压+裁剪数学）', () => {
+guardedDescribe('SR2-AI-02', 'CorpusExtractor —— 全文/图提取器（逐篇交接、背压与裁剪）', () => {
   // ── 桩基建 ──────────────────────────────────────────────
   interface Ctx {
     sent: CorpusItemReq[]
@@ -179,21 +179,48 @@ guardedDescribe('SR2-AI-02', 'CorpusExtractor —— 全文/图提取器（四�
     expect(ctx.sent[0]).toMatchObject({ kind: 'error', reason: expect.stringContaining('bad url') })
   })
 
-  it('destroy 失败不阻断：complete 已上报（尽力而为面）', async () => {
+  it('文档释放失败不改变成功结果，仍上报 complete', async () => {
     const ctx = makeCtx(docStub(['a'], true))
     ctx.extractor.handleEvent(req())
     await flushAll(1)
     expect(ctx.sent.at(-1)?.kind).toBe('complete')
   })
 
-  it('在途收第二请求：忽略（防御分支——main 编排保证串行）', async () => {
-    const ctx = makeCtx(docStub(['a']))
-    ctx.extractor.handleEvent(req({ sessionId: 's-1' }))
-    ctx.extractor.handleEvent(req({ sessionId: 's-2' }))
-    await flushAll(1)
-    // 只有一次 complete（s-2 被忽略，无并发提取）
-    const completes = ctx.sent.filter((i) => i.kind === 'complete')
-    expect(completes).toHaveLength(1)
+  it('同一导出中按篇推进：先释放原文档再报成功或失败，下一篇不会丢失或并行解析', async () => {
+    const trail: string[] = []
+    const papers = ['甲', '乙', '丙']
+    const extractor = createCorpusExtractor({
+      createCanvas: canvasStub,
+      loadDocument: async (url) => {
+        const id = url.slice(-1)
+        trail.push(`打开${id}`)
+        return {
+          ...docStub([id]),
+          async destroy() {
+            // PDF worker 异步退出；主进程只看篇终局，并不知道释放还要多久。
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            trail.push(`释放${id}`)
+          }
+        }
+      },
+      sendItem: async (item) => {
+        if (item.paperId === '乙' && item.kind === 'fulltext') throw new Error('本篇回传失败')
+        if (item.kind === 'complete' || item.kind === 'error') {
+          trail.push(`${item.kind}:${item.paperId}`)
+          setImmediate(nextPaper)
+        }
+        return { ok: true, data: undefined }
+      }
+    })
+    function nextPaper(): void {
+      const paperId = papers.shift()
+      if (paperId) extractor.handleEvent(req({ paperId, url: `app-file://${paperId}` }))
+    }
+    nextPaper()
+    await flushAll(3)
+    expect(trail).toEqual([
+      '打开甲', '释放甲', 'complete:甲', '打开乙', '释放乙', 'error:乙', '打开丙', '释放丙', 'complete:丙'
+    ])
   })
 
   it('cropBoxPixels：多 rect 包围盒×viewport 像素（y 向下同 AnnotationLayer 口径）', () => {

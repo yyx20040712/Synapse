@@ -129,13 +129,13 @@ describe('B1 暗色退役 —— 纸页反色机制零残留（两主题均不�
     expect(canvas, 'data-thumb-canvas 已随反位规则退役（锚无消费面）').toBeNull()
   })
 
-  it('搜索槽语汇（门一回炉补锚）：panel 底+line 描边+7px 圆角+计数 accent mono tabular-nums', () => {
+  it('搜索槽语汇（门一回炉补锚）：panel 底+line 描边+7px 圆角+计数深灰、使用界面字体与等宽数字', () => {
     // k2-W2③ 回植锁——.rdr-num 载体退役后计数等宽数字不随载体迁移而丢
     expect(cssReader, '搜索槽=panel 底+line 描边+7px 圆角').toMatch(
       /\.rdr-search-slot\s*\{[^}]*background:\s*var\(--panel\);[^}]*border:\s*1px solid var\(--line\);[^}]*border-radius:\s*7px/
     )
-    expect(cssReader, '计数=accent 色+mono+tabular-nums').toMatch(
-      /\.rdr-search-count\s*\{[^}]*color:\s*var\(--accent\);[^}]*font-family:\s*var\(--mono\);[^}]*font-variant-numeric:\s*tabular-nums/
+    expect(cssReader, '计数=dim 色+界面字体+tabular-nums').toMatch(
+      /\.rdr-search-count\s*\{[^}]*color:\s*var\(--dim\);[^}]*font-family:\s*inherit;[^}]*font-variant-numeric:\s*tabular-nums/
     )
   })
 })

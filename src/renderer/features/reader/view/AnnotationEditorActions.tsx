@@ -3,20 +3,25 @@
  * AnnotationEditor 拆出 2026-11-23——§11.1 拆件：父件 ≤140/本件 ≤170）。
  *
  * ── 行为层 ──
- * - [F-VISFB-13 A5] 单工具行原样迁驻：撤销/重做 + 右侧（保存/删除/取消）——
+ * - [F-VISFB-13 A5] 单工具行原样迁驻：撤销/重做 + 右侧（失败提示/删除/取消）——
  *   撤销/重做/删除/取消图标+title 同源（data-testid 受锁锚零变）；sr-only
- *   span 保 textContent/accessible name；saved/failed 标记=图标+sr-only 态语
- *   （A4 删「已保存」类可见字样——textContent/accessible name 双面保活）。
- * - [B6 F-ANNOSAVE-01] 局部保存钮退役；saved/failed 图标保留写反馈。
+ *   span 保留命令名称；[R21] 只有失败与待核实用图标和态语，不显示成功标记。
+ * - [B6 F-ANNOSAVE-01] 局部保存钮退役。
  *   failed 重试=二次 Escape（flush）；tab 定稿=工具栏保存/Ctrl+S。
  * - 纯受控：全部动作经 props 上交，零状态零副作用。
  */
-import { ICON_CHECK, ICON_REDO, ICON_RETRY, ICON_TRASH, ICON_UNDO, ICON_X } from '../../../shared/icons'
+import { commandLabel, HISTORY_NAME } from '../../../shared/ui/command-label'
+import { ICON_REDO, ICON_RETRY, ICON_TRASH, ICON_UNDO, ICON_X } from '../../../shared/icons'
 import { ANNOTATION_BTN_CLASS as btn } from '../anchors/annotation-style'
-import type { EditorSaveState } from '../../../shared/save-status'
+import { SAVE_LABEL, type EditorSaveState } from '../../../shared/save-status'
+import { useAnnotationDeleteHint } from './use-annotation-delete-hint'
+
+const DELETE_NAME = '删除'
+const CANCEL_NAME = '取消'
 
 export function AnnotationEditorActions(props: {
   saveState: EditorSaveState
+  verificationText?: string
   busy: boolean
   canUndo: boolean
   canRedo: boolean
@@ -26,70 +31,68 @@ export function AnnotationEditorActions(props: {
   onCancel(): void
 }): JSX.Element {
   const { saveState, busy, canUndo, canRedo, onUndo, onRedo, onDelete, onCancel } = props
-  const flagged = saveState === 'saved' || saveState === 'failed'
+  const { describedBy, hint } = useAnnotationDeleteHint(saveState !== 'clean' && saveState !== 'saved')
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       <button
         type="button"
         className={`${btn} syn-icon-btn`}
         style={{ borderColor: 'var(--border)' }}
         data-testid="annotation-editor-undo"
-        title="撤销"
-        aria-label="撤销"
+        {...commandLabel(HISTORY_NAME.undo)}
         disabled={!canUndo}
         onClick={onUndo}
       >
         {ICON_UNDO}
-        <span className="sr-only">撤销</span>
+        <span className="sr-only">{HISTORY_NAME.undo}</span>
       </button>
       <button
         type="button"
         className={`${btn} syn-icon-btn`}
         style={{ borderColor: 'var(--border)' }}
         data-testid="annotation-editor-redo"
-        title="重做"
-        aria-label="重做"
+        {...commandLabel(HISTORY_NAME.redo)}
         disabled={!canRedo}
         onClick={onRedo}
       >
         {ICON_REDO}
-        <span className="sr-only">重做</span>
+        <span className="sr-only">{HISTORY_NAME.redo}</span>
       </button>
-      {(saveState === 'saved' || saveState === 'failed') && (
+      {saveState === 'failed' ? (
         <span
           data-testid="annotation-saved-flag"
+          title={props.verificationText ?? SAVE_LABEL.failed}
           className="ml-auto syn-status-icon"
-          style={{ color: saveState === 'failed' ? 'var(--danger)' : 'var(--text-dim)' }}
+          style={{ color: 'var(--danger)' }}
         >
-          {saveState === 'failed' ? ICON_RETRY : ICON_CHECK}
-          <span className="sr-only">{saveState === 'failed' ? '保存失败' : '已保存'}</span>
+          {ICON_RETRY}
+          <span className="sr-only">{props.verificationText ?? SAVE_LABEL.failed}</span>
         </span>
-      )}
-      {!flagged && <span className="ml-auto" />}
+      ) : <span className="ml-auto" />}
       <button
         type="button"
         className={`${btn} syn-icon-btn`}
         style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
         disabled={busy}
-        title="删除"
-        aria-label="删除"
+        {...commandLabel(DELETE_NAME)}
+        aria-describedby={describedBy}
         onClick={onDelete}
       >
         {ICON_TRASH}
-        <span className="sr-only">删除</span>
+        <span className="sr-only">{DELETE_NAME}</span>
       </button>
       <button
         type="button"
         className={`${btn} syn-icon-btn`}
         style={{ borderColor: 'var(--border)' }}
         disabled={busy}
-        title="取消"
-        aria-label="取消"
+        {...commandLabel(CANCEL_NAME)}
         onClick={onCancel}
       >
         {ICON_X}
-        <span className="sr-only">取消</span>
+        <span className="sr-only">{CANCEL_NAME}</span>
       </button>
+      {hint}
     </div>
   )
 }

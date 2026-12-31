@@ -33,6 +33,9 @@ import { openDatabase, type SqliteDb } from '../../../src/main/db/connection'
 import { migrate } from '../../../src/main/db/migrate'
 import { createRepos } from '../../../src/main/db/repos'
 import { seedFolder, seedPaper } from '../../utils/lineage-history-db'
+import { fixtureFolderPorts } from '../../utils/history-folder-fixture'
+import { installFixtureFolder, resetFixtureFolder } from '../../utils/renderer-fixture-folder'
+import type { TopicHistoryUnit } from '../../../src/shared/history/topic-contract'
 import { createReaderTopicAdapter } from '../../../src/main/services/history/reader-topic-adapter'
 import { createLineageTopicAdapter } from '../../../src/main/services/history/lineage-topic-adapter'
 import { createTopicHistoryCoordinator } from '../../../src/main/services/history/topic-history-coordinator'
@@ -46,6 +49,7 @@ import { prepareTopicAnnotationCreate, resetTopicHistoryClientForTests, submitPr
 import { runGlobalHistory, resetGlobalHistoryCommandForTests } from '../../../src/renderer/app/topic-history/global-history-command'
 import { runReaderReverseFromTop, resetReaderReverseForTests, reconcileUnresolvedReaderDispatches } from '../../../src/renderer/features/reader/state/topic-reader-reverse'
 import { useReaderStore } from '../../../src/renderer/features/reader/state/reader.store'
+import { bindHistoryReader } from './reader-entry-fixture'
 import { makeTab } from '../../utils/factories'
 import type { LineageNode } from '../../../src/shared/models/lineage'
 import { resetLineageSessionsForTests } from './lineage-test-session-reset'
@@ -56,6 +60,8 @@ const ANNOTATION = { page: 0, kind: 'highlight' as const, color: 'yellow' as con
 export type SubmitRecord = { requestId: number; direction?: 'undo' | 'redo'; expectedUnitId?: string; originInstance?: string }
 
 let root = ''
+let releaseReaderEntry: () => void
+let source: ReturnType<typeof installFixtureFolder>
 let db!: SqliteDb
 let repos!: ReturnType<typeof createRepos>
 let coordinator!: ReturnType<typeof createTopicHistoryCoordinator>
@@ -75,11 +81,12 @@ export const submitCount = (): number => submitCalls.length
 
 export async function setupW8Scope(): Promise<void> {
   noteCommit.commit = 0; noteCommit.idle = 0
+  vi.mocked(api.lineage.patchNode).mockClear()
   resetLineageSessionsForTests()
   root = mkdtempSync(join(tmpdir(), 'w8-scope-'))
   db = openDatabase(join(root, 'test.db')); migrate(db)
   seedFolder(db, FOLDER_A, '图 A'); seedFolder(db, FOLDER_B, '图 B')
-  seedPaper(db, 'pa', FOLDER_A); seedPaper(db, 'pb', FOLDER_B); seedPaper(db, 'q')
+  seedPaper(db, 'pa', FOLDER_A); seedPaper(db, 'pb', FOLDER_B); seedPaper(db, 'q', FOLDER_A)
   repos = createRepos(db)
   repos.lineage.upsertNode({ id: 'n-a', paperId: 'pa', title: 'A 图卡', year: 2026, month: 1, slot: 0, folderId: FOLDER_A, x: 1, y: 2 })
   // [W12-E1②] A 图第二帧内成员（forwardReroute 的 slot-reroute 种子——定位正例换保留成员手势）
@@ -90,6 +97,7 @@ export async function setupW8Scope(): Promise<void> {
   failPreMainIds = []
   submitCalls.length = 0
   coordinator = createTopicHistoryCoordinator({
+    ...fixtureFolderPorts(repos, () => source),
     domainAdapters: new Map([
       ['reader', createReaderTopicAdapter({ repos, currentWorkspaceId: () => 'default' })],
       ['lineage', createLineageTopicAdapter({ repos, currentWorkspaceId: () => 'default' })]
@@ -98,8 +106,10 @@ export async function setupW8Scope(): Promise<void> {
     isHistoryFaulted: () => faulted
   })
   generation = coordinator.newSession('default').sessionGeneration
+  source = installFixtureFolder('default', generation, FOLDER_A)
+  releaseReaderEntry = bindHistoryReader(db, generation, source.folderId)
   window.apiHistoryIsolation = {
-    start: async () => ({ ok: true, data: { workspaceId: 'default', snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
+    start: async () => ({ ok: true, data: { workspaceId: 'default', acknowledgedRequestId: coordinator.getAcknowledgedRequestId(generation)!, snapshot: topicHistorySnapshotSchema.parse(coordinator.getSnapshot(generation)) } }),
     submit: async (req) => {
       submitCalls.push('direction' in req.request
         ? { requestId: req.request.requestId, direction: req.request.direction, expectedUnitId: req.request.expectedUnitId, originInstance: req.request.originInstance }
@@ -137,9 +147,20 @@ export async function setupW8Scope(): Promise<void> {
   lineagePageMounted()
 }
 
+/** F1② 在乙夹内交替写阅读器和图；仅在首笔请求前设定，不跟随 show 改签。 */
+export function startReaderInB(): void {
+  if (submitCalls.length !== 0 || snap().version !== 0) throw new Error('已有请求，不能重设夹具来源')
+  releaseReaderEntry()
+  repos.papers.setFolderId('q', FOLDER_B)
+  source = installFixtureFolder('default', generation, FOLDER_B, source.folderEpoch + 1)
+  releaseReaderEntry = bindHistoryReader(db, generation, source.folderId)
+}
+
 export function teardownW8Scope(): void {
   resetLineageSessionsForTests()
+  resetFixtureFolder()
   lineagePageUnmounted()
+  releaseReaderEntry()
   db.close()
   delete window.apiHistoryIsolation
   configureReaderHistoryBackend('off')
@@ -160,13 +181,15 @@ export const requestIds = (): number[] => submitCalls.map((c) => c.requestId)
 export const annotationsCount = (paperId: string): number => repos.annotations.countByPaper(paperId)
 export const readerTabAnnotations = (paperId: string): number => useReaderStore.getState().tabs[paperId]?.annotations.length ?? -1
 /** 高位探针号直注协调器（W7 900003 先例——绕开传输桩的 hold，直接落 main 侧）。 */
-export async function submitProbe(request: { requestId: number; originInstance: string; unit: unknown }): Promise<{ status: string }> {
-  const data = topicHistoryResponseSchema.parse(await coordinator.submit(generation, request as never))
+export async function submitProbe(request: { requestId: number; originInstance: string; unit: TopicHistoryUnit }): Promise<{ status: string }> {
+  const data = topicHistoryResponseSchema.parse(await coordinator.submit(generation, { ...request, source }))
   return { status: data.status }
 }
 export const dbHandle = (): SqliteDb => db
 /** [批二 C19] 保留成员换形需按适配器备真实种子行——暴露仓储面（只读/种子用）。 */
 export const dbRepos = (): ReturnType<typeof createRepos> => repos
+/** [T6.3 V02b] 目标会话标识（混史造态件经 insertPeerHistory 真实插栈用；断言仍在测试文件）。 */
+export const targetSession = (): { coordinator: ReturnType<typeof createTopicHistoryCoordinator>; generation: string } => ({ coordinator, generation })
 export const snapshotDelta = (before: number): number => snapshotCalls - before
 export const submitDelta = (before: number): number => submitCalls.length - before
 export const patchNodeCalls = (): number => (api.lineage.patchNode as unknown as { mock: { calls: unknown[] } }).mock.calls.length
@@ -184,7 +207,7 @@ export function show(folderId: string): void {
   useLineageStore.setState({
     nodes: [structuredClone(dbNode(folderId === FOLDER_A ? 'n-a' : 'n-b'))], folderId, status: 'ready',
     queue: [], undoStack: [], redoStack: [], saveStatus: 'clean', lastWriteError: null, lastWriteErrorSource: null,
-    flushing: false, inflight: null, unfinalized: false, editRevision: 0, needsReload: false, restoredAwaitingCommand: false
+    flushing: false, inflight: null, unfinalized: false, editRevision: 0, needsReload: false
   })
 }
 
@@ -212,7 +235,7 @@ export async function forwardReroute(folderId: string): Promise<void> {
     useLineageStore.setState({ nodes: [structuredClone(dbNode('n-a')), structuredClone(dbNode('n-a2'))] })
   }
   const generation = lineageRegistry.entry(folderId)!.data.sessionGeneration
-  useLineageStore.getState().reorderMonthSlots({ folderId, generation, dragId: 'w12-reroute' }, ['n-a2', 'n-a'], 'n-a2')
+  useLineageStore.getState().reorderMonthSlots({ folderId, generation, dragId: 'w12-reroute', landing: { width: 528, slot: 0 } }, ['n-a2', 'n-a'], 'n-a2')
   await useLineageStore.getState().save()
 }
 
@@ -223,7 +246,7 @@ export async function createOn(paperId: string, originInstance: string): Promise
 }
 
 export function seedReaderTab(paperId: string, instanceId: string): void {
-  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { instanceId }) }, order: [paperId], activeId: paperId })
+  useReaderStore.setState({ tabs: { [paperId]: makeTab(paperId, { folderId: source.folderId, instanceId }) }, order: [paperId], activeId: paperId })
 }
 
 export function holdPatchNodeOnce(release: { current: (() => void) | null }): void {

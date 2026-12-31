@@ -87,9 +87,6 @@ function mount(nodes: LineageNode[]): void {
       <LineageTimeline nodes={nodes} edges={[]} onNodeClick={onNodeClick} onReorderMonthSlots={reorder} />
     )
   })
-  act(() => {
-    useLineageViewStore.getState().setMode('edit')
-  })
 }
 
 const pDown = (el: Element, x: number, y: number): void => {
@@ -166,7 +163,7 @@ beforeEach(() => {
   reorder.mockClear()
   onNodeClick.mockClear()
   routeBump.mockClear()
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], navCollapsed: false, navWidth: 208 })
 })
 afterEach(() => {
   act(() => {

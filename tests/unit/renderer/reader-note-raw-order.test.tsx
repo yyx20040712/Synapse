@@ -14,7 +14,7 @@ import { makeApiStub } from '../../utils/api-client-mock'
 const mocks = vi.hoisted(() => ({ notesGet: vi.fn(), notesSave: vi.fn(), updateAnnotation: vi.fn() }))
 makeApiStub({ reader: { updateAnnotation: mocks.updateAnnotation }, notes: { get: mocks.notesGet, save: mocks.notesSave } })
 
-import { blockLane, evCount, evOrder, openRawWorld, until, type RawWorld } from '../../utils/reader-note-raw-world'
+import { blockLane, evCount, evOrder, openRawWorld, TOPIC_NOTE_CALL, until, type RawWorld } from '../../utils/reader-note-raw-world'
 import { useNotesStore } from '../../../src/renderer/features/notes/notes.store'
 import { beginNotesAuthorityRead, finishNoteAuthorityRead, noteAuthority } from '../../../src/renderer/features/notes/notes-authority'
 import { TextController } from '../../../src/renderer/features/reader/state/reader-text-controller'
@@ -22,7 +22,7 @@ import { bumpReaderAuthorityEpoch, currentReaderAuthorityEpoch } from '../../../
 import { peekRedo, stackDepth } from '../../../src/renderer/features/reader/state/annotation-undo'
 import { IDLE_FLUSH_MS } from '../../../src/shared/constants'
 
-const MODE = process.env.SYNAPSE_TEST_UNDO_ROLLOUT === 'reader' ? 'reader' : 'off'
+const MODE = 'reader'
 const A = 'A基线'
 const S = 'S起步待写'
 const N = 'N派发前输入'
@@ -40,14 +40,70 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-/** 基线：真实输入 A 并普通保存落库（生产回显建好基线） */
+/** 基线：真实输入 A 并普通保存落库（生产回显建好基线；[02b] 正向写经 topic） */
 async function baseline(): Promise<void> {
   w.mount()
   await w.tick(0)
   w.typeInto(A)
   await w.tick(IDLE_FLUSH_MS)
-  expect(evOrder(w, 'committed')).toEqual([`notes.save(${A})`])
+  expect(evOrder(w, 'committed')).toEqual([`${TOPIC_NOTE_CALL}(${A})`])
 }
+
+describe('F-WINNOTE-01 有正文时输入即撤销', () => {
+  it('重开首读建立正向基线；逆写须匹配预写回显，失焦不补交，重做恢复同一行', async () => {
+    const row = w.repos.notes.upsert({ paperId: w.P, contentMd: 'river' })
+    w.mount()
+    await w.tick(0)
+    expect(w.body().value).toBe('river')
+    w.typeInto('rivers')
+    expect(w.press({ key: 'z', ctrlKey: true })).toBe(true)
+    await w.tick(0)
+    expect(w.topicPayloads().map(p => [p.expectedRowContent, p.contentMd])).toEqual([['river', 'rivers']])
+    expect(mocks.notesSave.mock.calls[0]?.[0]?.expected?.row?.contentMd).toBe('rivers')
+    expect([w.body().value, w.dbNote(), w.draft()?.pending, w.draft()?.saveFailed]).toEqual(['river', 'river', false, false])
+    await act(async () => { w.body().focus(); w.body().blur() })
+    await w.tick(IDLE_FLUSH_MS)
+    expect([w.dbNote(), w.topicPayloads().length]).toEqual(['river', 1])
+    w.press({ key: 'y', ctrlKey: true })
+    await w.tick(0)
+    expect([w.body().value, w.dbNote(), w.repos.notes.findByPaper(w.P)?.id]).toEqual(['rivers', 'rivers', row.id])
+  })
+
+  it('立即撤销尚未回执时追加再退格回同字，后续修订仍留在原框并按停笔保存', async () => {
+    w.repos.notes.upsert({ paperId: w.P, contentMd: 'river' })
+    w.mount()
+    await w.tick(0)
+    w.typeInto('rivers')
+    const reverse = w.hold('receipt', 'river')
+    try {
+      w.press({ key: 'z', ctrlKey: true })
+      await w.tick(0)
+      expect([w.dbNote(), evCount(w, 'committed', 'notes.save', 'river')]).toEqual(['river', 1])
+      w.typeInto('riversx')
+      w.typeInto('rivers')
+    } finally {
+      reverse.release()
+    }
+    await w.tick(0)
+    expect([w.body().value, w.dbNote(), w.draft()?.pending]).toEqual(['rivers', 'river', true])
+    await w.tick(IDLE_FLUSH_MS)
+    expect([w.body().value, w.dbNote(), w.draft()?.pending]).toEqual(['rivers', 'rivers', false])
+  })
+
+  it('已保存后撤销，再输入即撤销：正向预写不能沿用上次撤销前的旧行', async () => {
+    await baseline()
+    w.typeInto('第二次落库')
+    await w.tick(IDLE_FLUSH_MS)
+    w.press({ key: 'z', ctrlKey: true })
+    await w.tick(0)
+    expect([w.body().value, w.dbNote()]).toEqual([A, A])
+    w.typeInto(S)
+    w.press({ key: 'z', ctrlKey: true })
+    await w.tick(0)
+    expect(w.topicPayloads().at(-1)).toMatchObject({ contentMd: S, expectedRowContent: A })
+    expect([w.body().value, w.dbNote(), w.draft()?.pending, w.draft()?.saveFailed]).toEqual([A, A, false, false])
+  })
+})
 
 describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
   it('M1 判别主格：起步后派发前输入 N——P 不被旧回执清、后继正常落库、峰值 1', async () => {
@@ -55,9 +111,10 @@ describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
     const releaseBlocker = await blockLane(w.P)
     w.typeInto(S)
     const undoing = w.undoOp()
-    // 起步见证：命令任务入链（blocker+1），此刻零保存
+    // 起步见证：命令任务入链（blocker+1），此刻零保存（[02b] 正向写=topic＋逆写=notes.save 双路零请求）
     expect(await until(() => w.laneDepth() === 2)).toBe(true)
     expect(evCount(w, 'request', 'notes.save', S)).toBe(0)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(0)
     w.typeInto(N)
     expect([w.body().value, w.draft()?.pending, w.dbNote()]).toEqual([N, true, A])
     const reverseHold = w.hold('reverse')
@@ -69,12 +126,13 @@ describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
     expect(w.draft()?.contentMd).toBe(N)
     expect(w.body().value).toBe(N)
     expect(evCount(w, 'request', 'notes.save', N)).toBe(0)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(0)
     expect(w.peak()).toBe(1)
     reverseHold.release()
     expect(await undoing).toBe(true)
     expect([w.draft()?.pending, w.dbNote()]).toEqual([true, S])
     await w.tick(IDLE_FLUSH_MS)
-    expect(evOrder(w, 'committed')).toEqual([`notes.save(${A})`, `notes.save(${S})`, 'reader.updateAnnotation(old)', `notes.save(${N})`])
+    expect(evOrder(w, 'committed')).toEqual([`${TOPIC_NOTE_CALL}(${A})`, `${TOPIC_NOTE_CALL}(${S})`, 'reader.updateAnnotation(old)', `${TOPIC_NOTE_CALL}(${N})`])
     expect([w.dbNote(), w.draft()?.pending, w.draft()?.saveFailed, w.peak()]).toEqual([N, false, false, 1])
   })
 
@@ -88,9 +146,10 @@ describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
     await act(async () => { w.body().focus(); w.body().blur(); await Promise.resolve() })
     expect(w.laneDepth()).toBe(3)
     expect(evCount(w, 'request', 'notes.save', N)).toBe(0)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(0)
     const reverseHold = w.hold('reverse')
     releaseBlocker()
-    expect(await until(() => evCount(w, 'committed', 'notes.save', S) === 1)).toBe(true)
+    expect(await until(() => evCount(w, 'committed', TOPIC_NOTE_CALL, S) === 1)).toBe(true)
     // T2（判别点，逆写回执扣住冻结）：P 仍 true（旧树在此被清，后继 N 被吞）
     expect(w.draft()?.pending).toBe(true)
     reverseHold.release()
@@ -100,11 +159,12 @@ describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
     expect(w.dbNote()).toBe(N)
     expect(w.draft()?.pending).toBe(false)
     expect(evCount(w, 'failed', 'notes.save', N)).toBe(0)
-    expect(evOrder(w, 'committed')).toEqual([`notes.save(${A})`, `notes.save(${S})`, 'reader.updateAnnotation(old)', `notes.save(${N})`])
+    expect(evCount(w, 'failed', TOPIC_NOTE_CALL, N)).toBe(0)
+    expect(evOrder(w, 'committed')).toEqual([`${TOPIC_NOTE_CALL}(${A})`, `${TOPIC_NOTE_CALL}(${S})`, 'reader.updateAnnotation(old)', `${TOPIC_NOTE_CALL}(${N})`])
     // reader 档：后继写以本命令已因果确认的物理回显为基线（严格条件写不放宽）
     if (MODE === 'reader') {
-      const nCall = mocks.notesSave.mock.calls.find((c) => c[0]?.contentMd === N)
-      expect(nCall?.[0]?.expected?.row?.contentMd).toBe(S)
+      const nPayload = w.topicPayloads().find((p) => p.contentMd === N)
+      expect(nPayload?.expectedRowContent).toBe(S)
     }
   })
 
@@ -125,8 +185,8 @@ describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
     expect(await undoing).toBe(true)
     await w.tick(IDLE_FLUSH_MS)
     expect(w.dbNote()).toBe(S)
-    expect(evCount(w, 'request', 'notes.save', S)).toBe(1)
-    expect(evCount(w, 'committed', 'notes.save', S)).toBe(1)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(1)
+    expect(evCount(w, 'committed', TOPIC_NOTE_CALL, S)).toBe(1)
   })
 
   it('textarea 文本命令：预写按起步凭据结算，expected 链与反向值正确', async () => {
@@ -136,11 +196,12 @@ describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
     await w.tick(0)
     await w.tick(0)
     await w.tick(IDLE_FLUSH_MS)
-    expect(mocks.notesSave.mock.calls.map((c) => c[0]?.contentMd)).toEqual([A, S, A])
+    // [02b] 物理写序混合单数组：正向 A→裸预写 S（topic）→反向 A（strict notes.save）
+    expect([...w.topicPayloads().map((p) => p.contentMd), ...mocks.notesSave.mock.calls.map((c) => c[0]?.contentMd)]).toEqual([A, S, A])
     expect([w.body().value, w.dbNote(), w.draft()?.pending]).toEqual([A, A, false])
     if (MODE === 'reader') {
-      expect(mocks.notesSave.mock.calls[1]?.[0]?.expected?.row?.contentMd).toBe(A)
-      expect(mocks.notesSave.mock.calls[2]?.[0]?.expected?.row?.contentMd).toBe(S)
+      expect(w.topicPayloads()[1]?.expectedRowContent).toBe(A)
+      expect(mocks.notesSave.mock.calls[0]?.[0]?.expected?.row?.contentMd).toBe(S)
     }
   })
 })
@@ -158,6 +219,7 @@ describe('F-NOTESRAW-01 N3 换代判废', () => {
     // [回炉 B2] 过期裸写不得先翻转新态：saving 保持 false（不 onDispatch）、saveFailed 不置位
     expect([w.draft()?.saving, w.draft()?.saveFailed]).toEqual([false, false])
     expect(evCount(w, 'request', 'notes.save', S)).toBe(0)
+    expect(evCount(w, 'request', TOPIC_NOTE_CALL, S)).toBe(0)
     expect(evCount(w, 'request', 'reader.updateAnnotation', 'old')).toBe(0)
     expect([stackDepth(w.P), peekRedo(w.P)]).toEqual([1, null])
     expect(w.draft()?.pending).toBe(true)
@@ -169,7 +231,7 @@ describe('F-NOTESRAW-01 N3 换代判废', () => {
     const receiptHold = w.hold('receipt', S)
     w.typeInto(S)
     const undoing = w.undoOp()
-    expect(await until(() => evCount(w, 'committed', 'notes.save', S) === 1)).toBe(true)
+    expect(await until(() => evCount(w, 'committed', TOPIC_NOTE_CALL, S) === 1)).toBe(true)
     // 已有排队后继：输入 N 并 blur 入链（排在命令任务之后——入链见证后再换代）
     w.typeInto(N)
     await act(async () => { w.body().focus(); w.body().blur(); await Promise.resolve() })
@@ -200,8 +262,10 @@ describe('F-NOTESRAW-01 N3 换代判废', () => {
       expect(w.dbNote()).toBe(S)
       expect(w.draft()?.pending).toBe(true)
       expect(evCount(w, 'request', 'notes.save', N)).toBe(0)
+      expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(0)
       await w.tick(IDLE_FLUSH_MS)
       expect(evCount(w, 'request', 'notes.save', N)).toBe(0)
+      expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(0)
       // 真实权威重读（读毕释放标记后 load）：导入冲突 N 留 P/U，idle 不自动覆盖
       finishNoteAuthorityRead(w.P, currentReaderAuthorityEpoch())
       await act(async () => { await useNotesStore.getState().load(w.P) })
@@ -209,6 +273,7 @@ describe('F-NOTESRAW-01 N3 换代判废', () => {
       expect(w.draft()?.structureConflict).toBe(true)
       await w.tick(IDLE_FLUSH_MS)
       expect(evCount(w, 'request', 'notes.save', N)).toBe(0)
+      expect(evCount(w, 'request', TOPIC_NOTE_CALL, N)).toBe(0)
       // 显式定稿：N 落库
       expect(w.press({ key: 's', ctrlKey: true })).toBe(true)
       await w.tick(0)

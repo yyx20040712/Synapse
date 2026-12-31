@@ -2,7 +2,7 @@
 /**
  * W8/S4 图侧成功后定位（计划 S4「先红后绿」④⑤）：notifyLineageHistorySettled
  * 的资格与上下文矩阵（零写标记/no_change/错图/离页/代际/epoch/节点消失→零效果；
- * 可见同图→R13 双置位：focusSet 幂等 add＋selectedNodeId sink、不切模式不清其
+ * 可见同图→R13 双置位：focusSet 幂等 add＋selectedNodeId sink、不改线型不清其
  * 他聚焦）＋真键盘链的端到端（可见同图一次逆写一次双置位；已派发后切图仅原会
  * 话回显、显示图与聚焦集不变）＋rAF 布局点再核与宿主查卡的最小滚动接线（假宿
  * 主/假卡几何）。定位为只读 UI 效果：全部断言零业务写。
@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { rafQueue.push(cb); return rafQueue.length })
   selectSink.mockClear()
   setLineageHistorySelectSink(selectSink)
-  useLineageViewStore.setState({ focusSet: [], mode: 'browse' })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null })
 })
 
 afterEach(() => {
@@ -82,15 +82,15 @@ function stubRect(el: HTMLElement, rect: { left: number; top: number; width: num
   })
 }
 
-it('⑤ 可见同图：R13 双置位（focusSet 幂等 add＋sink），不清其他聚焦、不切模式', async () => {
+it('⑤ 可见同图：R13 双置位（focusSet 幂等 add＋sink），不清其他聚焦、不改线型', async () => {
   await setupW8Scope()
   show(FOLDER_A)
-  useLineageViewStore.setState({ focusSet: ['n-other'], mode: 'edit' })
+  useLineageViewStore.setState({ focusSet: ['n-other'], tool: 'draw-dashed', paletteFor: null })
   notifyLineageHistorySettled({ status: 'committed', settledUnit: settledUnit(FOLDER_A, 'n-a') }, genA(), epochA())
   expect(useLineageViewStore.getState().focusSet).toEqual(['n-other', 'n-a'])
   expect(selectSink).toHaveBeenCalledTimes(1)
   expect(selectSink).toHaveBeenCalledWith('n-a')
-  expect(useLineageViewStore.getState().mode).toBe('edit')
+  expect([useLineageViewStore.getState().tool, useLineageViewStore.getState().paletteFor], '历史定位不改线型').toEqual(['draw-dashed', null])
   // 幂等：重复定位不反选、不去重他人
   notifyLineageHistorySettled({ status: 'committed', settledUnit: settledUnit(FOLDER_A, 'n-a') }, genA(), epochA())
   expect(useLineageViewStore.getState().focusSet).toEqual(['n-other', 'n-a'])

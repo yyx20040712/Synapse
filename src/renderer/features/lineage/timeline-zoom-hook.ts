@@ -1,7 +1,7 @@
 /**
  * [F-LGRAPH-01②U7] useTimelineZoom —— 画布缩放编排 hook（P-4/T9）。
  *
- * - ctrl+滚轮=步进缩放（50%–200% 步 10%；三模式均生效）；非 ctrl 滚轮不拦
+ * - ctrl+滚轮=步进缩放（50%–200% 步 10%；不受线型影响）；非 ctrl 滚轮不拦
  *   （纵向滚动沿承——监听挂滚动容器根，非被动 passive:false 才能 preventDefault
  *   控制页缩放）；机制=transform scale 作用于 .tl-content（transformOrigin
  *   0 0——**内容坐标不变**，几何判定经 timeline-zoom.ts 逆变换换算）。

@@ -49,6 +49,7 @@ import { PAD } from '../../src/renderer/features/lineage/routing/avoid'
 import { buildLaneTable } from '../../src/renderer/features/lineage/routing/grid'
 import { bootstrapMigrations, launch, seedLineageGraph, seedPaperRow } from './e2e-env'
 import { zoomProbe } from './geo-probes'
+import { selectOverlappingEdge } from './helpers/lineage-edge-geometry'
 
 /** 幽灵文献行（seedPaperRow——lineage.spec seedLineagePapers 同型） */
 async function seedGhosts(userData: string, ids: string[], titles: string[]): Promise<void> {
@@ -447,7 +448,7 @@ test.describe('F-LANEGRID-01 B4 走线车道网格 e2e（R1-R5）', () => {
 
   /**
    * R4 重合态命中层抽查：grid 直连边+via 手动边贴同电平（一次 launch 量电平
-   * →关应用→spec 进程直写 via→二次 launch 冷读）→两线重合→edit 态点击重合
+   * →关应用→spec 进程直写 via→二次 launch 冷读）→两线重合→点击重合
    * 段中点不抛错+至少一条可选中（命中层 stroke 8；手动边渲染序末位=恒最上）。
    * [B4] retain 豁免概念退役：grid 边断两点直线（0 拐直连族）+无溢出登记
    * （data-overlap-spans 缺席或空）。
@@ -460,8 +461,8 @@ test.describe('F-LANEGRID-01 B4 走线车道网格 e2e（R1-R5）', () => {
         { paperId: 'u4r-m2', title: '重合乙', year: 2020, month: 5, slot: 2 }
       ],
       edges: [
-        { from: 'u4r-m1', to: 'u4r-m2', label: '' },
-        { from: 'u4r-m2', to: 'u4r-m1', label: '' }
+        { from: 'u4r-m1', to: 'u4r-m2', label: '自动线' },
+        { from: 'u4r-m2', to: 'u4r-m1', label: '手调线' }
       ]
     })
     // 相位一：量 grid 直连边电平与缝中点（内容坐标=用户坐标）
@@ -525,15 +526,13 @@ test.describe('F-LANEGRID-01 B4 走线车道网格 e2e（R1-R5）', () => {
     // 重合前提：缝中点两电平差 ≤0.5px（via 贴 grid 电平——内容坐标）
     const levels = m.paths.map((p) => p.y)
     expect(Math.abs(levels[0]! - levels[1]!), `R4 两线电平 ${levels.join('/')} 重合（±0.5）`).toBeLessThanOrEqual(0.5)
-    // 命中层抽查：edit 态+点击重合段中点（stroke 8 命中带）→选中（手柄集在场=选中证据）不抛错
-    await win2.getByTestId('lineage-mode-edit').click()
+    // 命中层抽查：点击重合段中点（stroke 8 命中带）→选中（手柄集在场=选中证据）不抛错
     const z = await contentZ(win2)
     const base = await win2.evaluate(() => {
       const r = document.querySelector('.tl-content')!.getBoundingClientRect()
       return { left: r.left, top: r.top }
     })
-    await win2.mouse.click(base.left + m.cellMidX * z, base.top + geo.yLevel * z)
-    await expect(win2.getByTestId('edge-handles')).toBeVisible({ timeout: 5_000 })
+    await selectOverlappingEdge(win2, base.left + m.cellMidX * z, base.top + geo.yLevel * z, '手调线')
     await app2.close()
   })
 

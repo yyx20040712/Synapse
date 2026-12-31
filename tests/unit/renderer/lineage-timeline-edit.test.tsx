@@ -2,17 +2,18 @@
 /**
  * [T3-P7B] LineageTimeline 编辑交互接线测试（工具条换装 D-P7B-1——自
  * lineage-timeline.test 拆出 2026-09-27：文件 500 行红线）。
- * [F-LGRAPH-01①U3] 受控化改写：「编辑脉络」toggle 退役（退役清单行 2——三
- * 模式栏替代，写路径=lineage-view.store.setMode；本件直驱 store 等价事件序
- * ——ModeBar 组件面=lineage-mode-bar.test 独立锁）。
+ * [F-LGRAPH-01①U3] 受控化改写：「编辑脉络」toggle 退役（退役清单行 2——曾由三
+ * 模式栏替代，写路径=lineage-view.store.setMode；ModeBar 组件面曾由
+ * lineage-mode-bar.test 独立锁）。
  * [F-LGRAPH-01②U8] useEdgeComposer 拾取连线流+EdgeTypePopover 线型弹层
  * 随「新建连线」按钮/kind 四值体系退役删除（mockup §3.8 行 3/6——画线工具
  * U3 落地替代）；旧「工具条换装+保存态 chips 面」两条断言随下条 B5 迁出。
  * [B5 设计稿 §3.1/§3.3/§3.5/§11.2「lineage-timeline-edit：工具栏存在性迁 Page/Toolbar 测试；
- * Timeline 只锁 editing 类和画布；告警测试迁稳定外壳；删 .lg-toolbar 挂 .timeline 与
- * drag-hint/通用重试锁」——wave C 2026-11-25 断言翻转] 工具栏自 LineageTimeline 渲染树迁驻
- * 页面顶部稳定外壳（LineageToolbar，经 LineagePageBody 挂载）：Timeline 渲染树内零工具栏、
- * 零 drag-hint、零缩放角标、零空态文案；本件只锁 .timeline 的模式类与画布结构。
+ * 告警测试迁稳定外壳；删 .lg-toolbar 挂 .timeline 与 drag-hint/通用重试锁」——wave C 2026-11-25
+ * 断言翻转] 工具栏自 LineageTimeline 渲染树迁驻页面顶部稳定外壳（LineageToolbar，经 LineagePageBody
+ * 挂载）：Timeline 渲染树内零工具栏、零 drag-hint、零缩放角标、零空态文案；本件只锁 .timeline 类名与画布结构。
+ * [UI02 第 8 项 等强迁移] 编辑/浏览/聚焦三模式入口撤下：.timeline 不挂模式类（editing／mode-browse／
+ * mode-focus 零残留），线型与聚焦不改变根容器类名。
  * 工具栏形态=lineage-toolbar-session；告警=lineage-toolbar-save-error-class 与
  * lineage/lineage-write-failure-source；缩放控件=lineage-toolbar-session。
  * always-active 裸 describe（K3）。
@@ -22,7 +23,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { LineageEdge, LineageNode } from '../../../src/shared/models/lineage'
 import { LineageTimeline } from '../../../src/renderer/features/lineage/LineageTimeline'
-import { useLineageViewStore, type LineageViewMode } from '../../../src/renderer/features/lineage/lineage-view.store'
+import { useLineageViewStore } from '../../../src/renderer/features/lineage/lineage-view.store'
 
 ;(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -76,15 +77,8 @@ const req = (sel: string): Element => {
   return el
 }
 
-/** 模式切换（三模式栏写路径等价——ModeBar onClick→setMode） */
-const setMode = (m: LineageViewMode): void => {
-  act(() => {
-    useLineageViewStore.getState().setMode(m)
-  })
-}
-
 beforeEach(() => {
-  useLineageViewStore.setState({ mode: 'browse', focusSet: [], navCollapsed: false, navWidth: 208 })
+  useLineageViewStore.setState({ focusSet: [], tool: 'select', paletteFor: null, navCollapsed: false, navWidth: 208 })
 })
 
 afterEach(() => {
@@ -97,7 +91,7 @@ afterEach(() => {
 })
 
 describe('T3-P7B Timeline 画布结构（[B5 §3.1] 工具栏迁页面顶部稳定外壳——Timeline 渲染树只余画布）', () => {
-  it('[B5 §11.2 断言翻转] .timeline 模式类随 mode（browse 无 editing／edit 挂 editing）；渲染树内零工具栏、零 drag-hint', () => {
+  it('[UI02 等强迁移] .timeline 不挂模式类（editing／mode-browse／mode-focus 零残留）且不随线型、聚焦改变；渲染树内零工具栏、零 drag-hint', () => {
     mount(
       <LineageTimeline
         nodes={[node('A', { year: 2022, month: 9 })]}
@@ -105,9 +99,10 @@ describe('T3-P7B Timeline 画布结构（[B5 §3.1] 工具栏迁页面顶部稳�
       />
     )
     const timeline = req('.timeline')
-    expect(timeline.classList.contains('editing')).toBe(false)
+    const retired = (): string[] => ['editing', 'mode-edit', 'mode-browse', 'mode-focus'].filter((cls) => timeline.classList.contains(cls))
+    expect(retired(), '初始：无模式类').toEqual([])
     // 原「.lg-toolbar 挂 .timeline 内；browse=组隐藏（drag-hint）；edit=全控件在场」翻转：
-    // 三模式下 Timeline 渲染树内均零工具栏与 drag-hint（工具栏=页面外壳，三模式同一 DOM）
+    // Timeline 渲染树内零工具栏与 drag-hint（工具栏=页面外壳）
     expect(q('.timeline .lg-toolbar')).toBeNull()
     expect(q('.lg-toolbar')).toBeNull()
     expect(q('[data-testid="lineage-save-btn"]')).toBeNull()
@@ -117,12 +112,24 @@ describe('T3-P7B Timeline 画布结构（[B5 §3.1] 工具栏迁页面顶部稳�
     // 画布结构在场（Timeline 只锁画布）
     expect(req('.tl-content')).not.toBeNull()
     expect(req('[data-testid="lineage-timeline"]')).toBe(timeline)
-    setMode('edit')
-    expect(timeline.classList.contains('editing')).toBe(true)
-    expect(q('.timeline .lg-toolbar'), 'edit 态渲染树内同样零工具栏').toBeNull()
+    // 原 setMode('edit')→挂 editing：改为现存视图态往返（选虚线、聚焦 A）——不建兼容模式类
+    act(() => {
+      useLineageViewStore.getState().toggleLineTool('dashed')
+      useLineageViewStore.getState().toggleFocus('A')
+    })
+    expect([useLineageViewStore.getState().tool, useLineageViewStore.getState().focusSet], '前提：视图态生效').toEqual(['draw-dashed', ['A']])
+    expect(retired(), '选线型并聚焦后：仍无模式类').toEqual([])
+    expect(req('[data-testid="lineage-timeline"]'), '根容器同一节点').toBe(timeline)
+    expect(q('.timeline .lg-toolbar'), '选线型后渲染树内同样零工具栏').toBeNull()
     expect(q('[data-testid="drag-hint"]')).toBeNull()
     expect(req('.tl-card[data-node-id="A"]')).not.toBeNull() // 真实卡在场
     expect(host?.textContent).toContain('节点A')
+    act(() => {
+      useLineageViewStore.getState().resetTool()
+      useLineageViewStore.getState().clearFocus()
+    })
+    expect(retired(), '视图态回到缺省：仍无模式类').toEqual([])
+    expect(req('.tl-card[data-node-id="A"]'), '取消线型与清空聚焦后卡仍在场').not.toBeNull()
   })
 
   it('[B5 §4.2/§3.5] 右下角缩放角标退役（百分比复位迁工具栏 LineageZoomControls）；教学提示零残留', () => {

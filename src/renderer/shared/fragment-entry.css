@@ -1,0 +1,5 @@
+/* UI04：指针不动时按下或松开 Ctrl，条目和公式内部也要同时切换光标。 */
+.fragment-entries li > button { cursor: default; }
+.fragment-entries[data-locate] li,
+.fragment-entries[data-locate] li :not(.fragment-expand) { cursor: pointer; }
+.fragment-entries .fragment-expand { cursor: default; }
