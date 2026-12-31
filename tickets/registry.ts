@@ -506,7 +506,7 @@ export const TICKETS: readonly Ticket[] = [
   { id: 'F-WINSETUP-01', file: 'scripts/installer-smoke.mjs', area: 'infra', owner: 'strong', status: 'open', summary: 'Windows CI 静默安装返回 0xC0000005，尚未定位故障模块。实机首次打包因工具解压符号链接权限失败，处理工具缓存后生成的安装包通过安装、存活、已装资源和卸载检查，不能代替干净环境或解释 CI 失败。受限工作流只补查本轮安装器的异常记录，保留失败码。升级和断网使用另验。见开发指南 §7、ADR-0038、SR-PKG-02。' },
   { id: 'F-WINEXIT-01', file: 'tests/e2e/helpers/lineage-quit-restart-observe.ts', area: 'e2e', owner: 'strong', status: 'open', summary: 'Windows 强退只终止了外壳。实机两例的旧实例仍在运行，关窗握手后才提交待丢弃的正文。强退业务会话须直启并核实实际写者，保留原句柄的发送、退出、委托、事务、重开和 Linux 信号证据。见 V10、T4N-01、T4C-05 至 08、windows-writer-launch.ts。' },
   { id: 'F-WINWATCH-01', file: 'tests/e2e/helpers/lineage-disk-guard.ts', area: 'e2e', owner: 'strong', status: 'open', summary: 'Windows CI 混放旧根出现活槽变化通知，清单不变。无应用时检查清单也收到同类通知，实机均未复现。复现对照差异后，另用独立样本分开记录读正文、遍历清单和检查硬链接时的累计事件。正式旅程不抵扣事件，保留零访问、监测存活和逐点清单。见 R24、V09、T4B-mixed-root 与 lineage-disk-free-bootstrap.test.ts。' },
-  { id: 'F-WINCARD-01', file: 'src/renderer/shared/theme-lineage-card.css', area: 'lineage', owner: 'strong', status: 'open', summary: 'Windows 脉络卡片短刊名、被引和影响因子的内容高度为 14 px，超过底行的 12 px，宽度足够。待核实真实字形与裁切，保留完整显示、等高卡片和锚点保护；底行高度受 INV-111 及原单测约束。见 UI02、lineage-ui02-card.spec.ts、lineage-card-layer.test.tsx 和 lineage-timeline.test.tsx。' },
+  { id: 'F-WINCARD-01', file: 'src/renderer/shared/theme-lineage-card.css', area: 'lineage', owner: 'strong', status: 'open', summary: 'Windows 短刊名、被引和影响因子的内容高 14 px，超过原底行的 12 px。上下留白各减 2 px，底行高和行高改为 16 px，保留常规字号、两行题名及 128×72 卡框。Linux 真窗验证实字、锚点、落槽与避障，待同版 Windows 复验。见 UI02、INV-111、lineage-ui02-card.spec.ts、lineage-card-layer.test.tsx 和 lineage-timeline.test.tsx。' },
 ] as const
 
 export const TICKET_MAP: ReadonlyMap<string, Ticket> = new Map(TICKETS.map((t) => [t.id, t]))

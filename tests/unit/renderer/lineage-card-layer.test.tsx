@@ -10,7 +10,7 @@
  *   [A1a] 标签行数据源=tagNames 伴生 map（文献库标签域——Timeline props
  *   透传，键=paperId；主题节点/无键=零标签行；node.tags 私有域不再上卡）。
  * - L2=文献名最多两行，字号与长单词换行见 UI02 专项 4 的 lineage-ui02-card.spec.ts。
- * - L3（高 12）=期刊缩写（faint）+IF（mono accent）+被引（mono dim「被引 N」）
+ * - L3（高 16）=期刊缩写（深灰）+IF（强调色）+被引（深灰「被引 N」）
  *   ——三字段全部可选省略语义（数据缺席整字段省略渲染，无「—」占位）。
  * - 星标交互（A4/T2×T3）：任何工具态点击=toggle 星标，不触发卡选中，也不增减聚焦集
  *   （两域互不串扰）。[UI02 第 8 项] 三模式退役：原 browse/focus/edit 分派与「点卡身=聚焦
@@ -273,9 +273,9 @@ describe('U4 卡片三层（L1 星标+标签/L2 题名/L3 期刊+IF+被引）', 
     expect(themeLineageCss).not.toMatch(/\.card-jumps|\.c-jump\b/)
   })
 
-  it('CSS：L1 高 18/L3 高 12/题名两行截断（line-clamp 2）/星标命中区 14×14', () => {
+  it('CSS：L1 高 18/L3 高 16/题名两行截断（line-clamp 2）/星标命中区 14×14', () => {
     expect(css).toMatch(/\.c-l1\s*\{[^}]*height:\s*18px/)
-    expect(css).toMatch(/\.c-l3\s*\{[^}]*height:\s*12px/)
+    expect(css).toMatch(/\.c-l3\s*\{[^}]*\bline-height:\s*16px;\s*height:\s*16px;/)
     expect(css).toMatch(/\.c-title\s*\{[^}]*-webkit-line-clamp:\s*2/)
     expect(css).toMatch(/\.c-star\s*\{[^}]*width:\s*14px;[^}]*height:\s*14px/)
   })

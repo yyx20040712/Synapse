@@ -482,9 +482,9 @@ describe('T3-P6 CSS 逐值文本锁（theme-lineage.css——mockup L203-262 誊
     expect(css).toMatch(/\.frame-hint\s*\{[^}]*place-items:\s*center;[^}]*color:\s*var\(--faint\)/)
   })
 
-  it('小卡：128×72（P-15 ①a 基准卡——卡内部三层结构归 F-LGRAPH-01 ②，本批仅几何） --mini-card 底 1px --mini-card-line 边 圆角 8 padding 5px 6px 4px shadow-card；hover=accent 边；sel=inset 1.6px accent+外辉 token', () => {
+  it('小卡：128×72（P-15 ①a 基准卡——卡内部三层结构归 F-LGRAPH-01 ②，本批仅几何） --mini-card 底 1px --mini-card-line 边 圆角 8 padding 3px 6px 2px shadow-card；hover=accent 边；sel=inset 1.6px accent+外辉 token', () => {
     expect(css).toMatch(
-      /\.tl-card\s*\{[^}]*width:\s*128px;[^}]*min-height:\s*72px;[^}]*background:\s*var\(--mini-card\);[^}]*border:\s*1px solid var\(--mini-card-line\);[^}]*border-radius:\s*8px;[^}]*padding:\s*5px 6px 4px;[^}]*box-shadow:\s*var\(--shadow-card\)/
+      /\.tl-card\s*\{[^}]*width:\s*128px;[^}]*min-height:\s*72px;[^}]*background:\s*var\(--mini-card\);[^}]*border:\s*1px solid var\(--mini-card-line\);[^}]*border-radius:\s*8px;[^}]*padding:\s*3px 6px 2px;[^}]*box-shadow:\s*var\(--shadow-card\)/
     )
     expect(css).toMatch(/\.tl-card:hover\s*\{[^}]*border-color:\s*var\(--accent\)/)
     expect(css).toMatch(
@@ -501,7 +501,7 @@ describe('T3-P6 CSS 逐值文本锁（theme-lineage.css——mockup L203-262 誊
     expect(css).not.toMatch(/margin-left:\s*82px/)
   })
 
-  it('[②U4、UI02] 卡片编号和期刊用深灰，题名常规字重、最多两行；首末行高 18/12，IF 强调色、被引深灰，旧样式零残留', () => {
+  it('[②U4、UI02] 卡片编号和期刊用深灰，题名常规字重、最多两行；首末行高 18/16，IF 强调色、被引深灰，旧样式零残留', () => {
     const cardCss = readFileSync(join(process.cwd(), 'src/renderer/shared/theme-lineage-card.css'), 'utf8') // [②U4] 卡三层族拆件
     expect(cardCss).toMatch(
       /\.c-no\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--dim\)/
@@ -510,7 +510,7 @@ describe('T3-P6 CSS 逐值文本锁（theme-lineage.css——mockup L203-262 誊
       /\.c-title\s*\{[^}]*font-size:\s*var\(--fs-body\);[^}]*font-weight:\s*var\(--fw-regular\);[^}]*-webkit-line-clamp:\s*2;[^}]*overflow:\s*hidden/
     )
     expect(cardCss).toMatch(/\.c-l1\s*\{[^}]*height:\s*18px/)
-    expect(cardCss).toMatch(/\.c-l3\s*\{[^}]*height:\s*12px/)
+    expect(cardCss).toMatch(/\.c-l3\s*\{[^}]*\bline-height:\s*16px;\s*height:\s*16px;/)
     expect(cardCss).toMatch(
       /\.c-if\s*\{[^}]*font-family:\s*inherit;[^}]*font-size:\s*var\(--fs-body\);[^}]*color:\s*var\(--accent\)/
     )

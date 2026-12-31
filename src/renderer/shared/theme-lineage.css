@@ -145,7 +145,7 @@
   background: var(--mini-card);
   border: 1px solid var(--mini-card-line);
   border-radius: 8px;
-  padding: 5px 6px 4px;
+  padding: 3px 6px 2px;
   box-shadow: var(--shadow-card);
   /* [F-VISFB-67] 卡恒 128 不压缩（窄视口卡宽压缩族退役——三改原子之一；
      地板矩阵内行自然宽 528≤框内容宽 549.8 恒不触缩） */

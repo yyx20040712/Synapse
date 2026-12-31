@@ -12,11 +12,11 @@
  *   渲染零消费——A1b 退役前账]）→骑缝号 ·NNN（INV-92 pubNo——右缘；[F-UIRES-03 B4①] #→·）。
  *   **核 chip 删**（退役行 9：core UI 消费面全退役——数据面留 AI 重做域；
  *   isCore 预计算传卡链随拆）。
- * - **L2**：文献名 2 行 11px 截断（line-clamp 2——title 属性全文 tooltip；超长
- *   单词行末可断——[UI02 专项 4] 卡三字号结合卡尺寸与实字单独裁定，算式与
- *   取舍见 theme-lineage-card.css 卡三层族头注）。
- * - **L3（高 12）**：期刊缩写（venue——faint）+IF（impactFactor——mono
- *   accent）+被引（citedByCount——mono dim「被引 N」）；**三字段全部可选
+ * - **L2**：题名用正文档，最多两行（line-clamp 2，title 属性保留原文；超长
+ *   单词行末可断）。[UI02 专项 4] 等高卡片的三层尺寸与实字验证见
+ *   theme-lineage-card.css 卡三层族头注。
+ * - **L3（高 16）**：期刊缩写（venue，深灰）+ IF（impactFactor，强调色）
+ *   + 被引（citedByCount，深灰「被引 N」）；**三字段全部可选
  *   省略语义**（数据缺席整字段省略渲染，无「—」占位——[②U4] metrics 扩字段
  *   venue/impactFactor 透传，缺席键/''/null 同缺）。
  * - 交互：onClick 上抛 onNodeClick /onContextMenu 上抛锚点；星标 onStarClick。

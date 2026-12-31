@@ -110,6 +110,25 @@ test('UI02 年月、卡内文字均为常规字，短刊名、编号和指标完
       if (!fit) console.log('UI02-CARD-FIT', JSON.stringify(dimensions))
       expect.soft(fit, await item.textContent() ?? '').toBe(true)
     }
+    // F-WINCARD-01：既核底行本身，也核真实文字和上下边界，不能靠撑高整卡通过。
+    for (const item of [short, card.locator('.c-cited'), card.locator('.c-if')]) {
+      const layout = await item.evaluate(el => {
+        const row = el.parentElement!
+        const root = row.closest<HTMLElement>('.tl-card')!
+        const box = root.getBoundingClientRect()
+        const bounds = row.getBoundingClientRect()
+        const style = getComputedStyle(root)
+        return {
+          size: [root.offsetWidth, root.offsetHeight], padding: style.padding,
+          height: row.clientHeight, lineHeight: getComputedStyle(row).lineHeight,
+          inside: bounds.top >= box.top + root.clientTop && bounds.bottom <= box.top + root.clientTop + root.clientHeight,
+          fits: el.scrollHeight <= el.clientHeight && el.clientHeight <= row.clientHeight
+        }
+      })
+      expect.soft(layout, await item.textContent() ?? '').toEqual({
+        size: [128, 72], padding: '3px 6px 2px', height: 16, lineHeight: '16px', inside: true, fits: true
+      })
+    }
     await checkRows(card)
   } finally {
     await app.close()
