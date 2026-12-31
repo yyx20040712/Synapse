@@ -1,5 +1,5 @@
 import {
-  LEGACY_ROOT_DIR, hardlinkTwinState, openMixedRootGuard, snapshotProtected,
+  LEGACY_ROOT_DIR, hardlinkTwinState, openMixedRootGuard, openUnprimedInspectionControl, snapshotProtected,
   type GuardedProfile, type WatchSummary
 } from './lineage-disk-fixture'
 
@@ -19,7 +19,7 @@ function events(guard: GuardedProfile, watch: WatchSummary) {
 export async function compareWindowsInspection({ evid, expectWatchAlive, legacyNoteTexts }: ControlSteps): Promise<void> {
   let reproduced = true
   for (const inspect of [false, true]) {
-    const control = await openMixedRootGuard()
+    const control = await openUnprimedInspectionControl()
     try {
       await expectWatchAlive(control, `T4B-control:${inspect}`)
       const before = await control.readWatch()
@@ -36,11 +36,29 @@ export async function compareWindowsInspection({ evid, expectWatchAlive, legacyN
       control.close()
     }
   }
+  // 另用正式样本配方连续检查。每次检查之后读累计账，区分首次打开和重复取样的通知。
+  const checked = await openMixedRootGuard()
+  try {
+    legacyNoteTexts(checked)
+    await expectWatchAlive(checked, 'T4B-checked')
+    const before = await checked.readWatch()
+    evid('T4B-checked:start', { protectedCount: before.protectedCount, errors: before.errors, events: events(checked, before) })
+    for (const step of [1, 2]) {
+      const { diff, twin, entryCount } = checked.inspect()
+      const watch = await checked.readWatch()
+      evid(`T4B-checked:${step}`, {
+        entryCount, differences: diff.length, twin, protectedCount: watch.protectedCount,
+        errors: watch.errors, events: events(checked, watch)
+      })
+    }
+  } finally {
+    checked.close()
+  }
   if (!reproduced) return
 
   // F-WINWATCH-01：正式旅程先单读正文，inspect 再读全树和硬链接。另开无应用样本分段读账，
   // 保留累计事件及其序号；收到通知的阶段不能单独证明触发它的操作。
-  const sample = await openMixedRootGuard()
+  const sample = await openUnprimedInspectionControl()
   async function record(stage: string): Promise<void> {
     const watch = await sample.readWatch()
     evid(`T4B-read-sample:${stage}`, { protectedCount: watch.protectedCount, errors: watch.errors, events: events(sample, watch) })

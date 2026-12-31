@@ -187,6 +187,15 @@ export function hardlinkTwinState(profile: string, baseline: ProtectedSnapshot):
   }
 }
 
+/** F-WINWATCH-01：首次读根外对照也可能伴随活槽通知。准备样本时就核实两处，
+ *  不重取基线；订阅后仍逐次实读、核清单与硬链接，所有通知照常入账。 */
+export function assertTwinBaseline(profile: string, baseline: ProtectedSnapshot): void {
+  const twin = hardlinkTwinState(profile, baseline)
+  if (!twin?.exists || !twin.sameEntity || twin.nlink !== 2 || !twin.contentUnchanged) {
+    throw new Error(`T4B：硬链接对照与原始清单不符：${JSON.stringify(twin)}`)
+  }
+}
+
 // ── 目录事件监测 ──
 
 export interface WatchEvent {
@@ -464,11 +473,21 @@ export async function openEmptyRootGuard(): Promise<GuardedProfile> {
 }
 
 /** 混放根（不含链接）：先过退役前置，再新建 profile 写入旧样本，取基线，然后才允许启动。监测=profile 根＋受护树内每个已存在目录 */
-export async function openMixedRootGuard(): Promise<GuardedProfile> {
+export function openMixedRootGuard(): Promise<GuardedProfile> {
+  return prepareMixedRoot(process.platform === 'win32')
+}
+
+/** 只供无应用对照，复现未预检硬链接时的原取样顺序。 */
+export function openUnprimedInspectionControl(): Promise<GuardedProfile> {
+  return prepareMixedRoot(false)
+}
+
+async function prepareMixedRoot(checkTwin: boolean): Promise<GuardedProfile> {
   assertLegacyDomainRetired()
   const profile = await newProfile('mixed')
   const manifest = await seedLegacySamples(profile)
   const baseline = snapshotProtected(profile)
+  if (checkTwin) assertTwinBaseline(profile, baseline)
   const rootAbs = join(profile, LEGACY_ROOT_DIR)
   const dirs = baseline.entries.filter((e) => e.kind === 'dir').map((e) => (e.rel === '.' ? rootAbs : join(rootAbs, e.rel)))
   return guardOf(profile, manifest, baseline, armDirWatch(profile, [profile, ...dirs]))
