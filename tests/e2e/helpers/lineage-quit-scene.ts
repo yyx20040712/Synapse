@@ -13,6 +13,7 @@
  * 任何恢复文件。
  */
 import { openEmptyRootGuard, openProfile, type GuardedProfile, type ProfileSession } from './lineage-disk-fixture'
+import { withWindowsWriter } from '../../utils/windows-writer-launch'
 import { installPf1Gate } from './lineage-pf1-reload'
 import {
   expectLegacyUnregistered, expectNoMissingEvidence, installQuitObserver, openLineageEdit, primeProfile, ready,
@@ -27,6 +28,8 @@ export interface Scene {
   readonly launches: number
   /** 首次=打开；给 previous=同一 userData 新 attempt 再开（先收尾 previous） */
   launch(previous?: ProfileSession): Promise<ProfileSession>
+  /** 只用于要硬终止的业务会话，预备和重开不走此入口。 */
+  launchForKill(): Promise<ProfileSession>
 }
 type ScenePrime = (profile: string, launchProfile: Launcher | undefined) => Promise<void>
 
@@ -60,6 +63,11 @@ export async function runScene(
   const guard = await openEmptyRootGuard()
   const log = tapLog()
   const opened: ProfileSession[] = []
+  async function track(session: ProfileSession): Promise<ProfileSession> {
+    opened.push(session)
+    await ready(session.win)
+    return session
+  }
   const scene: Scene = {
     guard,
     log,
@@ -71,9 +79,12 @@ export async function runScene(
       const session = previous === undefined
         ? await openProfile(guard.profile, launcher)
         : await reopenSameProfile(guard.profile, previous, launcher)
-      opened.push(session)
-      await ready(session.win)
-      return session
+      return track(session)
+    },
+    async launchForKill() {
+      if (process.platform !== 'win32') return scene.launch()
+      const session = await withWindowsWriter(guard.profile, check => openProfile(guard.profile, launcher, check))
+      return track(session)
     }
   }
   try {

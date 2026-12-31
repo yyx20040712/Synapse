@@ -20,6 +20,8 @@
 import type { LaunchAppLike, LaunchDeps, LaunchProcLike, LaunchWindowLike } from './e2e-launch.js'
 // @ts-expect-error Node 24 原生装载启动器需要显式 .ts（TS5097）
 import { newCaseDirectory } from './g0-scratch.ts'
+// @ts-expect-error Node 24 原生装载启动器需要显式 .ts（TS5097）
+import { launchInWriterScope } from './windows-writer-launch.ts'
 
 /** 启动挂起型失败的有界等待上界（30s——口径与出处见 e2e-launch 件头注） */
 export const LAUNCH_BOUND_MS = 30_000
@@ -53,7 +55,8 @@ export async function platformLaunch(opts: { cwd?: string; args: string[]; env: 
   const options = process.platform === 'linux' && process.env.SYNAPSE_E2E_CALL_ID
     ? { ...opts, artifactsDir: await newCaseDirectory('playwright', test.info()) }
     : opts
-  return (await _electron.launch(options)) as unknown as LaunchAppLike
+  const open = () => _electron.launch(options)
+  return (await (process.platform === 'win32' ? launchInWriterScope(open) : open())) as unknown as LaunchAppLike
 }
 
 /** 平台首窗等待（裸）：{timeout:0} 显式禁用平台默认计时器——唯一 30s 控制方=策略计时器 */

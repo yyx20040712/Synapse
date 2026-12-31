@@ -29,6 +29,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { launch } from '../e2e-env'
 import { lastAttemptRecord } from '../../utils/controlled-attempt'
+import type { CheckWriter } from '../../utils/windows-writer-launch'
 import { readNativeCalls } from '../../utils/controlled-dialog'
 
 export * from './lineage-disk-guard'
@@ -184,7 +185,7 @@ async function collectOwnProcess(app: ElectronApplication, proc: ChildProcess, e
  * 取得句柄之后的任何一步抛错，都先收掉本例自己启动的进程再把原错抛回。
  * 会话用完必须走 closeNormally（作退出证据）或 closeForCleanup（仅清理）之一。
  */
-export async function openProfile(profile: string, launchProfile: Launcher = launch): Promise<ProfileSession> {
+export async function openProfile(profile: string, launchProfile: Launcher = launch, checkWriter?: CheckWriter): Promise<ProfileSession> {
   const app = await launchProfile(profile)
   let proc: ChildProcess
   try {
@@ -218,6 +219,7 @@ export async function openProfile(profile: string, launchProfile: Launcher = lau
         }
         console.log('T4-WINDOWS-EXIT', JSON.stringify({ launcher: pid, main, state }))
       })
+      checkWriter?.(proc, main)
     }
     let mentions = 0
     const note = (text: string): void => {

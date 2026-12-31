@@ -83,7 +83,7 @@ test.describe('T4N 原删节点义务（D#167；无磁盘恢复副本）', () =>
     test.slow()
     await runScene(undefined, async (scene) => {
       const { guard, log } = scene
-      const s = await scene.launch()
+      const s = await scene.launchForKill()
       const n = scene.launches
       await installPf1Gate(s.app)
       await expectLegacyUnregistered(s, await installQuitObserver(s.app, log.file(n)))

@@ -268,7 +268,7 @@ test.describe('T4C 笔记连续输入与退出重启（V10；旧域无副本）'
     test.slow()
     await runScene(undefined, async (scene) => {
       const { guard, log } = scene
-      const s = await scene.launch()
+      const s = await scene.launchForKill()
       const n = scene.launches
       await installPf1Gate(s.app)
       await expectLegacyUnregistered(s, await installQuitObserver(s.app, log.file(n)))
@@ -304,7 +304,7 @@ test.describe('T4C 笔记连续输入与退出重启（V10；旧域无副本）'
     test.slow()
     await runScene(undefined, async (scene) => {
       const { guard, log } = scene
-      const s = await scene.launch()
+      const s = await scene.launchForKill()
       const n = scene.launches
       await installTopicGate(s.app, { holdBeforeOps: ['floating-note-edit'], legacyChannels: [...PF1_LEGACY_CHANNELS] })
       await expectLegacyUnregistered(s, await installQuitObserver(s.app, log.file(n)))
@@ -340,7 +340,7 @@ test.describe('T4C 笔记连续输入与退出重启（V10；旧域无副本）'
     test.slow()
     await runScene(undefined, async (scene) => {
       const { guard, log } = scene
-      const s = await scene.launch()
+      const s = await scene.launchForKill()
       const n = scene.launches
       await installTopicGate(s.app, { holdReplyOps: ['floating-note-edit'], legacyChannels: [...PF1_LEGACY_CHANNELS] })
       await expectLegacyUnregistered(s, await installQuitObserver(s.app, log.file(n)))
@@ -375,7 +375,7 @@ test.describe('T4C 笔记连续输入与退出重启（V10；旧域无副本）'
     test.slow()
     await runScene(undefined, async (scene) => {
       const { guard, log } = scene
-      const s = await scene.launch()
+      const s = await scene.launchForKill()
       const n = scene.launches
       await installPf1Gate(s.app)
       await expectLegacyUnregistered(s, await installQuitObserver(s.app, log.file(n)))

@@ -133,6 +133,12 @@ G0 是 Linux 真窗每轮使用的测试目录。签发时排他新建槽，不�
   回收本轮目录（缺校准记录则退出 4 并保留，见 DEV-SETUP「一次性测试轮入口」）。
   本机 Linux 真窗包装和历史各格的 G0 收尾见[单轮证据](#linux-真窗单轮证据)。
   Vitest、未经过包装的普通命令和跨轮目录不属于 G0 自动清理范围。
+- Windows 预期强退（F-WINEXIT-01）：T4N-01 和 T4C-05 至 08 只对要终止的业务实例使用
+  `launchForKill()`。当前 Playwright 在 Windows 上默认启动命令外壳。
+  `tests/utils/windows-writer-launch.ts` 只在本次平台启动中将匹配本例目录、程序与完整参数的调用
+  换成同参直启。首窗必须确认启动句柄、主进程号和数据目录都对应本例，才可开始业务操作。
+  强退仍由原句柄发信号并核实真实退出，不按诊断进程号另行终止。升级 Node 或 Playwright 后
+  复核这组用例，参数或身份不符时停报，不能用关窗或仅外壳退出替代。
 - 受控 Linux 启动链（F-TESTSYS-01 T3，2026-12-03 交付）：Linux 执行时 CLI
   globalSetup 在 T2 外层轮 early return 之前经 `tests/utils/g0-owner.ts`
   签发/复用 G0 轮（部分/错误字段硬拒；`--list` 收集模式不签发；签发失败=直接
