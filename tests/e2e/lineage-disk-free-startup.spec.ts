@@ -52,6 +52,7 @@ import {
   type TwinState,
   type WatchSummary
 } from './helpers/lineage-disk-fixture'
+import { compareWindowsInspection } from './helpers/lineage-disk-watch-control'
 import { MAIN_GRAPH, createNote, expectFolderView } from './workspaces-l2-fixture'
 
 /** 两例标题里的过滤名：互不为子串，-g 可精确只选一例 */
@@ -403,27 +404,6 @@ async function editAndSwitchJourney(
   await clean(`${tag}:switched-back`, session)
 }
 
-/** Windows：用两个不启动应用的独立样本区分订阅本身和清单取样的通知。不得从正式旅程减去对照事件。 */
-async function compareWindowsInspection(): Promise<void> {
-  for (const inspect of [false, true]) {
-    const control = await openMixedRootGuard()
-    try {
-      await expectWatchAlive(control, `T4B-control:${inspect}`)
-      const before = await control.readWatch()
-      if (inspect) control.inspect()
-      const after = await control.readWatch()
-      evid('T4B-control', {
-        inspect, before: before.protectedCount, after: after.protectedCount, errors: after.errors,
-        events: after.protectedEvents.map(({ seq, type, rel }) => ({
-          seq, type, slot: rel === `${LEGACY_ROOT_DIR}/${control.manifest?.slotRel}`
-        }))
-      })
-    } finally {
-      control.close()
-    }
-  }
-}
-
 async function runStartupJourney(kind: 'empty' | 'mixed'): Promise<void> {
   const tag = `T4B-${kind}-root`
   const sensitivity = await verifyFixtureSensitivity(test.info())
@@ -481,6 +461,6 @@ test(`${EMPTY_ROOT} 真空根首次启动不建恢复根、无恢复入口；同
 
 test(`${MIXED_ROOT} 混放旧根（无链接）启动不读不提升不改旧件、无恢复入口；课题切换并切回、干净退出、同目录再开后受护树与基线一致`, async () => {
   test.slow()
-  if (process.platform === 'win32') await compareWindowsInspection()
+  if (process.platform === 'win32') await compareWindowsInspection({ evid, expectWatchAlive, legacyNoteTexts })
   await runStartupJourney('mixed')
 })
