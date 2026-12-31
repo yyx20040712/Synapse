@@ -336,7 +336,12 @@ G0 是 Linux 真窗每轮使用的测试目录。签发时排他新建槽，不�
 
 ## 7. 打包与分发
 
-在独立的 Windows 测试环境运行 `npm run dist`。`scripts/dist.mjs` 设置 npmmirror 镜像
+在独立的 Windows 测试环境中，构建下载缓存、软件安装目录与运行数据目录分开配置。
+要把 Electron 的下载包放在非系统盘，在 `npm ci` **之前**为当前进程设置 `electron_config_cache`
+指向专用缓存目录。当前版本的 `electron/install.js` 从该变量读取下载位置，不能只设
+`ELECTRON_CACHE`。首次构建后核对压缩包的实际位置；此设置不迁移用户资料。
+
+运行 `npm run dist`。`scripts/dist.mjs` 设置 npmmirror 镜像
 （`SKIP_MIRROR=1` 跳过），构建三段产物，再用 `electron-builder` 生成
 `dist/Synapse-<version>-setup.exe`。复用 `node_modules/electron/dist`，不重编原生绑定，
 明确禁止自动发布。首次解压 winCodeSign-2.6.0 若因 darwin 符号链接权限失败，可在获准的机器上

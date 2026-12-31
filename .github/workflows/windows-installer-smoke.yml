@@ -62,26 +62,42 @@ jobs:
           npm run smoke:installer -- --installer "$installer" --check-resources
           $code = $LASTEXITCODE
           if ($code -ne 0) {
+            # F-WINSETUP-01：事件可能晚于安装器退出。只补查空结果，不重试安装或改写失败码。
             # 仅回报本轮安装器唯一崩溃事件的三个字段，不输出事件原文或其他进程的信息。
-            try {
-              $filter = @{ LogName='Application'; ProviderName='Application Error'; Id=1000; StartTime=$start }
-              $crashes = @(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop | ForEach-Object {
-                $fields = @{}
-                foreach ($item in ([xml]$_.ToXml()).Event.EventData.Data) {
-                  $fields[$item.GetAttribute('Name')] = $item.InnerText
+            $filter = @{ LogName='Application'; ProviderName='Application Error'; Id=1000; StartTime=$start }
+            foreach ($attempt in 1..4) {
+              if ($attempt -gt 1) { Start-Sleep -Seconds 1 }
+              try {
+                $crashes = @(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop | ForEach-Object {
+                  $fields = @{}
+                  foreach ($item in ([xml]$_.ToXml()).Event.EventData.Data) {
+                    $fields[$item.GetAttribute('Name')] = $item.InnerText
+                  }
+                  $path = $fields.AppPath ?? $fields.FaultingApplicationPath
+                  if ($fields.AppName -eq $packages[0].Name -and $path -eq $installer) { $fields }
+                })
+              } catch {
+                if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') {
+                  Write-Host '安装器异常记录查询或解析失败'
+                  break
                 }
-                $path = $fields.AppPath ?? $fields.FaultingApplicationPath
-                if ($fields.AppName -eq $packages[0].Name -and $path -eq $installer) { $fields }
-              })
-              if ($crashes.Count -ne 1) { throw 'No unique setup event' }
+                $crashes = @()
+              }
+              if ($crashes.Count -eq 0) {
+                if ($attempt -eq 4) { Write-Host '未查到匹配本轮安装器的异常记录' }
+                continue
+              }
+              if ($crashes.Count -ne 1) { Write-Host '本轮安装器异常记录不唯一'; break }
               $crash = $crashes[0]
               $offset = $crash.FaultingOffset ?? $crash.ExceptionOffset
               if ($crash.ModuleName -notmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}\z' -or
                   $crash.ExceptionCode -notmatch '\A(?:0x)?[0-9a-f]{8}\z' -or
-                  $offset -notmatch '\A(?:0x)?[0-9a-f]{1,16}\z') { throw 'Incomplete setup event' }
+                  $offset -notmatch '\A(?:0x)?[0-9a-f]{1,16}\z') {
+                Write-Host '本轮安装器异常字段缺失或格式不符'
+                break
+              }
               Write-Host "setup: module=$($crash.ModuleName) exception=$($crash.ExceptionCode) offset=$offset"
-            } catch {
-              Write-Host '没有可核实的本轮安装器异常记录'
+              break
             }
           }
           exit $code
