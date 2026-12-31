@@ -243,7 +243,8 @@ export function createNotesWriteHost(deps: NotesWriteHostDeps): NotesWriteHost {
       return {
         content: get().noteByPaper[paperId]?.contentMd ?? '',
         seqAtStart: editSeq.get(paperId) ?? 0,
-        authorityEpochAtStart: currentReaderAuthorityEpoch()
+        authorityEpochAtStart: currentReaderAuthorityEpoch(),
+        preflushRow: persistence.capturePreflushRow(paperId)
       }
     },
 

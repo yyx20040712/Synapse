@@ -73,6 +73,22 @@ function collectForwardSubmits(): Array<{ paperId?: string; contentMd?: string; 
   return collected
 }
 
+/** F-WINNOTE-01：撤销后的下一笔正向写会核对真实库行，逆写不能只返回模拟成功。 */
+function useWorldNoteWrites(): void {
+  const service = worldNotes
+  notesSave.mockImplementation(async (request: Parameters<typeof service.save>[0]) => {
+    try {
+      return { ok: true as const, data: await service.save(request) }
+    } catch (error) {
+      const failure = error as { code?: string; reason?: string; message?: string }
+      return {
+        ok: false as const,
+        error: { code: failure.code ?? 'DB_ERROR', reason: failure.reason, message: failure.message ?? '写失败' }
+      }
+    }
+  })
+}
+
 describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控制器）', () => {
   it('输入→空闲提交→undo→redo：textarea 真实值回退/复原，正向写经 topic、反向写经 notes.save', async () => {
     const submits = collectForwardSubmits()
@@ -95,17 +111,7 @@ describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控�
     const repos = worldRepos
     const service = worldNotes
     notesGet.mockImplementation(async (request: { paperId: string }) => ({ ok: true as const, data: await service.get(request) }))
-    notesSave.mockImplementation(async (request: Parameters<typeof service.save>[0]) => {
-      try {
-        return { ok: true as const, data: await service.save(request) }
-      } catch (error) {
-        const failure = error as { code?: string; reason?: string; message?: string }
-        return {
-          ok: false as const,
-          error: { code: failure.code ?? 'DB_ERROR', reason: failure.reason, message: failure.message ?? '写失败' }
-        }
-      }
-    })
+    useWorldNoteWrites()
     const submits = collectForwardSubmits()
 
     await mountLoaded()
@@ -145,11 +151,15 @@ describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控�
   })
 
   it('显式保存（ctrl+s）后：redo 清、undo 仍有效（保存后可撤销已落库修改）', async () => {
+    useWorldNoteWrites()
     await mountLoaded()
     typeInto('甲')
     await idle()
+    const first = worldRepos.notes.findByPaper('p-1')!
+    expect(first.contentMd).toBe('甲')
     await undo()
     expect(body().value).toBe('')
+    expect(worldRepos.notes.findByPaper('p-1')).toMatchObject({ id: first.id, contentMd: '' })
     const saved = press({ key: 's', ctrlKey: true })
     expect(saved.defaultPrevented).toBe(true)
     await settle()
@@ -159,8 +169,10 @@ describe('B4-A R1 总评文本历史 —— ReaderNotesPanel（共享文本控�
     // 定稿后的新输入：undo 仍有效
     typeInto('乙')
     await idle()
+    expect(worldRepos.notes.findByPaper('p-1')).toMatchObject({ id: first.id, contentMd: '乙' })
     await undo()
     expect(body().value).toBe('')
+    expect(worldRepos.notes.findByPaper('p-1')).toMatchObject({ id: first.id, contentMd: '' })
   })
 
   it('idle-flush/落库回显不清 redo：undo 后多轮空闲仍可重做', async () => {

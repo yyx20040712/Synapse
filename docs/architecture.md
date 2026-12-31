@@ -428,8 +428,11 @@ expectedUnitId 与 expectedHistoryVersion，且不命中已删实体或已截止
 集合的遍历与重试规则见 [INV-141](invariants.md)，编辑元数据仍按
 [ADR-0008](adr/0008-notes-store-distributed-state.md#后果) 分开维护。
 
-总评的独立接口只有 `notes.get` 和 `notes.save`。普通交稿及撤销前预写都经
-`paper-note-save`。正文回到空白但仍待核实时，编辑器不能只凭显示值相同跳过交稿。
+总评的独立接口只有 `notes.get` 和 `notes.save`。普通交稿和局部撤销、重做前提交待写稿
+都经 `paper-note-save`。输入框接收命令时，`notes.write-host.ts` 随草稿修订捕获普通写基线；
+排队期间只有本篇已确认的物理写回显能推进它。`reader-text-history-task.ts` 只给本次正向
+预写使用该基线。补预写仍核对起步快照和前驱回显，反向写仍核对选中文本单元的对应端态。
+正文回到空白但仍待核实时，编辑器不能只凭显示值相同跳过交稿。
 首次写入前回到空白按 [ADR-0034 决策 14](adr/0034-unified-undo-history.md#决策)
 核实缺行，确认相符修订，不创建记录或统一历史。局部撤销清空时，只有对应文本单元
 确有缺行依据才能以缺行为条件恢复原文。已有总评清空或撤销首次写入保留原记录，

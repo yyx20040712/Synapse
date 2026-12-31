@@ -34,6 +34,8 @@ export interface RawWriteStartTicket {
   seqAtStart: number
   /** 起步结构权威代际（排队期/回执期判废用） */
   authorityEpochAtStart: number
+  /** 仅正向预写使用。返回 null 代表预期缺行，不回退到撤销或重做的历史端态。 */
+  preflushRow?(): unknown
 }
 
 /** 物理写成功后的真实回显行；失败不得构造伪行。 */

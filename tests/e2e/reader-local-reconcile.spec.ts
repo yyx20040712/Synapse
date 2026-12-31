@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { seedAndLaunch } from './reader-text-shared'
+import { relaunchAndOpen, seedAndLaunch } from './reader-text-shared'
+import { expectNoteSaved } from './helpers/save-feedback'
+import { IDLE_FLUSH_MS } from '../../src/shared/constants'
 import { PDF_KNOWN_TEXT } from '../utils/pdf-factory'
 
 async function openText(win: Page, kind: '总评' | '批注'): Promise<Locator> {
@@ -45,6 +47,68 @@ function storedText(win: Page, kind: '总评' | '批注') {
     if (!annotations.ok || annotations.data.length !== 1) throw new Error('预期仅有一条标注')
     return annotations.data[0]!.comment
   }, kind)
+}
+
+for (const formula of [false, true]) {
+  test(`F-WINNOTE-01 重开全文笔记后${formula ? '改公式分母' : '追加字符'}立即撤销，失焦和再次重开仍是原文`, async () => {
+    test.slow()
+    const title = `立即撤销-${formula ? '公式' : '正文'}`
+    const original = formula ? '\\[\\frac{Q}{A}\\]' : 'river'
+    const edited = formula ? '\\[\\frac{Q}{B}\\]' : 'rivers'
+    const { app, userData } = await seedAndLaunch(title)
+    try {
+      const win = await app.firstWindow()
+      await win.getByText(title, { exact: true }).first().dblclick()
+      const body = await openText(win, '总评')
+      await body.fill(original)
+      await body.blur()
+      await expectNoteSaved(win.getByTestId('reader-notes-panel'))
+      expect(await storedText(win, '总评')).toBe(original)
+    } finally {
+      await app.close()
+    }
+
+    const reopened = await relaunchAndOpen(userData, title)
+    try {
+      const { win } = reopened
+      const body = await openText(win, '总评')
+      const panel = win.getByTestId('reader-notes-panel')
+      if (formula) await panel.getByRole('button', { name: /^编辑公式：/ }).click()
+      await expect(body).toHaveValue(original)
+      if (formula) {
+        await body.press('ArrowRight')
+        await body.press('ArrowLeft')
+        await body.press('Shift+ArrowLeft')
+      } else await body.press('End')
+      const before = await historyOf(win)
+      const start = performance.now()
+      await win.keyboard.type(formula ? 'B' : 's')
+      const typed = await body.inputValue()
+      await win.keyboard.press('Control+z')
+      expect(performance.now() - start).toBeLessThan(IDLE_FLUSH_MS)
+      expect(typed).toBe(edited)
+      await expect(body).toBeFocused()
+      await expect(body).toHaveValue(original)
+      await expect.poll(async () => (await historyOf(win)).version).toBe(before.version + 2)
+      await expectNoteSaved(panel)
+      expect(await storedText(win, '总评')).toBe(original)
+      await body.blur()
+      await expectNoteSaved(panel)
+      if (formula) await expect(panel.locator('.katex-html')).toContainText('A')
+    } finally {
+      await reopened.app.close()
+    }
+
+    const again = await relaunchAndOpen(userData, title)
+    try {
+      const body = await openText(again.win, '总评')
+      if (formula) await expect(again.win.getByTestId('reader-notes-panel').locator('.katex-html')).toContainText('A')
+      else await expect(body).toHaveValue(original)
+      expect(await storedText(again.win, '总评')).toBe(original)
+    } finally {
+      await again.app.close()
+    }
+  })
 }
 
 for (const kind of ['总评', '批注'] as const) {

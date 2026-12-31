@@ -152,6 +152,8 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
   /** 保存派发（返回在途 promise——flush 等待用；永不 reject）；round=调用方传入的
    *  写入轮次起点（缺席=按该篇在途的严格轮复查） */
   dispatch(paperId: string, historyContext?: TextHistoryCommandContext, round?: WriteRound): Promise<NotesDispatchResult>
+  /** 命令起步时冻结正向预写基线，排队期间只随本篇的物理写回显推进。 */
+  capturePreflushRow(paperId: string): () => Note | null
   /** [回炉 R5] 裸写传入的起步待写正文（控制器链任务体内直调——不自行入链；不入在途
    *  表；永不 reject）；[F-NOTESRAW-01] rawStart=命令起步票据（结算/代际门按起步凭据；
    *  [回炉 B2] 入场先按凭据复核代际/写门——过期零副作用：不 onDispatch 不 onFailed，
@@ -279,7 +281,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
     // [F-NOTESRAW-01] 派发时刻的因果回显行：执行时若已被本件更新的物理回显推进
     // （本笔排队在某命令回显之后），expected 取该已因果确认的回显行——普通写基线
     // 随 lane 序因果推进，不重读服务器、不把权威读当回显
-    const echoAtDispatch = lastEchoRow.get(paperId)
+    const expectedRow = baselineOf(paperId, expected.row)
     // W9①：派发段登记篇级收口句柄（同步段）——verdict 随链任务终态落权威记录
     // W12-E2 02b（裁决⑤）：意图登记恒在（与 settle 成对，零选档）
     const intent = beginNoteTopicIntent({ workspaceId: currentReaderHistoryWorkspaceId(), paperId, content: draft.contentMd })
@@ -294,10 +296,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
         workspaceId: expected.workspaceId,
         identity,
         revision: ctx.seqAtDispatch,
-        expectedRow: () => {
-          const confirmed = lastEchoRow.get(paperId)
-          return confirmed === undefined || confirmed === echoAtDispatch ? expected.row : confirmed
-        }
+        expectedRow
       })
     }).then(
       (result) => { intent?.settle(result.ok); return result },
@@ -429,6 +428,7 @@ export function createNotesPersistence(ports: NotesPersistPorts): {
 
   return {
     dispatch,
+    capturePreflushRow: (paperId) => baselineOf(paperId, noteWriteExpectation(paperId).row),
     writeDraftRaw,
     writeValueRaw,
     inflightOf: (paperId) => inflight.get(paperId),

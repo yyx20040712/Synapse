@@ -437,9 +437,6 @@ export class TextController {
     // [R2-B1] 命令基线：入队后无新输入（修订未进）=执行时值（前驱已确认端态）；
     // 已有新输入=入队刻值——排队期输入不冒充基线
     const base = start !== undefined && start.editSeqAtStart !== this.editSeq ? start.valueAtStart : this.value
-    // [R3-B1-ABA] 采纳判据与 base 同源：起步后已有新修订（含排队期同字回改 ABA）
-    // 不采纳——§2:42 同字新修订不清 P、正文不回退；无快照（start=undefined）保持原等值条件
-    const hasNewInput = start !== undefined && start.editSeqAtStart !== this.editSeq
     const generationAtStart = this.generation
     // pendingAtStart 是命令起步内容端态（[回炉 B1] 取准入刻快照；无快照时退轮到时
     // 状态），为后续补裸预写提供确证证据。
@@ -471,6 +468,9 @@ export class TextController {
       this.deferredCommits = []
       this.ports.onUserEdit?.()
       this.lastSaved = expected
+      // [R3-B1-ABA、F-WINNOTE-01] 采纳时再比起步修订，覆盖排队及等待写回执期间的同字回改。
+      // §2:42 同字新修订不清 P、正文不回退；无快照（start=undefined）保持原等值条件。
+      const hasNewInput = start !== undefined && start.editSeqAtStart !== this.editSeq
       if (this.value === base && !hasNewInput) {
         this.value = expected
         this.ports.mirror?.(expected, this.target, true)

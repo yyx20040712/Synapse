@@ -49,6 +49,62 @@ async function baseline(): Promise<void> {
   expect(evOrder(w, 'committed')).toEqual([`${TOPIC_NOTE_CALL}(${A})`])
 }
 
+describe('F-WINNOTE-01 有正文时输入即撤销', () => {
+  it('重开首读建立正向基线；逆写须匹配预写回显，失焦不补交，重做恢复同一行', async () => {
+    const row = w.repos.notes.upsert({ paperId: w.P, contentMd: 'river' })
+    w.mount()
+    await w.tick(0)
+    expect(w.body().value).toBe('river')
+    w.typeInto('rivers')
+    expect(w.press({ key: 'z', ctrlKey: true })).toBe(true)
+    await w.tick(0)
+    expect(w.topicPayloads().map(p => [p.expectedRowContent, p.contentMd])).toEqual([['river', 'rivers']])
+    expect(mocks.notesSave.mock.calls[0]?.[0]?.expected?.row?.contentMd).toBe('rivers')
+    expect([w.body().value, w.dbNote(), w.draft()?.pending, w.draft()?.saveFailed]).toEqual(['river', 'river', false, false])
+    await act(async () => { w.body().focus(); w.body().blur() })
+    await w.tick(IDLE_FLUSH_MS)
+    expect([w.dbNote(), w.topicPayloads().length]).toEqual(['river', 1])
+    w.press({ key: 'y', ctrlKey: true })
+    await w.tick(0)
+    expect([w.body().value, w.dbNote(), w.repos.notes.findByPaper(w.P)?.id]).toEqual(['rivers', 'rivers', row.id])
+  })
+
+  it('立即撤销尚未回执时追加再退格回同字，后续修订仍留在原框并按停笔保存', async () => {
+    w.repos.notes.upsert({ paperId: w.P, contentMd: 'river' })
+    w.mount()
+    await w.tick(0)
+    w.typeInto('rivers')
+    const reverse = w.hold('receipt', 'river')
+    try {
+      w.press({ key: 'z', ctrlKey: true })
+      await w.tick(0)
+      expect([w.dbNote(), evCount(w, 'committed', 'notes.save', 'river')]).toEqual(['river', 1])
+      w.typeInto('riversx')
+      w.typeInto('rivers')
+    } finally {
+      reverse.release()
+    }
+    await w.tick(0)
+    expect([w.body().value, w.dbNote(), w.draft()?.pending]).toEqual(['rivers', 'river', true])
+    await w.tick(IDLE_FLUSH_MS)
+    expect([w.body().value, w.dbNote(), w.draft()?.pending]).toEqual(['rivers', 'rivers', false])
+  })
+
+  it('已保存后撤销，再输入即撤销：正向预写不能沿用上次撤销前的旧行', async () => {
+    await baseline()
+    w.typeInto('第二次落库')
+    await w.tick(IDLE_FLUSH_MS)
+    w.press({ key: 'z', ctrlKey: true })
+    await w.tick(0)
+    expect([w.body().value, w.dbNote()]).toEqual([A, A])
+    w.typeInto(S)
+    w.press({ key: 'z', ctrlKey: true })
+    await w.tick(0)
+    expect(w.topicPayloads().at(-1)).toMatchObject({ contentMd: S, expectedRowContent: A })
+    expect([w.body().value, w.dbNote(), w.draft()?.pending, w.draft()?.saveFailed]).toEqual([A, A, false, false])
+  })
+})
+
 describe('F-NOTESRAW-01 N2 起步快照结算与写序', () => {
   it('M1 判别主格：起步后派发前输入 N——P 不被旧回执清、后继正常落库、峰值 1', async () => {
     await baseline()
