@@ -74,7 +74,7 @@ import {
   clampBounds,
   loadBounds,
   saveBounds,
-  boundsToPersist,
+  trackWindowBounds,
   type WindowBounds
 } from './windows/window-state'
 import { fetchJson, fetchText, pingHost } from './http/http-client'
@@ -336,10 +336,11 @@ export async function bootstrap(app: App, controlled?: ControlledMainBinding): P
       height: clamped.height
     }
   )
+  const readWindowBounds = trackWindowBounds(window, clamped)
   window.on('close', () => {
     if (!window.isDestroyed() && window.isVisible()) {
       // F-G3：取 normal 态 bounds——maximized 态关窗不落最大化尺寸
-      void saveBounds(userDataDir, boundsToPersist(window))
+      void saveBounds(userDataDir, readWindowBounds())
     }
   })
 

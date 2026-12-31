@@ -82,3 +82,24 @@ export function boundsToPersist(win: BoundsProvider): WindowBounds {
   const b = win.getNormalBounds()
   return { x: b.x, y: b.y, width: b.width, height: b.height }
 }
+
+/** F-WINSIZE-01：Windows 缩放下首显的普通尺寸可能略大于建窗请求。未调整的维度
+ *  仍保存本次已夹取的请求值，避免把系统偏差带到下次启动；位置始终取最新值。 */
+export function trackWindowBounds(
+  win: BoundsProvider & { on(event: 'show', listener: () => void): void },
+  requested: WindowBounds,
+  platform: NodeJS.Platform = process.platform
+): () => WindowBounds {
+  let first: WindowBounds | undefined
+  if (platform === 'win32') {
+    win.on('show', () => { first ??= boundsToPersist(win) })
+  }
+  return () => {
+    const normal = boundsToPersist(win)
+    if (first !== undefined) {
+      if (normal.width === first.width) normal.width = requested.width
+      if (normal.height === first.height) normal.height = requested.height
+    }
+    return normal
+  }
+}

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,9 @@ import {
   clampBounds,
   DEFAULT_BOUNDS,
   loadBounds,
-  saveBounds
+  saveBounds,
+  trackWindowBounds,
+  type WindowBounds
 } from '../../../src/main/windows/window-state'
 
 const dirs: string[] = []
@@ -88,6 +91,54 @@ describe('F-G3 boundsToPersist —— maximized 态关窗持久化取 normal bou
     const b = { x: 10, y: 20, width: 800, height: 600 }
     const win = { getBounds: () => ({ ...b }), getNormalBounds: () => ({ ...b }) }
     expect(boundsToPersist(win)).toEqual({ x: 10, y: 20, width: 800, height: 600 })
+  })
+})
+
+describe('F-WINSIZE-01 建窗偏差不随重开累积', () => {
+  function open(request: WindowBounds, platform: NodeJS.Platform = 'win32') {
+    const normal = { x: 60, y: 40, width: request.width + 2, height: request.height + 2 }
+    const win = Object.assign(new EventEmitter(), {
+      getNormalBounds: () => ({ ...normal }),
+      getBounds: () => ({ x: 0, y: 0, width: 1920, height: 1040 })
+    })
+    return { normal, show: () => win.emit('show'), read: trackWindowBounds(win, request, platform) }
+  }
+
+  it('Windows 从空目录连续四次恢复，未调窗不把系统增加的宽高带到下一次', async () => {
+    const dir = await tmpDir()
+    const sizes: number[][] = []
+    for (let i = 0; i < 4; i++) {
+      const win = open(await loadBounds(dir))
+      win.show()
+      sizes.push([win.normal.width, win.normal.height])
+      await saveBounds(dir, win.read())
+    }
+    expect(sizes).toEqual(Array(4).fill([1282, 802]))
+    expect(await loadBounds(dir)).toEqual({ x: 60, y: 40, width: 1280, height: 800 })
+  })
+
+  it('旧尺寸先夹到新屏，移窗保留新位置；只调宽不改高，再显示和最大化不丢已调尺寸', () => {
+    const request = clampBounds({ x: 0, y: 0, width: 1600, height: 900 }, { x: 60, y: 40, width: 1100, height: 700 })
+    const win = open(request)
+    win.show()
+    win.normal.x = 75
+    expect(win.read()).toEqual({ x: 75, y: 40, width: 1100, height: 700 })
+    win.normal.width -= 1
+    win.show()
+    expect(win.read()).toEqual({ x: 75, y: 40, width: 1101, height: 700 })
+    win.normal.height = 621
+    expect(win.read()).toEqual({ x: 75, y: 40, width: 1101, height: 621 })
+  })
+
+  it('只有 Windows 取得首显快照后才校正；各个窗口独立记录', () => {
+    const linux = open(DEFAULT_BOUNDS, 'linux')
+    const windows = open(DEFAULT_BOUNDS)
+    linux.show()
+    expect(windows.read()).toEqual(windows.normal)
+    windows.show()
+    windows.normal.height = 810
+    expect(linux.read()).toEqual(linux.normal)
+    expect(windows.read()).toEqual({ x: 60, y: 40, width: 1280, height: 810 })
   })
 })
 

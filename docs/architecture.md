@@ -100,7 +100,10 @@ shared/ = 两进程共同 import 的唯一契约（类型 + zod 同源，冻结�
 应用壳与窗口（main 侧 `windows/` + `bootstrap.ts`）：
 
 - `bootstrap.ts` 注册受管文件协议、普通 IPC 和课题历史 IPC，应用 CSP 后创建主窗口。
-  窗口位置和大小由 `window-state.ts` 保存并限制在屏幕内；应用用 `requestSingleInstanceLock` 保证单实例。
+  `window-state.ts` 将上次的普通窗口位置和大小限制在屏幕可用范围内。Windows 另记录首显时的
+  普通窗口尺寸。关闭时宽、高分别与首显值比较：未变化的维度保存本次建窗请求值，避免把系统
+  缩放造成的偏差带入下次启动；变化的维度及位置取最新还原值。其他平台始终保存还原值。
+  应用用 `requestSingleInstanceLock` 保证单实例。
 - 导入进度、语料导出、文件夹变化和图变化在每次发送时通过 `eachAppWindow` 逐窗通知。
   业务服务决定是否发送及发送顺序。退出握手、取消退出和窗口状态只通知对应窗口。
 - 受控 main 选择（F-TESTSYS-01 T3，仅 Linux 测试链路）：入口在**首次锁前**组装
